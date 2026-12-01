@@ -1,9 +1,9 @@
 # Frozen CI/tested dependency baseline used to keep `pip install -e .[...]`
 # reproducible across workflows while preserving flexible ranges in pyproject.toml.
-httpx==0.28.1
+httpx==0.29.0
 build==1.6.1
 check-wheel-contents==0.6.3
-hypothesis==6.170.17
+hypothesis==6.170.23
 mkdocs==1.6.1
 mkdocs-material==9.8.1
 mypy==2.4.1
@@ -16,9 +16,9 @@ twine==7.0.0
 pytest-xdist==3.8.0
 psutil==7.2.2
 # Also pinned in requirements*.txt; keep the lock on the same versions.
-filelock==4.2.12
+filelock==4.3.2
 pymdown-extensions==12.3
 # httpx/httpcore pull certifi in; 2026.10.18 drops the emSign roots (GHSA-6q48-6c7w-9gw2).
-certifi==2026.10.23
+certifi==2026.11.20
 # Lockfile tool: `uv lock --check` keeps uv.lock in step with pyproject.toml.
-uv==0.13.9
+uv==0.13.10
