@@ -10,7 +10,7 @@ import sdetkit.patch as patch
 
 def test_patch_ops_replace_and_insert_variants(tmp_path: Path):
     f = tmp_path / "a.txt"
-    f.write_text("A\nB\nC\n", encoding="utf-8")
+    f.write_text("A\nB\nC\n", encoding="utf-8", newline="\n")
 
     old, new = patch.apply_ops(
         f,
@@ -25,7 +25,7 @@ def test_patch_ops_replace_and_insert_variants(tmp_path: Path):
 
 def test_patch_replace_block_and_insert_fallback(tmp_path: Path):
     f = tmp_path / "b.txt"
-    f.write_text("start\nkeep\nend\n", encoding="utf-8")
+    f.write_text("start\nkeep\nend\n", encoding="utf-8", newline="\n")
 
     _, replaced = patch.apply_ops(
         f,

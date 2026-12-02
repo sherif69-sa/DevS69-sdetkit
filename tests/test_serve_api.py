@@ -173,7 +173,7 @@ def test_serve_review_accepts_code_scan_json_and_returns_summary(tmp_path: Path)
         code_scanning = cast(dict[str, Any], payload["code_scanning"])
         artifact_index = cast(dict[str, Any], payload["artifact_index"])
         assert code_scanning["blocking_alerts"] == 1
-        assert artifact_index["code_scan_json"] == str(scan)
+        assert artifact_index["code_scan_json"] == scan.as_posix()
     finally:
         server.shutdown()
         server.server_close()

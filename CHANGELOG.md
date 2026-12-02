@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- **`sdetkit patch` edits files with CRLF line ends.** In a file Git for Windows checked out with `core.autocrlf=true`, `$` in an op's pattern never matched before `\r\n`, so `^MARK$` found nothing and the command exited 2 with `expected 1 match, got 0`. In a file that uses CRLF throughout, the ops now see LF line ends and the file is written back with CRLF, inserted lines included, and the `--check` and `--dry-run` diff reads as it does for an LF file. A file with mixed line ends is edited as it is.
+- **Paths in reports use forward slashes on Windows.** `doctor` and `policy` listed a module that shadows the standard library as `src\json.py`, so a policy waiver for `src/json.py` did not apply to it, and the `root` of `repo` reports kept backslashes while the paths in `inspect` and `review` reports did not.
 - Focused pytest follow-ups keep complete parameter case IDs with spaces or brackets and quote them as one argument, rather than producing a missing-test error.
 
 - `gate fast` focused Python follow-ups retain the checked repository and interpreter, so a command from `--root` reports reproduces the failure from another working directory.
