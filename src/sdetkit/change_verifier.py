@@ -100,6 +100,7 @@ from sdetkit.network_boundary import (
     build_loopback_isolated_argv,
     unavailable_reason,
 )
+from sdetkit.utils.patchio import decode_git_output, patch_bytes, read_patch, write_patch
 from sdetkit.verdict import build_verdict
 from sdetkit.versioning import tool_version
 
@@ -140,20 +141,32 @@ class ChangeError(ValueError):
     """The change could not be built (a bad ref, a patch that does not apply)."""
 
 
-def _git(cwd: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+def _git(
+    cwd: Path,
+    *args: str,
+    env: Mapping[str, str] | None = None,
+    repository_line_endings: bool = False,
+) -> str:
+    # The clone and the patches keep each file's bytes as stored (core.autocrlf=false). Reading
+    # the working tree (`repository_line_endings`) converts line endings as the repository's own
+    # settings say, as a commit would: with Git for Windows' default core.autocrlf=true, files
+    # checked out with CRLF are stored with LF.
+    line_endings = () if repository_line_endings else ("-c", "core.autocrlf=false")
     completed = subprocess.run(
-        ["git", "-c", "core.autocrlf=false", *args],
+        ["git", *line_endings, *args],
         cwd=cwd,
         env=dict(env) if env is not None else None,
         capture_output=True,
-        text=True,
         timeout=120,
         check=False,
         shell=False,
     )
     if completed.returncode != 0:
-        raise ChangeError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")
-    return completed.stdout
+        stderr = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ChangeError(f"git {' '.join(args)} failed: {stderr}")
+    # Byte for byte: a diff keeps each file's CRLF line endings and non-UTF-8 bytes, so the
+    # patch written from it applies on every platform.
+    return decode_git_output(completed.stdout)
 
 
 def pull_request_change(repo_root: Path, number: int, remote: str = "origin") -> tuple[str, str]:
@@ -214,8 +227,11 @@ def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-index-") as temp_dir:
         environment = {**os.environ, "GIT_INDEX_FILE": str(Path(temp_dir) / "index")}
-        _git(repo_root, "read-tree", "HEAD", env=environment)
-        _git(repo_root, "add", "-A", env=environment)
+        # With the repository's own line-ending settings throughout: `add` stores the files as a
+        # commit would, and `diff --cached` reads a stat-clean file from the working tree rather
+        # than its blob, so it must convert it the same way.
+        _git(repo_root, "read-tree", "HEAD", env=environment, repository_line_endings=True)
+        _git(repo_root, "add", "-A", env=environment, repository_line_endings=True)
         if out_dir is not None:
             try:
                 output = out_dir.resolve().relative_to(repo_root.resolve())
@@ -258,8 +274,17 @@ def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
                         "--",
                         f":(literal){path}",
                         env=environment,
+                        repository_line_endings=True,
                     )
-        return _git(repo_root, "diff", "--cached", "--binary", "HEAD", env=environment)
+        return _git(
+            repo_root,
+            "diff",
+            "--cached",
+            "--binary",
+            "HEAD",
+            env=environment,
+            repository_line_endings=True,
+        )
 
 
 def build_change(
@@ -285,7 +310,7 @@ def build_change(
     else:
         _git(workspace, "checkout", "--quiet", "--detach", base_sha, env=environment)
         patch_file = workspace.parent / "incoming.patch"
-        patch_file.write_text(patch_text, encoding="utf-8")
+        write_patch(patch_file, patch_text)
         try:
             _git(
                 workspace,
@@ -322,7 +347,7 @@ def build_change(
         "head_sha": head_sha,
         "head_source": "commit" if head else "patch",
         "diff": diff,
-        "patch_sha256": _sha256(diff.encode("utf-8")),
+        "patch_sha256": _sha256(patch_bytes(diff)),
         "changed": changed,
     }
 
@@ -2788,7 +2813,7 @@ def _verify_project(
             run_result["failures"], sorted(run_result["failures"])
         )
     patch_path = out_dir / "change.patch"
-    patch_path.write_text(whole_change["diff"], encoding="utf-8")
+    write_patch(patch_path, whole_change["diff"])
     report: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "status": status,
@@ -3348,7 +3373,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--github-annotations prints to the output, which --format json holds")
     out_dir = Path(args.out_dir)
     try:
-        patch_text = Path(args.patch).read_text(encoding="utf-8") if args.patch else ""
+        patch_text = read_patch(Path(args.patch)) if args.patch else ""
         if args.patch and not patch_text.strip():
             raise ChangeError(f"the patch file is empty: {args.patch}")
         if args.working_tree:
