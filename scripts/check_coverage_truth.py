@@ -19,6 +19,7 @@ def _percentage(covered: int, statements: int) -> float:
 def evaluate_coverage_truth(
     coverage_path: Path,
     contract_path: Path,
+    critical_minimum: float | None = None,
 ) -> dict[str, object]:
     coverage = _load_object(coverage_path)
     contract = _load_object(contract_path)
@@ -26,10 +27,12 @@ def evaluate_coverage_truth(
     critical_contract = coverage_contract["critical_spine"]
     whole_contract = coverage_contract["whole_package"]
 
-    files = coverage.get("files")
+    raw_files = coverage.get("files")
     totals = coverage.get("totals")
-    if not isinstance(files, dict) or not isinstance(totals, dict):
+    if not isinstance(raw_files, dict) or not isinstance(totals, dict):
         raise ValueError("coverage JSON is missing files or totals")
+    # coverage.py writes paths with the platform separator.
+    files = {str(path).replace("\\", "/"): entry for path, entry in raw_files.items()}
 
     required_files = [str(item) for item in critical_contract["files"]]
     missing_files = [path for path in required_files if path not in files]
@@ -47,7 +50,8 @@ def evaluate_coverage_truth(
 
     critical_percent = _percentage(critical_covered, critical_statements)
     whole_percent = round(float(totals.get("percent_covered", 0.0)), 2)
-    critical_minimum = float(critical_contract["minimum_percent"])
+    if critical_minimum is None:
+        critical_minimum = float(critical_contract["minimum_percent"])
     baseline = whole_contract.get("current_percent")
     baseline_reviewed = bool(whole_contract.get("blocking_threshold_reviewed"))
     whole_non_regression = (
@@ -86,9 +90,14 @@ def main() -> int:
     parser.add_argument("--coverage", type=Path, required=True)
     parser.add_argument("--contract", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--critical-minimum",
+        type=float,
+        help="critical-spine minimum percent (default: the contract's minimum_percent)",
+    )
     args = parser.parse_args()
 
-    payload = evaluate_coverage_truth(args.coverage, args.contract)
+    payload = evaluate_coverage_truth(args.coverage, args.contract, args.critical_minimum)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(payload, sort_keys=True))

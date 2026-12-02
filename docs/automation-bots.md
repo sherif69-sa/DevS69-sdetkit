@@ -6,7 +6,7 @@ This page lists the GitHub Actions workflows that keep this repository maintaine
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| `ci.yml` (CI) | push, pull request | Fast and full CI lanes, wheel smoke installs, repo audit |
+| `ci.yml` (CI) | push, pull request, daily schedule | Fast and full CI lanes (the full lane gates whole-package coverage), wheel smoke installs, repo audit |
 | `quality.yml` (Quality) | pull request, schedule | Pre-commit, whole-package coverage, critical-spine and quality-truth checks |
 | `security.yml` (Security) | push, pull request, schedule | CodeQL analysis of the Python code |
 | `osv-scanner.yml` | push, pull request, schedule | OSV vulnerability scan of dependencies |
@@ -16,7 +16,7 @@ This page lists the GitHub Actions workflows that keep this repository maintaine
 | `pre-commit-autoupdate.yml` | schedule | Opens a pull request that updates `pre-commit-hooks`, with a token that starts CI (ruff and mypy follow their `constraints-ci.txt` pins) |
 | `maintenance-autopilot.yml` | pull request, schedule | Runs `tools/maintenance_autopilot.py` and uploads its evidence (a required check) |
 | `repo-audit.yml` | push, pull request | Runs the SDETKit repo audit action |
-| `enforce-branch-protection.yml` | push, pull request, schedule | Checks that `main` keeps its branch protection |
+| `enforce-branch-protection.yml` | push to `main`, schedule | Checks that `main` keeps its branch protection; it uses an admin token, so it never runs pull-request code |
 | `legacy-required-status-bridge.yml` | pull request, workflow run | Publishes the `ci` required status from the CI workflow's result |
 | `first-proof.yml` | push, pull request | Runs the first-proof path on Python 3.11 to 3.13 |
 | `adoption-real-repo-canonical.yml` | pull request | Replays the canonical real-repository adoption evidence |

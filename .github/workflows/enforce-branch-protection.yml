@@ -4,8 +4,8 @@
 name: enforce-branch-protection
 
 on:
-  pull_request:
-    branches: [main]
+  # No pull_request trigger: this job runs with an admin token, so it only
+  # runs code that is already on main.
   push:
     branches: [main]
   schedule:
