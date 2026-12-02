@@ -1,27 +1,46 @@
-"""Tests for executive release room audit dossier, compliance reports, and radar."""
+"""Tests for the release room evidence dossier and its renderers."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from sdetkit import release_room
+from sdetkit import cockpit, lockfiles, release_room
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Claims the dossier used to print without evidence. None may appear in any format.
+FABRICATED_MARKERS = (
+    "SOC2",
+    "SOC 2",
+    "ISO 27001",
+    "FedRAMP",
+    "CERTIFIED",
+    "APPROVED",
+    "98.4%",
+    "89.2%",
+    "92.4",
+    "+14.2%",
+    "OPTIMAL",
+)
 
 
 def test_build_release_dossier_structure() -> None:
     dossier = release_room.build_release_dossier(REPO_ROOT, title="Enterprise Release Dossier")
     assert dossier["schema_version"] == "sdetkit.release_dossier.v1"
     assert dossier["title"] == "Enterprise Release Dossier"
-    assert dossier["verdict"] in ("SHIP", "REVIEW", "NO_SHIP")
+    assert dossier["verdict"] in ("SHIP", "REVIEW", "NO_SHIP", "NOT_RUN")
     assert "readiness_score" in dossier
     assert "score_value" in dossier
     assert "compliance" in dossier
-    assert dossier["compliance"]["status"] in ("CERTIFIED", "CONDITIONAL_APPROVAL")
+    assert dossier["compliance"]["status"] == "NOT_ASSESSED"
+    assert dossier["compliance"]["standard"] is None
     assert "digest" in dossier["compliance"]
+    assert dossier["audit_sign_offs"] == []
+    assert dossier["sign_off"]["status"] == "PENDING_HUMAN_REVIEW"
     assert "dimensions" in dossier
 
     dims = dossier["dimensions"]
@@ -42,7 +61,7 @@ def test_render_release_dossier_markdown() -> None:
     md = release_room.render_release_dossier_markdown(dossier)
     assert "# SDETKit Executive Release Dossier" in md
     assert "Quality Radar Dimension Summary" in md
-    assert "Compliance & Audit Certification" in md
+    assert "Compliance and Sign-Off" in md
     assert "Doctor Health" in md
     assert "Readiness Score:" in md
 
@@ -53,9 +72,91 @@ def test_render_release_dossier_html() -> None:
     assert "<!DOCTYPE html>" in html
     assert '<html lang="en">' in html
     assert "Executive Release Dossier" in html
-    assert "Quality Radar Subsystems & Compliance Matrix" in html
+    assert "Quality Radar Subsystems" in html
+    assert "Compliance and Sign-Off" in html
     assert "@media print" in html
     assert 'class="card"' in html
+
+
+def _stub_radar(verdict: str = "SHIP") -> dict[str, Any]:
+    return {
+        "verdict": verdict,
+        "score": "100/100",
+        "score_value": 100,
+        "recommendation": "Every check that ran passed.",
+        "workspace": {"repo_name": "demo", "branch": "main", "commit": "abc1234", "surfaces": []},
+        "doctor": {"score": "100%", "status": "pass"},
+        "security": {"scanned": False, "clean": None, "findings_count": None},
+        "remediation": {"clean_tree": True, "safe_to_auto_fix": False, "classification": "CLEAN"},
+        "mutation": {"status": "active", "operators": ["comparison_inversion"]},
+        "trend": {"rvi_score": 77.5, "direction": "IMPROVING", "snapshots_count": 3},
+    }
+
+
+@pytest.fixture
+def stubbed_dossier_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cockpit, "run_radar_checks", lambda *_a, **_k: _stub_radar())
+    monkeypatch.setattr(
+        lockfiles,
+        "audit_provenance",
+        lambda *_a, **_k: {"verdict": "PASS", "total_packages": 2, "dependency_tree_digest": ""},
+    )
+
+
+@pytest.mark.usefixtures("stubbed_dossier_inputs")
+def test_a_ship_dossier_certifies_nothing_and_fills_no_gaps(tmp_path: Path) -> None:
+    dossier = release_room.build_release_dossier(tmp_path)
+    dims = dossier["dimensions"]
+
+    assert dossier["verdict"] == "SHIP"
+    assert dossier["compliance"]["status"] == "NOT_ASSESSED"
+    assert dossier["compliance"]["digest"] is None
+    assert dossier["audit_sign_offs"] == []
+    assert dims["mutation"] == {"status": "not_measured", "score": None, "mutants_tested": None}
+    assert dims["blast_radius"]["status"] == "not_measured"
+    assert dims["blast_radius"]["risk_tier"] is None
+    assert dims["sharding"]["status"] == "not_measured"
+    assert dims["sharding"]["sharding_efficiency"] is None
+    assert dims["security"] == {"scanned": False, "clean": None, "findings_count": None}
+    assert "ascii_purity" not in dims["doctor"]
+
+    rendered = (
+        json.dumps(dossier),
+        release_room.render_release_dossier_markdown(dossier),
+        release_room.render_release_dossier_html(dossier),
+    )
+    for text in rendered:
+        for marker in FABRICATED_MARKERS:
+            assert marker not in text, marker
+    md = rendered[1]
+    assert "not scanned" in md
+    assert "not measured" in md
+    assert "PENDING_HUMAN_REVIEW" in md
+
+
+@pytest.mark.usefixtures("stubbed_dossier_inputs")
+def test_dossier_reads_the_trend_keys_the_radar_emits(tmp_path: Path) -> None:
+    trend = release_room.build_release_dossier(tmp_path)["dimensions"]["reliability_trend"]
+    assert trend == {"rvi": 77.5, "trajectory": "IMPROVING", "snapshots_evaluated": 3}
+
+
+@pytest.mark.usefixtures("stubbed_dossier_inputs")
+def test_dossier_quarantine_counts_come_from_the_manifest(tmp_path: Path) -> None:
+    manifest = tmp_path / ".sdetkit" / "quarantine.json"
+    manifest.parent.mkdir()
+    manifest.write_text(
+        json.dumps(
+            {
+                "records": {
+                    "tests/test_a.py::test_one": {"status": "active", "expires_at": ""},
+                    "tests/test_a.py::test_two": {"status": "graduated"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    quarantine = release_room.build_release_dossier(tmp_path)["dimensions"]["quarantine"]
+    assert quarantine == {"active_flakes": 1, "expired_flakes": 0, "graduated_flakes": 1}
 
 
 def test_dossier_main_formats(

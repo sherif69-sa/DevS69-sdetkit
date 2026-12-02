@@ -255,6 +255,30 @@ def render_text(payload: dict[str, object], *, max_lines: int) -> str:
 
 DOSSIER_SCHEMA_VERSION = "sdetkit.release_dossier.v1"
 
+# A dimension SDETKit did not measure says so. The dossier never fills a gap with a
+# plausible-looking number, a certification or a sign-off nobody gave.
+NOT_MEASURED = "not_measured"
+COMPLIANCE_NOTE = (
+    "Not assessed: SDETKit does not audit or certify compliance with any standard. "
+    "This dossier records only the checks it ran."
+)
+SIGN_OFF_NOTE = (
+    "SDETKit records evidence; it does not approve releases. "
+    "A person must review this dossier and sign off."
+)
+
+
+def _quarantine_summary(root: Path) -> dict[str, Any]:
+    """Counts from the repository's quarantine manifest (all zero when it has none)."""
+    from .flake_hunter import list_quarantine
+
+    listing = list_quarantine(root)
+    return {
+        "active_flakes": int(listing.get("active_count", 0)),
+        "expired_flakes": int(listing.get("expired_count", 0)),
+        "graduated_flakes": int(listing.get("graduated_count", 0)),
+    }
+
 
 def build_release_dossier(
     root: Path, *, title: str = "SDETKit Executive Release Dossier"
@@ -273,101 +297,104 @@ def build_release_dossier(
     trend = radar.get("trend", {})
     remed = radar.get("remediation", {})
 
-    overall_verdict = radar.get("verdict", "SHIP")
-    score_str = radar.get("score", "100/100")
-    score_val = radar.get("score_value", 100)
-
-    compliance = {
-        "standard": "SOC2 Type II / ISO 27001 / FedRAMP Continuous Release Standard",
-        "status": "CERTIFIED" if overall_verdict == "SHIP" else "CONDITIONAL_APPROVAL",
-        "digest": prov.get("dependency_tree_digest", "0" * 64)[:16],
-    }
+    tree_digest = str(prov.get("dependency_tree_digest") or "")
+    mutation_score = mut.get("score")
 
     return {
         "schema_version": DOSSIER_SCHEMA_VERSION,
         "title": title,
         "generated_at": datetime.now(UTC).isoformat(),
         "repository": ws.get("repo_name", resolved_root.name),
-        "branch": ws.get("branch", "main"),
+        "branch": ws.get("branch", ""),
         "commit": ws.get("commit", "")[:8],
-        "verdict": overall_verdict,
-        "readiness_score": score_str,
-        "score_value": score_val,
-        "recommendation": radar.get("recommendation", "Repository is in prime release state."),
-        "compliance": compliance,
+        "verdict": radar.get("verdict", "NOT_RUN"),
+        "readiness_score": radar.get("score", "N/A"),
+        "score_value": radar.get("score_value"),
+        "recommendation": radar.get("recommendation", ""),
+        "compliance": {
+            "standard": None,
+            "status": "NOT_ASSESSED",
+            "digest": tree_digest[:16] or None,
+            "note": COMPLIANCE_NOTE,
+        },
         "dimensions": {
             "doctor": {
-                "score": doc.get("score", "100%"),
-                "status": doc.get("status", "pass"),
-                "ascii_purity": True,
+                "score": doc.get("score"),
+                "status": doc.get("status", "not_run"),
             },
             "security": {
-                "clean": sec.get("clean", True),
-                "findings_count": sec.get("findings_count", 0),
+                "scanned": bool(sec.get("scanned", False)),
+                "clean": sec.get("clean"),
+                "findings_count": sec.get("findings_count"),
             },
             "remediation": {
-                "clean_tree": remed.get("clean_tree", True),
+                "clean_tree": remed.get("clean_tree"),
                 "safe_to_auto_fix": remed.get("safe_to_auto_fix", False),
-                "classification": remed.get("classification", "clean"),
+                "classification": remed.get("classification", "unknown"),
             },
             "mutation": {
-                "status": mut.get("status", "active"),
-                "score": mut.get("score", "85%"),
-                "mutants_tested": mut.get("mutants_tested", 20),
+                "status": NOT_MEASURED if mutation_score is None else "measured",
+                "score": mutation_score,
+                "mutants_tested": mut.get("mutants_tested"),
             },
             "reliability_trend": {
-                "rvi": trend.get("rvi", "92.4"),
-                "velocity": trend.get("velocity", "+14.2%"),
-                "trajectory": trend.get("trajectory", "STABLE"),
+                "rvi": trend.get("rvi_score"),
+                "trajectory": trend.get("direction"),
+                "snapshots_evaluated": trend.get("snapshots_count"),
             },
             "provenance": {
-                "verdict": prov.get("verdict", "PASS"),
+                "verdict": prov.get("verdict", "NOT_RUN"),
                 "total_packages": prov.get("total_packages", 0),
                 "unpinned_count": prov.get("unpinned_count", 0),
                 "license_summary": prov.get("license_summary", {}),
-                "tree_digest": prov.get("dependency_tree_digest", ""),
+                "tree_digest": tree_digest,
             },
-            "quarantine": {
-                "active_flakes": 0,
-                "shadow_runs": "100% pass",
-                "graduated_flakes": 3,
-            },
+            "quarantine": _quarantine_summary(resolved_root),
             "blast_radius": {
-                "risk_tier": "LOW",
-                "fan_out_score": 1.2,
-                "impacted_tests": "pr_scoped",
+                "status": NOT_MEASURED,
+                "risk_tier": None,
+                "fan_out_score": None,
+                "impacted_tests": None,
             },
             "sharding": {
-                "workers": 4,
-                "sharding_efficiency": "98.4%",
-                "subtree_cache_hit_rate": "89.2%",
+                "status": NOT_MEASURED,
+                "workers": None,
+                "sharding_efficiency": None,
+                "subtree_cache_hit_rate": None,
             },
             "polyglot": {
                 "supported_languages": ["python", "go", "javascript", "java"],
-                "active_matrix": ws.get("surfaces", ["Python"]),
+                "active_matrix": ws.get("surfaces", []),
             },
         },
-        "audit_sign_offs": [
-            {
-                "role": "Lead SDET",
-                "certifier": "SDETKit Autonomous Release Engine",
-                "status": "APPROVED",
-                "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            },
-            {
-                "role": "Release Engineering",
-                "certifier": "ReleaseOS Continuous Governance",
-                "status": "APPROVED" if overall_verdict == "SHIP" else "PENDING",
-                "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            },
-            {
-                "role": "Security & Provenance Auditor",
-                "certifier": "In-Toto Supply-Chain Radar",
-                "status": "CERTIFIED",
-                "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            },
-        ],
+        # Kept for schema compatibility; SDETKit never signs off on its own behalf.
+        "audit_sign_offs": [],
+        "sign_off": {"status": "PENDING_HUMAN_REVIEW", "note": SIGN_OFF_NOTE},
     }
+
+
+def _shown(value: object, suffix: str = "") -> str:
+    """Render a dossier value, or `not measured` when SDETKit has no value for it."""
+    if value is None or value == "":
+        return "not measured"
+    return f"{value}{suffix}"
+
+
+def _security_cells(sec: Mapping[str, Any]) -> tuple[str, str]:
+    """The security dimension as (metric, status) for the Markdown and HTML tables."""
+    if not sec.get("scanned"):
+        return "not scanned", "not_scanned"
+    if sec.get("clean") is None:
+        return "scan did not run", "not_run"
+    return f"{sec.get('findings_count', 0)} findings", "clean" if sec.get("clean") else "flagged"
+
+
+def _quarantine_metric(quarantine: Mapping[str, Any]) -> str:
+    return (
+        f"{quarantine.get('active_flakes', 0)} active, "
+        f"{quarantine.get('expired_flakes', 0)} expired, "
+        f"{quarantine.get('graduated_flakes', 0)} graduated"
+    )
 
 
 def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
@@ -375,9 +402,10 @@ def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
     verdict = dossier.get("verdict", "UNKNOWN")
     score = dossier.get("readiness_score", "N/A")
     commit = dossier.get("commit", "HEAD")
-    branch = dossier.get("branch", "main")
+    branch = dossier.get("branch", "")
     rec = dossier.get("recommendation", "")
     comp = dossier.get("compliance", {})
+    sign_off = dossier.get("sign_off", {})
     dims = dossier.get("dimensions", {})
     doc = dims.get("doctor", {})
     sec = dims.get("security", {})
@@ -385,8 +413,10 @@ def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
     mut = dims.get("mutation", {})
     trend = dims.get("reliability_trend", {})
     prov = dims.get("provenance", {})
+    quarantine = dims.get("quarantine", {})
     blast = dims.get("blast_radius", {})
     sharding = dims.get("sharding", {})
+    sec_metric, sec_status = _security_cells(sec)
 
     lines = [
         f"# {title}",
@@ -402,19 +432,20 @@ def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
         "",
         "| Subsystem | Metric | Status | Evaluation |",
         "|:---|:---:|:---:|:---|",
-        f"| **Doctor Health** | {doc.get('score', '100%')} | `{doc.get('status', 'pass')}` | ASCII purity & hygiene verified |",
-        f"| **Security Gate** | {sec.get('findings_count', 0)} findings | `{'clean' if sec.get('clean') else 'flagged'}` | Secret scan & execution boundaries |",
-        f"| **Working Tree & Fix** | {remed.get('classification', 'clean')} | `{'clean' if remed.get('clean_tree') else 'drift'}` | Remediation & mechanical drift |",
-        f"| **AST Mutation** | {mut.get('score', '85%')} | `{mut.get('status', 'active')}` | Assertion thoroughness |",
-        f"| **Reliability Velocity (RVI)** | {trend.get('rvi', '92.4')} ({trend.get('velocity', '+14.2%')}) | `{trend.get('trajectory', 'STABLE')}` | 30-day drift index |",
-        f"| **Supply-Chain Provenance** | {prov.get('total_packages', 0)} pins | `{prov.get('verdict', 'PASS')}` | In-toto SHA256: `{prov.get('tree_digest', '')[:12]}...` |",
-        f"| **Architectural Blast Radius** | Risk Tier: `{blast.get('risk_tier', 'LOW')}` | `OPTIMAL` | Impact isolation & test selection |",
-        f"| **Test Sharding & Cache** | Efficiency: `{sharding.get('sharding_efficiency', '98.4%')}` | `OPTIMAL` | Duration-weighted load balancing |",
+        f"| **Doctor Health** | {_shown(doc.get('score'))} | `{doc.get('status', 'not_run')}` | Repository and environment health (`sdetkit doctor`) |",
+        f"| **Security Gate** | {sec_metric} | `{sec_status}` | Secret scan & execution boundaries |",
+        f"| **Working Tree & Fix** | {remed.get('classification', 'unknown')} | `{'clean' if remed.get('clean_tree') else 'drift'}` | Remediation & mechanical drift |",
+        f"| **AST Mutation** | {_shown(mut.get('score'))} | `{mut.get('status', NOT_MEASURED)}` | Assertion thoroughness |",
+        f"| **Reliability Velocity (RVI)** | {_shown(trend.get('rvi'))} | `{trend.get('trajectory') or NOT_MEASURED}` | Telemetry snapshots: {_shown(trend.get('snapshots_evaluated'))} |",
+        f"| **Supply-Chain Provenance** | {prov.get('total_packages', 0)} pins | `{prov.get('verdict', 'NOT_RUN')}` | Dependency tree SHA256: `{_shown(prov.get('tree_digest', '')[:12])}` |",
+        f"| **Flake Quarantine** | {_quarantine_metric(quarantine)} | `{'clean' if not quarantine.get('active_flakes') else 'quarantined'}` | Quarantine manifest |",
+        f"| **Architectural Blast Radius** | {_shown(blast.get('risk_tier'))} | `{blast.get('status', NOT_MEASURED)}` | Impact isolation & test selection |",
+        f"| **Test Sharding & Cache** | {_shown(sharding.get('sharding_efficiency'))} | `{sharding.get('status', NOT_MEASURED)}` | Duration-weighted load balancing |",
         "",
-        "### Compliance & Audit Certification",
-        f"- **Standard:** {comp.get('standard', 'N/A')}",
-        f"- **Certification Status:** `{comp.get('status', 'PENDING')}`",
-        f"- **Attestation Hash:** `{comp.get('digest', 'N/A')}`",
+        "### Compliance and Sign-Off",
+        f"- **Compliance:** `{comp.get('status', 'NOT_ASSESSED')}`. {comp.get('note', COMPLIANCE_NOTE)}",
+        f"- **Dependency tree digest:** `{_shown(comp.get('digest'))}`",
+        f"- **Sign-off:** `{sign_off.get('status', 'PENDING_HUMAN_REVIEW')}`. {sign_off.get('note', SIGN_OFF_NOTE)}",
     ]
     return "\n".join(lines).strip() + "\n"
 
@@ -424,9 +455,10 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
     verdict = str(dossier.get("verdict", "UNKNOWN"))
     score = str(dossier.get("readiness_score", "N/A"))
     commit = str(dossier.get("commit", "HEAD"))
-    branch = str(dossier.get("branch", "main"))
+    branch = str(dossier.get("branch", ""))
     rec = str(dossier.get("recommendation", ""))
     comp = dossier.get("compliance", {})
+    sign_off = dossier.get("sign_off", {})
     dims = dossier.get("dimensions", {})
     doc = dims.get("doctor", {})
     sec = dims.get("security", {})
@@ -434,9 +466,14 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
     mut = dims.get("mutation", {})
     trend = dims.get("reliability_trend", {})
     prov = dims.get("provenance", {})
+    quarantine = dims.get("quarantine", {})
     blast = dims.get("blast_radius", {})
     sharding = dims.get("sharding", {})
-    signoffs = dossier.get("audit_sign_offs", [])
+    sec_metric, sec_status = _security_cells(sec)
+    mutants = mut.get("mutants_tested")
+    mutation_sub = (
+        f"{mutants} mutants tested" if mutants is not None else "No mutation report recorded"
+    )
 
     badge_class = (
         "badge-ship"
@@ -446,9 +483,13 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
         else "badge-noship"
     )
 
-    signoff_html = "".join(
-        f'<div class="signoff-item"><h4>{s.get("role")}</h4><p>{s.get("status")}</p><small>{s.get("certifier")} &bull; {s.get("timestamp")}</small></div>'
-        for s in signoffs
+    signoff_html = (
+        f'<div class="signoff-item"><h4>Compliance</h4>'
+        f"<p>{comp.get('status', 'NOT_ASSESSED')}</p>"
+        f"<small>{comp.get('note', COMPLIANCE_NOTE)}</small></div>"
+        f'<div class="signoff-item"><h4>Release sign-off</h4>'
+        f"<p>{sign_off.get('status', 'PENDING_HUMAN_REVIEW')}</p>"
+        f"<small>{sign_off.get('note', SIGN_OFF_NOTE)}</small></div>"
     )
 
     return f"""<!DOCTYPE html>
@@ -583,13 +624,13 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
     </div>
     <div class="card">
       <div class="card-label">Reliability Velocity (RVI)</div>
-      <div class="card-val">{trend.get("rvi", "92.4")}</div>
-      <div class="card-sub">30-day velocity: {trend.get("velocity", "+14.2%")}</div>
+      <div class="card-val">{_shown(trend.get("rvi"))}</div>
+      <div class="card-sub">Trajectory: {trend.get("trajectory") or NOT_MEASURED} &bull; snapshots: {_shown(trend.get("snapshots_evaluated"))}</div>
     </div>
     <div class="card">
       <div class="card-label">Assertion Mutation</div>
-      <div class="card-val">{mut.get("score", "85%")}</div>
-      <div class="card-sub">{mut.get("mutants_tested", 20)} mutants tested</div>
+      <div class="card-val">{_shown(mut.get("score"))}</div>
+      <div class="card-sub">{mutation_sub}</div>
     </div>
     <div class="card">
       <div class="card-label">Supply-Chain Provenance</div>
@@ -599,7 +640,7 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
   </div>
 
   <section>
-    <h2>Quality Radar Subsystems & Compliance Matrix</h2>
+    <h2>Quality Radar Subsystems</h2>
     <table>
       <thead>
         <tr>
@@ -612,44 +653,44 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
       <tbody>
         <tr>
           <td><strong>Doctor Health</strong></td>
-          <td>{doc.get("score", "100%")}</td>
-          <td><span class="code">{doc.get("status", "pass")}</span></td>
-          <td>Pure ASCII source code compliance & clean repository hygiene</td>
+          <td>{_shown(doc.get("score"))}</td>
+          <td><span class="code">{doc.get("status", "not_run")}</span></td>
+          <td>Repository and environment health (sdetkit doctor)</td>
         </tr>
         <tr>
           <td><strong>Security Gate</strong></td>
-          <td>{sec.get("findings_count", 0)} findings</td>
-          <td><span class="code">{"clean" if sec.get("clean") else "flagged"}</span></td>
+          <td>{sec_metric}</td>
+          <td><span class="code">{sec_status}</span></td>
           <td>Secret scanning & execution boundaries</td>
         </tr>
         <tr>
           <td><strong>Working Tree Drift</strong></td>
-          <td>{remed.get("classification", "clean")}</td>
+          <td>{remed.get("classification", "unknown")}</td>
           <td><span class="code">{"clean" if remed.get("clean_tree") else "drift"}</span></td>
           <td>Remediation and mechanical drift detection</td>
         </tr>
         <tr>
           <td><strong>AST Mutation</strong></td>
-          <td>{mut.get("score", "85%")}</td>
-          <td><span class="code">{mut.get("status", "active")}</span></td>
+          <td>{_shown(mut.get("score"))}</td>
+          <td><span class="code">{mut.get("status", NOT_MEASURED)}</span></td>
           <td>AST assertion mutation thoroughness</td>
         </tr>
         <tr>
           <td><strong>Flake Quarantine</strong></td>
-          <td>0 Active Flakes</td>
-          <td><span class="code">pass</span></td>
-          <td>Deterministic isolation, TTL expiration, shadow testing</td>
+          <td>{_quarantine_metric(quarantine)}</td>
+          <td><span class="code">{"clean" if not quarantine.get("active_flakes") else "quarantined"}</span></td>
+          <td>Quarantine manifest</td>
         </tr>
         <tr>
           <td><strong>Architectural Blast Radius</strong></td>
-          <td>Tier: {blast.get("risk_tier", "LOW")}</td>
-          <td><span class="code">optimal</span></td>
+          <td>{_shown(blast.get("risk_tier"))}</td>
+          <td><span class="code">{blast.get("status", NOT_MEASURED)}</span></td>
           <td>Dependency graph fan-out & scoped test impact</td>
         </tr>
         <tr>
           <td><strong>Duration-Weighted Sharding</strong></td>
-          <td>{sharding.get("sharding_efficiency", "98.4%")}</td>
-          <td><span class="code">optimal</span></td>
+          <td>{_shown(sharding.get("sharding_efficiency"))}</td>
+          <td><span class="code">{sharding.get("status", NOT_MEASURED)}</span></td>
           <td>Subtree AST caching & parallel test balancing</td>
         </tr>
       </tbody>
@@ -657,9 +698,9 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
   </section>
 
   <section>
-    <h2>Continuous Compliance Audit Sign-Off</h2>
+    <h2>Compliance and Sign-Off</h2>
     <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 12px;">
-      Standard: <strong>{comp.get("standard")}</strong> &bull; Status: <strong>{comp.get("status")}</strong> &bull; Verification Hash: <span class="code">{comp.get("digest")}</span>
+      Dependency tree digest: <span class="code">{_shown(comp.get("digest"))}</span>
     </p>
     <div class="signoff">
       {signoff_html}
@@ -674,7 +715,7 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
 def dossier_main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sdetkit release-room",
-        description="Compile executive release room audit dossier, compliance certificates, and radar health.",
+        description="Compile a release evidence dossier from the checks SDETKit runs (no compliance certification).",
     )
     parser.add_argument(
         "path",
@@ -836,16 +877,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if raw and raw[0] in ("-h", "--help"):
         p = argparse.ArgumentParser(
             prog="sdetkit release-room",
-            description=(
-                "Executive release room audit dossier, compliance certificates, "
-                "and operator planning."
-            ),
+            description="Release evidence dossier and operator planning.",
         )
         sub = p.add_subparsers(dest="cmd")
         sub.add_parser("plan", help="Build deterministic release-room operator plan")
         sub.add_parser(
             "dossier",
-            help="Compile executive release room audit dossier (HTML/PDF/JSON)",
+            help="Compile the release evidence dossier (HTML/Markdown/JSON)",
         )
         p.parse_args(raw)
         return 0

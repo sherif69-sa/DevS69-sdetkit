@@ -291,7 +291,7 @@ The tool outputs structured JSON and a formatted prompt markdown block with line
 
 ### `generate_release_dossier`
 
-Runs `sdetkit release-room` to compile an executive release room audit dossier, compliance certificates (SOC2 Type II / ISO 27001), KPI cards, and continuous sign-off radar. Synthesizes repository health, security gates, working-tree cleanliness, AST mutation scores, reliability velocity (RVI), flake quarantine, blast radius, polyglot matrix, and supply-chain in-toto provenance.
+Runs `sdetkit release-room` to compile a release evidence dossier from the checks SDETKit runs: repository health, working-tree cleanliness, reliability velocity (RVI), flake quarantine counts, the polyglot surfaces it detected, and supply-chain provenance. A dimension it did not measure (mutation score without a mutation report, blast radius, sharding, or security without a scan) reads `not_measured` or `not scanned` rather than a number. The dossier certifies no compliance standard (`compliance.status` is `NOT_ASSESSED`), and its `sign_off.status` stays `PENDING_HUMAN_REVIEW`: a person reviews it and signs off.
 
 | Argument | What it does |
 | --- | --- |
