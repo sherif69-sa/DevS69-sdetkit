@@ -362,7 +362,7 @@ The tool outputs structured JSON and Markdown comparison matrices highlighting p
 
 ### `evaluate_release_ship_gate`
 
-Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fast Path for <20% blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths) with loopback-safe air-gap network egress verification certifying zero external network access.
+Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fast Path for <20% blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). Each check is graded by the verdict it reports (`gate fast`, `verify change`, the release dossier) or else by its exit code; a check that rejects its options, times out or prints no verdict reads `NOT_RUN`. With `offline_strict`, outbound network attempts are audited and blocked; without it, egress reads `NOT_AUDITED`.
 
 | Argument | What it does |
 | --- | --- |
@@ -372,7 +372,7 @@ Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fa
 | `offline_strict` | Whether to enforce strict air-gap socket audit hooks (default: `false`) |
 | `format` | Output format (`text`, `json`, `md`; default: `md`) |
 
-The tool outputs structured JSON and Markdown release gate scorecards with check matrices, tier routing justifications, air-gap proof, and authoritative `SHIP` / `REVIEW` / `NO_SHIP` verdicts.
+The tool outputs structured JSON and Markdown release gate scorecards with check matrices, tier routing justifications, the network egress result, and a `SHIP` / `REVIEW` / `NOT_RUN` / `NO_SHIP` verdict.
 
 ### `query_ci_cache_and_finops`
 

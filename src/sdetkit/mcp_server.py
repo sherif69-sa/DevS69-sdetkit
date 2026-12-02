@@ -986,8 +986,9 @@ TOOLS: list[JsonObject] = [
         "title": "Evaluate adaptive risk-tiered release gate and verify air-gap socket boundaries",
         "description": (
             "Evaluates candidate release readiness through adaptive risk tiers (Tier 1 Fast Path for <20% "
-            "blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths) "
-            "with loopback-safe air-gap network egress verification certifying zero external network access."
+            "blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). "
+            "Each check is graded by the verdict it reports, so the result is SHIP, REVIEW, NOT_RUN or "
+            "NO_SHIP; with offline_strict, outbound network attempts are audited and blocked."
         ),
         "inputSchema": {
             "type": "object",
