@@ -332,6 +332,6 @@ def test_inspect_directory_scan_excludes_local_tool_caches(tmp_path: Path) -> No
     assert payload["summary"]["skipped_file_count"] >= 2
     assert payload["summary"]["diagnostics"]["cross_file_mismatches"] == 0
     analyzed_paths = [report["path"] for report in payload["file_reports"]]
-    assert analyzed_paths == [str(data)]
+    assert analyzed_paths == [data.as_posix()]
     assert all(".mypy_cache" not in path for path in analyzed_paths)
     assert all("__pycache__" not in path for path in analyzed_paths)
