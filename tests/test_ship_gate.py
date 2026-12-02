@@ -96,7 +96,8 @@ def test_evaluate_ship_gate_tier_1(tmp_path: Path) -> None:
     assert report["tier"] == 1
     assert report["tier_name"] == "Fast Path"
     assert report["blast_radius_percent"] == 5.0
-    assert report["verdict"] in ("SHIP", "REVIEW", "NO_SHIP")
+    assert report["verdict"] in ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
+    assert report["shared_verdict"]["decision"] == report["verdict"]
     assert report["checks_count"] >= 3
     assert len(report["checks"]) >= 3
 
