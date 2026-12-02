@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,6 +11,17 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+from .verdict import (
+    NO_SHIP,
+    NOT_RUN,
+    REVIEW,
+    SHIP,
+    build_verdict,
+    combine_verdicts,
+    normalize_decision,
+    verdict_from_output,
+)
 
 SCHEMA_VERSION = "sdetkit.safety_gate.v1"
 
@@ -363,22 +375,55 @@ CRITICAL_PATH_PATTERNS: tuple[str, ...] = (
     "keys",
 )
 
+# CI configuration counts as the "ci" critical path whatever its file is called.
+_CI_CONFIG_PREFIXES: tuple[str, ...] = (".github/workflows/", ".circleci/")
+_CI_CONFIG_FILES: frozenset[str] = frozenset(
+    {".gitlab-ci.yml", ".gitlab-ci.yaml", "jenkinsfile", "azure-pipelines.yml"}
+)
+
+
+def _pattern_matches_word(word: str, pattern: str) -> bool:
+    """A path word matches a pattern as a whole word, a plural, or a longer form.
+
+    `auth` matches `auth`, `auths` and `authentication`; `ci` matches only `ci`
+    (so `decision.py` and `cipher.py` are not CI), and `keys` matches `key` and
+    `keys` but not `keyboard`.
+    """
+
+    stem = pattern.rstrip("s")
+    if word.rstrip("s") == stem:
+        return True
+    return len(stem) >= 4 and word.startswith(stem)
+
+
+def critical_path_matches(path: str) -> list[str]:
+    """The critical-path patterns a touched file matches, by whole path words."""
+
+    lowered = path.strip().strip('"').replace("\\", "/").lower()
+    matched: list[str] = []
+    if lowered.startswith(_CI_CONFIG_PREFIXES) or lowered.rsplit("/", 1)[-1] in _CI_CONFIG_FILES:
+        matched.append("ci")
+    words = [word for word in re.split(r"[^a-z0-9]+", lowered) if word]
+    for pattern in CRITICAL_PATH_PATTERNS:
+        if pattern not in matched and any(_pattern_matches_word(w, pattern) for w in words):
+            matched.append(pattern)
+    return matched
+
+
+def _porcelain_path(line: str) -> str:
+    """The path a `git status --porcelain` line names (the new path of a rename)."""
+
+    path = line[3:].strip()
+    if " -> " in path:
+        path = path.split(" -> ", 1)[1]
+    return path.strip('"')
+
 
 def determine_risk_tier(
     repo_root: Path,
     explicit_tier: str = "auto",
     blast_radius: float | None = None,
 ) -> tuple[int, str, float, list[str]]:
-    if explicit_tier in ("1", "2", "3"):
-        tier_int = int(explicit_tier)
-        tier_names = {1: "Fast Path", 2: "Elevated Path", 3: "Sovereign Release Path"}
-        return (
-            tier_int,
-            tier_names[tier_int],
-            blast_radius or 0.0,
-            [f"Explicitly requested Tier {tier_int}"],
-        )
-
     reasons: list[str] = []
     touched_files: list[str] = []
     try:
@@ -392,20 +437,35 @@ def determine_risk_tier(
         if proc.returncode == 0:
             for line in proc.stdout.splitlines():
                 if len(line) > 3:
-                    touched_files.append(line[3:].strip())
+                    touched_files.append(_porcelain_path(line))
     except Exception as exc:
         reasons.append(
             f"Unable to inspect git working tree; defaulting to fallback risk signals ({exc})"
         )
 
-    critical_touched = [
-        f for f in touched_files if any(p in f.lower() for p in CRITICAL_PATH_PATTERNS)
-    ]
+    # An explicit tier or a critical path decides the tier; the radius stays the measured one.
+    measured = min(100.0, round(len(touched_files) * 5.0, 1))
+    if explicit_tier in ("1", "2", "3"):
+        tier_int = int(explicit_tier)
+        tier_names = {1: "Fast Path", 2: "Elevated Path", 3: "Sovereign Release Path"}
+        return (
+            tier_int,
+            tier_names[tier_int],
+            blast_radius if blast_radius is not None else measured,
+            [f"Explicitly requested Tier {tier_int}"],
+        )
+
+    critical_touched = [f for f in touched_files if critical_path_matches(f)]
     if critical_touched:
         reasons.append(
             f"Critical path touched ({len(critical_touched)} files): {', '.join(critical_touched[:3])}"
         )
-        return 3, "Sovereign Release Path", blast_radius or 85.0, reasons
+        return (
+            3,
+            "Sovereign Release Path",
+            blast_radius if blast_radius is not None else measured,
+            reasons,
+        )
 
     br = blast_radius
     if br is None:
@@ -424,6 +484,174 @@ def determine_risk_tier(
         return 2, "Elevated Path", br, reasons or ["Moderate blast radius 20-60%"]
     else:
         return 3, "Sovereign Release Path", br, reasons or ["Wide blast radius > 60%"]
+
+
+@dataclass(frozen=True)
+class ShipCheck:
+    """One SDETKit command the ship gate runs, and how its result is read."""
+
+    name: str
+    args: tuple[str, ...]
+    description: str
+    # The command prints a JSON report with a verdict: read it, not the exit code.
+    reads_verdict: bool = False
+
+
+TEST_INTEGRITY_SKIP_REASON = (
+    "No uncommitted change: verify change has nothing to check, so test_integrity was left out"
+)
+
+
+def ship_checks(
+    tier: int,
+    *,
+    verify_change: bool = True,
+    max_bloat: float | None = None,
+    min_mock_purity: float | None = None,
+) -> list[ShipCheck]:
+    """The checks a tier runs. Every argument here exists on that command's own parser.
+
+    `verify_change` adds `verify change --working-tree`, which checks the uncommitted
+    change (the one the tier was chosen from) against HEAD; it needs a change to check.
+    """
+
+    checks = [
+        ShipCheck("doctor", ("doctor", "--ascii"), "Repository hygiene and ASCII compliance"),
+        ShipCheck(
+            "gate_fast",
+            ("gate", "fast", "--skip", "ci_templates,pytest,tests", "--format", "json"),
+            "Fast static gate",
+            reads_verdict=True,
+        ),
+    ]
+    if verify_change:
+        checks.append(
+            ShipCheck(
+                "test_integrity",
+                ("verify", "change", "--working-tree", "--runner", "auto", "--format", "json"),
+                "Anti-cheating test proof",
+                reads_verdict=True,
+            )
+        )
+    if tier >= 2:
+        checks.append(
+            ShipCheck("flake_risk", ("genome", "--format", "json"), "AST test smell and flake risk")
+        )
+        checks.append(
+            ShipCheck("perf_profile", ("perf", "--iterations", "3"), "Execution latency benchmark")
+        )
+    if tier >= 3:
+        checks.append(
+            ShipCheck("provenance_audit", ("provenance",), "Supply-chain provenance audit")
+        )
+        checks.append(
+            ShipCheck(
+                "release_dossier",
+                ("release-room", "dossier", "--format", "json"),
+                "Release room audit dossier",
+                reads_verdict=True,
+            )
+        )
+    if max_bloat is not None:
+        checks.append(
+            ShipCheck(
+                "test_suite_bloat",
+                ("prune", "--max-bloat", str(float(max_bloat))),
+                "Test suite bloat and dead code audit",
+            )
+        )
+    if min_mock_purity is not None:
+        checks.append(
+            ShipCheck(
+                "mock_purity",
+                ("verify-mocks", "--min-score", str(float(min_mock_purity))),
+                "Test suite mock purity audit",
+            )
+        )
+    return checks
+
+
+def _has_uncommitted_change(repo_root: Path) -> bool | None:
+    """Whether the tree has a real uncommitted change; None when git cannot say."""
+
+    from .worktree import uncommitted_changes
+
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return bool(uncommitted_changes(proc.stdout))
+
+
+def _last_line(text: str | None) -> str:
+    lines = (text or "").strip().splitlines()
+    return lines[-1].strip() if lines else ""
+
+
+def _reported_decision(stdout: str) -> tuple[str, str] | None:
+    """The decision a JSON report states, with its first reason, if it states one."""
+
+    shared = verdict_from_output(stdout)
+    if shared is not None:
+        reasons = [str(item) for item in shared.get("reasons") or [] if str(item).strip()]
+        return normalize_decision(shared.get("decision")), reasons[0] if reasons else ""
+    try:
+        payload = json.loads((stdout or "").strip())
+    except ValueError:
+        return None
+    if isinstance(payload, dict):
+        word = str(payload.get("verdict") or "").upper()
+        if word in (SHIP, REVIEW, NOT_RUN, NO_SHIP):
+            return word, ""
+    return None
+
+
+def _check_outcome(check: ShipCheck, returncode: int, stdout: str, stderr: str) -> tuple[str, str]:
+    """Grade one finished check as SHIP, REVIEW, NOT_RUN or NO_SHIP, with a one-line summary.
+
+    A command that reports a verdict is read by that verdict, because some exit 0
+    with NOT_RUN. A command that rejects its own arguments, or that should have
+    reported a verdict and did not, did not run: that is NOT_RUN, never NO_SHIP.
+    """
+
+    if returncode == 2 and (stderr or "").lstrip().startswith("usage:"):
+        return NOT_RUN, f"Could not run: {_last_line(stderr)}"
+    if check.reads_verdict:
+        reported = _reported_decision(stdout)
+        if reported is None:
+            tail = _last_line(stderr) or _last_line(stdout)
+            return NOT_RUN, f"No verdict reported (exit {returncode})" + (
+                f": {tail}" if tail else ""
+            )
+        decision, detail = reported
+        return decision, f"{decision}: {detail}" if detail else decision
+    # The last line of a JSON report is a closing brace, not a summary.
+    stdout_line = "" if (stdout or "").lstrip().startswith(("{", "[")) else _last_line(stdout)
+    if returncode == 0:
+        return SHIP, stdout_line or _last_line(stderr) or "Passed"
+    return NO_SHIP, _last_line(stderr) or stdout_line or f"Exited with code {returncode}"
+
+
+def _ship_next_action(decision: str, checks: list[dict[str, Any]]) -> str:
+    for wanted, prefix in (
+        (NO_SHIP, "Fix the failure, then re-run"),
+        (NOT_RUN, "Run it directly to see why it did not run"),
+        (REVIEW, "Review its findings"),
+    ):
+        if decision == wanted:
+            for check in checks:
+                if check["decision"] == wanted:
+                    return f"{prefix}: {check['command']}"
+    return ""
 
 
 def evaluate_ship_gate(
@@ -473,68 +701,27 @@ def evaluate_ship_gate(
     if offline_strict:
         env["SDETKIT_OFFLINE_STRICT"] = "1"
 
-    checks_to_run: list[tuple[str, list[str], str]] = []
-    # Tier 1 checks
-    checks_to_run.append(
-        ("doctor", ["doctor", "--ascii"], "Repository hygiene and ASCII compliance")
+    # With nothing uncommitted, no test can have been weakened against HEAD. When git
+    # cannot say (not a repository), the check runs and reports why it cannot.
+    verify_change = _has_uncommitted_change(repo_root) is not False
+    skipped_checks: list[dict[str, str]] = []
+    if not verify_change:
+        skipped_checks.append({"name": "test_integrity", "reason": TEST_INTEGRITY_SKIP_REASON})
+
+    checks_to_run = ship_checks(
+        tier_int,
+        verify_change=verify_change,
+        max_bloat=max_bloat,
+        min_mock_purity=min_mock_purity,
     )
-    checks_to_run.append(
-        ("gate_fast", ["gate", "fast", "--skip", "ci_templates,pytest,tests"], "Fast static gate")
-    )
-    checks_to_run.append(
-        ("test_integrity", ["verify", "change", "--runner", "auto"], "Anti-cheating test proof")
-    )
-
-    # Tier 2 checks
-    if tier_int >= 2:
-        checks_to_run.append(
-            ("flake_risk", ["genome", "--summary-only"], "AST test smell and flake risk")
-        )
-        checks_to_run.append(
-            ("perf_profile", ["perf", "--benchmarks", "3"], "Execution latency benchmark")
-        )
-
-    # Tier 3 checks
-    if tier_int >= 3:
-        checks_to_run.append(
-            (
-                "provenance_audit",
-                ["provenance", "--verify-hashes"],
-                "Supply-chain provenance audit",
-            )
-        )
-        checks_to_run.append(
-            ("release_dossier", ["release-room", "--format", "json"], "Release room audit dossier")
-        )
-
-    if max_bloat is not None:
-        checks_to_run.append(
-            (
-                "test_suite_bloat",
-                ["prune", "--max-bloat", str(float(max_bloat))],
-                "Test suite bloat and dead code audit",
-            )
-        )
-
-    if min_mock_purity is not None:
-        checks_to_run.append(
-            (
-                "mock_purity",
-                ["verify-mocks", "--min-score", str(float(min_mock_purity))],
-                "Test suite mock purity audit",
-            )
-        )
 
     executed_checks: list[dict[str, Any]] = []
-    all_passed = True
-    any_failed = False
-
     start_total = time.monotonic()
     per_check_timeout = max(10, timeout // len(checks_to_run))
-    for name, args, desc in checks_to_run:
+    for check in checks_to_run:
         start_check = time.monotonic()
         try:
-            cmd = [sys.executable, "-m", "sdetkit", *args]
+            cmd = [sys.executable, "-m", "sdetkit", *check.args]
             proc = subprocess.run(
                 cmd,
                 cwd=repo_root,
@@ -543,31 +730,22 @@ def evaluate_ship_gate(
                 text=True,
                 timeout=per_check_timeout,
             )
-            dur = round(time.monotonic() - start_check, 2)
-            passed = proc.returncode == 0
-            if not passed:
-                any_failed = True
-                all_passed = False
-            lines = (proc.stdout or proc.stderr or "").strip().splitlines()
-            summary_line = lines[-1] if lines else "Execution completed"
+            decision, summary_line = _check_outcome(
+                check, proc.returncode, proc.stdout, proc.stderr
+            )
         except subprocess.TimeoutExpired:
-            dur = round(time.monotonic() - start_check, 2)
-            passed = False
-            any_failed = True
-            all_passed = False
-            summary_line = "Execution timed out"
+            decision, summary_line = NOT_RUN, f"Did not finish within {per_check_timeout}s"
         except Exception as exc:
-            dur = round(time.monotonic() - start_check, 2)
-            passed = False
-            any_failed = True
-            all_passed = False
-            summary_line = str(exc)
+            decision, summary_line = NOT_RUN, f"Could not run: {exc}"
+        dur = round(time.monotonic() - start_check, 2)
 
         executed_checks.append(
             {
-                "name": name,
-                "description": desc,
-                "passed": passed,
+                "name": check.name,
+                "description": check.description,
+                "command": "python -m sdetkit " + " ".join(check.args),
+                "decision": decision,
+                "passed": decision == SHIP,
                 "duration_seconds": dur,
                 "summary": summary_line[:120],
             }
@@ -578,6 +756,7 @@ def evaluate_ship_gate(
     network_egress_status = "NOT_AUDITED"
     air_gap_certified = False
     blocked_violations: list[dict[str, Any]] = []
+    network_violation = False
 
     if offline_strict and guard is not None:
         blocked_violations = list(guard.blocked_attempts)
@@ -587,14 +766,23 @@ def evaluate_ship_gate(
         else:
             network_egress_status = "VIOLATION"
             air_gap_certified = False
-            all_passed = False
+            network_violation = True
 
-    if not all_passed:
-        verdict = "NO_SHIP"
-    elif any_failed:
-        verdict = "REVIEW"
-    else:
-        verdict = "SHIP"
+    check_verdicts = [
+        build_verdict(source=check["name"], decision=check["decision"], reasons=[check["summary"]])
+        for check in executed_checks
+    ]
+    if network_violation:
+        check_verdicts.append(
+            build_verdict(
+                source="network_boundary",
+                decision=NO_SHIP,
+                reasons=[f"{len(blocked_violations)} outbound network attempts were blocked"],
+            )
+        )
+    shared_verdict = combine_verdicts("ship", check_verdicts)
+    shared_verdict["next_action"] = _ship_next_action(shared_verdict["decision"], executed_checks)
+    verdict = shared_verdict["decision"]
 
     return {
         "schema_version": SHIP_SCHEMA_VERSION,
@@ -611,9 +799,13 @@ def evaluate_ship_gate(
         "blocked_network_attempts": blocked_violations,
         "total_duration_seconds": total_duration,
         "checks_count": len(executed_checks),
-        "passed_checks_count": sum(1 for c in executed_checks if c["passed"]),
-        "failed_checks_count": sum(1 for c in executed_checks if not c["passed"]),
+        "passed_checks_count": sum(1 for c in executed_checks if c["decision"] == SHIP),
+        "review_checks_count": sum(1 for c in executed_checks if c["decision"] == REVIEW),
+        "not_run_checks_count": sum(1 for c in executed_checks if c["decision"] == NOT_RUN),
+        "failed_checks_count": sum(1 for c in executed_checks if c["decision"] == NO_SHIP),
         "checks": executed_checks,
+        "skipped_checks": skipped_checks,
+        "shared_verdict": shared_verdict,
     }
 
 
@@ -665,10 +857,13 @@ def render_ship_markdown(report: dict[str, Any]) -> str:
     )
 
     for c in checks:
-        st = "PASS" if c.get("passed") else "FAIL"
+        st = _check_status(c)
         c_dur = f"{c.get('duration_seconds', 0.0):.2f}s"
         details = str(c.get("summary", "")).replace("|", "/").replace("\n", " ")[:80]
         lines.append(f"| `{c.get('name')}` | `{st}` | {c_dur} | {details} |")
+    for skipped in report.get("skipped_checks", []):
+        reason = str(skipped.get("reason", "")).replace("|", "/")[:80]
+        lines.append(f"| `{skipped.get('name')}` | `SKIPPED` | - | {reason} |")
 
     lines.extend(
         [
@@ -678,19 +873,37 @@ def render_ship_markdown(report: dict[str, Any]) -> str:
         ]
     )
     if verdict == "SHIP":
-        lines.append(
-            "All tier-governed verification criteria passed with zero egress. Release artifact is ready to ship."
-        )
+        if egress == "ZERO_BYTES":
+            lines.append("Every check in this tier passed, with zero network egress recorded.")
+        else:
+            lines.append(
+                "Every check in this tier passed. Network egress was not audited "
+                "(run with --offline-strict to audit it)."
+            )
     elif verdict == "REVIEW":
+        lines.append("A check needs review. Read its findings before deployment.")
+    elif verdict == "NOT_RUN":
         lines.append(
-            "Verification succeeded with warnings. Review highlighted notices before deployment."
+            "A check did not run, so this tier proves nothing yet. Run the check directly to see why."
         )
     else:
         lines.append(
             "Release gate failed. Address failing check outputs and network boundary violations before proceeding."
         )
+    next_action = (report.get("shared_verdict") or {}).get("next_action")
+    if next_action:
+        lines.extend(["", f"Next: `{next_action}`"])
 
     return "\n".join(lines) + "\n"
+
+
+def _check_status(check: Mapping[str, Any]) -> str:
+    """PASS, REVIEW, NOT_RUN or FAIL for one check (older reports carry only `passed`)."""
+
+    decision = check.get("decision")
+    if decision is None:
+        decision = SHIP if check.get("passed") else NO_SHIP
+    return {SHIP: "PASS", REVIEW: "REVIEW", NOT_RUN: "NOT_RUN"}.get(str(decision), "FAIL")
 
 
 def render_ship_text(report: dict[str, Any]) -> str:
@@ -711,10 +924,15 @@ def render_ship_text(report: dict[str, Any]) -> str:
             f"AST Cache: {ast_cache.get('cached_tests_skipped', 0)} skipped ({ast_cache.get('avoided_duration_seconds', 0.0):.2f}s avoided)"
         )
     for c in report.get("checks", []):
-        st = "PASS" if c.get("passed") else "FAIL"
+        st = _check_status(c)
         lines.append(
             f"  [{st}] {c.get('name')}: {c.get('duration_seconds', 0.0):.2f}s - {c.get('summary')}"
         )
+    for skipped in report.get("skipped_checks", []):
+        lines.append(f"  [SKIPPED] {skipped.get('name')}: {skipped.get('reason')}")
+    next_action = (report.get("shared_verdict") or {}).get("next_action")
+    if next_action:
+        lines.append(f"Next: {next_action}")
     return "\n".join(lines) + "\n"
 
 
