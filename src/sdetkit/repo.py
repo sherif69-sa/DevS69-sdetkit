@@ -1176,7 +1176,7 @@ def _report_payload(
         by_check[f.check] = by_check.get(f.check, 0) + 1
     policy_hash = hashlib.sha256((policy_text or "").encode("utf-8")).hexdigest()
     return {
-        "root": str(root),
+        "root": root.as_posix(),
         "metadata": {
             "tool": "sdetkit",
             "version": "1.0.0",
@@ -2520,7 +2520,7 @@ def run_repo_audit(
         }
     return {
         "schema_version": "1.1.0",
-        "root": str(root),
+        "root": root.as_posix(),
         "summary": summary,
         "checks": checks,
         "findings": findings,
@@ -3104,7 +3104,7 @@ def build_repo_ops_report(root: Path) -> dict[str, Any]:
     ]
     return {
         "schema_version": "sdetkit.ops.v1",
-        "root": str(root),
+        "root": root.as_posix(),
         "status": status,
         "score": score,
         "summary": {
@@ -4179,7 +4179,7 @@ def _repo_main(argv: list[str] | None) -> int:
                 )
             aggregate = {
                 "schema_version": "sdetkit.audit.aggregate.v1",
-                "root": str(root),
+                "root": root.as_posix(),
                 "manifest": source,
                 "projects": project_runs,
                 "totals": _aggregate_totals(project_runs),

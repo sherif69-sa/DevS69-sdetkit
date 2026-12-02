@@ -80,6 +80,29 @@ def _read_text_raw(path: Path) -> str:
         return fh.read()
 
 
+def _uses_crlf_throughout(text: str) -> bool:
+    """True when every line break in ``text`` is CRLF, as in a Git for Windows checkout.
+
+    A lone CR or LF makes the endings mixed, and such a file is edited as it is.
+    """
+    crlf = text.count("\r\n")
+    return crlf > 0 and crlf == text.count("\n") == text.count("\r")
+
+
+def _to_crlf(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+def _lf_op(op: dict[str, Any]) -> dict[str, Any]:
+    """Give an op LF-only inserted text, so that it lines up with an LF view of the file."""
+    out = dict(op)
+    for key in ("text", "repl"):
+        value = out.get(key)
+        if isinstance(value, str):
+            out[key] = value.replace("\r\n", "\n")
+    return out
+
+
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     st = os.stat(path, follow_symlinks=False) if path.exists() else None
@@ -804,9 +827,17 @@ def _validate_spec(spec: Any) -> list[dict[str, Any]]:
 
 
 def apply_ops(path: Path, ops: list[dict[str, Any]]) -> tuple[str, str]:
+    """Return the file's text as read and as it would be written after ``ops``.
+
+    On a file that uses CRLF throughout, the ops see LF line ends, so ``^MARK$`` matches
+    as it does on an LF file, and the result keeps CRLF.
+    """
     old = _read_text_raw(path)
-    new = old
+    crlf = _uses_crlf_throughout(old)
+    new = old.replace("\r\n", "\n") if crlf else old
     for op in ops:
+        if crlf:
+            op = _lf_op(op)
         kind = op["op"]
         if kind == "insert_after":
             new = _op_insert_after(new, op)
@@ -828,6 +859,8 @@ def apply_ops(path: Path, ops: list[dict[str, Any]]) -> tuple[str, str]:
             new = _op_upsert_method(new, op)
         else:
             raise PatchSpecError(f"unknown op: {kind}")
+    if crlf:
+        new = _to_crlf(new)
     return old, new
 
 
@@ -940,9 +973,14 @@ def main(argv: list[str] | None = None) -> int:
                     f"changes exceed max total bytes ({ns.max_total_bytes_changed})"
                 )
 
+            # A CRLF file is shown with LF line ends, so the diff reads the same as for LF.
+            if _uses_crlf_throughout(old):
+                old_view, new_view = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+            else:
+                old_view, new_view = old, new
             diff = difflib.unified_diff(
-                old.splitlines(True),
-                new.splitlines(True),
+                old_view.splitlines(True),
+                new_view.splitlines(True),
                 fromfile=f["path"],
                 tofile=f["path"],
                 lineterm="",

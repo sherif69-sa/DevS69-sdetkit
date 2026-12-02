@@ -25,13 +25,13 @@ def find_stdlib_shadowing(repo_root: Path, src_dir: str = "src") -> list[str]:
         if p.is_file() and p.suffix == ".py":
             name = p.stem
             if name in stdlib:
-                out.append(str(p.relative_to(repo_root)))
+                out.append(p.relative_to(repo_root).as_posix())
             continue
 
         if p.is_dir() and (p / "__init__.py").is_file():
             name = p.name
             if name in stdlib:
-                out.append(str(p.relative_to(repo_root)))
+                out.append(p.relative_to(repo_root).as_posix())
             continue
 
     out.sort()
