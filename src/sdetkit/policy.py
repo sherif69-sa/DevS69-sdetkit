@@ -247,6 +247,16 @@ def _calculate_p95(durations: list[float]) -> float:
     return round(float(val), 2)
 
 
+def _measured(value: object) -> float | None:
+    """A numeric SLO input, or None when the input does not hold a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def evaluate_slo(
     data: dict[str, Any],
     policy: dict[str, Any] | None = None,
@@ -262,47 +272,43 @@ def evaluate_slo(
             elif isinstance(v, dict):
                 active_policy[k] = dict(v)
 
+    # Each actual is None when the input does not measure it. An unmeasured objective is
+    # NO_DATA: it is never scored as a perfect 0% flakiness or 100% coverage.
     total_runs = int(data.get("total_runs", 0))
     flaky_runs = int(data.get("flaky_runs", 0))
+    flakiness_rate: float | None = None
     if "flakiness_rate" in data:
-        flakiness_rate = float(data["flakiness_rate"])
+        flakiness_rate = _measured(data["flakiness_rate"])
     elif total_runs > 0:
         flakiness_rate = round((flaky_runs / total_runs) * 100.0, 2)
-    else:
-        flakiness_rate = 0.0
 
     total_failures = int(data.get("total_gate_failures", 0))
     fp_failures = int(data.get("false_positive_failures", 0))
+    fp_rate: float | None = None
     if "false_positive_rate" in data:
-        fp_rate = float(data["false_positive_rate"])
+        fp_rate = _measured(data["false_positive_rate"])
     elif total_failures > 0:
         fp_rate = round((fp_failures / total_failures) * 100.0, 2)
-    else:
+    elif "total_gate_failures" in data:
+        # Zero recorded gate failures: none of them can be a false positive.
         fp_rate = 0.0
 
     raw_durations = data.get("run_durations", [])
     durations = [float(x) for x in raw_durations if isinstance(x, (int, float))]
+    p95_latency: float | None = None
     if "p95_latency_seconds" in data:
-        p95_latency = float(data["p95_latency_seconds"])
+        p95_latency = _measured(data["p95_latency_seconds"])
     elif durations:
         p95_latency = _calculate_p95(durations)
-    else:
-        p95_latency = 0.0
 
-    change_coverage = float(
-        data.get(
-            "min_change_coverage_percent",
-            data.get("change_coverage_percent", 100.0),
-        )
+    change_coverage = _measured(
+        data.get("min_change_coverage_percent", data.get("change_coverage_percent"))
     )
-    mutation_survived = float(
-        data.get(
-            "max_mutation_survived_percent",
-            data.get("mutation_survived_percent", 0.0),
-        )
+    mutation_survived = _measured(
+        data.get("max_mutation_survived_percent", data.get("mutation_survived_percent"))
     )
 
-    actuals: dict[str, float] = {
+    actuals: dict[str, float | None] = {
         "flakiness_rate": flakiness_rate,
         "false_positive_rate": fp_rate,
         "p95_latency_seconds": p95_latency,
@@ -319,7 +325,20 @@ def evaluate_slo(
         target = float(spec.get("target", 0.0))
         op_type = str(spec.get("type", "ceiling"))
         unit = str(spec.get("unit", ""))
-        actual = actuals.get(key, 0.0)
+        actual = actuals[key] if key in actuals else _measured(data.get(key))
+
+        if actual is None:
+            objectives[key] = {
+                "name": name,
+                "target": target,
+                "actual": None,
+                "unit": unit,
+                "type": op_type,
+                "status": "NO_DATA",
+                "budget_remaining_percent": None,
+                "budget_consumed_percent": None,
+            }
+            continue
 
         if op_type == "ceiling":
             breached = actual > target
@@ -384,6 +403,10 @@ def evaluate_slo(
             "budget_consumed_percent": budget_consumed_pct,
         }
 
+    no_data = sum(1 for o in objectives.values() if o["status"] == "NO_DATA")
+    if objectives and no_data == len(objectives):
+        verdict = "NO_DATA"
+
     return {
         "schema_version": SLO_SCHEMA_VERSION,
         "evaluated_at": dt.datetime.now(dt.UTC).isoformat(),
@@ -393,6 +416,7 @@ def evaluate_slo(
             "met": sum(1 for o in objectives.values() if o["status"] == "MET"),
             "warning": sum(1 for o in objectives.values() if o["status"] == "WARNING"),
             "breached": sum(1 for o in objectives.values() if o["status"] == "BREACHED"),
+            "no_data": no_data,
             "total_runs_analyzed": total_runs,
         },
         "objectives": objectives,
@@ -413,7 +437,7 @@ def render_slo_markdown(report: dict[str, Any]) -> str:
         "",
         f"- **Verdict:** `{verdict}`",
         f"- **Evaluated At:** `{evaluated_at}`",
-        f"- **Objectives Summary:** {summary.get('met', 0)} Met, {summary.get('warning', 0)} Warning, {summary.get('breached', 0)} Breached",
+        f"- **Objectives Summary:** {summary.get('met', 0)} Met, {summary.get('warning', 0)} Warning, {summary.get('breached', 0)} Breached, {summary.get('no_data', 0)} No data",
         f"- **Runs Analyzed:** {summary.get('total_runs_analyzed', 0)}",
         "",
         "## Service Level Objectives Scorecard",
@@ -432,8 +456,8 @@ def render_slo_markdown(report: dict[str, Any]) -> str:
         status = item.get("status", "MET")
 
         t_str = f"<= {target}{unit}" if op_type == "ceiling" else f">= {target}{unit}"
-        a_str = f"{actual}{unit}"
-        r_str = f"{remaining}%"
+        a_str = "no data" if actual is None else f"{actual}{unit}"
+        r_str = "n/a" if remaining is None else f"{remaining}%"
         s_badge = f"`{status}`"
         lines.append(f"| **{name}** | {op_type} | `{t_str}` | `{a_str}` | `{r_str}` | {s_badge} |")
 
@@ -473,7 +497,7 @@ def _collect_slo_inputs(root: Path, runs_path: Path | None = None) -> dict[str, 
                 # Silently ignore invalid individual JSON files in runs directory
                 pass
         return {
-            "total_runs": max(1, total_runs),
+            "total_runs": total_runs,
             "flaky_runs": flaky_runs,
             "run_durations": durations,
         }
@@ -497,12 +521,12 @@ def _collect_slo_inputs(root: Path, runs_path: Path | None = None) -> dict[str, 
                 # Silently ignore unreadable build artifacts
                 pass
 
+    # Only what the artifacts record: no sample durations, and no coverage or mutation
+    # figures, which build/*.json does not carry. Unmeasured objectives read NO_DATA.
     return {
-        "total_runs": max(1, total_runs),
+        "total_runs": total_runs,
         "flaky_runs": flaky_runs,
-        "run_durations": durations if durations else [15.2, 22.4, 18.0, 35.1, 12.8],
-        "change_coverage_percent": 100.0,
-        "mutation_survived_percent": 0.0,
+        "run_durations": durations,
     }
 
 
@@ -598,9 +622,16 @@ def slo_main(argv: list[str] | None = None) -> int:
     else:
         verdict = report["verdict"]
         sys.stdout.write(f"Reliability SLO Verdict: {verdict}\n")
-        for _k, v in report["objectives"].items():
+        if verdict == "NO_DATA":
             sys.stdout.write(
-                f"  - {v['name']}: actual={v['actual']}{v['unit']} (target {v['type']} {v['target']}{v['unit']}) budget_remaining={v['budget_remaining_percent']}% [{v['status']}]\n"
+                "  No run data measured any objective: pass --runs <file|dir> with run records.\n"
+            )
+        for _k, v in report["objectives"].items():
+            actual_text = "no data" if v["actual"] is None else f"{v['actual']}{v['unit']}"
+            remaining = v["budget_remaining_percent"]
+            remaining_text = "n/a" if remaining is None else f"{remaining}%"
+            sys.stdout.write(
+                f"  - {v['name']}: actual={actual_text} (target {v['type']} {v['target']}{v['unit']}) budget_remaining={remaining_text} [{v['status']}]\n"
             )
         if report["remediations"]:
             sys.stdout.write("Remediation:\n")

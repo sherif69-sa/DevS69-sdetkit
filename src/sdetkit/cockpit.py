@@ -156,7 +156,15 @@ def gather_workspace_intel(root: Path) -> JsonObject:
     }
 
 
+def _doctor_not_run(reason: str) -> JsonObject:
+    return {"ok": False, "ran": False, "error": reason}
+
+
 def _run_doctor_payload(root: Path) -> JsonObject:
+    """Doctor's JSON report, or a `ran: False` record when doctor produced no report.
+
+    A doctor that cannot run never reads as healthy: the caller reports it as not run.
+    """
     buf = io.StringIO()
     err_buf = io.StringIO()
     orig_cwd = os.getcwd()
@@ -166,19 +174,35 @@ def _run_doctor_payload(root: Path) -> JsonObject:
             doctor.main(["--format", "json", "--ascii"])
         raw = buf.getvalue()
         if not raw:
-            return {"score": 100, "ok": True}
+            return _doctor_not_run("doctor printed no report")
         data: object = json.loads(raw)
         if isinstance(data, dict):
             return dict(data)
-        return {"score": 100, "ok": True}
-    except Exception:
-        # Best-effort fallback if doctor check cannot run
-        return {"score": 100, "ok": True}
+        return _doctor_not_run("doctor report is not a JSON object")
+    except Exception as exc:
+        # Doctor crashed or printed something other than JSON: record why it did not run.
+        return _doctor_not_run(f"{type(exc).__name__}: {exc}")
     finally:
         os.chdir(orig_cwd)
 
 
-def _run_security_check(root: Path) -> tuple[bool, int]:
+def _doctor_summary(doc_payload: JsonObject) -> tuple[str, float | None]:
+    """(status, score) from a doctor payload; status is pass, needs_attention or not_run."""
+    if doc_payload.get("ran") is False:
+        return "not_run", None
+    findings = (doc_payload.get("judgment") or {}).get("findings", [])
+    raw_score = doc_payload.get("score")
+    score = (
+        float(raw_score)
+        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool)
+        else None
+    )
+    status = "pass" if doc_payload.get("ok") is True and not findings else "needs_attention"
+    return status, score
+
+
+def _run_security_check(root: Path) -> tuple[bool | None, int | None]:
+    """(clean, new findings) from `security check`, or (None, None) when it cannot run."""
     buf = io.StringIO()
     err_buf = io.StringIO()
     try:
@@ -187,14 +211,15 @@ def _run_security_check(root: Path) -> tuple[bool, int]:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err_buf):
             rc = security_gate.main(["check", "--format", "json", "--root", str(root)])
         raw = buf.getvalue()
-        data: object = json.loads(raw) if raw else {}
+        data: object = json.loads(raw) if raw else None
         if isinstance(data, dict):
             new_findings: list[Any] = data.get("new_findings", [])
             return (rc == 0 and len(new_findings) == 0, len(new_findings))
-        return (rc == 0, 0)
+        return (None, None)
     except Exception:
-        # Best-effort fallback if security check fails or cannot run
-        return (True, 0)
+        # The scan crashed or printed something other than JSON: it did not run, so it
+        # proves nothing about the repository either way.
+        return (None, None)
 
 
 def capture_telemetry_snapshot(
@@ -204,32 +229,30 @@ def capture_telemetry_snapshot(
     custom_metrics: JsonObject | None = None,
 ) -> JsonObject:
     """Capture a point-in-time quality and reliability snapshot of the workspace."""
+    from sdetkit.flake_hunter import list_quarantine
+
     resolved_root = root.resolve()
     doc_payload = _run_doctor_payload(resolved_root)
-    doc_ok = bool(doc_payload.get("ok", True))
     doc_findings = (doc_payload.get("judgment") or {}).get("findings", [])
-    doc_score = 100.0 if doc_ok and not doc_findings else 85.0
+    # Doctor's own score; None when doctor did not run or reported no score.
+    _doc_status, doc_score = _doctor_summary(doc_payload)
 
     fix_evidence = auto_fix.diagnose_evidence(root=resolved_root, timeout=15)
     clean_tree = bool(fix_evidence.get("clean", True))
 
-    quarantine_count = 0
-    q_file = resolved_root / ".sdetkit" / "quarantine.json"
-    if q_file.is_file():
-        try:
-            q_data = json.loads(q_file.read_text(encoding="utf-8"))
-            quarantine_count = len(q_data.get("quarantined_tests", {}))
-        except (json.JSONDecodeError, OSError):
-            quarantine_count = 0
+    quarantine_count = int(list_quarantine(resolved_root).get("active_count", 0))
 
-    mutation_score = 85.0
+    # None unless a mutation report records a score: an unmeasured score is not a number.
+    mutation_score: float | None = None
     mut_file = resolved_root / ".sdetkit" / "mutation_report.json"
     if mut_file.is_file():
         try:
             m_data = json.loads(mut_file.read_text(encoding="utf-8"))
-            mutation_score = float(m_data.get("score_pct", 85.0))
+            raw_mutation = m_data.get("score_pct") if isinstance(m_data, dict) else None
+            if isinstance(raw_mutation, (int, float)) and not isinstance(raw_mutation, bool):
+                mutation_score = float(raw_mutation)
         except (json.JSONDecodeError, OSError):
-            mutation_score = 85.0
+            mutation_score = None
 
     commit_sha = _safe_git(["rev-parse", "--short", "HEAD"], cwd=resolved_root) or "HEAD"
     branch_name = _safe_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=resolved_root) or "main"
@@ -318,23 +341,22 @@ def compute_finops_report(
 
     avoided_seconds = sum(float(e.get("avoided_compute_seconds", 0.0)) for e in filtered_entries)
     cached_tests = sum(int(e.get("cached_tests_count", 0)) for e in filtered_entries)
+    executed_tests = sum(int(e.get("active_tests_count", 0)) for e in filtered_entries)
+    executed_known = any("active_tests_count" in e for e in filtered_entries)
     total_evaluated_runs = len(filtered_entries)
 
     cache_file = resolved_root / ".sdetkit" / "test_cache.json"
-    if avoided_seconds == 0.0 and cache_file.is_file():
+    if not filtered_entries and cache_file.is_file():
+        # Without a ledger, only the cache manifest's measured savings from its last run
+        # count. Its closure hashes list known tests, not cache hits, so they are not used.
         try:
             cdata = json.loads(cache_file.read_text(encoding="utf-8"))
             sec_in_cache = float(cdata.get("avoided_duration_sec", 0.0))
             if sec_in_cache > 0.0:
                 avoided_seconds = sec_in_cache
-            cached_count = len(cdata.get("hashes", {}))
-            if cached_count > 0:
-                cached_tests = cached_count
-                if avoided_seconds == 0.0:
-                    avoided_seconds = round(cached_count * 1.5, 2)
-            total_evaluated_runs = max(1, total_evaluated_runs)
-        except (json.JSONDecodeError, OSError):
-            # Cache file corrupted or unreadable; skip duration inference and continue.
+                total_evaluated_runs = 1
+        except (json.JSONDecodeError, OSError, ValueError, TypeError, AttributeError):
+            # Cache file corrupted or unreadable: it records no savings.
             pass
 
     avoided_minutes = round(avoided_seconds / 60.0, 2)
@@ -342,9 +364,10 @@ def compute_finops_report(
     dev_hours_saved = round(avoided_seconds / 3600.0, 3)
     dev_saved_usd = round(dev_hours_saved * dev_rate, 2)
     total_roi_usd = round(ci_saved_usd + dev_saved_usd, 2)
-    hit_rate = (
-        round((cached_tests / max(1, cached_tests + 10)) * 100.0, 1) if cached_tests > 0 else 0.0
-    )
+    # Hits over all tests the ledger saw; unknown (None) when it never recorded executed tests.
+    hit_rate: float | None = None
+    if executed_known and cached_tests + executed_tests > 0:
+        hit_rate = round(cached_tests / (cached_tests + executed_tests) * 100.0, 1)
 
     return {
         "schema_version": FINOPS_SCHEMA_VERSION,
@@ -371,7 +394,8 @@ def render_finops_markdown(report: JsonObject) -> str:
     dev_hrs = float(report.get("developer_hours_saved", 0.0))
     ci_rate = float(report.get("ci_runner_cost_per_minute_usd", DEFAULT_CI_RUNNER_COST_PER_MIN_USD))
     dev_rate = float(report.get("engineer_hourly_rate_usd", DEFAULT_ENGINEER_HOURLY_RATE_USD))
-    hit_rate = float(report.get("cache_hit_rate_pct", 0.0))
+    raw_hit_rate = report.get("cache_hit_rate_pct")
+    hit_rate = "not measured" if raw_hit_rate is None else f"{float(raw_hit_rate)}%"
     cached_tests = int(report.get("total_cached_tests", 0))
 
     lines = [
@@ -380,7 +404,7 @@ def render_finops_markdown(report: JsonObject) -> str:
         f"- **Total FinOps ROI**: `${roi:.2f}` net savings",
         f"- **Avoided CI Compute**: `{avoided_min:.1f} minutes` (`${ci_saved:.2f}` at `${ci_rate:.3f}`/min)",
         f"- **Developer Wait Time Saved**: `{dev_hrs:.3f} hours` (`${dev_saved:.2f}` at `${dev_rate:.2f}`/hr)",
-        f"- **Cache Hit Rate**: `{hit_rate}%` ({cached_tests} cached test runs avoided)",
+        f"- **Cache Hit Rate**: `{hit_rate}` ({cached_tests} cached test runs avoided)",
         "",
         "#### FinOps Ledger Breakdown",
         "| Cost Dimension | Avoided Metric | Unit Rate | Dollars Saved |",
@@ -403,6 +427,31 @@ def render_finops_text(report: JsonObject) -> str:
         f"ci_saved=${ci_saved:.2f} ({avoided_min:.1f}m) "
         f"dev_saved=${dev_saved:.2f} ({dev_hrs:.3f}h)\n"
     )
+
+
+def _snapshot_metric(snapshot: JsonObject, key: str) -> float | None:
+    value = snapshot.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _snapshot_delta(first: JsonObject, latest: JsonObject, key: str) -> float | None:
+    start = _snapshot_metric(first, key)
+    end = _snapshot_metric(latest, key)
+    if start is None or end is None:
+        return None
+    return round(end - start, 2)
+
+
+def _pct_text(value: object) -> str:
+    return "not measured" if value is None else f"{value}%"
+
+
+def _delta_text(value: object, suffix: str = "") -> str:
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "n/a"
+    return f"{value:+}{suffix}"
 
 
 def compute_trend_report(
@@ -438,34 +487,48 @@ def compute_trend_report(
     first = filtered[0]
     latest = filtered[-1]
 
-    health_delta = round(
-        float(latest.get("doctor_score_pct", 100.0)) - float(first.get("doctor_score_pct", 100.0)),
-        2,
-    )
+    # A delta needs both ends measured; an unmeasured end gives None, never a guess.
+    health_delta = _snapshot_delta(first, latest, "doctor_score_pct")
     quarantine_delta = int(latest.get("quarantine_count", 0)) - int(
         first.get("quarantine_count", 0)
     )
-    mutation_delta = round(
-        float(latest.get("mutation_score_pct", 85.0))
-        - float(first.get("mutation_score_pct", 85.0)),
-        2,
-    )
+    mutation_delta = _snapshot_delta(first, latest, "mutation_score_pct")
     mcp_delta = int(latest.get("mcp_tools_count", len(mcp_server.TOOLS))) - int(
         first.get("mcp_tools_count", len(mcp_server.TOOLS))
     )
 
-    if health_delta < -5.0 or quarantine_delta > 2 or mutation_delta < -5.0:
+    if (
+        (health_delta is not None and health_delta < -5.0)
+        or quarantine_delta > 2
+        or (mutation_delta is not None and mutation_delta < -5.0)
+    ):
         direction = "DEGRADING"
-    elif health_delta > 0.0 or quarantine_delta < 0 or mutation_delta > 0.0 or mcp_delta > 0:
+    elif (
+        (health_delta or 0.0) > 0.0
+        or quarantine_delta < 0
+        or (mutation_delta or 0.0) > 0.0
+        or mcp_delta > 0
+    ):
         direction = "IMPROVING"
     else:
         direction = "STABLE"
 
-    base_rvi = (
-        (0.40 * float(latest.get("doctor_score_pct", 100.0)))
-        + (0.35 * float(latest.get("mutation_score_pct", 85.0)))
-        + (0.15 * max(0.0, 100.0 - (10.0 * float(latest.get("quarantine_count", 0)))))
-        + (10.0 if latest.get("clean_tree", True) else 0.0)
+    # RVI weights: doctor 40, mutation 35, quarantine 15, clean tree 10. A component the
+    # latest snapshot did not measure is left out and the rest are re-weighted, so a
+    # missing score neither props up nor drags down the index.
+    components: list[tuple[str, float, float]] = []
+    doctor_now = _snapshot_metric(latest, "doctor_score_pct")
+    if doctor_now is not None:
+        components.append(("doctor", 0.40, doctor_now))
+    mutation_now = _snapshot_metric(latest, "mutation_score_pct")
+    if mutation_now is not None:
+        components.append(("mutation", 0.35, mutation_now))
+    components.append(
+        ("quarantine", 0.15, max(0.0, 100.0 - (10.0 * float(latest.get("quarantine_count", 0)))))
+    )
+    components.append(("clean_tree", 0.10, 100.0 if latest.get("clean_tree", True) else 0.0))
+    base_rvi = sum(weight * value for _, weight, value in components) / sum(
+        weight for _, weight, _ in components
     )
     if direction == "IMPROVING":
         base_rvi = min(100.0, base_rvi + 3.0)
@@ -483,7 +546,9 @@ def compute_trend_report(
             f"Quarantine stable: {latest.get('quarantine_count', 0)} active tests isolated"
         )
 
-    if mutation_delta > 0:
+    if mutation_delta is None:
+        insights.append("Mutation score not measured: no mutation report recorded")
+    elif mutation_delta > 0:
         insights.append(f"Mutation score improved by +{mutation_delta}%")
     elif mutation_delta < 0:
         insights.append(f"Mutation score degraded by {mutation_delta}%")
@@ -499,6 +564,7 @@ def compute_trend_report(
         "snapshots_evaluated": len(filtered),
         "total_snapshots_stored": len(snapshots),
         "reliability_velocity_index": rvi_score,
+        "rvi_components": [name for name, _, _ in components],
         "velocity_direction": direction,
         "latest_snapshot": latest,
         "initial_snapshot": first,
@@ -514,7 +580,7 @@ def compute_trend_report(
 
 
 def render_trend_markdown(report: JsonObject) -> str:
-    rvi = report.get("reliability_velocity_index", 100.0)
+    rvi = report.get("reliability_velocity_index", "n/a")
     direction = report.get("velocity_direction", "STABLE")
     days = report.get("window_days", 30)
     evaluated = report.get("snapshots_evaluated", 1)
@@ -522,24 +588,29 @@ def render_trend_markdown(report: JsonObject) -> str:
     first = report.get("initial_snapshot", {})
     deltas = report.get("deltas", {})
     insights = report.get("insights", [])
+    mutation_delta = deltas.get("mutation_score_delta")
+    if mutation_delta is None:
+        mutation_status = "NOT_MEASURED"
+    else:
+        mutation_status = "IMPROVING" if mutation_delta >= 0 else "DEGRADING"
 
     lines = [
         f"### [RVI: {rvi}/100 ({direction})] SDETKit Release Reliability & Drift Trend Radar",
         "",
         f"- **Reliability Velocity Index (RVI)**: `{rvi}/100` (`{direction}` over {days}-day window)",
         f"- **Telemetry Sample**: `{evaluated} snapshots` evaluated",
-        f"- **Doctor Health Trajectory**: `{latest.get('doctor_score_pct', 100.0)}%` (Delta: `{deltas.get('doctor_health_delta', 0.0):+}%`)",
+        f"- **Doctor Health Trajectory**: `{_pct_text(latest.get('doctor_score_pct'))}` (Delta: `{_delta_text(deltas.get('doctor_health_delta'), '%')}`)",
         f"- **Active Quarantine**: `{latest.get('quarantine_count', 0)} tests` (Delta: `{deltas.get('quarantine_delta', 0):+}`)",
-        f"- **Mutation Coverage**: `{latest.get('mutation_score_pct', 85.0)}%` (Delta: `{deltas.get('mutation_score_delta', 0.0):+}%`)",
-        f"- **Native Agent Tools**: `{latest.get('mcp_tools_count', 14)} tools` (Delta: `{deltas.get('mcp_tools_delta', 0):+}`)",
+        f"- **Mutation Coverage**: `{_pct_text(latest.get('mutation_score_pct'))}` (Delta: `{_delta_text(mutation_delta, '%')}`)",
+        f"- **Native Agent Tools**: `{latest.get('mcp_tools_count', 'n/a')} tools` (Delta: `{deltas.get('mcp_tools_delta', 0):+}`)",
         "",
         "#### Reliability Metric Velocity Matrix",
         "| Metric Dimension | Baseline | Current Value | Trajectory Delta | Velocity Status |",
         "| :--- | :--- | :--- | :--- | :--- |",
-        f"| **Doctor Health Score** | `{first.get('doctor_score_pct', 100.0)}%` | `{latest.get('doctor_score_pct', 100.0)}%` | `{deltas.get('doctor_health_delta', 0.0):+}%` | `{direction}` |",
+        f"| **Doctor Health Score** | `{_pct_text(first.get('doctor_score_pct'))}` | `{_pct_text(latest.get('doctor_score_pct'))}` | `{_delta_text(deltas.get('doctor_health_delta'), '%')}` | `{direction}` |",
         f"| **Quarantine Count** | `{first.get('quarantine_count', 0)}` | `{latest.get('quarantine_count', 0)}` | `{deltas.get('quarantine_delta', 0):+}` | `{'IMPROVING' if deltas.get('quarantine_delta', 0) <= 0 else 'DEGRADING'}` |",
-        f"| **Mutation Score** | `{first.get('mutation_score_pct', 85.0)}%` | `{latest.get('mutation_score_pct', 85.0)}%` | `{deltas.get('mutation_score_delta', 0.0):+}%` | `{'IMPROVING' if deltas.get('mutation_score_delta', 0.0) >= 0 else 'DEGRADING'}` |",
-        f"| **Agent MCP Tools** | `{first.get('mcp_tools_count', 14)}` | `{latest.get('mcp_tools_count', 14)}` | `{deltas.get('mcp_tools_delta', 0):+}` | `EXPANDING` |",
+        f"| **Mutation Score** | `{_pct_text(first.get('mutation_score_pct'))}` | `{_pct_text(latest.get('mutation_score_pct'))}` | `{_delta_text(mutation_delta, '%')}` | `{mutation_status}` |",
+        f"| **Agent MCP Tools** | `{first.get('mcp_tools_count', 'n/a')}` | `{latest.get('mcp_tools_count', 'n/a')}` | `{deltas.get('mcp_tools_delta', 0):+}` | `EXPANDING` |",
         "",
         "#### Key Trajectory Insights",
     ]
@@ -680,9 +751,8 @@ def run_radar_checks(
 
     # 1. Doctor inspection
     doc_payload = _run_doctor_payload(root)
-    doc_ok = bool(doc_payload.get("ok", True))
-    doc_findings = (doc_payload.get("judgment") or {}).get("findings", [])
-    doc_score = "100%" if doc_ok and not doc_findings else "85%"
+    doc_status, doc_score_value = _doctor_summary(doc_payload)
+    doc_score = None if doc_score_value is None else f"{round(doc_score_value)}%"
 
     # 2. Auto-fix working tree diagnostics
     fix_evidence = auto_fix.diagnose_evidence(root=root, timeout=timeout)
@@ -707,43 +777,63 @@ def run_radar_checks(
         ],
     }
 
-    # 5. Security & secrets scan
-    security_clean = True
-    security_findings_count = 0
+    # 5. Security & secrets scan: only with --scan. Without it, security is reported as
+    # not scanned (clean=None), never as clean.
+    security_clean: bool | None = None
+    security_findings_count: int | None = None
     if scan:
         security_clean, security_findings_count = _run_security_check(root)
 
-    # 6. Overall verdict synthesis
-    overall_verdict = "SHIP"
-    recommendation = "Repository is in prime state. All baseline checks green."
+    # 6. Overall verdict synthesis: blocking findings first, then checks that could not
+    # run, then what needs a person's review.
+    not_run: list[str] = []
+    if doc_status == "not_run":
+        not_run.append(f"doctor ({doc_payload.get('error', 'no report')})")
+    if scan and security_clean is None:
+        not_run.append("security scan")
 
-    if not clean_tree and not safe_to_fix:
-        overall_verdict = "REVIEW"
-        recommendation = f"Working tree requires developer review: {drift_classification}"
-    elif safe_to_fix:
-        overall_verdict = "REVIEW"
-        recommendation = f"Safe mechanical drift detected ({drift_classification}). Run: sdetkit auto-fix --apply"
-    elif not security_clean:
+    if security_clean is False:
         overall_verdict = "NO_SHIP"
         recommendation = (
             f"Security gate flagged {security_findings_count} findings. Run: sdetkit security"
         )
-    elif doc_score != "100%":
+    elif not_run:
+        overall_verdict = "NOT_RUN"
+        recommendation = f"Could not run: {', '.join(not_run)}. Run each directly to see why."
+    elif not clean_tree and not safe_to_fix:
+        overall_verdict = "REVIEW"
+        recommendation = f"Working tree requires developer review: {drift_classification}"
+    elif not clean_tree and safe_to_fix:
+        # auto-fix also marks a clean tree safe_to_auto_fix; only real drift needs a fix.
+        overall_verdict = "REVIEW"
+        recommendation = f"Safe mechanical drift detected ({drift_classification}). Run: sdetkit auto-fix --apply"
+    elif doc_status != "pass":
         overall_verdict = "REVIEW"
         recommendation = "Doctor detected health issues. Run: sdetkit doctor"
+    else:
+        overall_verdict = "SHIP"
+        recommendation = "Every check that ran passed."
+        if not scan:
+            recommendation += " Security was not scanned: run with --scan."
 
-    # Health score calculation (out of 100)
+    # Health score calculation (out of 100). A check that could not run costs the same
+    # as one that failed.
     score_val = 100
     if not clean_tree:
         score_val -= 10
-    if doc_score != "100%":
+    if doc_status != "pass":
         score_val -= 15
-    if not security_clean:
+    if scan and security_clean is not True:
         score_val -= 30
     score_val = max(0, min(100, score_val))
 
     # 6. Trend telemetry & Reliability Velocity Index
     trend_data = compute_trend_report(root, days=30)
+    raw_rvi = trend_data.get("reliability_velocity_index")
+
+    doctor_info: JsonObject = {"score": doc_score, "status": doc_status}
+    if doc_status == "not_run":
+        doctor_info["error"] = doc_payload.get("error", "no report")
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -751,16 +841,14 @@ def run_radar_checks(
         "score": f"{score_val}/100",
         "score_value": score_val,
         "workspace": intel,
-        "doctor": {
-            "score": doc_score,
-            "status": "pass" if doc_score == "100%" else "needs_attention",
-        },
+        "doctor": doctor_info,
         "remediation": {
             "clean_tree": clean_tree,
             "safe_to_auto_fix": safe_to_fix,
             "classification": drift_classification,
         },
         "security": {
+            "scanned": scan,
             "clean": security_clean,
             "findings_count": security_findings_count,
         },
@@ -771,13 +859,25 @@ def run_radar_checks(
             "status": "ready",
         },
         "trend": {
-            "rvi_score": float(trend_data.get("reliability_velocity_index", 100.0)),
+            "rvi_score": float(raw_rvi) if isinstance(raw_rvi, (int, float)) else None,
             "direction": str(trend_data.get("velocity_direction", "STABLE")),
             "snapshots_count": int(trend_data.get("snapshots_evaluated", 1)),
         },
         "verdict": overall_verdict,
         "recommendation": recommendation,
     }
+
+
+def _security_state(sec: JsonObject) -> str:
+    """clean, flagged, not_scanned (no --scan) or not_run (the scan itself failed)."""
+    scanned = sec.get("scanned")
+    if scanned is None:  # a payload from before the `scanned` flag
+        scanned = sec.get("clean") is not None
+    if not scanned:
+        return "not_scanned"
+    if sec.get("clean") is None:
+        return "not_run"
+    return "clean" if sec.get("clean") else "flagged"
 
 
 def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
@@ -787,8 +887,8 @@ def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
     sec = data.get("security", {})
     mcp = data.get("mcp", {})
     mut = data.get("mutation", {})
-    verdict = data.get("verdict", "SHIP")
-    score = data.get("score", "100/100")
+    verdict = data.get("verdict", "NOT_RUN")
+    score = data.get("score", "N/A")
     rec = data.get("recommendation", "")
     scan_mode = data.get("scan_mode", False)
 
@@ -801,6 +901,12 @@ def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
     star = "*" if use_ascii else "\u2726"
     check = "[OK]" if use_ascii else "\u2705"
     warn = "[!]" if use_ascii else "\u26a0\ufe0f"
+    skip = "[-]" if use_ascii else "\u23f8\ufe0f"
+    doc_mark = check if doc.get("status") == "pass" else warn
+    doc_text = doc.get("score") or "not run"
+    sec_state = _security_state(sec)
+    rvi_value = data.get("trend", {}).get("rvi_score")
+    rvi_text = "n/a" if rvi_value is None else rvi_value
 
     mode_title = "ZERO-TO-VALUE QUALITY SCAN" if scan_mode else "QUALITY COCKPIT & TEST RADAR"
 
@@ -813,13 +919,17 @@ def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
         f" HEALTH    : {score} [ {verdict} ]",
         "=" * 78,
         " [ RADAR DIMENSIONS & QUALITY HEALTH ]",
-        f"   {check} Doctor Health Score    : {doc.get('score', '100%')} (ASCII & dependency integrity)",
-        f"   {check} Reliability Velocity   : RVI {data.get('trend', {}).get('rvi_score', 100.0)}/100 ({data.get('trend', {}).get('direction', 'STABLE')})",
+        f"   {doc_mark} Doctor Health Score    : {doc_text} ({doc.get('status', 'not_run')})",
+        f"   {check} Reliability Velocity   : RVI {rvi_text}/100 ({data.get('trend', {}).get('direction', 'STABLE')})",
         f"   {check} Native MCP Server      : {mcp.get('tool_count', 6)} tools registered on stdio",
         f"   {check} Assertion Mutation     : Active ({len(mut.get('operators', []))} AST mutation operators)",
     ]
 
-    if sec.get("clean", True):
+    if sec_state == "not_scanned":
+        lines.append(f"   {skip} Security & Secrets     : Not scanned (run with --scan)")
+    elif sec_state == "not_run":
+        lines.append(f"   {warn} Security & Secrets     : Scan could not run")
+    elif sec_state == "clean":
         lines.append(f"   {check} Security & Secrets     : Clean (zero unapproved secret leaks)")
     else:
         lines.append(
@@ -859,8 +969,8 @@ def render_cockpit_markdown(data: JsonObject) -> str:
     sec = data.get("security", {})
     mcp = data.get("mcp", {})
     mut = data.get("mutation", {})
-    verdict = data.get("verdict", "SHIP")
-    score = data.get("score", "100/100")
+    verdict = data.get("verdict", "NOT_RUN")
+    score = data.get("score", "N/A")
     rec = data.get("recommendation", "")
 
     repo = ws.get("repo_name", "workspace")
@@ -890,12 +1000,21 @@ def render_cockpit_markdown(data: JsonObject) -> str:
         "",
         "| Dimension | Status | Value | Details |",
         "| :--- | :---: | :--- | :--- |",
-        f"| **Doctor Readiness** | [OK] | `{doc.get('score', '100%')}` | Pure ASCII (< 0x80) & dependency integrity |",
+        f"| **Doctor Readiness** | {'[OK]' if doc.get('status') == 'pass' else '[!]'} | `{doc.get('score') or 'not run'}` | `sdetkit doctor`: {doc.get('status', 'not_run')} |",
         f"| **Native MCP Server** | [OK] | `{mcp.get('tool_count', 6)} tools` | `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix` |",
         f"| **Assertion Mutation** | [OK] | `Active` | {len(mut.get('operators', []))} AST mutation operators active |",
     ]
 
-    if sec.get("clean", True):
+    sec_state = _security_state(sec)
+    if sec_state == "not_scanned":
+        lines.append(
+            "| **Security & Secrets** | [-] | `Not scanned` | Run with `--scan` to scan for secrets |"
+        )
+    elif sec_state == "not_run":
+        lines.append(
+            "| **Security & Secrets** | [!] | `Not run` | The security scan could not run |"
+        )
+    elif sec_state == "clean":
         lines.append(
             "| **Security & Secrets** | [OK] | `Clean` | Zero unapproved secret leaks detected |"
         )
@@ -946,8 +1065,8 @@ def render_cockpit_html(data: JsonObject) -> str:
     sec = data.get("security", {})
     mcp = data.get("mcp", {})
     mut = data.get("mutation", {})
-    verdict = data.get("verdict", "SHIP")
-    score_val = int(data.get("score_value", 100))
+    verdict = data.get("verdict", "NOT_RUN")
+    score_val = int(data.get("score_value", 0))
     rec = data.get("recommendation", "")
 
     repo = html.escape(str(ws.get("repo_name", "workspace")))
@@ -961,7 +1080,20 @@ def render_cockpit_html(data: JsonObject) -> str:
         "SHIP": "badge-ship",
         "REVIEW": "badge-review",
         "NO_SHIP": "badge-noship",
-    }.get(verdict, "badge-ship")
+    }.get(verdict, "badge-review")
+
+    sec_state = _security_state(sec)
+    sec_metric, sec_note = {
+        "not_scanned": ("Not scanned", "Run with --scan to scan for secrets"),
+        "not_run": ("Not run", "The security scan could not run"),
+        "clean": ("Clean", "Vetted against repository baseline &amp; secret patterns"),
+    }.get(
+        sec_state,
+        (
+            f"{sec.get('findings_count')} Findings",
+            "Vetted against repository baseline &amp; secret patterns",
+        ),
+    )
 
     # Circumference for radius 45 is 282.74
     dashoffset = int(282.74 * (1.0 - (score_val / 100.0)))
@@ -1263,8 +1395,8 @@ body {{
         <span class="stat-title">Doctor Readiness</span>
         <span class="stat-icon">&#10003;</span>
       </div>
-      <div class="stat-metric">{doc.get("score", "100%")}</div>
-      <div class="stat-note">Strict ASCII (< 0x80) and dependency integrity</div>
+      <div class="stat-metric">{html.escape(str(doc.get("score") or "Not run"))}</div>
+      <div class="stat-note">sdetkit doctor: {html.escape(str(doc.get("status", "not_run")))}</div>
     </div>
 
     <div class="stat-card">
@@ -1290,8 +1422,8 @@ body {{
         <span class="stat-title">Security &amp; Secrets</span>
         <span class="stat-icon">&#10003;</span>
       </div>
-      <div class="stat-metric">{"Clean" if sec.get("clean") else f"{sec.get('findings_count')} Findings"}</div>
-      <div class="stat-note">Vetted against repository baseline &amp; secret patterns</div>
+      <div class="stat-metric">{sec_metric}</div>
+      <div class="stat-note">{sec_note}</div>
     </div>
 
     <div class="stat-card">
