@@ -203,6 +203,114 @@ def test_cockpit_scan_mode(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Security & Secrets" in captured.out
 
 
+@pytest.fixture
+def fast_radar(monkeypatch: pytest.MonkeyPatch):
+    """Stub the slow radar inputs so each test sets only the signal it is about."""
+    state: dict[str, object] = {
+        "doctor": {"ok": True, "score": 92, "judgment": {"findings": []}},
+        "security": (True, 0),
+        "fix": {"clean": True, "safe_to_auto_fix": False, "classification": "CLEAN"},
+    }
+    monkeypatch.setattr(cockpit, "_run_doctor_payload", lambda _root: state["doctor"])
+    monkeypatch.setattr(cockpit, "_run_security_check", lambda _root: state["security"])
+    monkeypatch.setattr(cockpit.auto_fix, "diagnose_evidence", lambda **_kwargs: dict(state["fix"]))
+    monkeypatch.setattr(
+        cockpit,
+        "compute_trend_report",
+        lambda *_a, **_k: {
+            "reliability_velocity_index": 90.0,
+            "velocity_direction": "STABLE",
+            "snapshots_evaluated": 1,
+        },
+    )
+    return state
+
+
+def test_radar_uses_doctors_own_score(tmp_path: Path, fast_radar) -> None:
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["doctor"] == {"score": "92%", "status": "pass"}
+    assert res["verdict"] == "SHIP"
+
+
+def test_a_clean_tree_is_not_reported_as_drift(tmp_path: Path, fast_radar) -> None:
+    # auto-fix marks a clean tree safe_to_auto_fix too; that is not drift to fix.
+    fast_radar["fix"] = {"clean": True, "safe_to_auto_fix": True, "classification": "CLEAN_TREE"}
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "SHIP"
+    assert "drift" not in res["recommendation"].lower()
+
+
+def test_real_drift_still_reads_review(tmp_path: Path, fast_radar) -> None:
+    fast_radar["fix"] = {"clean": False, "safe_to_auto_fix": True, "classification": "FORMAT"}
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "REVIEW"
+    assert "auto-fix --apply" in res["recommendation"]
+
+
+def test_a_doctor_that_cannot_run_reads_not_run_not_healthy(tmp_path: Path, fast_radar) -> None:
+    fast_radar["doctor"] = {"ok": False, "ran": False, "error": "RuntimeError: boom"}
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "NOT_RUN"
+    assert res["doctor"]["status"] == "not_run"
+    assert res["doctor"]["score"] is None
+    assert "RuntimeError: boom" in res["recommendation"]
+    assert res["score_value"] < 100
+    assert "not run" in cockpit.render_cockpit_view(res)
+
+
+def test_a_security_scan_that_cannot_run_reads_not_run(tmp_path: Path, fast_radar) -> None:
+    fast_radar["security"] = (None, None)
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "NOT_RUN"
+    assert res["security"] == {"scanned": True, "clean": None, "findings_count": None}
+    assert "Scan could not run" in cockpit.render_cockpit_view(res)
+
+
+def test_security_findings_block_even_when_the_tree_is_dirty(tmp_path: Path, fast_radar) -> None:
+    fast_radar["security"] = (False, 3)
+    fast_radar["fix"] = {"clean": False, "safe_to_auto_fix": True, "classification": "FORMAT"}
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "NO_SHIP"
+    assert "3 findings" in res["recommendation"]
+
+
+def test_without_scan_security_is_not_scanned_rather_than_clean(tmp_path: Path, fast_radar) -> None:
+    res = cockpit.run_radar_checks(tmp_path, scan=False)
+    assert res["security"] == {"scanned": False, "clean": None, "findings_count": None}
+    assert res["verdict"] == "SHIP"
+    assert "--scan" in res["recommendation"]
+    view = cockpit.render_cockpit_view(res)
+    assert "Not scanned" in view
+    assert "zero unapproved secret leaks" not in view
+    assert "Not scanned" in cockpit.render_cockpit_markdown(res)
+    assert "Not scanned" in cockpit.render_cockpit_html(res)
+
+
+def test_doctor_payload_records_a_crash_as_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(_argv: list[str]) -> int:
+        raise RuntimeError("doctor exploded")
+
+    monkeypatch.setattr(cockpit.doctor, "main", _boom)
+    payload = cockpit._run_doctor_payload(tmp_path)
+    assert payload["ran"] is False
+    assert payload["ok"] is False
+    assert "doctor exploded" in payload["error"]
+
+
+def test_security_check_crash_is_unknown_not_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.gates import security_gate
+
+    def _boom(_argv: list[str]) -> int:
+        raise RuntimeError("scanner exploded")
+
+    monkeypatch.setattr(security_gate, "main", _boom)
+    assert cockpit._run_security_check(tmp_path) == (None, None)
+
+
 def test_cli_dispatch_cockpit_and_radar() -> None:
     assert "cockpit" in cli.COMMANDS
     assert "radar" in cli.COMMANDS

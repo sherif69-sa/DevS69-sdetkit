@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .verdict import build_verdict
+from .verdict import REVIEW, SHIP, build_verdict, normalize_decision, verdict_from_output
 
 SCHEMA_VERSION = "1"
 FAILURE_BUNDLE_SCHEMA_VERSION = "sdetkit.adaptive.failure_bundle.v1"
@@ -67,7 +67,7 @@ def _command_steps() -> list[dict[str, Any]]:
         {
             "id": "gate_fast",
             "label": "Fast release confidence gate",
-            "command": "python -m sdetkit gate fast",
+            "command": "python -m sdetkit gate fast --format json",
             "status": "ready",
             "tier": "public_stable",
             "executable": True,
@@ -75,7 +75,7 @@ def _command_steps() -> list[dict[str, Any]]:
         {
             "id": "gate_release",
             "label": "Strict release confidence gate",
-            "command": "python -m sdetkit gate release",
+            "command": "python -m sdetkit gate release --format json",
             "status": "ready",
             "tier": "public_stable",
             "executable": True,
@@ -117,12 +117,39 @@ def _command_steps() -> list[dict[str, Any]]:
 
 def _execution_args(step_id: str) -> list[str]:
     commands = {
-        "gate_fast": [sys.executable, "-m", "sdetkit", "gate", "fast"],
-        "gate_release": [sys.executable, "-m", "sdetkit", "gate", "release"],
+        "gate_fast": [sys.executable, "-m", "sdetkit", "gate", "fast", "--format", "json"],
+        "gate_release": [sys.executable, "-m", "sdetkit", "gate", "release", "--format", "json"],
         "doctor": [sys.executable, "-m", "sdetkit", "doctor"],
         "readiness": [sys.executable, "-m", "sdetkit", "readiness"],
     }
     return commands[step_id]
+
+
+# Steps whose JSON report carries the shared verdict. The gates can exit 0 with a
+# NOT_RUN verdict (nothing to check, or a suite skipped because its tool is not
+# installed), so their exit code alone does not say whether they proved anything.
+_VERDICT_STEPS = frozenset({"gate_fast", "gate_release"})
+
+# Exit codes `_run_step_process` uses when the command never finished.
+_TIMED_OUT_RC = 124
+_NOT_STARTED_RC = 127
+
+_STATUS_FOR_DECISION = {SHIP: "passed", REVIEW: "review", "NOT_RUN": "not_run"}
+
+
+def _step_outcome(step_id: str, rc: int, stdout: str) -> tuple[str, str | None]:
+    """A step's status (passed, review, not_run or failed) and the decision it reported."""
+
+    if rc in (_TIMED_OUT_RC, _NOT_STARTED_RC):
+        return "not_run", None
+    if step_id not in _VERDICT_STEPS:
+        return ("passed" if rc == 0 else "failed"), None
+    shared = verdict_from_output(stdout)
+    if shared is None:
+        # A gate that printed no verdict did not finish its report: never a pass.
+        return "not_run", None
+    decision = normalize_decision(shared.get("decision"))
+    return _STATUS_FOR_DECISION.get(decision, "failed"), decision
 
 
 def _selected_execute_ids(*, include_release: bool) -> set[str]:
@@ -155,10 +182,10 @@ def _run_step_process(
         stdout = exc.stdout if isinstance(exc.stdout, str) else ""
         stderr = exc.stderr if isinstance(exc.stderr, str) else ""
         stderr = stderr or f"timed out after {timeout_seconds}s"
-        return 124, stdout, stderr, elapsed_ms
+        return _TIMED_OUT_RC, stdout, stderr, elapsed_ms
     except OSError as exc:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
-        return 127, "", str(exc), elapsed_ms
+        return _NOT_STARTED_RC, "", str(exc), elapsed_ms
 
 
 def _write_step_outputs(
@@ -210,8 +237,11 @@ def _execute_steps(
             stderr=stderr,
         )
 
+        status, decision = _step_outcome(step_id, rc, stdout)
         updated["executed"] = True
-        updated["status"] = "passed" if rc == 0 else "failed"
+        updated["status"] = status
+        if decision is not None:
+            updated["decision"] = decision
         updated["rc"] = rc
         updated["elapsed_ms"] = elapsed_ms
         updated["stdout_path"] = stdout_path.resolve().as_posix()
@@ -1022,15 +1052,41 @@ def _execution_counts(steps: Sequence[dict[str, Any]]) -> tuple[int, int, int]:
     return len(executed), len(passed), len(failed)
 
 
+def _status_count(steps: Sequence[dict[str, Any]], status: str) -> int:
+    return sum(1 for step in steps if step.get("executed") is True and step.get("status") == status)
+
+
 def _execution_findings(steps: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
     findings = []
     for step in steps:
-        if step.get("executed") is True and step.get("status") == "failed":
+        if step.get("executed") is not True:
+            continue
+        status = step.get("status")
+        if status == "failed":
             findings.append(
                 {
                     "severity": "error",
                     "code": "STEP_FAILED",
                     "message": f"{step['id']} failed with rc={step.get('rc')}.",
+                }
+            )
+        elif status == "not_run":
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "STEP_NOT_RUN",
+                    "message": (
+                        f"{step['id']} did not run its checks (rc={step.get('rc')}); "
+                        "see its stdout and stderr."
+                    ),
+                }
+            )
+        elif status == "review":
+            findings.append(
+                {
+                    "severity": "warning",
+                    "code": "STEP_REVIEW",
+                    "message": f"{step['id']} needs review.",
                 }
             )
     return findings
@@ -1068,6 +1124,8 @@ def build_bundle(
         steps = [dict(step, executed=False) for step in steps]
 
     executed_count, passed_count, failed_count = _execution_counts(steps)
+    not_run_count = _status_count(steps, "not_run")
+    review_count = _status_count(steps, "review")
 
     findings = _execution_findings(steps)
     if dirty:
@@ -1124,6 +1182,25 @@ def build_bundle(
     if failed_count:
         decision = "NO_SHIP"
         risk_band = "high"
+    elif not_run_count:
+        # A gate that did not run its checks proves nothing, even when it exited 0.
+        decision = "NOT_RUN"
+        risk_band = "unknown"
+        not_run_ids = [
+            str(step["id"])
+            for step in steps
+            if step.get("executed") is True and step.get("status") == "not_run"
+        ]
+        next_actions.insert(
+            0,
+            {
+                "id": "rerun_not_run_step",
+                "command": next(
+                    str(step["command"]) for step in steps if step["id"] == not_run_ids[0]
+                ),
+                "reason": f"{', '.join(not_run_ids)} did not run its checks; run it to see why.",
+            },
+        )
     elif executed_count == 0:
         # A plan proves nothing about the change; never report it as shippable.
         decision = "NOT_RUN"
@@ -1172,7 +1249,7 @@ def build_bundle(
         "schema_version": SCHEMA_VERSION,
         "run_id": _run_id(generated_at),
         "generated_at_utc": generated_at,
-        "ok": failed_count == 0,
+        "ok": failed_count == 0 and not_run_count == 0,
         "mode": "execute" if execute else "plan",
         "decision": decision,
         "risk_band": risk_band,
@@ -1185,6 +1262,8 @@ def build_bundle(
         "executed_step_count": executed_count,
         "passed_step_count": passed_count,
         "failed_step_count": failed_count,
+        "not_run_step_count": not_run_count,
+        "review_step_count": review_count,
         "doctor_cortex": _doctor_cortex_public_summary(doctor_cortex_summary),
         "evidence_graph": evidence_graph_summary,
         "adaptive_failure_bundle": adaptive_failure_bundle_summary,
@@ -1196,7 +1275,14 @@ def build_bundle(
         "verdict": build_verdict(
             source="mission-control",
             decision=decision,
-            reasons=[f"{failed_count} of {executed_count} executed steps failed"]
+            reasons=(
+                [
+                    f"{failed_count} of {executed_count} executed steps failed",
+                    f"{not_run_count} of {executed_count} executed steps did not run their checks",
+                ]
+                if not_run_count
+                else [f"{failed_count} of {executed_count} executed steps failed"]
+            )
             if executed_count
             else ["no checks were executed"],
             next_action=str(next_actions[0]["command"]) if next_actions else "",
@@ -1221,6 +1307,7 @@ def render_markdown(bundle: dict[str, Any]) -> str:
         f"Executed steps: {bundle['executed_step_count']}",
         f"Passed steps: {bundle['passed_step_count']}",
         f"Failed steps: {bundle['failed_step_count']}",
+        f"Not run steps: {bundle.get('not_run_step_count', 0)}",
         "",
         "## Doctor Cortex",
         "",
@@ -1305,6 +1392,7 @@ def _ledger_record(bundle: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         "ok": bundle["ok"],
         "executed_step_count": bundle["executed_step_count"],
         "failed_step_count": bundle["failed_step_count"],
+        "not_run_step_count": bundle.get("not_run_step_count", 0),
         "artifact_dir": out_dir.resolve().as_posix(),
         "doctor_cortex": _doctor_cortex_ledger_summary(bundle),
         "evidence_graph": _evidence_graph_ledger_summary(bundle),
@@ -1547,6 +1635,7 @@ def render_report_markdown(
         f"- Executed steps: {bundle.get('executed_step_count', 0)}",
         f"- Passed steps: {bundle.get('passed_step_count', 0)}",
         f"- Failed steps: {bundle.get('failed_step_count', 0)}",
+        f"- Not run steps: {bundle.get('not_run_step_count', 0)}",
         "",
         "## Doctor Cortex",
         "",
@@ -1656,6 +1745,7 @@ def _summarize(args: argparse.Namespace) -> int:
     print(f"steps={len(bundle['steps'])}")
     print(f"executed_steps={bundle.get('executed_step_count', 0)}")
     print(f"failed_steps={bundle.get('failed_step_count', 0)}")
+    print(f"not_run_steps={bundle.get('not_run_step_count', 0)}")
     print(f"findings={len(bundle['findings'])}")
     doctor_cortex = bundle.get("doctor_cortex")
     if isinstance(doctor_cortex, dict):
@@ -1744,6 +1834,8 @@ def _schema(_: argparse.Namespace) -> int:
             "executed_step_count",
             "passed_step_count",
             "failed_step_count",
+            "not_run_step_count",
+            "review_step_count",
             "doctor_cortex",
             "evidence_graph",
             "steps",
@@ -1766,6 +1858,7 @@ def _schema(_: argparse.Namespace) -> int:
             "ok",
             "executed_step_count",
             "failed_step_count",
+            "not_run_step_count",
             "artifact_dir",
             "evidence_graph",
             "adaptive_failure_bundle",

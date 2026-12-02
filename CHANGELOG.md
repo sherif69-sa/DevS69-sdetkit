@@ -33,6 +33,27 @@
 
 ### Fixed
 
+- **Reports no longer show values SDETKit did not measure.**
+  - **`release-room` dossier:**
+    - It no longer claims "SOC2 Type II / ISO 27001 / FedRAMP ... CERTIFIED" or prints automatic "APPROVED"/"CERTIFIED" sign-offs. `compliance.status` is now `NOT_ASSESSED`, `audit_sign_offs` is empty, and a new `sign_off` block reads `PENDING_HUMAN_REVIEW`.
+    - Blast radius, sharding and mutation used to show fixed figures ("98.4%", "89.2%", "85%", 20 mutants). They now read `not_measured`.
+    - Security reads "not scanned" instead of clean.
+    - Quarantine counts come from the quarantine manifest.
+    - The reliability trend reads the keys the radar actually emits, so it no longer falls back to "92.4" / "+14.2%".
+  - **`cockpit`, `radar` and `scan`:**
+    - A doctor or `--scan` security scan that crashes or prints no report used to count as 100% healthy or clean. It now reads `NOT_RUN`.
+    - Security findings now give `NO_SHIP` even when the working tree is also dirty.
+    - A clean tree no longer reads "Safe mechanical drift detected (CLEAN_TREE)" and `REVIEW`. auto-fix marks a clean tree `safe_to_auto_fix`, and that used to keep the verdict from ever reaching `SHIP`.
+    - Without `--scan`, security reads "Not scanned".
+    - The doctor score is doctor's own.
+  - **`trend`:**
+    - Without a mutation report, the mutation score is `null` instead of 85%, and it is left out of the reliability velocity index; `rvi_components` lists what the index includes.
+    - Snapshots recorded before this release still hold the old 85% placeholder. Delete `.sdetkit/trends.jsonl` to drop them.
+    - The quarantine count reads the manifest's `records`; it was always 0.
+  - **FinOps (`trend --finops`):** it no longer invents 1.5 s of savings per cached test or a hit rate from `cached / (cached + 10)`. The hit rate is cached over all tests the ledger recorded, or `null` when the ledger has no executed-test counts.
+  - **`slo`:**
+    - With no run data it no longer scores sample durations, 100% change coverage and 0% surviving mutants. Objectives without data read `NO_DATA`.
+    - A run with no measured objective has the verdict `NO_DATA`, and `summary.no_data` counts them.
 - Focused pytest follow-ups keep complete parameter case IDs with spaces or brackets and quote them as one argument, rather than producing a missing-test error.
 
 - `gate fast` focused Python follow-ups retain the checked repository and interpreter, so a command from `--root` reports reproduces the failure from another working directory.
@@ -58,6 +79,12 @@
   - **`verify change --working-tree` follows the repository's line-ending settings.** It turned `core.autocrlf` off while it read the working tree, so with Git for Windows' default `core.autocrlf=true` (files checked out with CRLF, stored with LF) and no `.gitattributes`, the patch rewrote every line of every file to CRLF instead of holding the change. Two runs on the same change could also give different patches, because `git diff --cached` reads a file that has not changed since it was indexed from the working tree. The working tree is now read as a commit would read it.
 - **The gate and verify-change actions now report every verdict.** GitHub runs composite steps with `bash -e`, so a NO_SHIP, NOT_RUN or REVIEW exit ended the step before it wrote its outputs, job summary and pull request comment, and a comment that could not be posted failed the job instead of warning. The steps that read exit codes now turn errexit off, and the action tests run scripts with the same flags as GitHub.
 - **Concurrent runs no longer break the evidence workspace.** Its manifest, run records and the review probe memory were rewritten in place, so a run reading them while another wrote them failed with exit 2 and no output; they are written atomically now. Two runs recording at once also dropped each other's entry (150 of 600 runs survived a four-writer stress run); the manifest update now holds a lock (`manifest.lock`). The second `review` of a repository no longer fails because the first one left `build/sdetkit-index/` behind.
+- **`ship` and `mission-control` read each check's verdict, not only its exit code.**
+  - **Every `ship` run failed on a usage error.** Tier 1's `verify change` got none of the options it requires (`--patch`, `--head`, `--working-tree` or `--pr`), and tiers 2 and 3 passed options no command has (`genome --summary-only`, `perf --benchmarks`, `provenance --verify-hashes`, and `release-room --format` without the `dossier` subcommand), so `ship` read NO_SHIP whatever the repository held. It now runs `verify change --working-tree` (the uncommitted change the tier is chosen from, against HEAD), `genome --format json`, `perf --iterations 3`, `provenance` and `release-room dossier --format json`, and a test checks every option `ship` passes, and every option group a command requires, against that command's own `--help`. With nothing uncommitted there is no change for `verify change` to check, so `test_integrity` is left out and listed under `skipped_checks`.
+  - **`ship` reads the verdict a check reports.** `gate fast`, `verify change` and the release dossier run with `--format json`. A check that exits 0 with NOT_RUN, rejects its own options, times out or prints no verdict reads NOT_RUN, and so does `ship` (exit 1). `verify change`'s REVIEW makes `ship` REVIEW; before, any non-zero exit read NO_SHIP, so REVIEW could not happen. The report adds each check's `decision` and `command`, `review_checks_count`, `not_run_checks_count`, and the shared verdict as `shared_verdict`, whose next action names the check to re-run.
+  - **`ship` routes critical paths by whole path words.** `ci` matched inside any word, so a change to `decision.py` or `precision.py` forced Tier 3. Now `ci` matches a path word (`scripts/ci/`, `ci.yml`) and CI configuration (`.github/workflows/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`, `azure-pipelines.yml`), and the longer patterns also match longer forms (`authentication`, `migrations`, `infrastructure`). A critical path or an explicit `--tier` keeps the measured blast radius instead of reporting 85% or 0%, and the SHIP guidance claims zero network egress only when `--offline-strict` audited it.
+  - **`mission-control run --execute` no longer reads a gate that did not run as a pass.** It runs `gate fast` and `gate release` with `--format json` and reads their verdict. A gate that exits 0 with NOT_RUN or prints no verdict, and a step that times out or cannot start, are now `not_run`; the run reports NOT_RUN and exits 2, instead of SHIP (a gate exiting 0) or NO_SHIP (a timeout). A failed step still makes it NO_SHIP. The bundle and ledger add `not_run_step_count`, and the bundle adds `review_step_count`.
+  - `gate fast` keeps its documented exit codes: 0 with NOT_RUN when there is nothing to check, or when a suite is skipped because its tool is not installed.
 
 ## [2.0.0]
 

@@ -120,6 +120,24 @@ def verdict_from_artifact(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def verdict_from_output(stdout: str) -> dict[str, Any] | None:
+    """Return the shared verdict a command printed as its JSON report, if it printed one.
+
+    Callers that run another SDETKit command should read this, not only the exit
+    code: some commands exit 0 with a NOT_RUN verdict (nothing to check, or a
+    suite skipped because its tool is not installed).
+    """
+
+    text = (stdout or "").strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    return verdict_from_artifact(payload) if isinstance(payload, dict) else None
+
+
 def load_verdict(path: Path) -> dict[str, Any] | None:
     loaded = json.loads(path.read_text(encoding="utf-8"))
     return verdict_from_artifact(loaded) if isinstance(loaded, dict) else None

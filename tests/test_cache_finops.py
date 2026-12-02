@@ -242,3 +242,55 @@ def test_ship_cli_with_cache(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     payload = json.loads(captured.out)
     assert "ast_cache" in payload
     assert payload["ast_cache"]["enabled"] is True
+
+
+def _write_ledger(root: Path, entries: list[dict[str, float]]) -> Path:
+    ledger_path = root / ".sdetkit" / "finops_ledger.jsonl"
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    return ledger_path
+
+
+def test_finops_hit_rate_counts_cached_over_all_tests_seen(tmp_path: Path) -> None:
+    ledger = _write_ledger(
+        tmp_path,
+        [
+            {"timestamp": 1.0, "cached_tests_count": 3, "active_tests_count": 7},
+            {"timestamp": 2.0, "cached_tests_count": 1, "active_tests_count": 9},
+        ],
+    )
+    report = cockpit.compute_finops_report(tmp_path, days=0, ledger_path=ledger)
+    # 4 cached out of 20 tests seen.
+    assert report["cache_hit_rate_pct"] == 20.0
+
+
+def test_finops_hit_rate_is_unknown_without_executed_test_counts(tmp_path: Path) -> None:
+    ledger = _write_ledger(tmp_path, [{"timestamp": 1.0, "cached_tests_count": 5}])
+    report = cockpit.compute_finops_report(tmp_path, days=0, ledger_path=ledger)
+    assert report["cache_hit_rate_pct"] is None
+    assert "Cache Hit Rate**: `not measured`" in cockpit.render_finops_markdown(report)
+
+
+def test_finops_does_not_invent_savings_from_cache_hashes(tmp_path: Path) -> None:
+    cache_file = tmp_path / ".sdetkit" / "test_cache.json"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_text(
+        json.dumps({"hashes": {"tests/test_a.py": "h1", "tests/test_b.py": "h2"}}),
+        encoding="utf-8",
+    )
+    report = cockpit.compute_finops_report(tmp_path, days=0)
+    assert report["avoided_compute_seconds"] == 0.0
+    assert report["total_cached_tests"] == 0
+    assert report["total_finops_roi_usd"] == 0.0
+    assert report["total_runs_evaluated"] == 0
+
+
+def test_finops_uses_the_cache_manifests_measured_savings(tmp_path: Path) -> None:
+    cache_file = tmp_path / ".sdetkit" / "test_cache.json"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_text(
+        json.dumps({"avoided_duration_sec": 90.0, "hashes": {}}), encoding="utf-8"
+    )
+    report = cockpit.compute_finops_report(tmp_path, days=0)
+    assert report["avoided_compute_seconds"] == 90.0
+    assert report["total_runs_evaluated"] == 1

@@ -59,6 +59,8 @@ python -m sdetkit mission-control run --execute --include-release --out-dir buil
 
 When an executed step fails, the bundle records the failing return code, keeps the step output files, sets `ok` to false, and returns `NO_SHIP`.
 
+`gate fast` and `gate release` run with `--format json`, and Mission Control reads the verdict they report, not only their exit code: a gate can exit `0` with `NOT_RUN` when there is nothing to check or a suite was skipped because its tool is not installed. A gate whose verdict is `NOT_RUN`, a gate that printed no verdict, and a step that timed out or could not start are recorded with the status `not_run`; the run then reports `NOT_RUN`, sets `ok` to false and exits `2`, and its first next action re-runs that step. A failed step still makes the run `NO_SHIP`. A gate verdict of `REVIEW` is recorded as `review` and makes an executed run `SHIP_WITH_FINDINGS`. The bundle counts these in `not_run_step_count` and `review_step_count`.
+
 ## Run ledger
 
 Each run appends a compact JSONL record to the local Mission Control ledger:

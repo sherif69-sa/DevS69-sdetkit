@@ -291,7 +291,7 @@ The tool outputs structured JSON and a formatted prompt markdown block with line
 
 ### `generate_release_dossier`
 
-Runs `sdetkit release-room` to compile an executive release room audit dossier, compliance certificates (SOC2 Type II / ISO 27001), KPI cards, and continuous sign-off radar. Synthesizes repository health, security gates, working-tree cleanliness, AST mutation scores, reliability velocity (RVI), flake quarantine, blast radius, polyglot matrix, and supply-chain in-toto provenance.
+Runs `sdetkit release-room` to compile a release evidence dossier from the checks SDETKit runs: repository health, working-tree cleanliness, reliability velocity (RVI), flake quarantine counts, the polyglot surfaces it detected, and supply-chain provenance. A dimension it did not measure (mutation score without a mutation report, blast radius, sharding, or security without a scan) reads `not_measured` or `not scanned` rather than a number. The dossier certifies no compliance standard (`compliance.status` is `NOT_ASSESSED`), and its `sign_off.status` stays `PENDING_HUMAN_REVIEW`: a person reviews it and signs off.
 
 | Argument | What it does |
 | --- | --- |
@@ -362,7 +362,7 @@ The tool outputs structured JSON and Markdown comparison matrices highlighting p
 
 ### `evaluate_release_ship_gate`
 
-Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fast Path for <20% blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths) with loopback-safe air-gap network egress verification certifying zero external network access.
+Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fast Path for <20% blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). Each check is graded by the verdict it reports (`gate fast`, `verify change`, the release dossier) or else by its exit code; a check that rejects its options, times out or prints no verdict reads `NOT_RUN`. With `offline_strict`, outbound network attempts are audited and blocked; without it, egress reads `NOT_AUDITED`.
 
 | Argument | What it does |
 | --- | --- |
@@ -372,7 +372,7 @@ Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fa
 | `offline_strict` | Whether to enforce strict air-gap socket audit hooks (default: `false`) |
 | `format` | Output format (`text`, `json`, `md`; default: `md`) |
 
-The tool outputs structured JSON and Markdown release gate scorecards with check matrices, tier routing justifications, air-gap proof, and authoritative `SHIP` / `REVIEW` / `NO_SHIP` verdicts.
+The tool outputs structured JSON and Markdown release gate scorecards with check matrices, tier routing justifications, the network egress result, and a `SHIP` / `REVIEW` / `NOT_RUN` / `NO_SHIP` verdict.
 
 ### `query_ci_cache_and_finops`
 
