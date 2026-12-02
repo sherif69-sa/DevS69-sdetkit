@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -123,6 +124,14 @@ def ensure_allowed_scheme(url: str, *, allowed: set[str]) -> None:
         raise SecurityError(f"URL scheme '{scheme}' is not allowed (allowed: {allowed_list})")
 
 
+# One path segment: any character but a control character, a separator, ":" (a drive or an
+# NTFS stream) or one Windows forbids in file names, so folder names with spaces or non-ASCII
+# letters pass. ".." is refused first, and so is a segment of only dots and spaces, which
+# Windows reads as "." or "..".
+_PATH_SEGMENT = r'[^\x00-\x1f\x7f/\\:*?"<>|]{1,255}'
+_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:(?=/|$)")
+
+
 def _validated_path_segments(raw: str) -> tuple[str, ...]:
     segments: list[str] = []
     for part in raw.split("/"):
@@ -130,7 +139,7 @@ def _validated_path_segments(raw: str) -> tuple[str, ...]:
             continue
         if part == "..":
             raise SecurityError("unsafe path rejected: traversal is not allowed")
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,255}", part):
+        if not re.fullmatch(_PATH_SEGMENT, part) or not part.strip(". "):
             raise SecurityError("unsafe path rejected: invalid path segment")
         segments.append(part)
     return tuple(segments)
@@ -142,13 +151,18 @@ def safe_path(root: Path, user_path: str, *, allow_absolute: bool = False) -> Pa
 
     resolved_root = root.resolve(strict=True)
     normalized = user_path.replace("\\", "/")
-    is_absolute_input = normalized.startswith("/") or bool(re.match(r"^[A-Za-z]:/", normalized))
-    segments = _validated_path_segments(normalized)
+    drive = _WINDOWS_DRIVE.match(normalized)
+    is_absolute_input = normalized.startswith("/") or drive is not None
+    if drive is not None and os.name != "nt":
+        raise SecurityError("unsafe path rejected: unsupported absolute path format")
+    if os.name == "nt" and normalized.startswith("//"):
+        # UNC (\\server\share) and device (\\?\) paths
+        raise SecurityError("unsafe path rejected: unsupported absolute path format")
+    segments = _validated_path_segments(normalized[drive.end() :] if drive else normalized)
 
     if is_absolute_input:
-        if not normalized.startswith("/"):
-            raise SecurityError("unsafe path rejected: unsupported absolute path format")
-        resolved_target = Path("/").joinpath(*segments).resolve(strict=False)
+        anchor = Path(f"{drive.group(0)}/") if drive else Path("/")
+        resolved_target = anchor.joinpath(*segments).resolve(strict=False)
         if allow_absolute:
             return resolved_target
     else:

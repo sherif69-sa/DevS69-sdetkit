@@ -13,6 +13,7 @@ import pytest
 
 from sdetkit import change_verifier, changed_mutation, mcp_server
 from sdetkit.changed_mutation import Mutant
+from sdetkit.utils.patchio import decode_git_output
 
 needs_coverage = pytest.mark.skipif(
     shutil.which("git") is None or importlib.util.find_spec("coverage") is None,
@@ -513,7 +514,9 @@ TESTED = TEST + '\n\ndef test_high():\n    assert grade(80) == "pass"\n'
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(
+    # Byte for byte, as the verifier reads git: text mode would drop the CRs of the files
+    # Windows writes with CRLF line endings, and the diff would no longer apply to them.
+    completed = subprocess.run(
         [
             "git",
             "-c",
@@ -527,8 +530,8 @@ def _git(cwd: Path, *args: str) -> str:
         cwd=cwd,
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout
+    )
+    return decode_git_output(completed.stdout)
 
 
 def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
