@@ -210,3 +210,47 @@ def test_cli_dispatch_sdetkit_policy_slo(tmp_path: Path, capsys) -> None:
     assert rc == 0
     captured = capsys.readouterr()
     assert "# Continuous Reliability SLO Report:" in captured.out
+
+
+def test_evaluate_slo_without_data_reads_no_data_not_met() -> None:
+    report = evaluate_slo({})
+    assert report["verdict"] == "NO_DATA"
+    assert report["summary"]["no_data"] == 5
+    assert report["summary"]["met"] == 0
+    for objective in report["objectives"].values():
+        assert objective["status"] == "NO_DATA"
+        assert objective["actual"] is None
+        assert objective["budget_remaining_percent"] is None
+    assert report["remediations"] == []
+
+
+def test_evaluate_slo_scores_only_the_objectives_it_measured() -> None:
+    report = evaluate_slo({"total_runs": 100, "flaky_runs": 0})
+    assert report["verdict"] == "MET"
+    assert report["objectives"]["flakiness_rate"]["status"] == "MET"
+    assert report["objectives"]["min_change_coverage_percent"]["status"] == "NO_DATA"
+    assert report["objectives"]["max_mutation_survived_percent"]["status"] == "NO_DATA"
+    assert report["objectives"]["p95_latency_seconds"]["status"] == "NO_DATA"
+    assert report["summary"]["met"] == 1
+    assert report["summary"]["no_data"] == 4
+
+
+def test_collect_slo_inputs_invents_no_runs_or_figures(tmp_path: Path) -> None:
+    collected = _collect_slo_inputs(tmp_path)
+    assert collected == {"total_runs": 0, "flaky_runs": 0, "run_durations": []}
+
+    empty_runs = tmp_path / "runs"
+    empty_runs.mkdir()
+    assert _collect_slo_inputs(tmp_path, empty_runs)["total_runs"] == 0
+
+
+def test_slo_text_output_names_missing_data(tmp_path: Path, capsys) -> None:
+    rc = slo_main(["--repo-root", str(tmp_path), "--format", "text"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Reliability SLO Verdict: NO_DATA" in out
+    assert "--runs" in out
+    assert "actual=no data" in out
+    assert "15.2" not in out
+    md = render_slo_markdown(evaluate_slo({}))
+    assert "`no data`" in md
