@@ -478,7 +478,7 @@ COMMANDS: dict[str, Command] = {
     "readiness": Command("sdetkit.readiness", "Score repository release readiness", _ADVANCED),
     "release-room": Command(
         "sdetkit.release_room",
-        "Executive release room audit dossier, compliance report, and sign-off radar",
+        "Release evidence dossier and operator plan",
         _CORE,
     ),
     "adaptive": Command(

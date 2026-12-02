@@ -45,8 +45,9 @@ thirty tools:
   cryptographic SHA256 provenance attestations.
 - ``extract_agent_context`` runs ``sdetkit context``: slices failing test lines and enclosing AST
   symbols from source files, pruning framework noise to build minimal prompt payloads (< 500 tokens).
-- ``generate_release_dossier`` runs ``sdetkit release-room``: compiles executive release room
-  audit dossier, compliance certificates (SOC2/ISO 27001), KPI cards, and continuous sign-off radar (HTML/PDF/JSON).
+- ``generate_release_dossier`` runs ``sdetkit release-room``: compiles a release evidence
+  dossier from the checks SDETKit runs (HTML/Markdown/JSON). It certifies no compliance standard
+  and leaves the release sign-off to a person.
 - ``bisect_flaky_test`` runs ``sdetkit bisect``: bisects git commit history using multi-iteration
   flake hunting to pinpoint the exact commit and author introducing test non-determinism.
 - ``evaluate_reliability_slo`` runs ``sdetkit slo``: evaluates continuous reliability Service Level
@@ -812,12 +813,12 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "generate_release_dossier",
-        "title": "Compile executive release room audit dossier, compliance certificates, and radar health",
+        "title": "Compile the release evidence dossier",
         "description": (
-            "Synthesizes repository health, security gates, working tree drift, AST mutation scores, "
-            "reliability velocity (RVI), flake quarantine, blast radius, polyglot matrix, and supply-chain "
-            "in-toto provenance into an executive release room audit dossier (HTML/Markdown/JSON) with "
-            "continuous compliance audit sign-off."
+            "Collects repository health, working tree drift, reliability trend, flake quarantine, "
+            "polyglot surfaces and supply-chain provenance into a release evidence dossier "
+            "(HTML/Markdown/JSON). Dimensions SDETKit did not measure read not_measured; it "
+            "certifies no compliance standard, and the release sign-off stays with a person."
         ),
         "inputSchema": {
             "type": "object",
@@ -3094,7 +3095,7 @@ class Server:
                         "profile_performance_regression to profile latency regressions and execution benchmarks across commits, "
                         "audit_supply_chain_provenance to audit lockfile integrity, license policies, and supply-chain attestations, "
                         "extract_agent_context to slice surgical AST context and minimal repair prompts for AI coding agents, "
-                        "generate_release_dossier to compile executive release room audit dossiers and compliance certificates, "
+                        "generate_release_dossier to compile a release evidence dossier, "
                         "bisect_flaky_test to pinpoint commits and authors introducing test non-determinism, "
                         "evaluate_reliability_slo to enforce continuous reliability SLOs and error budgets, "
                         "cluster_failure_signatures to group correlated test failures into root-cause clusters, "

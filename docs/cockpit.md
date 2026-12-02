@@ -1,6 +1,8 @@
 # Quality Cockpit and Test Radar
 
-`sdetkit cockpit` (aliases: `sdetkit radar`, `sdetkit scan`) provides an instant 360-degree quality intelligence dashboard for human developers and AI coding agents. In a single command running in seconds, it audits repository readiness, verifies working-tree cleanliness, confirms native MCP tool availability, evaluates assertion mutation coverage, and synthesizes a definitive release confidence verdict (`SHIP`, `REVIEW`, or `NO_SHIP`).
+`sdetkit cockpit` (aliases: `sdetkit radar`, `sdetkit scan`) provides an instant 360-degree quality intelligence dashboard for human developers and AI coding agents. In a single command running in seconds, it audits repository readiness, verifies working-tree cleanliness, confirms native MCP tool availability, evaluates assertion mutation coverage, and synthesizes a definitive release confidence verdict (`SHIP`, `REVIEW`, `NOT_RUN`, or `NO_SHIP`).
+
+A check that cannot run never reads as passing. If `doctor` crashes or prints no report, or the `--scan` security scan cannot run, the verdict is `NOT_RUN` and the recommendation names the check. Without `--scan`, security reads "Not scanned", not "Clean".
 
 ```bash
 # 360-degree quality cockpit terminal dashboard
@@ -33,11 +35,11 @@ python -m sdetkit cockpit --format json
  HEALTH    : 100/100 [ SHIP ]
 ==============================================================================
  [ RADAR DIMENSIONS & QUALITY HEALTH ]
-   [OK] Doctor Health Score    : 100% (ASCII & dependency integrity)
+   [OK] Doctor Health Score    : 100% (pass)
    [OK] Reliability Velocity   : RVI 100.0/100 (STABLE)
    [OK] Native MCP Server      : 17 tools registered on stdio
    [OK] Assertion Mutation     : Active (6 AST mutation operators)
-   [OK] Security & Secrets     : Clean (zero unapproved secret leaks)
+   [-] Security & Secrets     : Not scanned (run with --scan)
    [OK] Working Tree Drift     : Clean (no unasserted format drift)
 ------------------------------------------------------------------------------
  [ MCP AGENT SUPER-BRIDGE ]
@@ -46,7 +48,7 @@ python -m sdetkit cockpit --format json
 ------------------------------------------------------------------------------
  [ VERDICT & ACTION ]
    VERDICT    : [ SHIP ]
-   NEXT STEP  : Repository is in prime state. All baseline checks green.
+   NEXT STEP  : Every check that ran passed. Security was not scanned: run with --scan.
 ==============================================================================
 ```
 
@@ -54,8 +56,8 @@ python -m sdetkit cockpit --format json
 
 | Dimension | Engine | What It Asserts |
 | :--- | :--- | :--- |
-| **Doctor Health** | `sdetkit doctor` | Scans repository hygiene, dependency consistency, CI workflows, and verifies pure ASCII source compliance under `src/` and `tools/`. |
-| **Reliability Velocity** | `sdetkit trend` | Computes the Reliability Velocity Index (RVI), tracking 30-day health trajectories, mutation scores, and flake quarantine graduation. |
+| **Doctor Health** | `sdetkit doctor` | Scans repository hygiene, dependency consistency, CI workflows, and verifies pure ASCII source compliance under `src/` and `tools/`. The score shown is doctor's own (the share of its checks that passed). |
+| **Reliability Velocity** | `sdetkit trend` | Computes the Reliability Velocity Index (RVI), tracking 30-day health trajectories, mutation scores, and flake quarantine graduation. A score that was not measured (no mutation report, or a doctor that did not run) is left out of the index rather than assumed; `rvi_components` lists what it includes. |
 | **MCP Agent Readiness** | `sdetkit.mcp_server` | Verifies that all 29 zero-dependency MCP stdio tools (`verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix`, `hunt_flakes`, `select_impacted_tests`, `manage_test_quarantine`, `evaluate_blast_radius`, `heal_workspace`, `inject_chaos`, `shard_test_suite`, `query_reliability_trends`, `classify_flake_risk`, `run_polyglot_tests`, `profile_performance_regression`, `audit_supply_chain_provenance`, `extract_agent_context`, `generate_release_dossier`, `bisect_flaky_test`, `evaluate_reliability_slo`, `cluster_failure_signatures`, `run_shadow_qualification`, `evaluate_release_ship_gate`, `query_ci_cache_and_finops`, `advise_operational_remediation`, `replay_test_capsule`, `audit_test_suite_bloat`) are operational. |
 | **Assertion Mutation** | `sdetkit.changed_mutation` | Checks active AST mutation operators (condition negation, comparison inversion, call replacement, boundary shift) to catch logic gaps where tests pass without asserting behavior. |
 | **Security & Secrets** | `sdetkit.gates.security_gate` | Audits code for hardcoded secrets and risky execution paths against the repository's vetted security baseline. |
@@ -117,4 +119,4 @@ This generates:
 ### Exit Status Codes
 
 - `0`: Repository health score is nominal and verdict is `SHIP`.
-- `1`: Radar detected issues requiring human review (`REVIEW`) or blocking issues (`NO_SHIP`).
+- `1`: Radar detected issues requiring human review (`REVIEW`), blocking issues (`NO_SHIP`), or a check that could not run (`NOT_RUN`).
