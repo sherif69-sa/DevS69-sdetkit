@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import string
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -130,6 +131,8 @@ def ensure_allowed_scheme(url: str, *, allowed: set[str]) -> None:
 # Windows reads as "." or "..".
 _PATH_SEGMENT = r'[^\x00-\x1f\x7f/\\:*?"<>|]{1,255}'
 _WINDOWS_DRIVE = re.compile(r"[A-Za-z]:(?=/|$)")
+# A drive's root comes from this table, never from the input itself: the input only picks it.
+_DRIVE_ANCHORS = {f"{letter}:": Path(f"{letter}:/") for letter in string.ascii_uppercase}
 
 
 def _validated_path_segments(raw: str) -> tuple[str, ...]:
@@ -161,7 +164,7 @@ def safe_path(root: Path, user_path: str, *, allow_absolute: bool = False) -> Pa
     segments = _validated_path_segments(normalized[drive.end() :] if drive else normalized)
 
     if is_absolute_input:
-        anchor = Path(f"{drive.group(0)}/") if drive else Path("/")
+        anchor = _DRIVE_ANCHORS[drive.group(0).upper()] if drive else Path("/")
         resolved_target = anchor.joinpath(*segments).resolve(strict=False)
         if allow_absolute:
             return resolved_target
