@@ -97,6 +97,7 @@ def evaluate_quality_truth(root: Path, contract_path: Path) -> dict[str, object]
             f'COV_FAIL_UNDER: "{critical["minimum_percent"]}"' in ci_text
         ),
         "whole_package_scope_exists": 'cov_scope="${COV_SCOPE:-core}"' in quality_text,
+        "whole_package_gated_in_ci": 'COV_SCOPE: "full"' in ci_text,
         "authority_boundary": contract["authority_boundary"],
     }
     expected_values: dict[str, object] = {
@@ -109,6 +110,7 @@ def evaluate_quality_truth(root: Path, contract_path: Path) -> dict[str, object]
         "canonical_ci_matrix": sorted(runtime["canonical_ci_matrix"]),
         "critical_spine_threshold_present": True,
         "whole_package_scope_exists": True,
+        "whole_package_gated_in_ci": True,
         "authority_boundary": expected_authority,
     }
     check_metrics = {
@@ -121,6 +123,7 @@ def evaluate_quality_truth(root: Path, contract_path: Path) -> dict[str, object]
         "canonical_ci_versions_match": "canonical_ci_matrix",
         "critical_spine_threshold_present": "critical_spine_threshold_present",
         "whole_package_scope_exists": "whole_package_scope_exists",
+        "whole_package_gated_in_ci": "whole_package_gated_in_ci",
         "authority_boundary_preserved": "authority_boundary",
     }
     checks = {

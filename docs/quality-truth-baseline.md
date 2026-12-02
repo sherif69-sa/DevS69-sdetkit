@@ -19,9 +19,9 @@ Fresh CI evidence at PR #1929 measured:
 - critical reliability spine: **96.69%** across **966** statements;
 - whole package: **87.89%** across **66,030** statements.
 
-The critical spine retains a 95% minimum. The whole-package result is now a reviewed non-regression baseline: future Quality runs fail when measured package coverage drops below 87.89%, while still reporting the exact current result.
+The critical spine retains a 95% minimum. The whole-package result is now a reviewed non-regression baseline: CI's full lane and the Quality workflow fail when measured package coverage drops below 87.89%, while still reporting the exact current result.
 
-The workflow emits:
+Both run `COV_SCOPE=full COV_FAIL_UNDER=95 bash quality.sh cov`, which measures the whole package in one test run and writes:
 
 ```text
 build/quality/coverage-full.json

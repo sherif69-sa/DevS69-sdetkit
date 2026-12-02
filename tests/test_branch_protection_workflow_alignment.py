@@ -33,7 +33,11 @@ def test_default_required_checks_match_workflow_contracts() -> None:
 
 def test_enforcement_workflow_uses_default_required_checks() -> None:
     text = ENFORCE_WORKFLOW.read_text(encoding="utf-8")
-    assert "pull_request:" in text
+    workflow = yaml.safe_load(text)
+    events = workflow.get("on", workflow.get(True))
+    # The job holds an admin token, so it must never run pull-request code.
+    assert set(events) == {"push", "schedule", "workflow_dispatch"}
+    assert events["push"] == {"branches": ["main"]}
     assert "pull_request_target:" not in text
     assert "--enforce-admins" in text
     assert "--disable-pr-reviews" in text

@@ -5,9 +5,9 @@ on:
     branches: [main]
   pull_request:
   # GITHUB_TOKEN merges do not emit a push-triggered run. Recheck main
-  # independently, without another token or widened Actions permissions.
+  # once a day, without another token or widened Actions permissions.
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       run_network_tests:
@@ -501,6 +501,9 @@ jobs:
       - name: Coverage gate
         id: coverage
         env:
+          # Whole package: critical spine at COV_FAIL_UNDER, and no drop below
+          # the reviewed baseline in docs/contracts/quality-truth-baseline.v1.json.
+          COV_SCOPE: "full"
           COV_FAIL_UNDER: "95"
           PYTEST_ADDOPTS: "-n auto --junitxml=${{ runner.temp }}/sdetkit-trusted-test-input/junit.xml"
         run: bash quality.sh cov

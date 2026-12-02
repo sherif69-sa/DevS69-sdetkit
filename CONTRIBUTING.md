@@ -92,7 +92,7 @@ python -m sdetkit gate release
 python -m sdetkit doctor
 ```
 
-`quality.sh cov` uses `COV_MODE=standard` (coverage must be at least 85%). `COV_MODE=strict` (95%) is the merge and release bar, and `COV_MODE=legacy` (80%) remains available during migration.
+`quality.sh cov` uses `COV_MODE=standard` (coverage must be at least 85%). `COV_MODE=strict` (95%) is the merge and release bar, and `COV_MODE=legacy` (80%) remains available during migration. By default it measures the critical reliability modules only. CI runs `COV_SCOPE=full COV_FAIL_UNDER=95 bash quality.sh cov`, which measures the whole package: the critical modules must reach 95% and the whole package must not drop below the baseline in [`docs/contracts/quality-truth-baseline.v1.json`](docs/contracts/quality-truth-baseline.v1.json).
 
 ## Submitting a pull request
 

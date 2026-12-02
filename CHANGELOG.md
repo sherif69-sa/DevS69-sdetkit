@@ -84,6 +84,17 @@
   - **`mission-control run --execute` no longer reads a gate that did not run as a pass.** It runs `gate fast` and `gate release` with `--format json` and reads their verdict. A gate that exits 0 with NOT_RUN or prints no verdict, and a step that times out or cannot start, are now `not_run`; the run reports NOT_RUN and exits 2, instead of SHIP (a gate exiting 0) or NO_SHIP (a timeout). A failed step still makes it NO_SHIP. The bundle and ledger add `not_run_step_count`, and the bundle adds `review_step_count`.
   - `gate fast` keeps its documented exit codes: 0 with NOT_RUN when there is nothing to check, or when a suite is skipped because its tool is not installed.
 
+### Changed
+
+- **CI measures coverage across the whole package.**
+  - **Full CI lane:** it runs `COV_SCOPE=full COV_FAIL_UNDER=95 bash quality.sh cov`, which measures all of `sdetkit` in one test run. Before, it measured 8 critical modules and nothing else.
+  - **What fails the gate:** the critical spine below 95%, or the whole package below the reviewed baseline in `docs/contracts/quality-truth-baseline.v1.json` (87.89%). Until now only the weekly Quality workflow checked the whole package.
+  - **`COV_SCOPE=full`:** it writes `build/quality/coverage-full.json` and `build/quality/coverage-truth-check.json`. It used to apply the fail-under value to the whole package. The Quality workflow now runs the same command.
+  - **`scripts/check_coverage_truth.py`:** it takes `--critical-minimum`, and it reads coverage reports written on Windows.
+  - **New check:** `scripts/check_quality_truth_baseline.py` fails if CI stops running the whole-package gate.
+- **Scheduled CI runs once a day (06:17 UTC) instead of every hour.**
+- **`enforce-branch-protection` no longer runs on pull requests.** It uses an admin token, and a pull request from a branch of this repository could change the script it runs. It still runs on every push to `main`, weekly and on demand.
+
 ## [2.0.0]
 
 Released: 2026-11-16. Published as `v2.0.0`; exact distributions and clean-install evidence are recorded in `docs/release-verification.md`.

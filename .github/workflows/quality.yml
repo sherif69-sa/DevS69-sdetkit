@@ -64,16 +64,10 @@ jobs:
       - name: Whole-package coverage and critical-spine gate
         env:
           PYTEST_ADDOPTS: "-n auto"
+          COV_SCOPE: "full"
+          COV_FAIL_UNDER: "95"
         run: |
-          python -m pytest \
-            --cov=sdetkit \
-            --cov-report=term-missing \
-            --cov-report=json:build/quality/coverage-full.json \
-            --cov-fail-under=0
-          python scripts/check_coverage_truth.py \
-            --coverage build/quality/coverage-full.json \
-            --contract docs/contracts/quality-truth-baseline.v1.json \
-            --out build/quality/coverage-truth-check.json
+          bash quality.sh cov
           python scripts/check_quality_truth_baseline.py \
             --out build/quality/quality-truth-check.json \
             --typing-debt-out build/quality/typing-debt-inventory.json

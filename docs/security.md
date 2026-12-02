@@ -48,7 +48,7 @@ The repository runs these security workflows (all in `.github/workflows/`):
 - **Dependabot** (`.github/dependabot.yml`) proposes Python and GitHub Actions updates, and **dependency auto-merge** (`dependency-auto-merge.yml`) merges minor and patch updates once checks pass, after refreshing `uv.lock`.
 - **Pre-commit autoupdate** (`pre-commit-autoupdate.yml`) opens a weekly pull request for hook updates.
 - **Maintenance autopilot** (`maintenance-autopilot.yml`) runs the maintenance checks daily and on pull requests.
-- **Branch protection** (`enforce-branch-protection.yml`) checks weekly that `main` keeps its required checks.
+- **Branch protection** (`enforce-branch-protection.yml`) checks on every push to `main`, and weekly, that `main` keeps its required checks. It does not run on pull requests, because it uses an admin token.
 
 Use the GitHub Security tab to review alerts:
 
