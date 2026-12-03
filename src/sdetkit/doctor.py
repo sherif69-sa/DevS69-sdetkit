@@ -62,6 +62,7 @@ from .doctor_base import (
     _baseline_checks,
     _make_check,
     _parse_check_csv,
+    _write_out_file,
 )
 from .doctor_base import DEFAULT_RELEASE_FRESHNESS_BUCKETS as DEFAULT_RELEASE_FRESHNESS_BUCKETS
 from .doctor_base import ENTERPRISE_RERUN_FAILED_COMMAND as ENTERPRISE_RERUN_FAILED_COMMAND
@@ -1339,7 +1340,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"ok": True, "plan": plan}
         rendered = json.dumps(payload) + "\n"
         if ns.out:
-            Path(ns.out).write_text(rendered, encoding="utf-8")
+            if not _write_out_file(Path(ns.out), rendered):
+                return EXIT_FAILED
         else:
             sys.stdout.write(rendered)
         return 0
@@ -1361,7 +1363,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             rendered = json.dumps(payload) + "\n"
             if ns.out:
-                Path(ns.out).write_text(rendered, encoding="utf-8")
+                _write_out_file(Path(ns.out), rendered)
             else:
                 sys.stdout.write(rendered)
             return EXIT_FAILED
@@ -1384,7 +1386,8 @@ def main(argv: list[str] | None = None) -> int:
             }
             rendered = json.dumps(payload) + "\n"
             if ns.out:
-                Path(ns.out).write_text(rendered, encoding="utf-8")
+                if not _write_out_file(Path(ns.out), rendered):
+                    return EXIT_FAILED
             else:
                 sys.stdout.write(rendered)
             return 0 if data_treat_ok else 2

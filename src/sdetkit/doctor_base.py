@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -194,3 +195,17 @@ def _stable_json(data: dict[str, Any]) -> str:
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def _write_out_file(path: Path, text: str) -> bool:
+    """Write the `--out` file, creating missing parent folders.
+
+    On failure, say why on stderr and return False.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"doctor: cannot write --out: {exc}\n")
+        return False
+    return True

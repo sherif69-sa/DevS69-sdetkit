@@ -13,8 +13,10 @@ from .doctor_base import (
     ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION,
     ENTERPRISE_RERUN_FAILED_COMMAND,
     ENTERPRISE_RERUN_HIGH_COMMAND,
+    EXIT_FAILED,
     NEXT_PASS_SCHEMA_VERSION,
     SEVERITY_ORDER,
+    _write_out_file,
 )
 
 
@@ -252,7 +254,8 @@ def _emit_next_pass_only(ns: argparse.Namespace, data: dict[str, Any]) -> int:
             first_line + "\n" + f"reason: {next_pass_reason or 'none'}" + "\n" + alt_line + "\n"
         )
     if ns.out:
-        Path(ns.out).write_text(output, encoding="utf-8")
+        if not _write_out_file(Path(ns.out), output):
+            return EXIT_FAILED
     else:
         sys.stdout.write(output)
     if ns.enterprise_next_pass_exit_code and next_pass:
