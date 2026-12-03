@@ -190,7 +190,7 @@ def build_report(
     local: dict[str, Any] = {"enabled": run_local_checks}
     if run_local_checks:
         local["doctor"] = _run_json_command(
-            [sys.executable, "-m", "sdetkit", "doctor", "--format", "json"]
+            [sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--format", "json"]
         )
         local["repo_enterprise"] = _run_json_command(
             [

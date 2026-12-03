@@ -67,9 +67,46 @@ def _split_cortex_args(argv: list[str]) -> tuple[bool, bool, str, str | None, li
     return diagnose, prescribe, output_format, out_path, inner
 
 
+def _positive_seconds(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number of seconds: {text!r}") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"must be at least 1 second: {text!r}")
+    return value
+
+
 def _build_doctor_parser() -> argparse.ArgumentParser:
     """Build the argument parser for `sdetkit doctor`."""
-    parser = argparse.ArgumentParser(prog="doctor")
+    parser = argparse.ArgumentParser(
+        prog="doctor",
+        description=(
+            "Diagnose the project: run its own tests, linter and type checker (pytest, ruff, "
+            "mypy, configured as the project configures them), report each problem with its "
+            "file and line, a fix and the command that proves the fix, then run the setup "
+            "checkup. Running the tests runs the project's code (tests, conftest.py): run "
+            "doctor only on a repository you trust, or use --checkup."
+        ),
+    )
+    parser.add_argument(
+        "--checkup",
+        action="store_true",
+        help="Run only the setup checkup (environment, packaging and repository checks), "
+        "not the project's tests, linter or type checker. It runs no project code.",
+    )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Skip the test suite: run the linter and the type checker only.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=None,
+        metavar="SECONDS",
+        help="Stop any one tool that runs longer than this (default: no limit).",
+    )
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--format", choices=["text", "json", "md", "markdown"], default="text")
     parser.add_argument(

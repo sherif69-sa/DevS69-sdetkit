@@ -162,7 +162,7 @@ def test_doctor_check_handles_empty_output(monkeypatch, tmp_path: Path) -> None:
 def test_doctor_check_full_mode_and_bad_json(monkeypatch, tmp_path: Path, capsys) -> None:
     def _fake_main(args: list[str]) -> int:
         print("not-json")
-        assert args == ["--format", "json", "--all"]
+        assert args == ["--checkup", "--format", "json", "--all"]
         return 3
 
     monkeypatch.setattr(doctor_check.doctor, "main", _fake_main)
@@ -313,7 +313,7 @@ def test_doctor_check_captures_quality_hints_and_hotspots(monkeypatch, tmp_path:
                 }
             )
         )
-        assert args == ["--format", "json", "--pyproject", "--dev"]
+        assert args == ["--checkup", "--format", "json", "--pyproject", "--dev"]
         return 2
 
     monkeypatch.setattr(doctor_check.doctor, "main", _fake_main)

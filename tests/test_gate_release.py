@@ -42,7 +42,7 @@ def test_gate_release_runs_expected_commands(monkeypatch, tmp_path: Path, capsys
         "code_scanning",
         "gate_fast",
     ]
-    assert calls[0][3:] == ["doctor", "--release-full", "--format", "json"]
+    assert calls[0][3:] == ["doctor", "--checkup", "--release-full", "--format", "json"]
     assert calls[1][3:5] == ["security", "scan"]
     assert calls[2][3:6] == ["gate", "fast", "--root"]
 

@@ -1,29 +1,124 @@
 # Doctor
 
-`doctor` is a deterministic readiness verifier for release confidence.
+`sdetkit doctor` diagnoses a project. It runs the project's own linter, type checker and tests
+(ruff, mypy and pytest, configured as the project configures them), reports each problem with
+where it is, what the tool said, a fix and the command that proves the fix, and then runs the
+setup checkup (environment, packaging and repository checks).
+
+```text
+$ sdetkit doctor
+shop: 3 problems found by pytest, mypy and ruff (ran in 5.8s)
+
+1  FAILING TEST  tests/test_cart.py::test_total_with_ten_percent_discount
+   tests/test_cart.py:5 | assert total([100.0], discount=0.10) == 90.0
+   assert 99.0 == 90.0
+   +  where 99.0 = total([100.0], discount=0.1)
+   fix: make the code return what the test expects, or correct the test if its expectation is wrong
+   verify: python -m pytest tests/test_cart.py::test_total_with_ten_percent_discount
+
+2  TYPE ERROR  src/shop/cart.py:10:12 in count()  [return-value]
+   10 | return ",".join(items)
+   Incompatible return value type (got "str", expected "int")
+   fix: return a value of the declared type, or change the declared return type
+   verify: python -m mypy src/shop/cart.py
+
+3  LINT  src/shop/cart.py:1:8  F401 `os` imported but unused
+   1 | import os
+   fix: Remove unused import: `os`; ruff marks this fix safe, and `python -m ruff check --fix --select F401 src/shop/cart.py` applies it
+   verify: python -m ruff check --no-fix --select F401 src/shop/cart.py
+
+tools:
+  ruff         failed   1 finding, 2.7s
+  ruff format  passed   no findings, 0.1s
+  mypy         failed   1 finding, 0.4s
+  pytest       failed   1 failed, 1 passed, 2.6s
+setup checkup: 1 passed, 0 failed, 12 not run (sdetkit doctor --checkup --all runs every check)
+verdict: NO_SHIP (2 problems at or above high severity)
+```
 
 ## Commands
 
-- `sdetkit doctor --all --format json`
-- `sdetkit doctor --dev --ci --deps --clean-tree --repo --format md`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-offline --format json`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-query quality --upgrade-audit-impact-area quality-tooling --upgrade-audit-top 5 --format md`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-manifest-action refresh-pin --upgrade-audit-top 3 --format json`
-- `sdetkit doctor --only pyproject --format json`
+- `sdetkit doctor`: the tools, then the setup checkup.
+- `sdetkit doctor --quick`: the linter and the type checker, without the test suite.
+- `sdetkit doctor --timeout 600`: stop any one tool that runs longer than 600 seconds (no limit
+  by default).
+- `sdetkit doctor --checkup`: the setup checkup only. It runs no project code. Every SDETKit
+  command that runs doctor (`gate fast`, `gate release`, the MCP `doctor` tool, mission control,
+  the evidence pack and others) runs it this way, so the tests never run twice.
+- `sdetkit doctor --checkup --all --format json`
+- `sdetkit doctor --checkup --dev --ci --deps --clean-tree --repo --format md`
+- `sdetkit doctor --checkup --upgrade-audit --upgrade-audit-offline --format json`
+- `sdetkit doctor --checkup --only pyproject --format json`
 - `bash quality.sh doctor`
+
+The checkup flags (`--all`, `--ci`, `--deps`, `--only` and the rest) select checkup checks with or
+without `--checkup`; without it the tools run too.
+
+## Running the project's code
+
+Running the tests runs the project's code (its tests and `conftest.py`), as `sdetkit gate fast`
+does. Run plain `doctor` only on a repository you trust; `--checkup` runs none of it.
+
+## What doctor runs
+
+Each tool runs the way `sdetkit gate fast` runs it: with the project's interpreter (its `.venv`,
+or the interpreter its lock file names), and with the targets and arguments from
+`[tool.sdetkit.gate]`, `[tool.ruff]`, `[tool.mypy]`, the pre-commit hooks or `tox.ini`. Doctor
+adds only what makes the tool write a report a machine can read, and prints every command it ran.
+Commands name the interpreter that ran the tool: `python` when it is the one on `PATH`, its path
+otherwise (a project `.venv` reads as `.venv/bin/python`).
+
+| Tool | What doctor adds | What it reads |
+| --- | --- | --- |
+| ruff | `check --output-format json --no-fix` | each violation's code, file, line, column, message, and whether ruff marks its fix safe |
+| ruff format | `format --check` | each file it would reformat |
+| mypy | `-O json` (mypy 1.11 and later; older versions: `--show-column-numbers --show-error-codes --no-error-summary --no-pretty`) | each error's file, line, column, code and message, with mypy's notes and hints |
+| pytest | `--junitxml=<temp file> -o junit_family=xunit1 --tb=short` | each failed test's id and file, the failing line, pytest's `E` lines, the frames below the test, and modules pytest could not collect |
+
+- A tool the project does not configure (no `[tool.ruff]`, no `[tool.mypy]`, no tests) reads
+  `not run` with the reason. It leaves nothing unchecked that the project asked for.
+- A tool that cannot run here (not installed, the project not importable, stopped by
+  `--timeout`, or `pytest` under `--quick`) reads `not run` with the reason and the command that
+  sets up the environment. The verdict is then `NOT_RUN`: doctor does not call the project
+  healthy.
+- A tool that fails without output doctor can read is a `tool_error` finding that quotes its
+  output.
+- Doctor changes no source file: ruff runs with `--no-fix` even when the project sets
+  `fix = true`. The tools keep their usual caches.
+- Doctor sets `SDETKIT_DOCTOR_NO_TOOLS=1` for every tool it runs, and runs no tools itself while
+  it is set. A test suite that runs `sdetkit doctor` then gets the checkup instead of running
+  itself again.
+
+Severities: a failing test, a type error, a syntax error and a `tool_error` are `high`; a lint
+violation is `medium`; a file ruff would reformat is `low`.
 
 ## Contract
 
-- JSON output includes `schema_version: sdetkit.doctor.v2`.
+- Plain `doctor` writes `schema_version: sdetkit.doctor.v3`. It keeps every key of the checkup
+  (`checks`, `quality`, `score`, `judgment`, `ok` and the rest) and adds:
+  - `findings`: one per problem, most severe first, each with `id`, `tool`, `kind` (`test`,
+    `type`, `lint`, `format`, `tool_error`), `severity`, `location` (`file`, `line`, `column`),
+    `code`, `symbol`, `message`, `evidence` (`source_line` and the tool's own `output` lines),
+    `fix` (`text`, and `safe` when the tool certifies its fix), `verify` (the command, as a list)
+    and `cause_id` (null until root causes group findings);
+  - `tool_runs`: one per tool, with `status` (`passed`, `failed`, `not_run`), `command`,
+    `exit_code`, `duration_ms`, `findings`, `applies`, and `reason` and `next_command` when it did
+    not run;
+  - `verdict`: the shared `sdetkit.verdict.v1` verdict: `NO_SHIP` when a finding is at or above
+    `--fail-on` or a checkup check failed, `REVIEW` when findings are all below it, `NOT_RUN` when
+    a tool that applies did not run or none ran, `SHIP` otherwise.
+- `doctor --checkup` writes `schema_version: sdetkit.doctor.v2`, unchanged.
+- `ok` is false when a checkup check or a finding fails at or above `--fail-on`.
 - Stable check IDs and deterministic JSON ordering.
 - Explicit failure classification in JSON error payloads (for example: `plan_id_mismatch`).
 - Exit codes:
-  - `0`: no check that ran failed at or above the `--fail-on` threshold (default `high`)
-  - `2`: one or more selected checks failed, or contract mismatch in apply-plan flow
+  - `0`: no check that ran and no finding failed at or above the `--fail-on` threshold (default
+    `high`)
+  - `2`: a check or a finding failed at or above it, or contract mismatch in apply-plan flow
 
-## Real-world depth
+## The setup checkup
 
-`doctor` checks production-relevant failure modes:
+The checkup looks at production-relevant failure modes:
 
 - toolchain availability and virtualenv posture
 - dependency graph consistency

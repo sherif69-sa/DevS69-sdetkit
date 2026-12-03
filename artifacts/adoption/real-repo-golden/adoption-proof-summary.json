@@ -13,6 +13,7 @@
               "-m",
               "sdetkit",
               "doctor",
+              "--checkup",
               "--dev",
               "--deps",
               "--clean-tree",
@@ -88,6 +89,7 @@
               "-m",
               "sdetkit",
               "doctor",
+              "--checkup",
               "--release",
               "--format",
               "json"
@@ -181,6 +183,7 @@
         "-m",
         "sdetkit",
         "doctor",
+        "--checkup",
         "--format",
         "json",
         "--out",

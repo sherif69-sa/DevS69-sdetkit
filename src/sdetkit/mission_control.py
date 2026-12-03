@@ -119,7 +119,7 @@ def _execution_args(step_id: str) -> list[str]:
     commands = {
         "gate_fast": [sys.executable, "-m", "sdetkit", "gate", "fast", "--format", "json"],
         "gate_release": [sys.executable, "-m", "sdetkit", "gate", "release", "--format", "json"],
-        "doctor": [sys.executable, "-m", "sdetkit", "doctor"],
+        "doctor": [sys.executable, "-m", "sdetkit", "doctor", "--checkup"],
         "readiness": [sys.executable, "-m", "sdetkit", "readiness"],
     }
     return commands[step_id]
@@ -292,7 +292,7 @@ def _doctor_payload(repo: Path) -> dict[str, Any]:
     try:
         os.chdir(repo)
         with redirect_stdout(captured):
-            doctor.main(["--format", "json"])
+            doctor.main(["--checkup", "--format", "json"])
     finally:
         os.chdir(previous_cwd)
 

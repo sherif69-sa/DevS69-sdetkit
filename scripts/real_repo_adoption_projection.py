@@ -37,7 +37,7 @@ CANONICAL_LANE_SPEC: tuple[dict[str, Any], ...] = (
     {
         "id": "doctor",
         "label": "doctor",
-        "args": ["doctor", "--format", "json", "--out", "build/doctor.json"],
+        "args": ["doctor", "--checkup", "--format", "json", "--out", "build/doctor.json"],
         "artifact": "doctor.json",
         "rc_file": "doctor.rc",
         "expected_rc": 0,

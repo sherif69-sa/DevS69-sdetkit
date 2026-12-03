@@ -1139,7 +1139,17 @@ def main(argv: list[str] | None = None) -> int:
     doctor_json = out_dir / "doctor.json"
     review_json = out_dir / "review.json"
     report["steps"]["doctor_json"] = _run(
-        [sys.executable, "-m", "sdetkit", "doctor", "--format", "json", "--out", str(doctor_json)],
+        [
+            sys.executable,
+            "-m",
+            "sdetkit",
+            "doctor",
+            "--checkup",
+            "--format",
+            "json",
+            "--out",
+            str(doctor_json),
+        ],
         allow_fail=True,
         env={**os.environ, "PYTHONPATH": "src"},
     )

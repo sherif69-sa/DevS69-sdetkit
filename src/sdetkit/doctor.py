@@ -32,7 +32,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from . import _toml
+from . import _toml, doctor_tool_report
 from . import upgrade_audit as upgrade_audit
 from .doctor_advice import (
     _attach_next_action,
@@ -102,6 +102,7 @@ from .doctor_policy import (
     _resolve_policy_path,
     _resolve_threshold,
 )
+from .doctor_tools import run_tools, tools_disabled
 from .doctor_upgrade_audit import _check_upgrade_audit
 from .doctor_upgrade_audit import _string_list as _string_list
 from .import_hazards import find_stdlib_shadowing
@@ -541,6 +542,7 @@ def _baseline_cmd(argv: list[str]) -> int:
     snap.parent.mkdir(parents=True, exist_ok=True)
 
     base = [
+        "--checkup",
         "--dev",
         "--ci",
         "--deps",
@@ -693,7 +695,7 @@ def _doctor_cortex_main(argv: list[str]) -> int | None:
 
     captured = io.StringIO()
     with redirect_stdout(captured):
-        rc = main([*inner_args, "--format", "json"])
+        rc = main([*inner_args, "--checkup", "--format", "json"])
 
     raw = captured.getvalue()
     try:
@@ -1246,9 +1248,20 @@ def _finalize_payload(
         data["explain"] = _build_explain_payload(data)
 
 
+def _runs_tools(ns: argparse.Namespace) -> bool:
+    """Plain doctor runs the project's tools; the checkup and its history modes do not."""
+
+    if ns.checkup or tools_disabled():
+        return False
+    return not (
+        ns.enterprise_next_pass_only or ns.enterprise_rerun_failed or ns.enterprise_rerun_high
+    )
+
+
 # Options that take a value: the `baseline` subcommand scan in main() skips their argument.
 _OPTIONS_WITH_VALUE = {
     "--format",
+    "--timeout",
     "--fail-on",
     "--policy",
     "--out",
@@ -1428,17 +1441,38 @@ def main(argv: list[str] | None = None) -> int:
 
     gate_ok, failed_checks = _evaluate_results(ns, root, data, score_items, _is_selected)
 
+    is_json = bool(ns.format == "json" or ns.json)
+    tool_report = None
+    threshold = str(data["policy"]["fail_on"])
+    if _runs_tools(ns):
+        show_progress = not is_json and ns.format == "text" and not ns.pr
+        tool_report = run_tools(
+            root,
+            quick=bool(ns.quick),
+            timeout=ns.timeout,
+            progress=doctor_tool_report.progress_printer() if show_progress else None,
+        )
+        gate_ok = doctor_tool_report.attach(data, tool_report, threshold) and gate_ok
+
     _finalize_payload(ns, root, data, gate_ok, failed_checks)
+    if tool_report is not None:
+        data["verdict"] = doctor_tool_report.build_doctor_verdict(data, tool_report, threshold)
 
     if ns.enterprise_next_pass_only:
         return _emit_next_pass_only(ns, data)
 
     _attach_next_action(data)
-    is_json = bool(ns.format == "json" or ns.json)
+    card = doctor_tool_report.next_action_card(data) if tool_report is not None else None
+    if card is not None:
+        data["next_action"] = card
     if is_json:
         output = json.dumps(data, sort_keys=True) + "\n"
     elif ns.format == "md" or ns.pr:
         output = _format_doctor_markdown(data)
+        if tool_report is not None:
+            output = doctor_tool_report.render_markdown(tool_report) + output
+    elif tool_report is not None:
+        output = doctor_tool_report.render_text(data, tool_report, root.name or "project")
     else:
         output = _render_text_report(ns, data)
 

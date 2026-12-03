@@ -94,7 +94,7 @@ run_test_bootstrap() {
   PYTHONPATH=src python -m sdetkit.test_bootstrap_contract --strict
   PYTHONPATH=src python -m sdetkit.test_bootstrap_validate --strict
 }
-run_doctor() { python -m sdetkit doctor --dev --ci --deps --repo --upgrade-audit --format md; }
+run_doctor() { python -m sdetkit doctor --checkup --dev --ci --deps --repo --upgrade-audit --format md; }
 run_gate_fast() { python -m sdetkit gate fast; }
 run_full_test() { need_cmd pytest; run_test_bootstrap; python -m pytest -q -o addopts=; }
 run_test() { need_cmd pytest; run_test_bootstrap; python -m pytest; }

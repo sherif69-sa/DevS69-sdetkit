@@ -25,6 +25,7 @@ from .project_env import (
     resolve_project_python,
     setup_command,
 )
+from .project_env import mypy_command as _mypy_command
 
 AVAILABLE_STEPS = [
     "ruff_fix",
@@ -652,14 +653,6 @@ def _mark_checkout_problem(
             _mark_environment_problem(step, problem.reason, next_command)
 
 
-def _mypy_command(env: ProjectPython, args: tuple[str, ...]) -> list[str]:
-    cmd = [*env.runner("mypy"), *args]
-    if cmd[0] != env.executable and not any(a.startswith("--python-executable") for a in args):
-        # SDETKit's mypy checks the project's code against the project's installed packages.
-        cmd.append(f"--python-executable={env.executable}")
-    return cmd
-
-
 def _run_fast(ns: argparse.Namespace) -> int:
     root = Path(ns.root).resolve()
     only = _parse_step_filter(ns.only)
@@ -769,6 +762,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 "-m",
                 "sdetkit",
                 "doctor",
+                "--checkup",
                 "--format",
                 "json",
             ]
@@ -779,6 +773,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 "-m",
                 "sdetkit",
                 "doctor",
+                "--checkup",
                 *config.doctor_args,
                 "--fail-on",
                 fail_on,
@@ -1022,13 +1017,23 @@ def _normalize_release_steps(steps: list[dict[str, Any]], root: Path) -> list[di
 def _release_commands(ns: argparse.Namespace, root: Path) -> list[tuple[str, list[str]]]:
     code_scan_out = Path(getattr(ns, "code_scan_out", "build/code-scanning.sarif")).as_posix()
     gate_profile = str(getattr(ns, "profile", "strict") or "strict")
-    doctor_cmd = [sys.executable, "-m", "sdetkit", "doctor", "--release", "--format", "json"]
+    doctor_cmd = [
+        sys.executable,
+        "-m",
+        "sdetkit",
+        "doctor",
+        "--checkup",
+        "--release",
+        "--format",
+        "json",
+    ]
     if ns.release_full:
         doctor_cmd = [
             sys.executable,
             "-m",
             "sdetkit",
             "doctor",
+            "--checkup",
             "--release-full",
             "--format",
             "json",
@@ -1038,7 +1043,7 @@ def _release_commands(ns: argparse.Namespace, root: Path) -> list[tuple[str, lis
         return [
             (
                 "doctor_release",
-                [sys.executable, "-m", "sdetkit", "doctor", "--format", "json"],
+                [sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--format", "json"],
             ),
             (
                 "gate_fast",

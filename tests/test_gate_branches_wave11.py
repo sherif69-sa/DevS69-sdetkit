@@ -84,7 +84,7 @@ def test_run_fast_covers_strict_ci_mypy_and_pytest_arg_splitting(
     assert rc == 0
     joined = [" ".join(c) for c in calls]
     assert any(
-        "doctor --dev --ci --deps --clean-tree --repo --fail-on medium --format json" in x
+        "doctor --checkup --dev --ci --deps --clean-tree --repo --fail-on medium --format json" in x
         for x in joined
     )
     assert any("ci validate-templates --root" in x and "--strict" in x for x in joined)
