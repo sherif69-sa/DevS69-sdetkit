@@ -35,6 +35,8 @@ source
 
 Each failed doctor check becomes a diagnosis with a stable id, category, severity, confidence, safe symptoms, public-safe evidence metadata, prescriptions, next commands, and verification commands.
 
+A check that did not run (`status: not_run`) is not a diagnosis. `confidence` is the confidence the source doctor run measured, and it is `null` when the source report has none. `score` is `null` when no doctor check ran.
+
 Quality-only `failed_check_ids` are preserved as observations instead of diagnoses. Diagnosis records are reserved for concrete failed doctor checks so a passing doctor payload does not become a failing diagnosis payload because of auxiliary quality metadata.
 
 The adapter intentionally does not re-emit raw doctor evidence or raw fix text. Raw details remain in the source doctor JSON, while the diagnosis contract records counts and verification commands. This keeps the diagnosis output safe to store in build artifacts and reports.

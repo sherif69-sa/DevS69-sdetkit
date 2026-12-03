@@ -1457,8 +1457,13 @@ def doctor_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> Jso
     next_action = payload.get("next_action") or {}
     failed_checks = (payload.get("quality") or {}).get("failed_check_ids", [])
     status_label = "PASS" if ok else "FAIL"
+    # No check ran: the score is null, so say so instead of printing None%.
+    score_text = f"{score}%" if isinstance(score, int) else "not measured"
+    quality = payload.get("quality") or {}
+    ran = int(quality.get("passed_checks", 0) or 0) + int(quality.get("failed_checks", 0) or 0)
+    selected = int(quality.get("selected_checks", 0) or 0)
     text = (
-        f"### SDETKit doctor: {status_label} (score: {score}%)\n\n"
+        f"### SDETKit doctor: {status_label} (score: {score_text}, {ran} of {selected} checks ran)\n\n"
         f"**Judgment**: {judgment.get('summary', 'No summary')}\n"
         f"**Next move**: {(judgment.get('top_judgment') or {}).get('next_move', 'No immediate action required.')}\n"
     )

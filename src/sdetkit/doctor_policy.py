@@ -6,13 +6,14 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from .doctor_base import SEVERITY_ORDER, _make_check
+from .doctor_base import SEVERITY_ORDER, _check_ran, _make_check
 from .security import safe_path
 
 
-def _calculate_score(checks: list[bool]) -> int:
+def _calculate_score(checks: list[bool]) -> int | None:
+    """The percentage of the checks that ran which passed; None when no check ran."""
     if not checks:
-        return 100
+        return None
     passed = sum(1 for item in checks if item)
     return round((passed / len(checks)) * 100)
 
@@ -81,6 +82,8 @@ def _evaluate_gate(checks: dict[str, dict[str, Any]], threshold: str) -> tuple[b
     gate = SEVERITY_ORDER[threshold]
     for check_id in sorted(checks):
         item = checks[check_id]
+        if not _check_ran(item):
+            continue  # a check that did not run cannot fail the gate
         require_ok = item.get("meta", {}).get("require_ok", True)
         if not require_ok:
             continue

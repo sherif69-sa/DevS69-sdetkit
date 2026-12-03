@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from .doctor_advice import _evidence_next_commands, _surface_consistency
-from .doctor_base import CHECK_ORDER, EVIDENCE_MANIFEST_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION
+from .doctor_base import (
+    CHECK_ORDER,
+    EVIDENCE_MANIFEST_SCHEMA_VERSION,
+    EVIDENCE_SCHEMA_VERSION,
+    _score_or_none,
+    _score_text,
+)
 
 
 def _evidence_diagnostics_rows(checks: dict[str, Any]) -> list[dict[str, Any]]:
@@ -215,7 +221,7 @@ def _write_evidence(
         "profile": profile,
         "include": include,
         "ok": bool(data.get("ok")),
-        "score": int(data.get("score", 0)),
+        "score": _score_or_none(data.get("score")),
         "policy": data.get("policy", {}),
         "quality": quality,
         "summary": {
@@ -249,7 +255,7 @@ def _write_evidence(
         "# SDETKit doctor evidence",
         "",
         f"- overall: {'PASS' if evidence_payload['ok'] else 'FAIL'}",
-        f"- score: {evidence_payload['score']}%",
+        f"- score: {_score_text(evidence_payload['score'])}",
         (
             "- quality: "
             f"{evidence_payload['summary']['passed_checks']} passed / "
@@ -329,7 +335,7 @@ def _write_evidence(
         "profile": profile,
         "include": include,
         "ok": bool(evidence_payload["ok"]),
-        "score": int(evidence_payload["score"]),
+        "score": _score_or_none(evidence_payload["score"]),
         "summary": {
             "selected_checks": len(evidence_payload["selected_check_ids"]),
             "failed_checks": len(evidence_payload["failed_checks"]),

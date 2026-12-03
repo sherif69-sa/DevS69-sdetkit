@@ -15,7 +15,9 @@ from .doctor_base import (
     EXIT_OK,
     SCHEMA_VERSION,
     SEVERITY_ORDER,
+    _check_ran,
     _read_text,
+    _score_text,
     _stable_json,
     _write_out_file,
 )
@@ -77,6 +79,22 @@ def _new_snapshot_evidence(snapshot_text: str, current: dict[str, Any]) -> list[
     return new_items
 
 
+def _status_label(item: dict[str, Any]) -> str:
+    """PASS or FAIL for a check that ran; NOT RUN for one that did not."""
+    if not _check_ran(item):
+        return "NOT RUN"
+    return "PASS" if item.get("ok") else "FAIL"
+
+
+def _checks_ran_text(quality: object) -> str:
+    """How many of the selected checks ran, such as `1 of 13 checks ran`."""
+    if not isinstance(quality, dict):
+        return "no checks ran"
+    ran = int(quality.get("passed_checks", 0) or 0) + int(quality.get("failed_checks", 0) or 0)
+    selected = int(quality.get("selected_checks", 0) or 0)
+    return f"{ran} of {selected} checks ran"
+
+
 def _format_doctor_markdown(data: dict[str, Any]) -> str:
     checks = data.get("checks", {})
     ordered_ids = sorted(checks)
@@ -84,12 +102,12 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
     lines = [
         "### SDET Doctor Report",
         f"- overall: {'PASS' if data.get('ok') else 'FAIL'}",
-        f"- score: {data.get('score')}%",
+        f"- score: {_score_text(data.get('score'))} ({_checks_ran_text(quality)})",
         (
             "- quality: "
             f"{quality.get('passed_checks', 0)} passed / "
             f"{quality.get('failed_checks', 0)} failed / "
-            f"{quality.get('skipped_checks', 0)} skipped"
+            f"{quality.get('skipped_checks', 0)} not run"
         ),
         "",
         "| Check | Severity | Status | Summary |",
@@ -98,13 +116,13 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
     for check_id in ordered_ids:
         item = checks[check_id]
         lines.append(
-            f"| `{check_id}` | {item.get('severity', 'medium')} | {'PASS' if item.get('ok') else 'FAIL'} | {item.get('summary') or ''} |"
+            f"| `{check_id}` | {item.get('severity', 'medium')} | {_status_label(item)} | {item.get('summary') or ''} |"
         )
 
     action_rows: list[tuple[int, str, str]] = []
     for check_id in ordered_ids:
         item = checks[check_id]
-        if item.get("ok"):
+        if not _check_ran(item) or item.get("ok"):
             continue
         severity = str(item.get("severity", "medium"))
         rank = SEVERITY_ORDER.get(severity, SEVERITY_ORDER["medium"])
@@ -114,9 +132,13 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
     lines.append("")
     lines.append("#### Quality summary")
     if isinstance(quality, dict) and quality:
-        lines.append(
-            f"- pass rate: {quality.get('pass_rate', 0)}% across {quality.get('actionable_checks', 0)} actionable check(s)"
-        )
+        pass_rate = quality.get("pass_rate")
+        if pass_rate is None:
+            lines.append("- pass rate: none, no check ran")
+        else:
+            lines.append(
+                f"- pass rate: {pass_rate}% across {quality.get('actionable_checks', 0)} check(s) that ran"
+            )
         lines.append(
             f"- highest failure severity: {quality.get('highest_failure_severity', 'none')}"
         )
@@ -127,6 +149,9 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
             )
         else:
             lines.append("- failing checks: none")
+        not_run = quality.get("not_run_check_ids", [])
+        if isinstance(not_run, list) and not_run:
+            lines.append("- not run: " + ", ".join(f"`{check_id}`" for check_id in not_run))
         lines.append(
             f"- hint coverage: {quality.get('hint_count', 0)} hint(s), {quality.get('fix_count', 0)} fix item(s), {quality.get('evidence_count', 0)} evidence item(s)"
         )
@@ -158,7 +183,7 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
     has_evidence = False
     for check_id in ordered_ids:
         item = checks[check_id]
-        if item.get("ok"):
+        if not _check_ran(item) or item.get("ok"):
             continue
         evidence = item.get("evidence", [])
         if not evidence:
@@ -234,7 +259,9 @@ def _format_doctor_markdown(data: dict[str, Any]) -> str:
 
 def _render_text_report(ns: argparse.Namespace, data: dict[str, Any]) -> str:
     """Render the default plain-text report."""
-    lines = [f"doctor score: {data['score']}%"]
+    lines = [
+        f"doctor score: {_score_text(data.get('score'))} ({_checks_ran_text(data.get('quality'))})"
+    ]
     judgment = data.get("judgment", {})
     if isinstance(judgment, dict):
         lines.append(
@@ -244,7 +271,7 @@ def _render_text_report(ns: argparse.Namespace, data: dict[str, Any]) -> str:
     checks = data.get("checks", {})
     for key in sorted(checks):
         item = checks[key]
-        marker = "OK" if item.get("ok") else "FAIL"
+        marker = {"PASS": "OK", "FAIL": "FAIL"}.get(_status_label(item), "NOT RUN")
         lines.append(f"[{marker}] {key}: {item.get('summary') or ''}")
     top = judgment.get("top_judgment", {}) if isinstance(judgment, dict) else {}
     if isinstance(top, dict) and top.get("next_move"):

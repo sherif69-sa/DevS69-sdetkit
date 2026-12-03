@@ -5,6 +5,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .doctor_base import _score_or_none, _score_text
+
 SCHEMA_VERSION = "sdetkit.doctor_report.v1"
 
 AUTHORITY_BOUNDARY = {
@@ -247,7 +249,7 @@ def _summary(
 ) -> dict[str, object]:
     quality = _as_mapping(payload.get("quality"))
     return {
-        "score": _int(payload.get("score")),
+        "score": _score_or_none(payload.get("score")),
         "ok": _bool(payload.get("ok")),
         "selected_checks": _int(quality.get("selected_checks")),
         "actionable_checks": _int(quality.get("actionable_checks")),
@@ -351,7 +353,7 @@ def render_doctor_report_markdown(contract: Mapping[str, object]) -> str:
         "## Status",
         f"- status: `{_string(contract.get('status'), 'unknown')}`",
         f"- confidence: `{_string(contract.get('confidence'), 'low')}`",
-        f"- score: `{_int(summary.get('score'))}%`",
+        f"- score: `{_score_text(summary.get('score'))}`",
         f"- findings: `{_int(summary.get('finding_count'))}`",
         f"- failure_vectors: `{_int(summary.get('failure_vector_count'))}`",
         "",

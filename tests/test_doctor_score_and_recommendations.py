@@ -23,7 +23,8 @@ def test_doctor_reports_score_and_recommendations_on_failure(tmp_path: Path, mon
     data = json.loads(capsys.readouterr().out)
 
     assert rc == 2
-    assert data["score"] == 0
+    # Two checks ran (clean_tree and stdlib_shadowing) and one of them failed.
+    assert data["score"] == 50
     assert data["checks"]["clean_tree"]["ok"] is False
     assert any("Commit or stash pending changes" in item for item in data["recommendations"])
 
