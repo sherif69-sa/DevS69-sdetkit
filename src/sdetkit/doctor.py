@@ -28,12 +28,11 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from importlib import metadata
+from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
 
 from . import _toml, doctor_tool_report
-from . import upgrade_audit as upgrade_audit
 from .doctor_advice import (
     _attach_next_action,
     _build_explain_payload,
@@ -42,17 +41,11 @@ from .doctor_advice import (
     _recommendations,
     _surface_consistency,
 )
-from .doctor_advice import _evidence_next_commands as _evidence_next_commands
-from .doctor_advice import _format_next_action_text as _format_next_action_text
-from .doctor_advice import _next_action_card as _next_action_card
 from .doctor_args import (
     _apply_profile_and_selection,
     _build_doctor_parser,
     _expand_check_groups,
     _split_cortex_args,
-)
-from .doctor_base import (
-    ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION as ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION,
 )
 from .doctor_base import (
     CHECK_ORDER,
@@ -66,35 +59,17 @@ from .doctor_base import (
     _parse_check_csv,
     _write_out_file,
 )
-from .doctor_base import DEFAULT_RELEASE_FRESHNESS_BUCKETS as DEFAULT_RELEASE_FRESHNESS_BUCKETS
-from .doctor_base import ENTERPRISE_RERUN_FAILED_COMMAND as ENTERPRISE_RERUN_FAILED_COMMAND
-from .doctor_base import ENTERPRISE_RERUN_HIGH_COMMAND as ENTERPRISE_RERUN_HIGH_COMMAND
-from .doctor_base import EVIDENCE_INCLUDES as EVIDENCE_INCLUDES
-from .doctor_base import EVIDENCE_MANIFEST_SCHEMA_VERSION as EVIDENCE_MANIFEST_SCHEMA_VERSION
-from .doctor_base import EVIDENCE_PROFILES as EVIDENCE_PROFILES
-from .doctor_base import EVIDENCE_SCHEMA_VERSION as EVIDENCE_SCHEMA_VERSION
-from .doctor_base import EXIT_OK as EXIT_OK
-from .doctor_base import NEXT_PASS_SCHEMA_VERSION as NEXT_PASS_SCHEMA_VERSION
-from .doctor_base import _int_value as _int_value
-from .doctor_base import _read_text as _read_text
-from .doctor_base import _stable_json as _stable_json
 from .doctor_enterprise import (
     _build_enterprise_insights,
     _emit_next_pass_only,
     _load_adaptive_failure_bundle_signal,
 )
-from .doctor_evidence import _evidence_diagnostics_rows as _evidence_diagnostics_rows
-from .doctor_evidence import _select_evidence_rows as _select_evidence_rows
-from .doctor_evidence import _structured_recommendations as _structured_recommendations
-from .doctor_evidence import _write_evidence as _write_evidence
 from .doctor_output import (
     _apply_snapshot_options,
     _format_doctor_markdown,
     _render_text_report,
     _write_outputs,
 )
-from .doctor_output import _evidence_identity as _evidence_identity
-from .doctor_output import _new_snapshot_evidence as _new_snapshot_evidence
 from .doctor_policy import (
     _apply_policy,
     _calculate_score,
@@ -104,13 +79,53 @@ from .doctor_policy import (
 )
 from .doctor_tools import run_tools, tools_disabled
 from .doctor_upgrade_audit import _check_upgrade_audit
-from .doctor_upgrade_audit import _string_list as _string_list
 from .import_hazards import find_stdlib_shadowing
 from .intelligence.judgment import build_judgment, load_latest_previous_payload
 from .repo_model import build_repo_model
 from .security import SecurityError
 from .utils.bools import coerce_bool
 from .worktree import uncommitted_changes
+
+# Names that moved to the doctor_* modules when this module was split up stay
+# importable from here (`from sdetkit.doctor import NAME`): each is loaded from its new
+# module the first time it is asked for, so this module imports none of them unused.
+_MOVED: dict[str, str] = {
+    "ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION": "doctor_base",
+    "DEFAULT_RELEASE_FRESHNESS_BUCKETS": "doctor_base",
+    "ENTERPRISE_RERUN_FAILED_COMMAND": "doctor_base",
+    "ENTERPRISE_RERUN_HIGH_COMMAND": "doctor_base",
+    "EVIDENCE_INCLUDES": "doctor_base",
+    "EVIDENCE_MANIFEST_SCHEMA_VERSION": "doctor_base",
+    "EVIDENCE_PROFILES": "doctor_base",
+    "EVIDENCE_SCHEMA_VERSION": "doctor_base",
+    "EXIT_OK": "doctor_base",
+    "NEXT_PASS_SCHEMA_VERSION": "doctor_base",
+    "_evidence_diagnostics_rows": "doctor_evidence",
+    "_evidence_identity": "doctor_output",
+    "_evidence_next_commands": "doctor_advice",
+    "_format_next_action_text": "doctor_advice",
+    "_int_value": "doctor_base",
+    "_new_snapshot_evidence": "doctor_output",
+    "_next_action_card": "doctor_advice",
+    "_read_text": "doctor_base",
+    "_select_evidence_rows": "doctor_evidence",
+    "_stable_json": "doctor_base",
+    "_string_list": "doctor_upgrade_audit",
+    "_structured_recommendations": "doctor_evidence",
+    "_write_evidence": "doctor_evidence",
+}
+_MOVED_MODULES = frozenset({"upgrade_audit"})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _MOVED_MODULES:
+        value: Any = import_module(f"{__package__}.{name}")
+    elif name in _MOVED:
+        value = getattr(import_module(f"{__package__}.{_MOVED[name]}"), name)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
 
 
 def _run(cmd: list[str], *, cwd: str | Path | None = None) -> tuple[int, str, str]:

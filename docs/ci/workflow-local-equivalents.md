@@ -269,6 +269,8 @@ Local equivalent command:
 python -m sdetkit workflow-governance-report --root . --format text
 ```
 
+CodeQL runs twice: the `codeql` job analyses the Python code in `src` and `tools` (`.github/codeql-config.yml`), and the `codeql-actions` job analyses the workflows and composite actions (`.github/codeql-actions-config.yml`). Both use the `security-and-quality` queries; their alerts are on the Security tab under Code scanning.
+
 ## `.github/workflows/versioning.yml`
 
 Local equivalent command:

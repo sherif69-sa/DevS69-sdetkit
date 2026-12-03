@@ -24,6 +24,7 @@ import argparse
 import concurrent.futures
 import difflib
 import hashlib
+import importlib
 import importlib.metadata as importlib_metadata
 import importlib.resources as importlib_resources
 import json
@@ -53,22 +54,8 @@ from .repo_base import (
     _repo_rule_id,
     _severity_rank,
 )
-from .repo_base import AllowlistRule as AllowlistRule
-from .repo_base import Finding as Finding
-from .repo_inventory import INVENTORY_STRICT_MAX_FILES_DEFAULT as INVENTORY_STRICT_MAX_FILES_DEFAULT
-from .repo_inventory import INVENTORY_STRICT_MAX_FILES_ENV as INVENTORY_STRICT_MAX_FILES_ENV
-from .repo_inventory import SKIP_DIRS as SKIP_DIRS
-from .repo_inventory import SKIP_FILES as SKIP_FILES
-from .repo_inventory import FileInfo as FileInfo
 from .repo_inventory import RepoRuleExecutionContext, _FileInventoryCache, _repo_audit_tree_sig
-from .repo_inventory import _inventory_for_root as _inventory_for_root
-from .repo_inventory import _iter_files as _iter_files
-from .repo_inventory import (
-    _resolve_inventory_strict_max_files as _resolve_inventory_strict_max_files,
-)
 from .repo_ops import _render_repo_ops, build_repo_ops_report
-from .repo_ops import _repo_ops_capabilities as _repo_ops_capabilities
-from .repo_policy import _allowlist_status as _allowlist_status
 from .repo_policy import (
     _apply_repo_audit_policy,
     _baseline_diff,
@@ -81,14 +68,6 @@ from .repo_policy import (
     _resolve_repo_audit_policy,
     _write_repo_baseline,
 )
-from .repo_policy import _as_str_list as _as_str_list
-from .repo_policy import _finding_matches_glob as _finding_matches_glob
-from .repo_policy import _load_repo_audit_config as _load_repo_audit_config
-from .repo_policy import _normalized_allowlist_entry as _normalized_allowlist_entry
-from .repo_policy import _parse_iso_date as _parse_iso_date
-from .repo_policy import _repo_audit_profile_defaults as _repo_audit_profile_defaults
-from .repo_policy import _repo_finding_fingerprint as _repo_finding_fingerprint
-from .repo_policy import _today_date as _today_date
 from .repo_pr import (
     _build_pr_body,
     _deterministic_commit_message,
@@ -96,10 +75,7 @@ from .repo_pr import (
     _parse_remote_repo,
     _unified_diff_for_edit,
 )
-from .repo_precommit import _build_precommit_entry as _build_precommit_entry
 from .repo_precommit import _default_precommit_config, _precommit_diff, _update_precommit_yaml
-from .repo_precommit import _precommit_hook_item as _precommit_hook_item
-from .repo_render import _UTC as _UTC
 from .repo_render import (
     _aggregate_totals,
     _generate_sbom,
@@ -112,37 +88,75 @@ from .repo_render import (
     _to_ide_diagnostics,
     _to_posix_relpath,
 )
-from .repo_render import _audit_check_sort_key as _audit_check_sort_key
-from .repo_render import _audit_finding_sort_key as _audit_finding_sort_key
-from .repo_render import _audit_sorted_payload as _audit_sorted_payload
-from .repo_render import _git_commit_sha as _git_commit_sha
-from .repo_render import _score as _score
-from .repo_render import _sorted_dict_items as _sorted_dict_items
-from .repo_render import _to_sarif as _to_sarif
-from .repo_scan import BIDI_HIDDEN_CODEPOINTS as BIDI_HIDDEN_CODEPOINTS
-from .repo_scan import HIGH_ENTROPY_TOKEN as HIGH_ENTROPY_TOKEN
-from .repo_scan import PRIVATE_KEY_FILES as PRIVATE_KEY_FILES
-from .repo_scan import PRIVATE_KEY_SUFFIXES as PRIVATE_KEY_SUFFIXES
-from .repo_scan import SECRET_PATTERNS as SECRET_PATTERNS
-from .repo_scan import SENSITIVE_WORD_PATTERNS as SENSITIVE_WORD_PATTERNS
-from .repo_scan import SENSITIVE_WORDS as SENSITIVE_WORDS
-from .repo_scan import UNPINNED_DEP_RE as UNPINNED_DEP_RE
-from .repo_scan import WORKFLOW_USE_RE as WORKFLOW_USE_RE
-from .repo_scan import _apply_baseline as _apply_baseline
 from .repo_scan import _apply_fixes, _load_baseline, run_checks
-from .repo_scan import _changed_files as _changed_files
-from .repo_scan import _fix_text as _fix_text
-from .repo_scan import _line_for_offset as _line_for_offset
-from .repo_scan import _looks_like_secret_token as _looks_like_secret_token
-from .repo_scan import _safe_snippet as _safe_snippet
-from .repo_scan import _scan_dependency_hygiene as _scan_dependency_hygiene
-from .repo_scan import _scan_python_ast as _scan_python_ast
-from .repo_scan import _scan_workflow as _scan_workflow
-from .repo_scan import _shannon_entropy as _shannon_entropy
 from .report import build_run_record, diff_runs, load_run_record
 from .security import SecurityError, ensure_allowed_scheme, safe_path
 from .utils.atomicio import atomic_write_text
 from .utils.bools import coerce_bool
+
+# Names that moved to the repo_* modules when this module was split up stay
+# importable from here (`from sdetkit.repo import NAME`): each is loaded from its new
+# module the first time it is asked for, so this module imports none of them unused.
+_MOVED: dict[str, str] = {
+    "AllowlistRule": "repo_base",
+    "BIDI_HIDDEN_CODEPOINTS": "repo_scan",
+    "FileInfo": "repo_inventory",
+    "Finding": "repo_base",
+    "HIGH_ENTROPY_TOKEN": "repo_scan",
+    "INVENTORY_STRICT_MAX_FILES_DEFAULT": "repo_inventory",
+    "INVENTORY_STRICT_MAX_FILES_ENV": "repo_inventory",
+    "PRIVATE_KEY_FILES": "repo_scan",
+    "PRIVATE_KEY_SUFFIXES": "repo_scan",
+    "SECRET_PATTERNS": "repo_scan",
+    "SENSITIVE_WORDS": "repo_scan",
+    "SENSITIVE_WORD_PATTERNS": "repo_scan",
+    "SKIP_DIRS": "repo_inventory",
+    "SKIP_FILES": "repo_inventory",
+    "UNPINNED_DEP_RE": "repo_scan",
+    "WORKFLOW_USE_RE": "repo_scan",
+    "_UTC": "repo_render",
+    "_allowlist_status": "repo_policy",
+    "_apply_baseline": "repo_scan",
+    "_as_str_list": "repo_policy",
+    "_audit_check_sort_key": "repo_render",
+    "_audit_finding_sort_key": "repo_render",
+    "_audit_sorted_payload": "repo_render",
+    "_build_precommit_entry": "repo_precommit",
+    "_changed_files": "repo_scan",
+    "_finding_matches_glob": "repo_policy",
+    "_fix_text": "repo_scan",
+    "_git_commit_sha": "repo_render",
+    "_inventory_for_root": "repo_inventory",
+    "_iter_files": "repo_inventory",
+    "_line_for_offset": "repo_scan",
+    "_load_repo_audit_config": "repo_policy",
+    "_looks_like_secret_token": "repo_scan",
+    "_normalized_allowlist_entry": "repo_policy",
+    "_parse_iso_date": "repo_policy",
+    "_precommit_hook_item": "repo_precommit",
+    "_repo_audit_profile_defaults": "repo_policy",
+    "_repo_finding_fingerprint": "repo_policy",
+    "_repo_ops_capabilities": "repo_ops",
+    "_resolve_inventory_strict_max_files": "repo_inventory",
+    "_safe_snippet": "repo_scan",
+    "_scan_dependency_hygiene": "repo_scan",
+    "_scan_python_ast": "repo_scan",
+    "_scan_workflow": "repo_scan",
+    "_score": "repo_render",
+    "_shannon_entropy": "repo_scan",
+    "_sorted_dict_items": "repo_render",
+    "_to_sarif": "repo_render",
+    "_today_date": "repo_policy",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _MOVED:
+        value: Any = getattr(importlib.import_module(f"{__package__}.{_MOVED[name]}"), name)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
 
 
 def _changed_tree(changed: set[str]) -> set[str]:

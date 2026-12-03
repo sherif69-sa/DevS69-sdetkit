@@ -1,0 +1,7 @@
+name: "sdetkit codeql config for GitHub Actions"
+# The workflows in .github/workflows and the composite actions (action.yml,
+# verify-change/action.yml). The workflow files under tests/ are fixtures.
+queries:
+  - uses: security-and-quality
+paths-ignore:
+  - tests

@@ -8,8 +8,8 @@
   "baseline_main_sha": "af5c030d88fcfff4b1386d71b75d3a724c429435",
   "budgets": {
     "maximum_heavy_workflow_count": 1,
-    "maximum_metadata_drift_occurrence_count": 6,
-    "maximum_metadata_drift_workflow_count": 3,
+    "maximum_metadata_drift_occurrence_count": 3,
+    "maximum_metadata_drift_workflow_count": 2,
     "maximum_monolithic_workflow_count": 0,
     "maximum_unpinned_action_count": 0,
     "maximum_workflow_count": 22,
