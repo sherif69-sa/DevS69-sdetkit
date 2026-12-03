@@ -164,12 +164,14 @@ def _display(cmd: Sequence[str], root: Path) -> list[str]:
         shown[0] = exe.resolve().relative_to(root.resolve()).as_posix()
         return shown
     except (OSError, ValueError):
+        # Not inside the project (or not resolvable): try the PATH python next.
         pass
     on_path = _python_on_path()
     try:
         if on_path and os.path.samefile(on_path, exe):
             shown[0] = "python"
     except OSError:
+        # One of the two files cannot be read: keep the full path, which is still correct.
         pass
     return shown
 
@@ -248,7 +250,7 @@ class _Runner:
         if self.progress:
             self.progress(run.tool, run)
 
-    def exec(self, cmd: Sequence[str]) -> _Result:
+    def run_command(self, cmd: Sequence[str]) -> _Result:
         return _run(cmd, self.root, self.timeout)
 
     # ruff check ---------------------------------------------------------------------------
@@ -261,7 +263,7 @@ class _Runner:
         cmd = [*ruff, "check", "--output-format", "json", "--no-fix", *plan.args]
         shown = _display(cmd, self.root)
         self.start("ruff")
-        result = self.exec(cmd)
+        result = self.run_command(cmd)
         unrunnable = _unrunnable("ruff", cmd[0], shown, result, setup, self.timeout)
         if unrunnable:
             self.add(unrunnable)
@@ -290,7 +292,7 @@ class _Runner:
         cmd = [*ruff, "format", "--check", *plan.args]
         shown = _display(cmd, self.root)
         self.start("ruff format")
-        result = self.exec(cmd)
+        result = self.run_command(cmd)
         unrunnable = _unrunnable("ruff format", cmd[0], shown, result, setup, self.timeout)
         if unrunnable:
             self.add(unrunnable)
@@ -323,11 +325,11 @@ class _Runner:
         read_as = "json"
         for args in (plan.args, *plan.more):
             cmd = [*mypy_command(env, args), "-O", "json"]
-            result = self.exec(cmd)
+            result = self.run_command(cmd)
             if result.exit_code == 2 and "-O" in result.output and "unrecognized" in result.output:
                 # mypy before 1.11 has no JSON output: read its one-line messages instead.
                 cmd = [*mypy_command(env, args), *_MYPY_TEXT_FLAGS]
-                result = self.exec(cmd)
+                result = self.run_command(cmd)
                 read_as = "text"
             shown = _display(cmd, self.root)
             commands.append(shown)
@@ -389,7 +391,7 @@ class _Runner:
             ]
             shown = _display([*python, "-m", "pytest", *plan.args], self.root)
             self.start("pytest")
-            result = self.exec(cmd)
+            result = self.run_command(cmd)
             unrunnable = _unrunnable("pytest", env.executable, shown, result, setup, self.timeout)
             if unrunnable:
                 self.add(unrunnable)
