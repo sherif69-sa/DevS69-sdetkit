@@ -5,13 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
 
 
 def _first_text(values: list[Any], fallback: str) -> str:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from sdetkit import repo_inventory
 from sdetkit.repo import _FileInventoryCache
 
 
@@ -179,7 +180,8 @@ def test_file_inventory_cache_skips_expensive_strict_scan_for_large_repos(
         called["count"] += 1
         raise AssertionError("_iter_files should not be called when strict scan is disabled")
 
-    monkeypatch.setattr(repo_mod, "_iter_files", _explode)
+    # The cache looks _iter_files up in the module that defines both of them.
+    monkeypatch.setattr(repo_inventory, "_iter_files", _explode)
 
     assert cache._validate_files(repo, inv) is True
     assert called["count"] == 0
@@ -206,7 +208,7 @@ def test_file_inventory_cache_invalid_strict_scan_env_falls_back_to_default(
         called["count"] += 1
         return original(root)
 
-    monkeypatch.setattr(repo_mod, "_iter_files", _tracked)
+    monkeypatch.setattr(repo_inventory, "_iter_files", _tracked)
 
     assert cache._validate_files(repo, inv) is True
     assert called["count"] >= 1

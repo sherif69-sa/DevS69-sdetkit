@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.adaptive.diagnosis.v1"
 SEVERITY_SCORE = {"high": 30, "medium": 18, "low": 8, "info": 3}
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -627,14 +630,6 @@ def _as_int(value: Any) -> int:
     if isinstance(value, str) and value.strip().lstrip("-").isdigit():
         return int(value.strip())
     return 0
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _safe(value: Any, limit: int = 500) -> str:

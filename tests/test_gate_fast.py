@@ -388,7 +388,7 @@ def test_gate_fast_doctor_uses_portable_checks_by_default(
     doctor_cmd = calls[0]
     assert "--repo" not in doctor_cmd
     assert "--ci" not in doctor_cmd
-    assert doctor_cmd[3:7] == ["doctor", "--dev", "--deps", "--clean-tree"]
+    assert doctor_cmd[3:8] == ["doctor", "--checkup", "--dev", "--deps", "--clean-tree"]
 
 
 def test_gate_fast_doctor_args_come_from_pyproject(monkeypatch, tmp_path: Path, capsys) -> None:
@@ -402,7 +402,7 @@ def test_gate_fast_doctor_args_come_from_pyproject(monkeypatch, tmp_path: Path, 
     rc = gate.main(["fast", "--format", "json", "--only", "doctor"])
     assert rc == 0
     _ = json.loads(capsys.readouterr().out)
-    assert calls[0][3:6] == ["doctor", "--dev", "--repo"]
+    assert calls[0][3:7] == ["doctor", "--checkup", "--dev", "--repo"]
 
 
 def test_gate_fast_rejects_invalid_gate_config(monkeypatch, tmp_path: Path, capsys) -> None:

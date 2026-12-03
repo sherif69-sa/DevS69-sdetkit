@@ -19,12 +19,14 @@ from typing import Any
 from ..lockfiles import pinned_python_packages
 
 SEVERITY_RANK = {"info": 1, "warn": 2, "error": 3}
+# Findings have three levels, so `critical` fails on the highest one, as `high` does.
+# A level above `error` would mean `--fail-on critical` could never fail.
 FAIL_ON_TO_SEVERITY = {
     "none": 99,
     "low": 1,
     "medium": 2,
     "high": 3,
-    "critical": 4,
+    "critical": 3,
     "warn": 2,
     "error": 3,
 }

@@ -44,6 +44,11 @@ updates:
         versions: [">=9.8.2"]
       - dependency-name: "pymdown-extensions"
         versions: [">=13"]
+      # python-telegram-bot (the `telegram` extra) requires httpx<0.29 up to 22.8, so a bump to
+      # httpx 0.29 cannot be locked and fails every check of the group it joins. Drop this once
+      # python-telegram-bot allows httpx 0.29.
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
     allow:
       - dependency-type: "direct"
       - dependency-type: "indirect"

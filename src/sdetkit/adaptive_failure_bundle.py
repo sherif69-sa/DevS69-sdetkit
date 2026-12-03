@@ -14,17 +14,11 @@ from . import (
     operator_brief,
     pr_quality_comment,
 )
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
 
 SCHEMA_VERSION = "sdetkit.adaptive.failure_bundle.v1"
 MANIFEST_SCHEMA_VERSION = "sdetkit.adaptive.failure_bundle.manifest.v1"
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:

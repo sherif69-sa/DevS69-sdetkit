@@ -10,32 +10,35 @@ from sdetkit import investigate
 
 def test_classify_log_issue_categories() -> None:
     cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "Deadlock detected in worker thread"
+        "Deadlock detected in worker thread", log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_CONCURRENCY_RACE
     assert sev == "BLOCKER"
     assert "chaos" in cmd
 
     cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "AssertionError: expected time.sleep(1.0)"
+        "AssertionError: expected time.sleep(1.0)", log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_UNMOCKED_CLOCK_FLAKE
     assert sev == "BLOCKER"
-    assert "freeze-clock" in cmd
+    # No auto-fix rule freezes a clock; injected latency shows the timing dependence.
+    assert cmd == "sdetkit chaos --profile latency"
 
     cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "no such column: user_id in sql migration"
+        "no such column: user_id in sql migration", log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_DESTRUCTIVE_MIGRATION
     assert sev == "BLOCKER"
 
     cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "KeyError: 'DATABASE_URL' missing environment"
+        "KeyError: 'DATABASE_URL' missing environment", log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_CONFIG_PARITY_GAP
     assert sev == "BLOCKER"
 
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue("AssertionError: assert 1 == 2")
+    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
+        "AssertionError: assert 1 == 2", log_file="ci.log"
+    )
     assert cat == investigate.CATEGORY_ASSERTION_BLIND_SPOT
     assert sev == "HIGH"
 

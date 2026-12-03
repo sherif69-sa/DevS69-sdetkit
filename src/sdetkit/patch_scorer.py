@@ -16,6 +16,9 @@ from sdetkit.remediation_plan_engine import (
     SAFE_TO_AUTO_FIX,
 )
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.patch_score.v1"
 DEFAULT_OUT_DIR = Path("build") / "patch-scorer"
 PATCH_SCORE_JSON = "patch-score.json"
@@ -36,14 +39,6 @@ PROTECTED_PREFIXES = (
     ".github/",
     "tests/",
 )
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

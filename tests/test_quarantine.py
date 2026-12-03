@@ -119,7 +119,7 @@ def test_quarantine_shadow_run(sample_repo: Path, monkeypatch: pytest.MonkeyPatc
         stderr = ""
 
     monkeypatch.setattr(
-        flake_hunter.subprocess,
+        flake_hunter.quarantine.subprocess,
         "run",
         lambda *args, **kwargs: MockProc(),
     )
@@ -145,7 +145,7 @@ def test_quarantine_graduate_success_and_failure(
 
     # 1. Graduation Failure (test is still flaky)
     monkeypatch.setattr(
-        flake_hunter,
+        flake_hunter.quarantine,
         "hunt_flakes",
         lambda *args, **kwargs: {
             "flake_rate": 30.0,
@@ -165,7 +165,7 @@ def test_quarantine_graduate_success_and_failure(
 
     # 2. Graduation Success (test is now 100% stable)
     monkeypatch.setattr(
-        flake_hunter,
+        flake_hunter.quarantine,
         "hunt_flakes",
         lambda *args, **kwargs: {
             "flake_rate": 0.0,

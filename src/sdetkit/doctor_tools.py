@@ -1,0 +1,474 @@
+"""Run the project's own linter, type checker and tests for `sdetkit doctor`, and read the results.
+
+Each tool runs the way `sdetkit gate fast` runs it: the same project interpreter
+(`gates.project_env`), the same targets and arguments from the project's own configuration
+(`gates.gate_config`: `[tool.sdetkit.gate]`, `[tool.ruff]`, `[tool.mypy]`, the pre-commit hooks
+and tox). Doctor adds only the options that make the tool write a report a machine can read
+(see `tool_readers`), and `--no-fix` so ruff changes nothing.
+
+A tool that cannot run here (not configured, not installed, the project not importable) is
+NOT RUN with the reason, never a pass. A tool that fails without output doctor can read is a
+finding that quotes its output.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from .findings import Finding, clear_caches, sort_findings
+from .gates.gate_config import GateConfig, load_gate_config, plan_mypy, plan_pytest, plan_ruff
+from .gates.project_env import (
+    ProjectPython,
+    checkout_problem,
+    missing_tool_problem,
+    mypy_command,
+    mypy_environment_problem,
+    pytest_environment_problem,
+    resolve_project_python,
+    setup_command,
+)
+from .repo_model import build_repo_model
+from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format
+
+# Doctor sets this for every tool it runs. A test suite that runs `sdetkit doctor` then gets the
+# setup checkup only, instead of running itself again.
+NO_TOOLS_ENV = "SDETKIT_DOCTOR_NO_TOOLS"
+
+PASSED = "passed"
+FAILED = "failed"
+NOT_RUN = "not_run"
+
+_MYPY_TEXT_FLAGS = (
+    "--show-column-numbers",
+    "--show-error-codes",
+    "--no-error-summary",
+    "--no-pretty",
+)
+_OUTPUT_TAIL_LINES = 20
+
+
+@dataclass
+class ToolRun:
+    tool: str
+    status: str
+    command: list[str] = field(default_factory=list)
+    # Further runs of the same tool (a repository that runs mypy more than once).
+    more_commands: list[list[str]] = field(default_factory=list)
+    reason: str = ""
+    next_command: str = ""
+    exit_code: int | None = None
+    duration_ms: int = 0
+    summary: str = ""
+    findings: int = 0
+    # How doctor read the result: "json", "junit", "text", or "output" when it could not.
+    read_as: str = ""
+    # False when the project does not use the tool (not configured, no tests): its absence
+    # leaves nothing unchecked that the project asked for.
+    applies: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "tool": self.tool,
+            "status": self.status,
+            "command": self.command,
+            "exit_code": self.exit_code,
+            "duration_ms": self.duration_ms,
+            "findings": self.findings,
+            "applies": self.applies,
+        }
+        for key in ("more_commands", "reason", "next_command", "summary", "read_as"):
+            value = getattr(self, key)
+            if value:
+                out[key] = value
+        return out
+
+
+@dataclass
+class ToolReport:
+    runs: list[ToolRun] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+
+
+Progress = Callable[[str, ToolRun | None], None]
+
+
+@dataclass(frozen=True)
+class _Result:
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    duration_ms: int
+    timed_out: bool = False
+    error: str = ""
+
+    @property
+    def output(self) -> str:
+        return f"{self.stdout}\n{self.stderr}"
+
+
+def tools_disabled() -> bool:
+    return os.environ.get(NO_TOOLS_ENV, "") not in ("", "0")
+
+
+def _run(cmd: Sequence[str], root: Path, timeout: int | None) -> _Result:
+    env = dict(os.environ)
+    env[NO_TOOLS_ENV] = "1"
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            list(cmd),
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _Result(None, "", "", int((time.monotonic() - started) * 1000), timed_out=True)
+    except OSError as exc:
+        return _Result(None, "", "", 0, error=str(exc))
+    return _Result(
+        proc.returncode,
+        proc.stdout or "",
+        proc.stderr or "",
+        int((time.monotonic() - started) * 1000),
+    )
+
+
+@lru_cache(maxsize=1)
+def _python_on_path() -> str:
+    return shutil.which("python") or ""
+
+
+def _display(cmd: Sequence[str], root: Path) -> list[str]:
+    """The command as a person would type it in the project: an interpreter inside the project
+    is shown relative to it, and the `python` on PATH as `python`."""
+
+    shown = list(cmd)
+    if not shown or not Path(shown[0]).is_absolute():
+        return shown
+    exe = Path(shown[0])
+    try:
+        shown[0] = exe.resolve().relative_to(root.resolve()).as_posix()
+        return shown
+    except (OSError, ValueError):
+        # Not inside the project (or not resolvable): try the PATH python next.
+        pass
+    on_path = _python_on_path()
+    try:
+        if on_path and os.path.samefile(on_path, exe):
+            shown[0] = "python"
+    except OSError:
+        # One of the two files cannot be read: keep the full path, which is still correct.
+        pass
+    return shown
+
+
+def _tail(output: str) -> tuple[str, ...]:
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    return tuple(lines[-_OUTPUT_TAIL_LINES:])
+
+
+def _tool_error(tool: str, command: Sequence[str], result: _Result) -> Finding:
+    return Finding(
+        id=f"{tool.replace(' ', '-')}:exit-{result.exit_code}",
+        tool=tool.split()[0],
+        kind="tool_error",
+        severity="high",
+        message=f"{tool} exited with code {result.exit_code} and reported nothing doctor could read",
+        output=_tail(result.output),
+        fix=f"run the command and fix what {tool} reports",
+        verify=tuple(command),
+    )
+
+
+def _not_run(
+    tool: str, reason: str, command: Sequence[str] = (), next_command: str = ""
+) -> ToolRun:
+    return ToolRun(
+        tool=tool, status=NOT_RUN, command=list(command), reason=reason, next_command=next_command
+    )
+
+
+def _skipped(tool: str, reason: str) -> ToolRun:
+    """The project does not use this tool."""
+
+    run = _not_run(tool, reason)
+    run.applies = False
+    return run
+
+
+def _unrunnable(
+    tool: str, executable: str, shown: list[str], result: _Result, setup: str, timeout: int | None
+) -> ToolRun | None:
+    """The run that says why the tool did not check anything, or None when it did."""
+
+    if result.timed_out:
+        return _not_run(tool, f"stopped after {timeout} seconds (--timeout)", shown)
+    if result.error:
+        return _not_run(tool, f"could not start: {result.error}", shown, setup)
+    problem = missing_tool_problem(result.output, tool.split()[0], executable)
+    if problem:
+        return _not_run(tool, problem, shown, setup)
+    return None
+
+
+def _finish(run: ToolRun, result: _Result, found: list[Finding]) -> ToolRun:
+    run.exit_code = result.exit_code
+    run.duration_ms = result.duration_ms
+    run.findings = len(found)
+    run.status = FAILED if found else PASSED
+    return run
+
+
+class _Runner:
+    def __init__(self, root: Path, *, timeout: int | None, progress: Progress | None) -> None:
+        self.root = root
+        self.timeout = timeout
+        self.progress = progress
+        self.report = ToolReport()
+
+    def start(self, tool: str) -> None:
+        if self.progress:
+            self.progress(tool, None)
+
+    def add(self, run: ToolRun, found: Sequence[Finding] = ()) -> None:
+        self.report.runs.append(run)
+        self.report.findings.extend(found)
+        if self.progress:
+            self.progress(run.tool, run)
+
+    def run_command(self, cmd: Sequence[str]) -> _Result:
+        return _run(cmd, self.root, self.timeout)
+
+    # ruff check ---------------------------------------------------------------------------
+    def ruff(self, env: ProjectPython, config: GateConfig, setup: str) -> None:
+        plan = plan_ruff(self.root, config, command="check")
+        if plan.skipped:
+            self.add(_skipped("ruff", plan.skip_reason))
+            return
+        ruff = env.runner("ruff")
+        cmd = [*ruff, "check", "--output-format", "json", "--no-fix", *plan.args]
+        shown = _display(cmd, self.root)
+        self.start("ruff")
+        result = self.run_command(cmd)
+        unrunnable = _unrunnable("ruff", cmd[0], shown, result, setup, self.timeout)
+        if unrunnable:
+            self.add(unrunnable)
+            return
+        found = read_ruff(result.stdout, self.root, ruff=_display(ruff, self.root))
+        run = ToolRun("ruff", PASSED, shown, read_as="json")
+        if (
+            found is None
+            or (result.exit_code not in (0, 1))
+            or (result.exit_code == 1 and not found)
+        ):
+            if result.exit_code == 0:
+                self.add(_finish(run, result, []))
+                return
+            run.read_as = "output"
+            found = [_tool_error("ruff", shown, result)]
+        self.add(_finish(run, result, found), found)
+
+    # ruff format --check ------------------------------------------------------------------
+    def ruff_format(self, env: ProjectPython, config: GateConfig, setup: str) -> None:
+        plan = plan_ruff(self.root, config, command="format")
+        if plan.skipped:
+            self.add(_skipped("ruff format", plan.skip_reason))
+            return
+        ruff = env.runner("ruff")
+        cmd = [*ruff, "format", "--check", *plan.args]
+        shown = _display(cmd, self.root)
+        self.start("ruff format")
+        result = self.run_command(cmd)
+        unrunnable = _unrunnable("ruff format", cmd[0], shown, result, setup, self.timeout)
+        if unrunnable:
+            self.add(unrunnable)
+            return
+        found = read_ruff_format(result.output, self.root, ruff=_display(ruff, self.root))
+        run = ToolRun("ruff format", PASSED, shown, read_as="text")
+        syntax_reported = any(item.code == "syntax-error" for item in self.report.findings)
+        if result.exit_code not in (0, 1) and not syntax_reported:
+            # A file ruff check found unparsable makes format fail too; that is one problem.
+            run.read_as = "output"
+            found = [*found, _tool_error("ruff format", shown, result)]
+        elif result.exit_code == 1 and not found:
+            run.read_as = "output"
+            found = [_tool_error("ruff format", shown, result)]
+        self.add(_finish(run, result, found), found)
+
+    # mypy ---------------------------------------------------------------------------------
+    def mypy(self, env: ProjectPython, config: GateConfig, setup: str) -> None:
+        plan = plan_mypy(self.root, config, None)
+        if plan.skipped:
+            self.add(_skipped("mypy", plan.skip_reason))
+            return
+        prefix = _display(mypy_command(env, ()), self.root)
+        self.start("mypy")
+        commands: list[list[str]] = []
+        found: list[Finding] = []
+        seen: set[str] = set()
+        total_ms = 0
+        last: _Result | None = None
+        read_as = "json"
+        for args in (plan.args, *plan.more):
+            cmd = [*mypy_command(env, args), "-O", "json"]
+            result = self.run_command(cmd)
+            if result.exit_code == 2 and "-O" in result.output and "unrecognized" in result.output:
+                # mypy before 1.11 has no JSON output: read its one-line messages instead.
+                cmd = [*mypy_command(env, args), *_MYPY_TEXT_FLAGS]
+                result = self.run_command(cmd)
+                read_as = "text"
+            shown = _display(cmd, self.root)
+            commands.append(shown)
+            total_ms += result.duration_ms
+            last = result
+            unrunnable = _unrunnable("mypy", cmd[0], shown, result, setup, self.timeout)
+            if unrunnable is None and env.is_sdetkit:
+                problem = mypy_environment_problem(result.output, self.root)
+                if problem:
+                    unrunnable = _not_run("mypy", problem, shown, setup)
+            if unrunnable:
+                self.add(unrunnable)
+                return
+            records = read_mypy(result.output, self.root, mypy=prefix)
+            if result.exit_code != 0 and not records:
+                read_as = "output"
+                records = [_tool_error("mypy", shown, result)]
+            for item in records or []:
+                if item.id not in seen:
+                    seen.add(item.id)
+                    found.append(item)
+        assert last is not None
+        run = ToolRun("mypy", PASSED, commands[0], more_commands=commands[1:], read_as=read_as)
+        run = _finish(run, last, found)
+        run.duration_ms = total_ms
+        self.add(run, found)
+
+    # pytest -------------------------------------------------------------------------------
+    def pytest(self, env: ProjectPython, config: GateConfig, setup: str, *, quick: bool) -> None:
+        plan = plan_pytest(self.root, config, None, False, model=build_repo_model(self.root))
+        if plan.skipped:
+            self.add(_skipped("pytest", plan.skip_reason))
+            return
+        if quick:
+            self.add(_not_run("pytest", "--quick skips the tests"))
+            return
+        python = [env.executable]
+        if "pytest" not in env.tools and not env.is_sdetkit:
+            self.add(
+                _not_run(
+                    "pytest",
+                    f"pytest is not installed in the project environment ({env.executable})",
+                    _display([*python, "-m", "pytest", *plan.args], self.root),
+                    setup,
+                )
+            )
+            return
+        with tempfile.TemporaryDirectory(prefix="sdetkit-doctor-") as temp_dir:
+            junit = Path(temp_dir) / "junit.xml"
+            cmd = [
+                *python,
+                "-m",
+                "pytest",
+                *plan.args,
+                f"--junitxml={junit}",
+                "-o",
+                "junit_family=xunit1",
+                "--tb=short",
+            ]
+            shown = _display([*python, "-m", "pytest", *plan.args], self.root)
+            self.start("pytest")
+            result = self.run_command(cmd)
+            unrunnable = _unrunnable("pytest", env.executable, shown, result, setup, self.timeout)
+            if unrunnable:
+                self.add(unrunnable)
+                return
+            report = read_junit(junit, self.root, python=_display(python, self.root))
+        run = ToolRun("pytest", PASSED, shown, read_as="junit")
+        if result.exit_code == 5:
+            unchecked = _not_run("pytest", "pytest collected no tests", shown)
+            unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
+            self.add(unchecked)
+            return
+        found = report.findings if report else []
+        if report:
+            counts = report.counts
+            run.summary = ", ".join(
+                f"{counts[key]} {key}" for key in ("failed", "passed", "skipped") if counts.get(key)
+            )
+        if result.exit_code != 0:
+            problem = self._pytest_environment(result, env, found)
+            if problem:
+                unchecked = _not_run("pytest", problem, shown, setup)
+                unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
+                self.add(unchecked)
+                return
+            if not found:
+                run.read_as = "output"
+                found = [_tool_error("pytest", shown, result)]
+        self.add(_finish(run, result, found), found)
+
+    def _pytest_environment(
+        self, result: _Result, env: ProjectPython, found: Sequence[Finding]
+    ) -> str | None:
+        """Why this failing run says nothing about the code, or None when its failures count."""
+
+        checkout = checkout_problem(self.root, env)
+        if checkout is not None and checkout.installed:
+            # The tests imported another copy of the project: their results are about that copy.
+            return checkout.reason
+        problem = pytest_environment_problem(result.output, self.root, env)
+        imports_only = all(
+            item.code in {"ModuleNotFoundError", "ImportError", "collection error"}
+            for item in found
+        )
+        if problem and imports_only:
+            return problem
+        if not found and checkout is not None:
+            return checkout.reason
+        return None
+
+
+def run_tools(
+    root: Path,
+    *,
+    quick: bool = False,
+    timeout: int | None = None,
+    progress: Progress | None = None,
+) -> ToolReport:
+    """Run ruff, ruff format, mypy and pytest on the project at `root`, cheapest first."""
+
+    clear_caches()
+    runner = _Runner(root, timeout=timeout, progress=progress)
+    tools = ("ruff", "ruff format", "mypy", "pytest")
+    config = load_gate_config(root)
+    if config.errors:
+        for tool in tools:
+            runner.add(_not_run(tool, "; ".join(config.errors)))
+        return runner.report
+    try:
+        env = resolve_project_python(root, None)
+    except ValueError as exc:
+        for tool in tools:
+            runner.add(_not_run(tool, str(exc)))
+        return runner.report
+    setup = f"{setup_command(root)} && python -m sdetkit doctor"
+    runner.ruff(env, config, setup)
+    runner.ruff_format(env, config, setup)
+    runner.mypy(env, config, setup)
+    runner.pytest(env, config, setup, quick=quick)
+    runner.report.findings = sort_findings(runner.report.findings)
+    return runner.report

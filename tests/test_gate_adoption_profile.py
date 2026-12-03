@@ -34,7 +34,7 @@ def test_gate_fast_adoption_profile_runs_basic_doctor_only(
     assert payload["gate_profile"] == "adoption"
     assert payload["failed_steps"] == []
     assert [step["id"] for step in payload["steps"]] == ["doctor"]
-    assert calls == [[sys.executable, "-m", "sdetkit", "doctor", "--format", "json"]]
+    assert calls == [[sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--format", "json"]]
 
 
 def test_gate_release_adoption_profile_runs_doctor_and_adoption_fast(
@@ -68,7 +68,7 @@ def test_gate_release_adoption_profile_runs_doctor_and_adoption_fast(
         "gate_fast",
     ]
     assert calls == [
-        [sys.executable, "-m", "sdetkit", "doctor", "--format", "json"],
+        [sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--format", "json"],
         [
             sys.executable,
             "-m",

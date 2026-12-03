@@ -4,6 +4,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 JsonObject = dict[str, Any]
 ADAPTIVE_DIAGNOSIS_SCHEMA_VERSION = "sdetkit.adaptive_diagnosis_card.v1"
 ADAPTIVE_DIAGNOSIS_EXPORT_SCHEMA_VERSION = "sdetkit.adaptive_diagnosis_export.v1"
@@ -39,14 +42,6 @@ _GENERIC_OBSERVED = {
     *(f"assert {suffix}" for suffix in ("false is true", "true is false", "none", "0")),
     "check reported failure without detailed output",
 }
-
-
-def _as_dict(value: object) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: object) -> list[object]:
-    return value if isinstance(value, list) else []
 
 
 def _text(value: object, default: str = "") -> str:

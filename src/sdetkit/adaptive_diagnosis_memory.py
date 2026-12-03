@@ -10,6 +10,9 @@ from typing import Any
 
 from sdetkit._datetime import UTC
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.adaptive_diagnosis.memory.v1"
 RECORD_SCHEMA_VERSION = "sdetkit.adaptive_diagnosis.learning_record.v1"
 SAFE_FIX_ROLLUP_SCHEMA_VERSION = "sdetkit.adaptive_safe_fix.rollup.v1"
@@ -18,14 +21,6 @@ SOURCE_SCHEMA_VERSION = "sdetkit.adaptive.diagnosis.v1"
 ACTIONABLE_STATUSES = {"needs_attention", "needs_fix"}
 CONFIDENCE_SCORE = {"low": 1, "medium": 2, "high": 3}
 SCORE_CONFIDENCE = {1: "low", 2: "medium", 3: "high"}
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _as_int(value: Any) -> int:

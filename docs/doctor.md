@@ -1,29 +1,147 @@
 # Doctor
 
-`doctor` is a deterministic readiness verifier for release confidence.
+`sdetkit doctor` diagnoses a project. It runs the project's own linter, type checker and tests
+(ruff, mypy and pytest, configured as the project configures them), reports each problem with
+where it is, what the tool said, a fix and the command that proves the fix, and then runs the
+setup checkup (environment, packaging and repository checks).
+
+```text
+$ sdetkit doctor
+shop: 3 problems found by pytest, mypy and ruff (ran in 5.8s)
+
+1  FAILING TEST  tests/test_cart.py::test_total_with_ten_percent_discount
+   tests/test_cart.py:5 | assert total([100.0], discount=0.10) == 90.0
+   expected 90.0, got 99.0 from total([100.0], discount=0.1)
+   called on that line: total() at src/shop/cart.py:4
+   fix: make total([100.0], discount=0.1) return 90.0, or correct the expected value
+   verify: python -m pytest tests/test_cart.py::test_total_with_ten_percent_discount
+
+2  TYPE ERROR  src/shop/cart.py:10:12 in count()  [return-value]
+   10 | return ",".join(items)
+   Incompatible return value type (got "str", expected "int")
+   fix: return a value of the declared type, or change the declared return type
+   verify: python -m mypy src/shop/cart.py
+
+3  LINT  src/shop/cart.py:1:8  F401 `os` imported but unused
+   1 | import os
+   fix: Remove unused import: `os`; ruff marks this fix safe, and `python -m ruff check --fix --select F401 src/shop/cart.py` applies it
+   verify: python -m ruff check --no-fix --select F401 src/shop/cart.py
+
+tools:
+  ruff         failed   1 finding, 2.7s
+  ruff format  passed   no findings, 0.1s
+  mypy         failed   1 finding, 0.4s
+  pytest       failed   1 failed, 1 passed, 2.6s
+setup checkup: 1 passed, 0 failed, 12 not run (sdetkit doctor --checkup --all runs every check)
+verdict: NO_SHIP (2 problems at or above high severity)
+```
 
 ## Commands
 
-- `sdetkit doctor --all --format json`
-- `sdetkit doctor --dev --ci --deps --clean-tree --repo --format md`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-offline --format json`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-query quality --upgrade-audit-impact-area quality-tooling --upgrade-audit-top 5 --format md`
-- `sdetkit doctor --upgrade-audit --upgrade-audit-manifest-action refresh-pin --upgrade-audit-top 3 --format json`
-- `sdetkit doctor --only pyproject --format json`
+- `sdetkit doctor`: the tools, then the setup checkup.
+- `sdetkit doctor --quick`: the linter and the type checker, without the test suite.
+- `sdetkit doctor --timeout 600`: stop any one tool that runs longer than 600 seconds (no limit
+  by default).
+- `sdetkit doctor --checkup`: the setup checkup only. It runs no project code. Every SDETKit
+  command that runs doctor (`gate fast`, `gate release`, the MCP `doctor` tool, mission control,
+  the evidence pack and others) runs it this way, so the tests never run twice.
+- `sdetkit doctor --checkup --all --format json`
+- `sdetkit doctor --checkup --dev --ci --deps --clean-tree --repo --format md`
+- `sdetkit doctor --checkup --upgrade-audit --upgrade-audit-offline --format json`
+- `sdetkit doctor --checkup --only pyproject --format json`
 - `bash quality.sh doctor`
+
+The checkup flags (`--all`, `--ci`, `--deps`, `--only` and the rest) select checkup checks with or
+without `--checkup`; without it the tools run too.
+
+## Running the project's code
+
+Running the tests runs the project's code (its tests and `conftest.py`), as `sdetkit gate fast`
+does. Run plain `doctor` only on a repository you trust; `--checkup` runs none of it.
+
+## What doctor runs
+
+Each tool runs the way `sdetkit gate fast` runs it: with the project's interpreter (its `.venv`,
+or the interpreter its lock file names), and with the targets and arguments from
+`[tool.sdetkit.gate]`, `[tool.ruff]`, `[tool.mypy]`, the pre-commit hooks or `tox.ini`. Doctor
+adds only what makes the tool write a report a machine can read, and prints every command it ran.
+Commands name the interpreter that ran the tool: `python` when it is the one on `PATH`, its path
+otherwise (a project `.venv` reads as `.venv/bin/python`).
+
+| Tool | What doctor adds | What it reads |
+| --- | --- | --- |
+| ruff | `check --output-format json --no-fix` | each violation's code, file, line, column, message, and whether ruff marks its fix safe |
+| ruff format | `format --check` | each file it would reformat |
+| mypy | `-O json` (mypy 1.11 and later; older versions: `--show-column-numbers --show-error-codes --no-error-summary --no-pretty`) | each error's file, line, column, code and message, with mypy's notes and hints |
+| pytest | `--junitxml=<temp file> -o junit_family=xunit1 --tb=short` | each failed test's id and file, the failing line, pytest's `E` lines, the frames below the test, and modules pytest could not collect |
+
+- A tool the project does not configure (no `[tool.ruff]`, no `[tool.mypy]`, no tests) reads
+  `not run` with the reason. It leaves nothing unchecked that the project asked for.
+- A tool that cannot run here (not installed, the project not importable, stopped by
+  `--timeout`, or `pytest` under `--quick`) reads `not run` with the reason and the command that
+  sets up the environment. The verdict is then `NOT_RUN`: doctor does not call the project
+  healthy.
+- A tool that fails without output doctor can read is a `tool_error` finding that quotes its
+  output.
+- Doctor changes no source file: ruff runs with `--no-fix` even when the project sets
+  `fix = true`. The tools keep their usual caches.
+- Doctor sets `SDETKIT_DOCTOR_NO_TOOLS=1` for every tool it runs, and runs no tools itself while
+  it is set. A test suite that runs `sdetkit doctor` then gets the checkup instead of running
+  itself again.
+
+### What a failing test's finding says
+
+- **Expected and got.** When the failing line is `assert <got> == <expected>` (or `is`), and one
+  side is what the test expects (a literal such as `90.0`, `[]` or `None`, `pytest.approx(...)`,
+  or a name starting with `expected` or `want`), the finding reads
+  `expected 90.0, got 99.0 from total([100.0], discount=0.1)`. The values are the ones pytest
+  printed. The call comes from pytest when it names the same call (with its arguments' values),
+  and from the test's own text otherwise (`basket.count()`, where pytest prints `count()`). The
+  fix names the call and the value. pytest's lines that say the same thing again are left out of
+  the text report; the JSON keeps them in `output`. Any other assertion keeps pytest's own lines.
+- **Called on that line.** The functions and classes the failing line calls, where the project
+  defines them: `called on that line: total() at src/shop/cart.py:4`. Doctor follows the test
+  file's own imports (`from shop.cart import total`, `import shop.cart as cart`,
+  `from shop import cart`, relative imports, and a package that re-exports a name from its
+  `__init__.py`) into the project's files: the test's folder and those above it, the
+  `pythonpath` in `[tool.pytest.ini_options]`, `src/` and the root. A method called on a local
+  name counts when the test assigns that name once, from a class it can find
+  (`basket = Basket(...)`, then `basket.count()`). Calls into installed packages, the standard
+  library, fixture arguments and objects whose class the test does not show are left out, and so
+  is the block under a `with` or `for` line.
+
+Severities: a failing test, a type error, a syntax error and a `tool_error` are `high`; a lint
+violation is `medium`; a file ruff would reformat is `low`.
 
 ## Contract
 
-- JSON output includes `schema_version: sdetkit.doctor.v2`.
+- Plain `doctor` writes `schema_version: sdetkit.doctor.v3`. It keeps every key of the checkup
+  (`checks`, `quality`, `score`, `judgment`, `ok` and the rest) and adds:
+  - `findings`: one per problem, most severe first, each with `id`, `tool`, `kind` (`test`,
+    `type`, `lint`, `format`, `tool_error`), `severity`, `location` (`file`, `line`, `column`),
+    `code`, `symbol`, `message`, `evidence` (`source_line`, the tool's own `output` lines, and
+    for a failing test `comparison` (`expected`, `got` and `from`, or null) and `called` (each
+    with `name`, `file` and `line`)),
+    `fix` (`text`, and `safe` when the tool certifies its fix), `verify` (the command, as a list)
+    and `cause_id` (null until root causes group findings);
+  - `tool_runs`: one per tool, with `status` (`passed`, `failed`, `not_run`), `command`,
+    `exit_code`, `duration_ms`, `findings`, `applies`, and `reason` and `next_command` when it did
+    not run;
+  - `verdict`: the shared `sdetkit.verdict.v1` verdict: `NO_SHIP` when a finding is at or above
+    `--fail-on` or a checkup check failed, `REVIEW` when findings are all below it, `NOT_RUN` when
+    a tool that applies did not run or none ran, `SHIP` otherwise.
+- `doctor --checkup` writes `schema_version: sdetkit.doctor.v2`, unchanged.
+- `ok` is false when a checkup check or a finding fails at or above `--fail-on`.
 - Stable check IDs and deterministic JSON ordering.
 - Explicit failure classification in JSON error payloads (for example: `plan_id_mismatch`).
 - Exit codes:
-  - `0`: all selected checks passed
-  - `2`: one or more selected checks failed, or contract mismatch in apply-plan flow
+  - `0`: no check that ran and no finding failed at or above the `--fail-on` threshold (default
+    `high`)
+  - `2`: a check or a finding failed at or above it, or contract mismatch in apply-plan flow
 
-## Real-world depth
+## The setup checkup
 
-`doctor` checks production-relevant failure modes:
+The checkup looks at production-relevant failure modes:
 
 - toolchain availability and virtualenv posture
 - dependency graph consistency
@@ -46,8 +164,24 @@ Doctor also exposes focused upgrade-audit controls directly from the readiness s
 - `--upgrade-audit-manifest-action` to isolate pin refresh, floor raise, staged upgrade, and major-planning work.
 - `--upgrade-audit-top` to trim the result set to the highest-risk matching packages.
 
-All output formats now include a quality summary that reports pass/fail/skipped check counts,
+All output formats now include a quality summary that reports pass/fail/not-run check counts,
 pass rate, highest failure severity, failing check IDs, and hint/fix/evidence coverage.
+
+## What ran, and the score
+
+- Each check's `status` is `pass`, `fail` or `not_run`.
+  - A check runs only when its flag asks for it: `--ascii`, `--ci`, `--deps`, `--clean-tree`,
+    `--pre-commit`, `--repo`, `--release`, `--dev`, `--pyproject` or `--upgrade-audit`.
+    `stdlib_shadowing` always runs.
+  - `--all` turns on the ascii, ci, deps, clean-tree and upgrade-audit checks.
+- A check that did not run has `ok: null`. It never counts as a pass, never fails the gate, and
+  never becomes an action item or a diagnosis. `quality.not_run_check_ids` lists these checks.
+- `score` is the percentage of the checks that ran which passed. The text and markdown reports
+  say how many ran, for example `doctor score: 100% (1 of 13 checks ran)`.
+- When no check ran, `score` and `quality.pass_rate` are `null` and the report reads
+  `not measured`.
+- `judgment.confidence` grows with the share of the selected checks that ran. It is `0` when
+  none ran.
 
 ## Determinism
 

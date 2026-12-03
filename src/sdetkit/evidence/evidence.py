@@ -61,7 +61,7 @@ def _pack(output: Path, *, redacted: bool) -> int:
 
     commands = [
         (
-            [sys.executable, "-m", "sdetkit", "doctor", "--ascii", "--format", "json"],
+            [sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--ascii", "--format", "json"],
             out_dir / "doctor.txt",
         ),
         (

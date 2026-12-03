@@ -45,8 +45,9 @@ thirty tools:
   cryptographic SHA256 provenance attestations.
 - ``extract_agent_context`` runs ``sdetkit context``: slices failing test lines and enclosing AST
   symbols from source files, pruning framework noise to build minimal prompt payloads (< 500 tokens).
-- ``generate_release_dossier`` runs ``sdetkit release-room``: compiles executive release room
-  audit dossier, compliance certificates (SOC2/ISO 27001), KPI cards, and continuous sign-off radar (HTML/PDF/JSON).
+- ``generate_release_dossier`` runs ``sdetkit release-room``: compiles a release evidence
+  dossier from the checks SDETKit runs (HTML/Markdown/JSON). It certifies no compliance standard
+  and leaves the release sign-off to a person.
 - ``bisect_flaky_test`` runs ``sdetkit bisect``: bisects git commit history using multi-iteration
   flake hunting to pinpoint the exact commit and author introducing test non-determinism.
 - ``evaluate_reliability_slo`` runs ``sdetkit slo``: evaluates continuous reliability Service Level
@@ -79,6 +80,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
@@ -96,6 +98,7 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
 
 _REPO_ROOT = {
     "type": "string",
@@ -812,12 +815,12 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "generate_release_dossier",
-        "title": "Compile executive release room audit dossier, compliance certificates, and radar health",
+        "title": "Compile the release evidence dossier",
         "description": (
-            "Synthesizes repository health, security gates, working tree drift, AST mutation scores, "
-            "reliability velocity (RVI), flake quarantine, blast radius, polyglot matrix, and supply-chain "
-            "in-toto provenance into an executive release room audit dossier (HTML/Markdown/JSON) with "
-            "continuous compliance audit sign-off."
+            "Collects repository health, working tree drift, reliability trend, flake quarantine, "
+            "polyglot surfaces and supply-chain provenance into a release evidence dossier "
+            "(HTML/Markdown/JSON). Dimensions SDETKit did not measure read not_measured; it "
+            "certifies no compliance standard, and the release sign-off stays with a person."
         ),
         "inputSchema": {
             "type": "object",
@@ -986,8 +989,9 @@ TOOLS: list[JsonObject] = [
         "title": "Evaluate adaptive risk-tiered release gate and verify air-gap socket boundaries",
         "description": (
             "Evaluates candidate release readiness through adaptive risk tiers (Tier 1 Fast Path for <20% "
-            "blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths) "
-            "with loopback-safe air-gap network egress verification certifying zero external network access."
+            "blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). "
+            "Each check is graded by the verdict it reports, so the result is SHIP, REVIEW, NOT_RUN or "
+            "NO_SHIP; with offline_strict, outbound network attempts are audited and blocked."
         ),
         "inputSchema": {
             "type": "object",
@@ -1195,6 +1199,29 @@ TOOLS: list[JsonObject] = [
 
 class ToolError(ValueError):
     """Arguments a tool cannot run with."""
+
+
+def _bool_arg(arguments: Mapping[str, Any], name: str, default: bool) -> bool:
+    """Read a boolean argument; anything but true, false or absent is an error.
+
+    `bool("false")` is True, so a string must never be read as a boolean.
+    """
+    value = arguments.get(name)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ToolError(f"{name} must be a boolean")
+    return value
+
+
+def _int_arg(arguments: Mapping[str, Any], name: str, default: int, *, minimum: int = 1) -> int:
+    """Read a whole-number argument of at least `minimum`, or the default when absent."""
+    value = arguments.get(name)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ToolError(f"{name} must be an integer of at least {minimum}")
+    return value
 
 
 def _sdetkit(args: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
@@ -1409,6 +1436,8 @@ def doctor_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> Jso
         json_out = out / "doctor.json"
         args = [
             "doctor",
+            # The setup checkup: the MCP tool returns in seconds and runs no project code.
+            "--checkup",
             "--format",
             "json",
             "--out",
@@ -1430,8 +1459,13 @@ def doctor_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> Jso
     next_action = payload.get("next_action") or {}
     failed_checks = (payload.get("quality") or {}).get("failed_check_ids", [])
     status_label = "PASS" if ok else "FAIL"
+    # No check ran: the score is null, so say so instead of printing None%.
+    score_text = f"{score}%" if isinstance(score, int) else "not measured"
+    quality = payload.get("quality") or {}
+    ran = int(quality.get("passed_checks", 0) or 0) + int(quality.get("failed_checks", 0) or 0)
+    selected = int(quality.get("selected_checks", 0) or 0)
     text = (
-        f"### SDETKit doctor: {status_label} (score: {score}%)\n\n"
+        f"### SDETKit doctor: {status_label} (score: {score_text}, {ran} of {selected} checks ran)\n\n"
         f"**Judgment**: {judgment.get('summary', 'No summary')}\n"
         f"**Next move**: {(judgment.get('top_judgment') or {}).get('next_move', 'No immediate action required.')}\n"
     )
@@ -1596,6 +1630,13 @@ def auto_fix_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> J
             rules_str = rules_val
         else:
             raise ToolError("rules must be an array of strings or comma-separated string")
+        from sdetkit.auto_fix import SUPPORTED_RULES, unknown_rules
+
+        unknown = unknown_rules([r for r in rules_str.split(",") if r.strip()])
+        if unknown:
+            raise ToolError(
+                f"unknown rule(s): {', '.join(unknown)}; choose from: {', '.join(SUPPORTED_RULES)}"
+            )
     else:
         rules_str = None
 
@@ -1666,7 +1707,7 @@ def hunt_flakes_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -
             raise ToolError("runs must be an integer between 2 and 100")
     else:
         runs = 5
-    shuffle = bool(arguments.get("shuffle", True))
+    shuffle = _bool_arg(arguments, "shuffle", True)
     max_seconds = arguments.get("max_seconds")
     if max_seconds is not None and not isinstance(max_seconds, (int, float)):
         raise ToolError("max_seconds must be a number above 0")
@@ -1768,7 +1809,7 @@ def manage_test_quarantine_tool(
         if not test_id:
             raise ToolError("test_id is required for add action")
         reason = str(arguments.get("reason") or "")
-        ttl_days = int(arguments.get("ttl_days") or 7)
+        ttl_days = _int_arg(arguments, "ttl_days", 7)
         owner = str(arguments.get("owner") or "")
         issue_url = str(arguments.get("issue_url") or "")
         classification = str(arguments.get("classification") or "UNKNOWN")
@@ -1830,7 +1871,7 @@ def manage_test_quarantine_tool(
         test_id = str(arguments.get("test_id") or "").strip()
         if not test_id:
             raise ToolError("test_id is required for graduate action")
-        runs = int(arguments.get("runs") or 10)
+        runs = _int_arg(arguments, "runs", 10)
         res = graduate_test(root, test_id, runs=runs, manifest_path=manifest_path)
         md = f"### Quarantine Graduation: {res.get('message', '')}"
         return {
@@ -1876,8 +1917,8 @@ def evaluate_blast_radius_tool(
 
 def heal_workspace_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> JsonObject:
     root = _repo_root(arguments, cwd)
-    apply = bool(arguments.get("apply", False))
-    verify = bool(arguments.get("verify", True))
+    apply = _bool_arg(arguments, "apply", False)
+    verify = _bool_arg(arguments, "verify", True)
     target_test_val = arguments.get("target_test")
     if target_test_val is not None and not isinstance(target_test_val, str):
         raise ToolError("target_test must be a string")
@@ -1975,7 +2016,7 @@ def shard_test_suite_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: i
         raise ToolError("index must be a non-negative integer")
     index = index_val
 
-    use_cache = bool(arguments.get("use_cache", False))
+    use_cache = _bool_arg(arguments, "use_cache", False)
 
     test_files_val = arguments.get("test_files")
     if test_files_val is not None:
@@ -2114,8 +2155,8 @@ def run_polyglot_tests_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout:
         else:
             raise ToolError("languages must be a string or list of strings")
 
-    fail_fast = bool(arguments.get("fail_fast", False))
-    runner_timeout = int(arguments.get("timeout", min(timeout, 120)))
+    fail_fast = _bool_arg(arguments, "fail_fast", False)
+    runner_timeout = _int_arg(arguments, "timeout", min(timeout, 120))
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-mcp-") as temp_dir:
         out = Path(temp_dir)
@@ -2182,7 +2223,7 @@ def profile_performance_regression_tool(
     if save_baseline_val is not None and not isinstance(save_baseline_val, str):
         raise ToolError("save_baseline must be a string path")
 
-    runner_timeout = int(arguments.get("timeout", min(timeout, 60)))
+    runner_timeout = _int_arg(arguments, "timeout", min(timeout, 60))
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-mcp-") as temp_dir:
         out = Path(temp_dir)
@@ -2230,7 +2271,7 @@ def audit_supply_chain_provenance_tool(
     if policy_val not in ("permissive", "allow-copyleft"):
         raise ToolError("policy must be 'permissive' or 'allow-copyleft'")
 
-    allow_unpinned = bool(arguments.get("allow_unpinned", False))
+    allow_unpinned = _bool_arg(arguments, "allow_unpinned", False)
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-mcp-") as temp_dir:
         out = Path(temp_dir)
@@ -2922,7 +2963,7 @@ def audit_test_suite_bloat_tool(
     ):
         raise ToolError("max_bloat_score must be a non-negative number")
 
-    strict = bool(arguments.get("strict", False))
+    strict = _bool_arg(arguments, "strict", False)
     format_val = arguments.get("format", "md")
     if format_val not in ("text", "json", "md"):
         raise ToolError("format must be one of 'text', 'json', 'md'")
@@ -2973,7 +3014,7 @@ def audit_mock_purity_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: 
     ):
         raise ToolError("min_score must be a non-negative number")
 
-    strict = bool(arguments.get("strict", False))
+    strict = _bool_arg(arguments, "strict", False)
     format_val = arguments.get("format", "md")
     if format_val not in ("text", "json", "md"):
         raise ToolError("format must be one of 'text', 'json', 'md'")
@@ -3066,6 +3107,8 @@ class Server:
             return None  # a notification, such as notifications/initialized
         request_id = message["id"]
         params = message.get("params") or {}
+        if not isinstance(params, dict):
+            return _error(request_id, INVALID_PARAMS, "params must be an object")
         if method == "initialize":
             requested = str(params.get("protocolVersion") or "")
             version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
@@ -3094,7 +3137,7 @@ class Server:
                         "profile_performance_regression to profile latency regressions and execution benchmarks across commits, "
                         "audit_supply_chain_provenance to audit lockfile integrity, license policies, and supply-chain attestations, "
                         "extract_agent_context to slice surgical AST context and minimal repair prompts for AI coding agents, "
-                        "generate_release_dossier to compile executive release room audit dossiers and compliance certificates, "
+                        "generate_release_dossier to compile a release evidence dossier, "
                         "bisect_flaky_test to pinpoint commits and authors introducing test non-determinism, "
                         "evaluate_reliability_slo to enforce continuous reliability SLOs and error budgets, "
                         "cluster_failure_signatures to group correlated test failures into root-cause clusters, "
@@ -3132,6 +3175,18 @@ class Server:
                 request_id,
                 {"content": [{"type": "text", "text": str(exc)}], "isError": True},
             )
+        except Exception as exc:
+            # A bug in one tool must not end the session: report it and keep serving.
+            traceback.print_exc(file=sys.stderr)
+            return _result(
+                request_id,
+                {
+                    "content": [
+                        {"type": "text", "text": f"{name} failed: {type(exc).__name__}: {exc}"}
+                    ],
+                    "isError": True,
+                },
+            )
         return _result(
             request_id,
             {
@@ -3152,7 +3207,13 @@ def serve(stdin: TextIO, stdout: TextIO, *, cwd: Path, timeout: int) -> None:
         except ValueError:
             response: JsonObject | None = _error(None, PARSE_ERROR, "invalid JSON")
         else:
-            response = server.handle(message)
+            try:
+                response = server.handle(message)
+            except Exception as exc:
+                # Last resort: answer the request with an error instead of exiting.
+                traceback.print_exc(file=sys.stderr)
+                request_id = message.get("id") if isinstance(message, dict) else None
+                response = _error(request_id, INTERNAL_ERROR, f"internal error: {exc}")
         if response is not None:
             stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
             stdout.flush()

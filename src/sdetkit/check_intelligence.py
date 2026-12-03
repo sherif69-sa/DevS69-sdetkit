@@ -11,6 +11,8 @@ from sdetkit import safe_remediation_eligibility
 from sdetkit.failure_vector_adapters import diagnosis_code, extract_ecosystem_failure_vector
 
 from . import adaptive_diagnosis
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
 
 CHECK_INTELLIGENCE_SCHEMA_VERSION = "sdetkit.pr_quality.check_intelligence.v1"
 ACTION_REPORT_SCHEMA_VERSION = "sdetkit.pr_quality.action_report.v1"
@@ -136,14 +138,6 @@ _DIAGNOSIS_SURFACES = {
     "CODEQL_SECURITY_REVIEW_REQUIRED": "security",
     "VALIDATE_JOB_LOG_REVIEW": "workflow",
 }
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _read_json(path: Path | None) -> JsonObject:

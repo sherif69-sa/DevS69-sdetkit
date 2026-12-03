@@ -4,6 +4,13 @@ from pathlib import Path
 import pytest
 
 from sdetkit import cli, mission_control
+from sdetkit.verdict import build_verdict
+
+
+def _gate_stdout(decision: str = "SHIP") -> str:
+    """What `gate fast --format json` and `gate release --format json` print."""
+    verdict = build_verdict(source="gate fast", decision=decision, reasons=[f"gate {decision}"])
+    return json.dumps({"ok": decision != "NO_SHIP", "verdict": verdict}, sort_keys=True) + "\n"
 
 
 def _jsonl_records(path: Path):
@@ -138,9 +145,13 @@ def test_mission_control_execute_writes_step_outputs(tmp_path, monkeypatch):
     out_dir = tmp_path / "out"
     calls = []
 
+    outputs = {}
+
     def fake_run_step_process(args, *, cwd, timeout_seconds):
         calls.append((list(args), cwd, timeout_seconds))
-        return 0, "step stdout\n", "", 17
+        stdout = _gate_stdout() if "gate" in args else "step stdout\n"
+        outputs[args[3]] = stdout
+        return 0, stdout, "", 17
 
     monkeypatch.setattr(mission_control, "_run_step_process", fake_run_step_process)
 
@@ -171,11 +182,13 @@ def test_mission_control_execute_writes_step_outputs(tmp_path, monkeypatch):
     assert all(step["status"] == "passed" for step in executed)
     assert all(step["rc"] == 0 for step in executed)
     assert len(calls) == 3
+    assert calls[0][0][3:] == ["gate", "fast", "--format", "json"]
+    assert executed[0]["decision"] == "SHIP"
 
     for step in executed:
         stdout_path = Path(step["stdout_path"])
         stderr_path = Path(step["stderr_path"])
-        assert stdout_path.read_text(encoding="utf-8") == "step stdout\n"
+        assert stdout_path.read_text(encoding="utf-8") == outputs[step["id"].split("_")[0]]
         assert stderr_path.read_text(encoding="utf-8") == ""
 
 
@@ -185,7 +198,7 @@ def test_mission_control_execute_include_release_adds_release_gate(tmp_path, mon
     out_dir = tmp_path / "out"
 
     def fake_run_step_process(args, *, cwd, timeout_seconds):
-        return 0, "ok\n", "", 5
+        return 0, _gate_stdout() if "gate" in args else "ok\n", "", 5
 
     monkeypatch.setattr(mission_control, "_run_step_process", fake_run_step_process)
 
@@ -219,7 +232,7 @@ def test_mission_control_execute_failed_step_sets_no_ship(tmp_path, monkeypatch)
     def fake_run_step_process(args, *, cwd, timeout_seconds):
         if "doctor" in args:
             return 1, "", "doctor failed\n", 9
-        return 0, "ok\n", "", 5
+        return 0, _gate_stdout() if "gate" in args else "ok\n", "", 5
 
     monkeypatch.setattr(mission_control, "_run_step_process", fake_run_step_process)
 
@@ -244,6 +257,116 @@ def test_mission_control_execute_failed_step_sets_no_ship(tmp_path, monkeypatch)
     assert bundle["risk_band"] == "high"
     assert bundle["failed_step_count"] == 1
     assert bundle["findings"][0]["code"] == "STEP_FAILED"
+
+
+def _run_execute(tmp_path, monkeypatch, fake):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out_dir = tmp_path / "out"
+    monkeypatch.setattr(mission_control, "_run_step_process", fake)
+    rc = mission_control.main(
+        ["run", "--repo", str(repo), "--out-dir", str(out_dir), "--execute", "--no-ledger"]
+    )
+    bundle = json.loads((out_dir / "mission-control.json").read_text(encoding="utf-8"))
+    return rc, bundle
+
+
+def test_gate_not_run_with_exit_zero_is_not_a_pass(tmp_path, monkeypatch):
+    # gate fast exits 0 with NOT_RUN when there is nothing to check; that proves nothing.
+    def fake(args, *, cwd, timeout_seconds):
+        return 0, _gate_stdout("NOT_RUN") if "gate" in args else "ok\n", "", 5
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    gate = bundle["steps"][0]
+    assert gate["id"] == "gate_fast"
+    assert gate["rc"] == 0
+    assert gate["status"] == "not_run"
+    assert gate["decision"] == "NOT_RUN"
+    assert rc == 2
+    assert bundle["ok"] is False
+    assert bundle["decision"] == "NOT_RUN"
+    assert bundle["verdict"]["decision"] == "NOT_RUN"
+    assert bundle["not_run_step_count"] == 1
+    assert bundle["passed_step_count"] == 2
+    assert bundle["findings"][0]["code"] == "STEP_NOT_RUN"
+    assert bundle["next_actions"][0]["id"] == "rerun_not_run_step"
+    assert bundle["next_actions"][0]["command"] == "python -m sdetkit gate fast --format json"
+
+
+def test_gate_without_a_verdict_is_not_run(tmp_path, monkeypatch):
+    def fake(args, *, cwd, timeout_seconds):
+        return 0, "Traceback (most recent call last):\n" if "gate" in args else "ok\n", "", 5
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    assert bundle["steps"][0]["status"] == "not_run"
+    assert "decision" not in bundle["steps"][0]
+    assert bundle["decision"] == "NOT_RUN"
+    assert rc == 2
+
+
+def test_timed_out_step_is_not_run_not_no_ship(tmp_path, monkeypatch):
+    def fake(args, *, cwd, timeout_seconds):
+        if "doctor" in args:
+            return 124, "", "timed out after 60s", 60000
+        return 0, _gate_stdout() if "gate" in args else "ok\n", "", 5
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    doctor = next(step for step in bundle["steps"] if step["id"] == "doctor")
+    assert doctor["status"] == "not_run"
+    assert bundle["failed_step_count"] == 0
+    assert bundle["decision"] == "NOT_RUN"
+    assert rc == 2
+
+
+def test_gate_review_reads_as_ship_with_findings(tmp_path, monkeypatch):
+    def fake(args, *, cwd, timeout_seconds):
+        return 0, _gate_stdout("REVIEW") if "gate" in args else "ok\n", "", 5
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    assert bundle["steps"][0]["status"] == "review"
+    assert bundle["review_step_count"] == 1
+    assert bundle["decision"] == "SHIP_WITH_FINDINGS"
+    assert bundle["verdict"]["decision"] == "REVIEW"
+    assert bundle["findings"][0]["code"] == "STEP_REVIEW"
+    assert rc == 0
+
+
+def test_gate_no_ship_verdict_fails_the_step(tmp_path, monkeypatch):
+    def fake(args, *, cwd, timeout_seconds):
+        return (
+            (2, _gate_stdout("NO_SHIP"), "gate: problems found\n", 5)
+            if "gate" in args
+            else (
+                0,
+                "ok\n",
+                "",
+                5,
+            )
+        )
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    assert bundle["steps"][0]["status"] == "failed"
+    assert bundle["decision"] == "NO_SHIP"
+    assert rc == 2
+
+
+def test_a_failure_outranks_a_step_that_did_not_run(tmp_path, monkeypatch):
+    def fake(args, *, cwd, timeout_seconds):
+        if "doctor" in args:
+            return 1, "", "doctor failed\n", 9
+        return 0, _gate_stdout("NOT_RUN") if "gate" in args else "ok\n", "", 5
+
+    rc, bundle = _run_execute(tmp_path, monkeypatch, fake)
+
+    assert bundle["decision"] == "NO_SHIP"
+    assert bundle["failed_step_count"] == 1
+    assert bundle["not_run_step_count"] == 1
+    assert rc == 2
 
 
 def test_mission_control_summarize_prints_stable_counts(tmp_path, capsys):

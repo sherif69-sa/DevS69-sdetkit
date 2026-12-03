@@ -22,6 +22,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+
 SCHEMA_VERSION = "sdetkit.repo_memory.v1"
 INSIGHTS_SCHEMA_VERSION = "sdetkit.trajectory_pattern_insights.v1"
 DEFAULT_MEMORY_PATH = Path(".sdetkit") / "memory" / "trajectories.jsonl"
@@ -41,10 +43,6 @@ DECISION_BOUNDARY: dict[str, bool] = {
     "merge_authorized": False,
     "semantic_equivalence_proven": False,
 }
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
 
 
 def _string(value: Any) -> str:

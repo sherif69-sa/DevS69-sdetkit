@@ -48,7 +48,7 @@ jobs:
           python -m sdetkit gate release --format json --out build/release-preflight.json
           echo $? > build/release-preflight.rc
 
-          python -m sdetkit doctor --format json --out build/doctor.json
+          python -m sdetkit doctor --checkup --format json --out build/doctor.json
           echo $? > build/doctor.rc
 
           python ../../../scripts/real_repo_adoption_projection.py \

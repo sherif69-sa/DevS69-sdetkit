@@ -50,7 +50,11 @@ from sdetkit.repo_memory import (
     load_records,
 )
 from sdetkit.trajectory_store import build_trajectory_records, summarize_trajectory_records
+from sdetkit.utils.patchio import decode_git_output, patch_bytes, write_patch
 from sdetkit.verdict import build_verdict, git_provenance
+
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
 
 SCHEMA_VERSION = "sdetkit.remediation_loop.v1"
 JOB_SCHEMA_VERSION = "sdetkit.remediation_loop.job.v1"
@@ -89,14 +93,6 @@ DECISION_BLOCKED = "blocked_review_first"
 _REMOTE_RE = re.compile(r"[:/](?P<owner>[^/:\s]+)/(?P<name>[^/\s]+?)(?:\.git)?/?$")
 
 
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
-
-
 def _string(value: Any) -> str:
     return str(value or "").strip()
 
@@ -113,14 +109,15 @@ def _git(cwd: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
         cwd=cwd,
         env=dict(env) if env is not None else None,
         capture_output=True,
-        text=True,
         timeout=60,
         check=False,
         shell=False,
     )
     if completed.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")
-    return completed.stdout
+        stderr = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git {' '.join(args)} failed: {stderr}")
+    # Byte for byte, so proposed.patch keeps CRLF line endings and applies on every platform.
+    return decode_git_output(completed.stdout)
 
 
 def _repository_identity(repo_root: Path) -> tuple[str, str]:
@@ -421,14 +418,14 @@ def run_remediation_loop(
                     changed_files=fix["changed_files"],
                 )
                 patch_path = out_dir / "proposed.patch"
-                patch_path.write_text(fix["diff"], encoding="utf-8")
+                write_patch(patch_path, fix["diff"])
                 record("proposed_patch", patch_path)
                 if not fix["changed_files"]:
                     decision = DECISION_NO_CHANGE
                     reasons = ["the mechanical fix produced no change in a fresh copy"]
                 else:
                     proposed = {
-                        "patch_id": f"loop-{hashlib.sha256(fix['diff'].encode()).hexdigest()[:12]}",
+                        "patch_id": f"loop-{hashlib.sha256(patch_bytes(fix['diff'])).hexdigest()[:12]}",
                         "changed_files": fix["changed_files"],
                     }
                     patch_score = score_patch(

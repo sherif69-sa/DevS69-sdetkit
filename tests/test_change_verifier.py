@@ -248,7 +248,8 @@ def test_cli_reports_a_patch_that_does_not_apply(tmp_path: Path) -> None:
 def test_cli_exit_code_follows_the_status(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     patch = tmp_path / "fix.patch"
-    patch.write_text(_patch(repo, {"src/calc/__init__.py": FIXED}), encoding="utf-8")
+    # As git writes it: text mode would give the patch CRLF line endings on Windows.
+    patch.write_bytes(_patch(repo, {"src/calc/__init__.py": FIXED}).encode("utf-8"))
 
     result = run_cli(
         "verify",

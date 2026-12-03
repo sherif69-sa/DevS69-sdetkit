@@ -64,9 +64,9 @@ def _stable_deterministic_doctor_payload(parsed: dict[str, object]) -> dict[str,
 
 
 def run(ctx: MaintenanceContext) -> CheckResult:
-    args = ["--format", "json", "--pyproject", "--dev"]
+    args = ["--checkup", "--format", "json", "--pyproject", "--dev"]
     if ctx.mode == "full":
-        args = ["--format", "json", "--all"]
+        args = ["--checkup", "--format", "json", "--all"]
     buff = io.StringIO()
     code = 0
     with redirect_stdout(buff):

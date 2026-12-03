@@ -25,6 +25,9 @@ from sdetkit.network_boundary import (
 from sdetkit.patch_scorer import score_patch
 from sdetkit.protected_verifier import verify_candidate
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.replayable_benchmark_harness.v1"
 ISOLATED_EVIDENCE_SCHEMA_VERSION = "sdetkit.replayable_benchmark_harness.isolated_evidence.v3"
 DEFAULT_OUT_DIR = Path("build") / "replayable-benchmark-harness"
@@ -127,14 +130,6 @@ ISOLATED_EVIDENCE_REQUIRED_TYPES = (
 )
 
 JsonObject = dict[str, Any]
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

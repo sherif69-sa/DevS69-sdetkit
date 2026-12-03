@@ -8,6 +8,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .doctor_base import _score_or_none
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.doctor.diagnosis.v1"
 ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION = "sdetkit.adaptive.failure_bundle.v1"
 
@@ -49,14 +53,6 @@ _CHECK_COMMANDS = {
 }
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
-
-
 def _severity(value: Any, *, fallback: str = "medium") -> str:
     candidate = str(value or fallback).lower()
     return candidate if candidate in _SEVERITY_RANK else fallback
@@ -92,14 +88,17 @@ def _title_from_check_id(check_id: str) -> str:
     return words[:1].upper() + words[1:] if words else "Doctor finding"
 
 
-def _payload_confidence(source_doc: dict[str, Any]) -> float:
+def _payload_confidence(source_doc: dict[str, Any]) -> float | None:
+    """The confidence doctor measured for its run, or None when it recorded none."""
     judgment = _as_dict(source_doc.get("judgment"))
     confidence = _as_dict(judgment.get("confidence"))
-    score = confidence.get("score", 0.75)
+    score = confidence.get("score")
+    if isinstance(score, bool):
+        return None
     try:
         return round(float(score), 4)
     except (TypeError, ValueError):
-        return 0.75
+        return None
 
 
 def _payload_status(source_doc: dict[str, Any], diagnoses: Sequence[dict[str, Any]]) -> str:
@@ -164,9 +163,10 @@ def _diagnosis_from_check(
     check_id: str,
     check: dict[str, Any],
     *,
-    confidence: float,
+    confidence: float | None,
 ) -> dict[str, Any] | None:
-    if bool(check.get("ok", False)):
+    # Only a check that ran and failed is a diagnosis; one that did not run is neither.
+    if check.get("skipped") or bool(check.get("ok", False)):
         return None
 
     severity = _severity(check.get("severity"))
@@ -289,7 +289,7 @@ def _diagnosis_from_adaptive_failure_bundle(
         "category": "adaptive_failure_bundle",
         "status": "fail" if severity == "high" else "warn",
         "severity": severity,
-        "confidence": 0.93,
+        "confidence": _payload_confidence(source_doc),
         "summary": (
             f"Adaptive failure bundle status={status}; primary={primary_display}; "
             f"diagnosis_count={diagnosis_count}; review_first={str(review_first).lower()}; "
@@ -344,7 +344,7 @@ def build_diagnosis_payload(source_doc: dict[str, Any]) -> dict[str, Any]:
         "status": source_status,
         "severity": severity,
         "confidence": _payload_confidence(source_doc),
-        "score": source_doc.get("score", 0),
+        "score": _score_or_none(source_doc.get("score")),
         "diagnosis_count": len(diagnoses),
         "observation_count": len(observations),
         "prescription_count": len(prescriptions),
@@ -417,7 +417,7 @@ def _public_output_category(value: Any) -> str:
     return candidate if candidate in allowed else "general"
 
 
-def _public_output_float(value: Any, *, fallback: float = 0.0) -> float:
+def _public_output_float(value: Any, *, fallback: float | None = None) -> float | None:
     try:
         return round(float(value), 4)
     except (TypeError, ValueError):
@@ -463,7 +463,7 @@ def _public_contract_for_output(contract: dict[str, Any]) -> dict[str, Any]:
         "status": _public_output_status(contract.get("status")),
         "severity": _severity(contract.get("severity"), fallback="low"),
         "confidence": _public_output_float(contract.get("confidence")),
-        "score": _public_output_int(contract.get("score")),
+        "score": _score_or_none(contract.get("score")),
         "diagnosis_count": _public_output_int(contract.get("diagnosis_count")),
         "observation_count": _public_output_int(contract.get("observation_count")),
         "prescription_count": _public_output_int(contract.get("prescription_count")),

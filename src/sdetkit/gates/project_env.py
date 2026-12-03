@@ -21,7 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,6 +115,16 @@ class ProjectPython:
         if self.note:
             out["note"] = self.note
         return out
+
+
+def mypy_command(env: ProjectPython, args: Sequence[str]) -> list[str]:
+    """mypy with `args`, checking the project's code against the project's installed packages."""
+
+    cmd = [*env.runner("mypy"), *args]
+    if cmd[0] != env.executable and not any(a.startswith("--python-executable") for a in args):
+        # SDETKit's own mypy: point it at the project's interpreter.
+        cmd.append(f"--python-executable={env.executable}")
+    return cmd
 
 
 def venv_python(venv: Path) -> Path | None:

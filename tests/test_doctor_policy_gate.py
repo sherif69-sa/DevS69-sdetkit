@@ -37,7 +37,9 @@ enabled = false
 
     assert rc == 0
     assert data["checks"]["ascii"]["skipped"] is True
-    assert data["checks"]["ascii"]["ok"] is True
+    # A check the policy turned off did not run: it neither passed nor failed.
+    assert data["checks"]["ascii"]["ok"] is None
+    assert data["checks"]["ascii"]["status"] == "not_run"
 
 
 def test_policy_severity_high_failure_triggers_gate(tmp_path: Path, monkeypatch, capsys):

@@ -151,6 +151,74 @@ def test_trend_main_formats(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     assert out_file.exists()
 
 
+@pytest.fixture
+def fast_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        cockpit,
+        "_run_doctor_payload",
+        lambda _root: {"ok": True, "score": 80, "judgment": {"findings": []}},
+    )
+    monkeypatch.setattr(cockpit.auto_fix, "diagnose_evidence", lambda **_kwargs: {"clean": True})
+
+
+@pytest.mark.usefixtures("fast_snapshot")
+def test_snapshot_without_a_mutation_report_records_no_mutation_score(tmp_path: Path) -> None:
+    snapshot = cockpit.capture_telemetry_snapshot(tmp_path, store_path=tmp_path / "t.jsonl")
+    assert snapshot["mutation_score_pct"] is None
+    assert snapshot["doctor_score_pct"] == 80.0
+
+
+@pytest.mark.usefixtures("fast_snapshot")
+def test_snapshot_records_no_doctor_score_when_doctor_did_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cockpit, "_run_doctor_payload", lambda _root: {"ok": False, "ran": False, "error": "x"}
+    )
+    snapshot = cockpit.capture_telemetry_snapshot(tmp_path, store_path=tmp_path / "t.jsonl")
+    assert snapshot["doctor_score_pct"] is None
+
+
+@pytest.mark.usefixtures("fast_snapshot")
+def test_snapshot_counts_active_quarantine_records(tmp_path: Path) -> None:
+    manifest = tmp_path / ".sdetkit" / "quarantine.json"
+    manifest.parent.mkdir()
+    manifest.write_text(
+        json.dumps(
+            {
+                "records": {
+                    "tests/test_a.py::test_one": {"status": "active"},
+                    "tests/test_a.py::test_two": {"status": "active"},
+                    "tests/test_a.py::test_three": {"status": "graduated"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    snapshot = cockpit.capture_telemetry_snapshot(tmp_path, store_path=tmp_path / "t.jsonl")
+    assert snapshot["quarantine_count"] == 2
+
+
+@pytest.mark.usefixtures("fast_snapshot")
+def test_rvi_leaves_out_an_unmeasured_mutation_score(tmp_path: Path) -> None:
+    store = tmp_path / "trends.jsonl"
+    for ts in (1000.0, 2000.0):
+        cockpit.capture_telemetry_snapshot(
+            tmp_path, store_path=store, custom_metrics={"timestamp": ts}
+        )
+
+    report = cockpit.compute_trend_report(tmp_path, days=0, store_path=store)
+
+    assert report["deltas"]["mutation_score_delta"] is None
+    assert report["rvi_components"] == ["doctor", "quarantine", "clean_tree"]
+    # (0.40 * 80 + 0.15 * 100 + 0.10 * 100) / 0.65, with no mutation score assumed.
+    assert report["reliability_velocity_index"] == 87.7
+    assert report["velocity_direction"] == "STABLE"
+    md = cockpit.render_trend_markdown(report)
+    assert "not measured" in md
+    assert "85.0%" not in md
+
+
 def test_cli_dispatch_trend(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, list[str]]] = []
 

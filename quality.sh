@@ -66,6 +66,10 @@ Coverage staging:
   Use COV_MODE=strict for fail-under 95 (merge/release truth).
   Use COV_MODE=legacy for fail-under 80 during migration.
   COV_FAIL_UNDER always overrides mode defaults.
+  COV_SCOPE=core (default) measures the critical spine modules only.
+  COV_SCOPE=full measures the whole package, as CI does: the critical spine
+  must reach the fail-under value and the whole package must not drop below
+  the reviewed baseline in docs/contracts/quality-truth-baseline.v1.json.
 USAGE
 }
 
@@ -90,7 +94,7 @@ run_test_bootstrap() {
   PYTHONPATH=src python -m sdetkit.test_bootstrap_contract --strict
   PYTHONPATH=src python -m sdetkit.test_bootstrap_validate --strict
 }
-run_doctor() { python -m sdetkit doctor --dev --ci --deps --repo --upgrade-audit --format md; }
+run_doctor() { python -m sdetkit doctor --checkup --dev --ci --deps --repo --upgrade-audit --format md; }
 run_gate_fast() { python -m sdetkit gate fast; }
 run_full_test() { need_cmd pytest; run_test_bootstrap; python -m pytest -q -o addopts=; }
 run_test() { need_cmd pytest; run_test_bootstrap; python -m pytest; }
@@ -98,8 +102,10 @@ run_cov() {
   need_cmd pytest
   run_test_bootstrap
   # Coverage profiles:
-  # - full: complete repository visibility (informational)
-  # - core (default): strict gate on critical, stable modules
+  # - full: measures the whole package; the critical spine must reach the
+  #   fail-under value and the whole package must not drop below the reviewed
+  #   baseline in docs/contracts/quality-truth-baseline.v1.json (used by CI)
+  # - core (default): fail-under on the critical spine modules only
   cov_scope="${COV_SCOPE:-core}"
   cov_mode="${COV_MODE:-standard}"
   cov_fail_under_override="${COV_FAIL_UNDER:-}"
@@ -132,14 +138,33 @@ run_cov() {
   echo "[quality] coverage config: scope=$cov_scope mode=$cov_mode fail-under=$cov_fail_under ($cov_source)"
 
   if [[ "$cov_scope" == "full" ]]; then
+    local cov_json="build/quality/coverage-full.json"
+    local cov_check="build/quality/coverage-truth-check.json"
+    mkdir -p build/quality
+    rm -f "$cov_json" "$cov_check"
     set +e
-    python -m pytest --cov=sdetkit --cov-report=term-missing --cov-fail-under="$cov_fail_under"
+    python -m pytest \
+      --cov=sdetkit \
+      --cov-report=term-missing:skip-covered \
+      --cov-report=json:"$cov_json" \
+      --cov-fail-under=0
     rc=$?
     set -e
     if (( rc != 0 )); then
-      echo "[quality] coverage gate failed (mode=$cov_mode, scope=$cov_scope, fail-under=$cov_fail_under)." >&2
-      echo "[quality] temporary override: COV_FAIL_UNDER=80 bash quality.sh cov" >&2
-      echo "[quality] staged hardening: use COV_MODE=strict for 95 when validating merge/release truth." >&2
+      echo "[quality] tests failed during the whole-package coverage run (scope=$cov_scope)." >&2
+      return "$rc"
+    fi
+    set +e
+    python scripts/check_coverage_truth.py \
+      --coverage "$cov_json" \
+      --contract docs/contracts/quality-truth-baseline.v1.json \
+      --critical-minimum "$cov_fail_under" \
+      --out "$cov_check"
+    rc=$?
+    set -e
+    if (( rc != 0 )); then
+      echo "[quality] coverage gate failed (mode=$cov_mode, scope=$cov_scope, critical-spine fail-under=$cov_fail_under); see $cov_check." >&2
+      echo "[quality] the whole package must stay at or above whole_package.current_percent in docs/contracts/quality-truth-baseline.v1.json." >&2
     fi
     return "$rc"
   elif [[ "$cov_scope" != "core" ]]; then

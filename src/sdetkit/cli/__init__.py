@@ -181,7 +181,7 @@ def _run_doctor_report_contract(argv: list[str]) -> int | None:
     from .. import doctor as doctor_module
     from ..doctor_report import build_doctor_report_contract, render_doctor_report_markdown
 
-    doctor_args = [*inner, "--format", "json"]
+    doctor_args = [*inner, "--checkup", "--format", "json"]
     if "--no-workspace" not in inner:
         doctor_args.append("--no-workspace")
 
@@ -478,7 +478,7 @@ COMMANDS: dict[str, Command] = {
     "readiness": Command("sdetkit.readiness", "Score repository release readiness", _ADVANCED),
     "release-room": Command(
         "sdetkit.release_room",
-        "Executive release room audit dossier, compliance report, and sign-off radar",
+        "Release evidence dossier and operator plan",
         _CORE,
     ),
     "adaptive": Command(

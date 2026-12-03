@@ -6,6 +6,10 @@ name: Dependency Auto Merge
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+  # update-behind: each push to main leaves open Dependabot pull requests behind it.
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -120,3 +124,50 @@ jobs:
                 'To have this done automatically, add a `DEPENDENCY_LOCK_TOKEN` Dependabot secret (see CONTRIBUTING.md).',
               ].join('\n'),
             });
+
+  update-behind:
+    # Branch protection requires a pull request to be up to date with main before it merges,
+    # and neither auto-merge nor Dependabot updates a pull request that is only behind main,
+    # so a green Dependabot pull request waited for ever once main moved. After each push to
+    # main, this merges main into every open Dependabot pull request that has auto-merge on;
+    # its checks run again and auto-merge finishes when they pass.
+    # A push made with GITHUB_TOKEN never starts CI, so the update uses DEPENDENCY_LOCK_TOKEN,
+    # stored as an Actions secret as well (Contents, Pull requests and Workflows: read and
+    # write; see CONTRIBUTING.md). Without it, the job says so and changes nothing.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.DEPENDENCY_LOCK_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Merge main into Dependabot pull requests that are behind it
+        run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::notice::DEPENDENCY_LOCK_TOKEN is not an Actions secret, so Dependabot pull requests behind main wait for a manual update (see CONTRIBUTING.md)."
+            exit 0
+          fi
+          fields="number,headRefOid,baseRefName,autoMergeRequest"
+          filter='.[] | select(.autoMergeRequest != null) | "\(.number) \(.headRefOid) \(.baseRefName)"'
+          prs="$(gh pr list --author app/dependabot --state open --limit 100 --json "${fields}" --jq "${filter}")"
+          if [ -z "${prs}" ]; then
+            echo "No open Dependabot pull request has auto-merge on."
+            exit 0
+          fi
+          while read -r number head base; do
+            if ! behind="$(gh api "repos/${GH_REPO}/compare/${head}...${base}" --jq '.ahead_by')"; then
+              echo "::warning::Could not compare #${number} with ${base}."
+              continue
+            fi
+            if [ "${behind}" = "0" ]; then
+              echo "#${number} is up to date with ${base}."
+              continue
+            fi
+            echo "#${number} is ${behind} commit(s) behind ${base}; merging ${base} into it."
+            update="repos/${GH_REPO}/pulls/${number}/update-branch"
+            if ! gh api --method PUT "${update}" -f expected_head_sha="${head}" >/dev/null; then
+              echo "::warning::Could not merge ${base} into #${number}. If it conflicts, comment '@dependabot recreate' on it."
+            fi
+          done <<< "${prs}"

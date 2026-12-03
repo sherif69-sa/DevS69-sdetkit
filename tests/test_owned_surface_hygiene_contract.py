@@ -87,7 +87,7 @@ def _is_allowed_scanner_vocabulary(rel: str, line: str) -> bool:
         "shell=True" in line or "yaml.load(" in line
     ):
         return True
-    if rel.startswith("src/sdetkit/repo.py") and "subprocess with shell=True" in line:
+    if rel.startswith("src/sdetkit/repo_scan.py") and "subprocess with shell=True" in line:
         return True
     if rel.startswith("src/sdetkit/boost.py") and ("todo" in lowered or "fixme" in lowered):
         return True

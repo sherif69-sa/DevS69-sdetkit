@@ -96,7 +96,8 @@ def test_evaluate_ship_gate_tier_1(tmp_path: Path) -> None:
     assert report["tier"] == 1
     assert report["tier_name"] == "Fast Path"
     assert report["blast_radius_percent"] == 5.0
-    assert report["verdict"] in ("SHIP", "REVIEW", "NO_SHIP")
+    assert report["verdict"] in ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
+    assert report["shared_verdict"]["decision"] == report["verdict"]
     assert report["checks_count"] >= 3
     assert len(report["checks"]) >= 3
 
@@ -169,8 +170,11 @@ def test_render_ship_markdown_and_text(tmp_path: Path) -> None:
 
 
 def test_ship_cli_main_and_subcommand_routing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The checks run in the working directory. In this repository, with uncommitted
+    # changes, tier 1's `verify change --working-tree` would rerun the whole suite.
+    monkeypatch.chdir(tmp_path)
     rc = safety_gate.ship_main(["--tier", "1", "--blast-radius", "8.0", "--format", "json"])
     assert rc in (0, 1)
     captured = capsys.readouterr()
