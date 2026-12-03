@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib
 import importlib.util
 import json
 import os
@@ -29,7 +28,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from importlib import metadata
+from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
 
@@ -120,9 +119,9 @@ _MOVED_MODULES = frozenset({"upgrade_audit"})
 
 def __getattr__(name: str) -> Any:
     if name in _MOVED_MODULES:
-        value: Any = importlib.import_module(f"{__package__}.{name}")
+        value: Any = import_module(f"{__package__}.{name}")
     elif name in _MOVED:
-        value = getattr(importlib.import_module(f"{__package__}.{_MOVED[name]}"), name)
+        value = getattr(import_module(f"{__package__}.{_MOVED[name]}"), name)
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     globals()[name] = value
