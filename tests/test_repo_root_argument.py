@@ -35,6 +35,37 @@ def test_init_accepts_an_absolute_root(elsewhere: Path, capsys: pytest.CaptureFi
     assert (elsewhere / "SECURITY.md").is_file()
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["write", "dry-run"])
+@pytest.mark.parametrize(
+    "command", [["init"], ["apply", "--preset", "enterprise_python"]], ids=["init", "apply"]
+)
+def test_init_refuses_a_root_that_does_not_exist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    command: list[str],
+    dry_run: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    rc = cli.main(["repo", *command, "--root", "missing", *(["--dry-run"] if dry_run else [])])
+
+    assert rc == 2
+    assert f"repo {command[0]}: --root does not exist:" in capsys.readouterr().err
+    assert not (tmp_path / "missing").exists()
+
+
+def test_init_refuses_a_root_that_is_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.txt").write_text("x\n", encoding="utf-8")
+
+    assert cli.main(["repo", "init", "--root", "notes.txt"]) == 2
+    assert "repo init: --root is not a directory:" in capsys.readouterr().err
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "x\n"
+
+
 def test_check_accepts_a_parent_relative_root(
     elsewhere: Path, capsys: pytest.CaptureFixture
 ) -> None:
