@@ -22,6 +22,9 @@ The `sdetkit security` command provides an offline-first, deterministic security
 ## Thresholds and exit codes
 
 - `--fail-on none|low|medium|high|critical` (default: `medium`)
+  - Findings have three levels: `info`, `warn` and `error`.
+  - `low` fails on any finding, `medium` on `warn` and `error`, and `high` and `critical` on `error`.
+  - `--fail-on warn` and `--fail-on error` are the same as `medium` and `high`.
 - exit code `0`: no finding at/above threshold
 - exit code `1`: finding(s) at/above threshold
 - exit code `2`: usage/config error
