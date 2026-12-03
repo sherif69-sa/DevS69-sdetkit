@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- **Dependabot pull requests merge themselves again.** Branch protection requires a pull request to be up to date with `main`, and once the `refresh-lock` job has pushed to a Dependabot pull request, Dependabot no longer rebases it, so a green update waited behind `main` until the next day's update replaced it. A new `update-behind` job in `dependency-auto-merge.yml` merges `main` into every open Dependabot pull request with auto-merge on after each push to `main`, with `DEPENDENCY_LOCK_TOKEN` stored as an Actions secret too, so its checks run again and auto-merge finishes. Dependabot also holds `httpx` below 0.29: `python-telegram-bot` (the `telegram` extra) requires `httpx<0.29`, so the daily Python update group could not be locked and failed every check since 0.29 came out.
 - **Every command `sdetkit advise` prints runs.** Seven of its ten commands failed: `auto-fix --target ... --rule isolate-env` and `--rule ephemeral-port` (auto-fix has no `--target` and no such rules), `auto-fix --rule freeze-clock`, `chaos --iterations 10`, `doctor --ops-validity`, `quarantine audit --prune-zombies`, `quarantine shadow`, and `investigate failure` without its `--log`. The advisor now prints:
   - **Timing:** `chaos --profile latency`, with `--target <test file>` for a test that sleeps or reads the clock. Freezing the clock stays the recommended action, done by hand.
   - **Real sockets:** `chaos --target <test file> --profile transient_error`.

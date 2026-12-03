@@ -60,6 +60,12 @@ Its `refresh-lock` job refreshes `uv.lock` and the ruff and mypy pre-commit hook
 make lock
 ```
 
+Its `update-behind` job runs after each push to `main` and merges `main` into every open Dependabot pull request that has auto-merge on and is behind it. Locally, for one pull request:
+
+```bash
+gh api --method PUT repos/sherif69-sa/DevS69-sdetkit/pulls/<number>/update-branch
+```
+
 ## `.github/workflows/dependency-review.yml`
 
 Local equivalent command:

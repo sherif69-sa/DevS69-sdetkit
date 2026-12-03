@@ -121,16 +121,18 @@ make lock
 
 Dependabot's pip updates change `pyproject.toml` and `constraints-ci.txt` but not `uv.lock` or the hook revs. The `refresh-lock` job in `.github/workflows/dependency-auto-merge.yml` runs the same refresh on those pull requests and pushes both files. Dependabot stops rebasing a pull request once someone else has pushed to it; comment `@dependabot recreate` to start it over.
 
+Branch protection requires a pull request to be up to date with `main` before it merges, and auto-merge does not update a pull request that is behind. So after every push to `main`, the `update-behind` job of the same workflow merges `main` into each open Dependabot pull request that has auto-merge on; its checks run again, and auto-merge finishes when they pass. A pull request whose merge conflicts gets a warning in the job log: comment `@dependabot recreate` on it.
+
 ## Repository automation secrets
 
 Maintainers configure two optional tokens. A push or pull request made with a workflow's own `GITHUB_TOKEN` does not start CI, so these workflows use their own token when it is present.
 
 | Secret | Where to store it | Permissions | Used by |
 | --- | --- | --- | --- |
-| `DEPENDENCY_LOCK_TOKEN` | Settings → Secrets and variables → **Dependabot** | Contents: read and write | `refresh-lock` in `dependency-auto-merge.yml`, which pushes refreshed lockfiles to Dependabot pull requests |
+| `DEPENDENCY_LOCK_TOKEN` | Settings → Secrets and variables → **Dependabot**, and the same token under **Actions** | Contents, Pull requests and Workflows: read and write | `refresh-lock` in `dependency-auto-merge.yml`, which pushes refreshed lockfiles to Dependabot pull requests (Dependabot secret), and `update-behind`, which merges `main` into Dependabot pull requests that are behind it (Actions secret) |
 | `PRE_COMMIT_AUTOUPDATE_TOKEN` | Settings → Secrets and variables → **Actions** | Contents and Pull requests: read and write | `pre-commit-autoupdate.yml`, which opens the weekly `pre-commit-hooks` update |
 
-Use a fine-grained personal access token or a GitHub App installation token scoped to this repository. Workflows that Dependabot triggers can only read Dependabot secrets. Without `DEPENDENCY_LOCK_TOKEN`, the `refresh-lock` job comments with the command to run instead; without `PRE_COMMIT_AUTOUPDATE_TOKEN`, the autoupdate pull request still opens, with a warning that CI will not run. The ruff and mypy hook revs are not autoupdated: they follow their pins in `constraints-ci.txt`.
+Use a fine-grained personal access token or a GitHub App installation token scoped to this repository. Workflows that Dependabot triggers can only read Dependabot secrets, and other workflows only Actions secrets, so `DEPENDENCY_LOCK_TOKEN` is stored in both. It needs Workflows write because a lock refresh can change a tool pin in `.github/workflows/` and merging `main` can bring in workflow changes; GitHub refuses those pushes otherwise. Without the Dependabot secret, the `refresh-lock` job comments with the command to run instead; without the Actions secret, `update-behind` says so in its log and Dependabot pull requests behind `main` wait for a manual update; without `PRE_COMMIT_AUTOUPDATE_TOKEN`, the autoupdate pull request still opens, with a warning that CI will not run. The ruff and mypy hook revs are not autoupdated: they follow their pins in `constraints-ci.txt`.
 
 ## License
 
