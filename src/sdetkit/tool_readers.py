@@ -21,7 +21,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .findings import Finding, enclosing_function, relative_path, source_line
+from .failure_context import called_functions, comparison
+from .findings import Comparison, Finding, enclosing_function, relative_path, source_line
 
 # How many of a failure's own lines a finding keeps.
 _MAX_OUTPUT_LINES = 20
@@ -74,7 +75,9 @@ def _in_project(frame: _Frame) -> bool:
 
 
 def _e_lines(text: str) -> list[str]:
-    return [raw[1:].strip() for raw in text.splitlines() if raw.startswith("E ")]
+    return [
+        raw[1:].strip() for raw in text.splitlines() if raw.startswith("E ") and raw[1:].strip()
+    ]
 
 
 def _exception_name(e_lines: Sequence[str]) -> str:
@@ -95,7 +98,22 @@ def _node_id(file: str, classname: str, name: str) -> str:
     return "::".join([file, *classes, name])
 
 
-def _test_fix(code: str, frame: _Frame | None, test_frame: _Frame | None) -> str:
+def _test_fix(
+    code: str,
+    frame: _Frame | None,
+    test_frame: _Frame | None,
+    compared: Comparison | None = None,
+) -> str:
+    if code == "AssertionError" and compared is not None:
+        if compared.got_from:
+            return (
+                f"make {compared.got_from} return {compared.expected}, "
+                "or correct the expected value"
+            )
+        return (
+            f"make the code give {compared.expected} instead of {compared.got}, "
+            "or correct the expected value"
+        )
     if code == "AssertionError":
         return "make the code return what the test expects, or correct the test if its expectation is wrong"
     if not code:
@@ -164,6 +182,13 @@ def _test_finding(
         else f"{frame.file}:{frame.line}"
         for frame in frames[below:]
     ]
+    # Read from the failing line itself, so only when a frame of the test named it.
+    compared = (
+        comparison(root, file, line, e_lines)
+        if test_frame is not None and code == "AssertionError"
+        else None
+    )
+    called = called_functions(root, file, line) if test_frame is not None else ()
     return Finding(
         id=f"pytest:{node_id}",
         tool="pytest",
@@ -176,8 +201,10 @@ def _test_finding(
         symbol=name,
         source_line=source_line(root, file, line) if file else "",
         output=tuple([*raised, *e_lines][-_MAX_OUTPUT_LINES:]),
-        fix=_test_fix(code, deepest, test_frame),
+        fix=_test_fix(code, deepest, test_frame, compared),
         verify=(*python, "-m", "pytest", node_id),
+        comparison=compared,
+        called=called,
     )
 
 

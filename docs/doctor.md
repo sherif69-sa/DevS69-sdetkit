@@ -11,9 +11,9 @@ shop: 3 problems found by pytest, mypy and ruff (ran in 5.8s)
 
 1  FAILING TEST  tests/test_cart.py::test_total_with_ten_percent_discount
    tests/test_cart.py:5 | assert total([100.0], discount=0.10) == 90.0
-   assert 99.0 == 90.0
-   +  where 99.0 = total([100.0], discount=0.1)
-   fix: make the code return what the test expects, or correct the test if its expectation is wrong
+   expected 90.0, got 99.0 from total([100.0], discount=0.1)
+   called on that line: total() at src/shop/cart.py:4
+   fix: make total([100.0], discount=0.1) return 90.0, or correct the expected value
    verify: python -m pytest tests/test_cart.py::test_total_with_ten_percent_discount
 
 2  TYPE ERROR  src/shop/cart.py:10:12 in count()  [return-value]
@@ -89,6 +89,27 @@ otherwise (a project `.venv` reads as `.venv/bin/python`).
   it is set. A test suite that runs `sdetkit doctor` then gets the checkup instead of running
   itself again.
 
+### What a failing test's finding says
+
+- **Expected and got.** When the failing line is `assert <got> == <expected>` (or `is`), and one
+  side is what the test expects (a literal such as `90.0`, `[]` or `None`, `pytest.approx(...)`,
+  or a name starting with `expected` or `want`), the finding reads
+  `expected 90.0, got 99.0 from total([100.0], discount=0.1)`. The values are the ones pytest
+  printed. The call comes from pytest when it names the same call (with its arguments' values),
+  and from the test's own text otherwise (`basket.count()`, where pytest prints `count()`). The
+  fix names the call and the value. pytest's lines that say the same thing again are left out of
+  the text report; the JSON keeps them in `output`. Any other assertion keeps pytest's own lines.
+- **Called on that line.** The functions and classes the failing line calls, where the project
+  defines them: `called on that line: total() at src/shop/cart.py:4`. Doctor follows the test
+  file's own imports (`from shop.cart import total`, `import shop.cart as cart`,
+  `from shop import cart`, relative imports, and a package that re-exports a name from its
+  `__init__.py`) into the project's files: the test's folder and those above it, the
+  `pythonpath` in `[tool.pytest.ini_options]`, `src/` and the root. A method called on a local
+  name counts when the test assigns that name once, from a class it can find
+  (`basket = Basket(...)`, then `basket.count()`). Calls into installed packages, the standard
+  library, fixture arguments and objects whose class the test does not show are left out, and so
+  is the block under a `with` or `for` line.
+
 Severities: a failing test, a type error, a syntax error and a `tool_error` are `high`; a lint
 violation is `medium`; a file ruff would reformat is `low`.
 
@@ -98,7 +119,9 @@ violation is `medium`; a file ruff would reformat is `low`.
   (`checks`, `quality`, `score`, `judgment`, `ok` and the rest) and adds:
   - `findings`: one per problem, most severe first, each with `id`, `tool`, `kind` (`test`,
     `type`, `lint`, `format`, `tool_error`), `severity`, `location` (`file`, `line`, `column`),
-    `code`, `symbol`, `message`, `evidence` (`source_line` and the tool's own `output` lines),
+    `code`, `symbol`, `message`, `evidence` (`source_line`, the tool's own `output` lines, and
+    for a failing test `comparison` (`expected`, `got` and `from`, or null) and `called` (each
+    with `name`, `file` and `line`)),
     `fix` (`text`, and `safe` when the tool certifies its fix), `verify` (the command, as a list)
     and `cause_id` (null until root causes group findings);
   - `tool_runs`: one per tool, with `status` (`passed`, `failed`, `not_run`), `command`,

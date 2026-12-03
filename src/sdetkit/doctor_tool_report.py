@@ -143,13 +143,28 @@ def _finding_lines(number: int, item: Finding) -> list[str]:
     if item.source_line:
         prefix = f"{item.file}:{item.line}" if item.kind == "test" else str(item.line)
         lines.append(f"   {prefix} | {item.source_line}")
+    if item.comparison is not None:
+        lines.append(f"   {item.comparison.text()}")
     if item.kind in ("test", "type", "format", "tool_error"):
-        for line in item.output or (item.message,):
-            lines.append(f"   {line}")
+        lines.extend(f"   {line}" for line in _output_lines(item))
+    if item.called:
+        lines.append(f"   {_called_text(item)}")
     lines.append(f"   fix: {item.fix}")
     if item.verify:
         lines.append(f"   verify: {item.verify_text()}")
     return lines
+
+
+def _output_lines(item: Finding) -> list[str]:
+    """The tool's own lines, less those the expected-and-got line already says."""
+
+    if item.comparison is None:
+        return list(item.output or (item.message,))
+    return [line for line in item.output if line not in item.comparison.restates]
+
+
+def _called_text(item: Finding) -> str:
+    return "called on that line: " + ", ".join(called.text() for called in item.called)
 
 
 def _run_line(run: ToolRun) -> str:
@@ -209,6 +224,10 @@ def render_markdown(report: ToolReport) -> str:
         lines.append(
             f"- **{_LABELS.get(item.kind, item.kind)}** `{where or item.id}` {item.message}"
         )
+        if item.comparison is not None:
+            lines.append(f"  - {item.comparison.text()}")
+        if item.called:
+            lines.append(f"  - {_called_text(item)}")
         lines.append(f"  - fix: {item.fix}")
         if item.verify:
             lines.append(f"  - verify: `{item.verify_text()}`")

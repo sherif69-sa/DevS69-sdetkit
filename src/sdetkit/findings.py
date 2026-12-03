@@ -22,6 +22,43 @@ KIND_ORDER = ("tool_error", "test", "type", "lint", "format")
 
 
 @dataclass(frozen=True)
+class Comparison:
+    """What a failing `assert got == expected` compared, in pytest's own words.
+
+    ``expected`` is the side the test wrote as a literal (or a name such as ``expected``);
+    ``got_from`` is the call that produced ``got``, as pytest printed it. ``restates`` are the
+    lines of pytest's output this summary says again, so a report can leave them out.
+    """
+
+    expected: str
+    got: str
+    got_from: str = ""
+    restates: tuple[str, ...] = ()
+
+    def text(self) -> str:
+        text = f"expected {self.expected}, got {self.got}"
+        return f"{text} from {self.got_from}" if self.got_from else text
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"expected": self.expected, "got": self.got, "from": self.got_from or None}
+
+
+@dataclass(frozen=True)
+class CalledFunction:
+    """A function or class the failing line calls, and where the project defines it."""
+
+    name: str
+    file: str
+    line: int
+
+    def text(self) -> str:
+        return f"{self.name}() at {self.file}:{self.line}"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "file": self.file, "line": self.line}
+
+
+@dataclass(frozen=True)
 class Finding:
     id: str
     tool: str
@@ -42,6 +79,9 @@ class Finding:
     fix_safe: bool = False
     verify: tuple[str, ...] = ()
     cause_id: str | None = None
+    # A failing test: what its assertion compared, and the project code its failing line calls.
+    comparison: Comparison | None = None
+    called: tuple[CalledFunction, ...] = ()
 
     def location_text(self) -> str:
         if not self.file:
@@ -66,7 +106,12 @@ class Finding:
             "code": self.code,
             "symbol": self.symbol,
             "message": self.message,
-            "evidence": {"source_line": self.source_line, "output": list(self.output)},
+            "evidence": {
+                "source_line": self.source_line,
+                "output": list(self.output),
+                "comparison": self.comparison.as_dict() if self.comparison else None,
+                "called": [item.as_dict() for item in self.called],
+            },
             "cause_id": self.cause_id,
             "fix": {"text": self.fix, "safe": self.fix_safe},
             "verify": list(self.verify),
@@ -125,10 +170,19 @@ def source_line(root: Path, file: str, line: int | None) -> str:
 
 
 @lru_cache(maxsize=256)
-def _functions(path: Path) -> tuple[tuple[int, int, str], ...]:
+def parse_python(path: Path) -> ast.Module | None:
+    """The file's syntax tree, or None when it cannot be read or parsed."""
+
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        return ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, SyntaxError, ValueError):
+        return None
+
+
+@lru_cache(maxsize=256)
+def _functions(path: Path) -> tuple[tuple[int, int, str], ...]:
+    tree = parse_python(path)
+    if tree is None:
         return ()
     spans = []
     for node in ast.walk(tree):
@@ -151,3 +205,4 @@ def clear_caches() -> None:
 
     _lines.cache_clear()
     _functions.cache_clear()
+    parse_python.cache_clear()
