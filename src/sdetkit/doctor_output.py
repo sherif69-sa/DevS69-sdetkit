@@ -17,6 +17,7 @@ from .doctor_base import (
     SEVERITY_ORDER,
     _read_text,
     _stable_json,
+    _write_out_file,
 )
 from .doctor_evidence import _write_evidence
 from .evidence.evidence_workspace import record_workspace_run
@@ -386,7 +387,8 @@ def _write_outputs(
         except SecurityError as exc:
             sys.stderr.write(f"doctor: --out rejected: {exc}\n")
             return EXIT_FAILED
-        out_path.write_text(output, encoding="utf-8")
+        if not _write_out_file(out_path, output):
+            return EXIT_FAILED
         out_path_display = str(ns.out)
         data["output_path"] = out_path_display
     else:

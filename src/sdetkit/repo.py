@@ -288,6 +288,11 @@ def _run_repo_init(
     output_format: str = "text",
     write_config: bool = False,
 ) -> int:
+    if not root.is_dir():
+        # The root is never created: a mistyped --root must not become a new folder.
+        reason = "is not a directory" if root.exists() else "does not exist"
+        print(f"repo {command}: --root {reason}: {root}", file=sys.stderr)
+        return 2
     changes, conflicts = _plan_repo_init(root, preset=preset, force=force)
     if conflicts and command == "init":
         for rel in conflicts:
