@@ -54,6 +54,14 @@
   - **`slo`:**
     - With no run data it no longer scores sample durations, 100% change coverage and 0% surviving mutants. Objectives without data read `NO_DATA`.
     - A run with no measured objective has the verdict `NO_DATA`, and `summary.no_data` counts them.
+- **`doctor` no longer counts a check that did not run as a pass.**
+  - Plain `sdetkit doctor` scored 100 with 9 of its 10 listed checks not run, each shown as `[OK] ... not requested`.
+  - Each check now has a `status` of `pass`, `fail` or `not_run`. A check that did not run has `ok: null`, reads `[NOT RUN]` (`NOT RUN` in markdown), and is left out of the score, the gate, the action items and `--diagnose`. A script that read `ok: true` from a check that did not run now reads `null`.
+  - The score is the share of the checks that ran which passed, and the report says how many ran: `doctor score: 100% (1 of 13 checks ran)`. The MCP `doctor` tool says it too. `stdlib_shadowing`, which always runs, now counts.
+  - When no check ran, `score` and `quality.pass_rate` are `null` and the report reads `not measured`. Both read 100 before.
+  - `judgment.confidence` follows the share of the selected checks that ran. Plain `doctor` reported 0.94 and now reports 0.57; it is 0 when no check ran.
+  - `doctor --diagnose` and `--prescribe` no longer fill in a confidence of 0.75, or 0.93 for an adaptive failure bundle, when doctor measured none. They report `null`.
+  - `doctor --help` says which checks `--all` turns on: ascii, ci, deps, clean-tree and upgrade-audit.
 - **`sdetkit patch` edits files with CRLF line ends.** In a file Git for Windows checked out with `core.autocrlf=true`, `$` in an op's pattern never matched before `\r\n`, so `^MARK$` found nothing and the command exited 2 with `expected 1 match, got 0`. In a file that uses CRLF throughout, the ops now see LF line ends and the file is written back with CRLF, inserted lines included, and the `--check` and `--dry-run` diff reads as it does for an LF file. A file with mixed line ends is edited as it is.
 - **Paths in reports use forward slashes on Windows.** `doctor` and `policy` listed a module that shadows the standard library as `src\json.py`, so a policy waiver for `src/json.py` did not apply to it, and the `root` of `repo` reports kept backslashes while the paths in `inspect` and `review` reports did not.
 - Focused pytest follow-ups keep complete parameter case IDs with spaces or brackets and quote them as one argument, rather than producing a missing-test error.

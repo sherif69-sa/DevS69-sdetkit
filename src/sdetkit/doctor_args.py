@@ -260,7 +260,11 @@ def _build_doctor_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dev", action="store_true")
     parser.add_argument("--pyproject", action="store_true")
     parser.add_argument("--pr", action="store_true", help="print a PR-ready markdown summary")
-    parser.add_argument("--all", action="store_true")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="run the ascii, ci, deps, clean-tree and upgrade-audit checks; add --pre-commit, --repo, --release, --dev or --pyproject for the others",
+    )
     parser.add_argument(
         "--enterprise",
         action="store_true",

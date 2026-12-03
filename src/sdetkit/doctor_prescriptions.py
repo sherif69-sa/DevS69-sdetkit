@@ -231,7 +231,7 @@ def _public_output_status(value: Any) -> str:
     return candidate if candidate in allowed else "unknown"
 
 
-def _public_output_float(value: Any, *, fallback: float = 0.0) -> float:
+def _public_output_float(value: Any, *, fallback: float | None = None) -> float | None:
     try:
         return round(float(value), 4)
     except (TypeError, ValueError):
@@ -310,7 +310,7 @@ def build_prescription_payload(source_doc: dict[str, Any]) -> dict[str, Any]:
         "ok": len(prescriptions) == 0,
         "status": "pass" if not prescriptions else "action_required",
         "severity": _max_severity(severities, fallback="low"),
-        "confidence": source_doc.get("confidence", 0.0),
+        "confidence": source_doc.get("confidence"),
         "prescription_count": len(prescriptions),
         "severity_counts": {
             "critical": severity_counts.get("critical", 0),

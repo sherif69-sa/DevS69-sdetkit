@@ -90,9 +90,11 @@ def _build_enterprise_insights(data: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    score = int(data.get("score", 0))
+    score = data.get("score")
     if blockers:
         maturity_tier = "at_risk"
+    elif not isinstance(score, int) or isinstance(score, bool):
+        maturity_tier = "not_measured"  # no check ran
     elif score >= 95:
         maturity_tier = "production_hardened"
     elif score >= 80:

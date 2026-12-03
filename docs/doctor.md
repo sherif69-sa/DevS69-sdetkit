@@ -18,7 +18,7 @@
 - Stable check IDs and deterministic JSON ordering.
 - Explicit failure classification in JSON error payloads (for example: `plan_id_mismatch`).
 - Exit codes:
-  - `0`: all selected checks passed
+  - `0`: no check that ran failed at or above the `--fail-on` threshold (default `high`)
   - `2`: one or more selected checks failed, or contract mismatch in apply-plan flow
 
 ## Real-world depth
@@ -46,8 +46,24 @@ Doctor also exposes focused upgrade-audit controls directly from the readiness s
 - `--upgrade-audit-manifest-action` to isolate pin refresh, floor raise, staged upgrade, and major-planning work.
 - `--upgrade-audit-top` to trim the result set to the highest-risk matching packages.
 
-All output formats now include a quality summary that reports pass/fail/skipped check counts,
+All output formats now include a quality summary that reports pass/fail/not-run check counts,
 pass rate, highest failure severity, failing check IDs, and hint/fix/evidence coverage.
+
+## What ran, and the score
+
+- Each check's `status` is `pass`, `fail` or `not_run`.
+  - A check runs only when its flag asks for it: `--ascii`, `--ci`, `--deps`, `--clean-tree`,
+    `--pre-commit`, `--repo`, `--release`, `--dev`, `--pyproject` or `--upgrade-audit`.
+    `stdlib_shadowing` always runs.
+  - `--all` turns on the ascii, ci, deps, clean-tree and upgrade-audit checks.
+- A check that did not run has `ok: null`. It never counts as a pass, never fails the gate, and
+  never becomes an action item or a diagnosis. `quality.not_run_check_ids` lists these checks.
+- `score` is the percentage of the checks that ran which passed. The text and markdown reports
+  say how many ran, for example `doctor score: 100% (1 of 13 checks ran)`.
+- When no check ran, `score` and `quality.pass_rate` are `null` and the report reads
+  `not measured`.
+- `judgment.confidence` grows with the share of the selected checks that ran. It is `0` when
+  none ran.
 
 ## Determinism
 

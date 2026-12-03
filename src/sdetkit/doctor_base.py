@@ -80,8 +80,15 @@ def _make_check(
     skipped: bool | None = None,
     meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build a check result.
+
+    A skipped check did not run, so it neither passed nor failed: its `ok` is None
+    and its status is `not_run`.
+    """
+    not_run = bool(skipped)
     item: dict[str, Any] = {
-        "ok": ok,
+        "ok": None if not_run else ok,
+        "status": "not_run" if not_run else ("pass" if ok else "fail"),
         "severity": severity,
         "summary": summary,
         "evidence": evidence or [],
@@ -92,6 +99,31 @@ def _make_check(
     if meta:
         item["meta"] = meta
     return item
+
+
+def _check_ran(item: object) -> bool:
+    """True for a check result that ran, whether it passed or failed."""
+    return isinstance(item, dict) and bool(item) and not item.get("skipped")
+
+
+def _completeness(quality: object) -> float:
+    """The share of the selected checks that ran, from the quality summary."""
+    if not isinstance(quality, dict):
+        return 0.0
+    selected = _int_value(quality.get("selected_checks"))
+    ran = _int_value(quality.get("passed_checks")) + _int_value(quality.get("failed_checks"))
+    return round(ran / selected, 2) if selected > 0 else 0.0
+
+
+def _score_or_none(score: object) -> int | None:
+    """A score doctor measured, or None when no check ran."""
+    return score if isinstance(score, int) and not isinstance(score, bool) else None
+
+
+def _score_text(score: object) -> str:
+    """Show a score, or say that nothing was measured."""
+    measured = _score_or_none(score)
+    return "not measured" if measured is None else f"{measured}%"
 
 
 def _int_value(value: object) -> int:

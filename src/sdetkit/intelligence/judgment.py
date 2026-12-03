@@ -94,6 +94,9 @@ def _build_confidence(
     score = max(
         0.0, min(1.0, round((completeness * 0.4) + (consistency * 0.4) + (stability * 0.2), 2))
     )
+    if completeness <= 0:
+        # Nothing was measured: no evidence, so no confidence, whatever else agrees.
+        score = 0.0
     return {
         "score": score,
         "level": _level_from_confidence(score),

@@ -192,6 +192,7 @@ def _build_quality_summary(
     highest_failure_rank = 0
     failed_check_ids: list[str] = []
     unavailable_check_ids: list[str] = []
+    not_run_check_ids: list[str] = []
     fix_count = 0
     evidence_count = 0
     severity_breakdown = {"low": 0, "medium": 0, "high": 0}
@@ -206,6 +207,7 @@ def _build_quality_summary(
             continue
         if item.get("skipped"):
             skipped += 1
+            not_run_check_ids.append(check_id)
             continue
         if item.get("ok"):
             passed += 1
@@ -230,7 +232,8 @@ def _build_quality_summary(
 
     total = len(ordered_selected)
     actionable = passed + failed
-    pass_rate = 100 if actionable == 0 else round((passed / actionable) * 100)
+    # No check ran: there is no pass rate to report.
+    pass_rate = None if actionable == 0 else round((passed / actionable) * 100)
 
     return {
         "selected_checks": total,
@@ -241,6 +244,7 @@ def _build_quality_summary(
         "pass_rate": pass_rate,
         "highest_failure_severity": highest_failure_severity,
         "failed_check_ids": failed_check_ids,
+        "not_run_check_ids": not_run_check_ids,
         "unavailable_check_ids": unavailable_check_ids,
         "fix_count": fix_count,
         "evidence_count": evidence_count,

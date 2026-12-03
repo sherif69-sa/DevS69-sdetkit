@@ -60,6 +60,8 @@ from .doctor_base import (
     SCHEMA_VERSION,
     SEVERITY_ORDER,
     _baseline_checks,
+    _check_ran,
+    _completeness,
     _make_check,
     _parse_check_csv,
     _write_out_file,
@@ -823,6 +825,7 @@ def _run_selected_checks(
             )
             data["checks"]["stdlib_shadowing"]["shadow"] = shadow
             sys.stderr.write("[WARN] stdlib-shadow: " + ", ".join(shadow) + "\n")
+            score_items.append(False)
         else:
             data["checks"]["stdlib_shadowing"] = _make_check(
                 ok=True,
@@ -833,6 +836,7 @@ def _run_selected_checks(
                 meta={"shadow": []},
             )
             data["checks"]["stdlib_shadowing"]["shadow"] = []
+            score_items.append(True)
     else:
         data["checks"]["stdlib_shadowing"] = _make_check(
             ok=True,
@@ -880,6 +884,8 @@ def _run_selected_checks(
     if ns.pyproject and _is_selected("pyproject") and not (root / "pyproject.toml").exists():
         data["pyproject_ok"] = True
         data["checks"]["pyproject"] = _missing_pyproject_check(root)
+        if _check_ran(data["checks"]["pyproject"]):
+            score_items.append(True)
     elif ns.pyproject and _is_selected("pyproject"):
         pyproject_ok, pyproject_summary = _check_pyproject_toml(root)
         data["pyproject_ok"] = pyproject_ok
@@ -1174,9 +1180,10 @@ def _finalize_payload(
             workflow="doctor",
             scope=scope_name,
         )
-    if isinstance(previous_payload, dict):
-        prev_score = int(previous_payload.get("score", 0))
-        cur_score = int(data.get("score", 0))
+    prev_score = previous_payload.get("score") if isinstance(previous_payload, dict) else None
+    cur_score = data.get("score")
+    # Compare only two measured scores: a run where no check ran has nothing to compare.
+    if isinstance(prev_score, int) and isinstance(cur_score, int):
         if cur_score < prev_score:
             stability = 0.35
             previous_summary = "regressing"
@@ -1221,7 +1228,7 @@ def _finalize_payload(
         findings=finding_items,
         supporting_evidence=supporting,
         conflicting_evidence=contradictory,
-        completeness=1.0 if data.get("selected_checks") else 0.4,
+        completeness=_completeness(data.get("quality")),
         stability=stability,
         previous_summary=previous_summary,
         workflow_ok=doctor_ok,

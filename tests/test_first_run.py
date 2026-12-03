@@ -37,7 +37,9 @@ def test_a_repository_without_python_skips_the_pyproject_check(
     rc, check = _pyproject_check(tmp_path, monkeypatch, capsys)
 
     assert rc == 0
-    assert check["ok"] is True and check["skipped"] is True
+    # Nothing to check is not a pass: the check did not run.
+    assert check["ok"] is None and check["skipped"] is True
+    assert check["status"] == "not_run"
     assert check["summary"] == "no pyproject.toml: not a Python package, nothing to check"
     assert check["fix"] == []
 
