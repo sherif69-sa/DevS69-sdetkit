@@ -12,8 +12,8 @@
     "maximum_metadata_drift_workflow_count": 2,
     "maximum_monolithic_workflow_count": 0,
     "maximum_unpinned_action_count": 0,
-    "maximum_workflow_count": 21,
-    "maximum_write_permission_workflow_count": 8,
+    "maximum_workflow_count": 22,
+    "maximum_write_permission_workflow_count": 9,
     "minimum_reusable_workflow_count": 0,
     "target_primary_workflow_count": 9
   },
@@ -37,6 +37,7 @@
     ".github/workflows/release.yml",
     ".github/workflows/repo-audit.yml",
     ".github/workflows/sbom.yml",
+    ".github/workflows/scorecard.yml",
     ".github/workflows/security.yml",
     ".github/workflows/versioning.yml"
   ],
@@ -60,13 +61,13 @@
     "versioning.yml"
   ],
   "reviewed_growth": {
-    "current_workflow_count": 21,
-    "current_write_permission_workflow_count": 8,
+    "current_workflow_count": 22,
+    "current_write_permission_workflow_count": 9,
     "durable_target_primary_workflow_count": 9,
     "follow_up": "none",
-    "previous_workflow_count": 58,
-    "previous_write_permission_workflow_count": 33,
-    "reason": "retire 37 bot, report and PR-quality workflows whose modules were removed in the Phase 2 cleanup",
+    "previous_workflow_count": 21,
+    "previous_write_permission_workflow_count": 8,
+    "reason": "add scorecard.yml: OpenSSF Scorecard reports its supply-chain checks to code scanning (security-events: write) and publishes the README badge's score (id-token: write)",
     "reviewer": "sherif69-sa"
   },
   "schema_version": "devs69.workflow_topology.v1"

@@ -1,0 +1,48 @@
+# Local equivalent command:
+#   python -m sdetkit workflow-governance-report --root . --format text
+#   See docs/ci/workflow-local-equivalents.md#scorecard for workflow-specific operator notes.
+name: Scorecard
+
+# OpenSSF Scorecard checks this repository's supply-chain practices (pinned dependencies,
+# token permissions, branch protection, dangerous workflow patterns, signed releases and
+# more). Each check it fails becomes an alert on the Security tab under Code scanning, and
+# the published score is the README badge.
+on:
+  push:
+    branches: [main]
+  branch_protection_rule:
+  schedule:
+    - cron: "27 4 * * 1"  # weekly (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    # Publishing the results (for the badge) needs this job to use only the actions
+    # Scorecard allows and no run steps.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5  # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          sarif_file: results.sarif

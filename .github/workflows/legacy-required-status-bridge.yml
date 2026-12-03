@@ -10,14 +10,17 @@ on:
     types: [completed]
   workflow_dispatch:
 
+# Read-only by default; each job asks for the write scopes it uses.
 permissions:
   contents: read
-  statuses: write
 
 jobs:
   publish-legacy-statuses-on-pr-open:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Publish pending legacy CI status for PR head
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -46,6 +49,9 @@ jobs:
   publish-legacy-statuses-from-ci-workflow:
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'CI' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Publish CI legacy required status context from CI workflow result
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

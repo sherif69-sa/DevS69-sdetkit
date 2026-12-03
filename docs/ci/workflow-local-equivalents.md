@@ -251,6 +251,16 @@ python -m pip install -c constraints-ci.txt -r requirements-test.txt -r requirem
 python -m pip install -c constraints-ci.txt cyclonedx-bom==7.3.0
 ```
 
+## `.github/workflows/scorecard.yml`
+
+Local equivalent command:
+
+```bash
+python -m sdetkit workflow-governance-report --root . --format text
+```
+
+OpenSSF Scorecard runs on GitHub only: it reads the repository through the GitHub API. Its results are on the Security tab under Code scanning (tool `Scorecard`), one alert per failed check, and in the `scorecard-sarif` artifact of each run. Publishing the results for the README badge needs the `analysis` job to use only the actions Scorecard allows and no `run` steps.
+
 ## `.github/workflows/security.yml`
 
 Local equivalent command:

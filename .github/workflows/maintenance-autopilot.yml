@@ -9,16 +9,19 @@ on:
     - cron: "35 6 * * *"
   workflow_dispatch:
 
+# Read-only by default; each job asks for the write scopes it uses.
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 jobs:
   autopilot:
     # The check-run name is the required `maintenance-autopilot` context.
     name: maintenance-autopilot
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

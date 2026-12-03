@@ -11,14 +11,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default; each job asks for the write scopes it uses.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   auto-merge:
     if: github.event.pull_request.user.login == 'dependabot[bot]' && (github.actor == 'dependabot[bot]' || github.actor == github.repository_owner)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Dependabot metadata
         id: metadata
@@ -51,6 +54,10 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]' && (github.actor == 'dependabot[bot]' || github.actor == github.repository_owner) && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The push uses DEPENDENCY_LOCK_TOKEN; GITHUB_TOKEN only reads and comments.
+    permissions:
+      contents: read
+      pull-requests: write
     env:
       HAS_LOCK_TOKEN: ${{ secrets.DEPENDENCY_LOCK_TOKEN != '' }}
     steps:

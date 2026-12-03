@@ -8,13 +8,16 @@ on:
   schedule:
     - cron: "0 5 * * 1"
 
+# Read-only by default; each job asks for the write scopes it uses.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   autoupdate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     env:
       HAS_PR_TOKEN: ${{ secrets.PRE_COMMIT_AUTOUPDATE_TOKEN != '' }}
     steps:

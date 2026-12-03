@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 WORKFLOW = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "maintenance-autopilot.yml"
 )
@@ -19,13 +21,15 @@ def test_workflow_runs_on_pull_request() -> None:
 
 
 def test_workflow_preserves_reporting_permissions_without_repository_write() -> None:
-    text = _workflow_text()
-    permissions = text.split("jobs:", 1)[0]
+    workflow = yaml.safe_load(_workflow_text())
+    job = workflow["jobs"]["autopilot"]
 
-    assert "contents: read" in permissions
-    assert "contents: write" not in permissions
-    assert "issues: write" in permissions
-    assert "pull-requests: write" in permissions
+    assert workflow["permissions"] == {"contents": "read"}
+    assert job["permissions"] == {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+    }
 
 
 def test_pull_request_branch_cannot_commit_unverified_remediation() -> None:
