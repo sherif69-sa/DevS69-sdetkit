@@ -67,40 +67,6 @@ def _split_cortex_args(argv: list[str]) -> tuple[bool, bool, str, str | None, li
     return diagnose, prescribe, output_format, out_path, inner
 
 
-# Options that take a value: the `baseline` subcommand scan in main() skips their argument.
-_OPTIONS_WITH_VALUE = {
-    "--format",
-    "--fail-on",
-    "--policy",
-    "--out",
-    "--only",
-    "--skip",
-    "--bundle",
-    "--evidence-dir",
-    "--apply-plan",
-    "--snapshot",
-    "--diff-snapshot",
-    "--upgrade-audit-signal",
-    "--upgrade-audit-policy",
-    "--upgrade-audit-package",
-    "--upgrade-audit-group",
-    "--upgrade-audit-source",
-    "--upgrade-audit-metadata-source",
-    "--upgrade-audit-lane",
-    "--upgrade-audit-query",
-    "--upgrade-audit-impact-area",
-    "--upgrade-audit-manifest-action",
-    "--upgrade-audit-validation-command",
-    "--upgrade-audit-repo-usage-tier",
-    "--upgrade-audit-release-freshness",
-    "--upgrade-audit-top",
-    "--upgrade-audit-min-release-age-days",
-    "--upgrade-audit-max-release-age-days",
-    "--report-artifact-dir",
-    "--failure-vector-bundle",
-}
-
-
 def _build_doctor_parser() -> argparse.ArgumentParser:
     """Build the argument parser for `sdetkit doctor`."""
     parser = argparse.ArgumentParser(prog="doctor")

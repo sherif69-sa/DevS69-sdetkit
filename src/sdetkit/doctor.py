@@ -46,7 +46,6 @@ from .doctor_advice import _evidence_next_commands as _evidence_next_commands
 from .doctor_advice import _format_next_action_text as _format_next_action_text
 from .doctor_advice import _next_action_card as _next_action_card
 from .doctor_args import (
-    _OPTIONS_WITH_VALUE,
     _apply_profile_and_selection,
     _build_doctor_parser,
     _expand_check_groups,
@@ -1237,6 +1236,40 @@ def _finalize_payload(
         )
     if getattr(ns, "explain", False):
         data["explain"] = _build_explain_payload(data)
+
+
+# Options that take a value: the `baseline` subcommand scan in main() skips their argument.
+_OPTIONS_WITH_VALUE = {
+    "--format",
+    "--fail-on",
+    "--policy",
+    "--out",
+    "--only",
+    "--skip",
+    "--bundle",
+    "--evidence-dir",
+    "--apply-plan",
+    "--snapshot",
+    "--diff-snapshot",
+    "--upgrade-audit-signal",
+    "--upgrade-audit-policy",
+    "--upgrade-audit-package",
+    "--upgrade-audit-group",
+    "--upgrade-audit-source",
+    "--upgrade-audit-metadata-source",
+    "--upgrade-audit-lane",
+    "--upgrade-audit-query",
+    "--upgrade-audit-impact-area",
+    "--upgrade-audit-manifest-action",
+    "--upgrade-audit-validation-command",
+    "--upgrade-audit-repo-usage-tier",
+    "--upgrade-audit-release-freshness",
+    "--upgrade-audit-top",
+    "--upgrade-audit-min-release-age-days",
+    "--upgrade-audit-max-release-age-days",
+    "--report-artifact-dir",
+    "--failure-vector-bundle",
+}
 
 
 def main(argv: list[str] | None = None) -> int:

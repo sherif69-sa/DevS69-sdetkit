@@ -99,7 +99,7 @@
 - **Scheduled CI runs once a day (06:17 UTC) instead of every hour.**
 - **`enforce-branch-protection` no longer runs on pull requests.** It uses an admin token, and a pull request from a branch of this repository could change the script it runs. It still runs on every push to `main`, weekly and on demand.
 - **`doctor`, `repo`, `flake_hunter` and `dependency_map` are split into smaller modules.** No command, flag, output or import path changes.
-  - **`sdetkit.doctor`:** 3,976 lines became a 1,408-line module and eight `doctor_*` modules. `main` went from 1,340 lines to 163.
+  - **`sdetkit.doctor`:** 3,976 lines became a 1,441-line module and eight `doctor_*` modules. `main` went from 1,340 lines to 163.
   - **`sdetkit.repo`:** 4,884 lines became a 2,128-line module and nine `repo_*` modules. The 1,451-line `_repo_main` is now a 68-line dispatcher with one handler per subcommand.
   - **`sdetkit.flake_hunter` and `sdetkit.dependency_map`:** each is now a package of modules of at most 660 lines. `import sdetkit.flake_hunter` and `python -m sdetkit.flake_hunter` work as before.
   - **Imports:** every name that moved is still importable from the module it came from.
