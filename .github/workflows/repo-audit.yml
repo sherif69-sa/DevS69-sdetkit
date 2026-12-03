@@ -9,9 +9,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default; each job asks for the write scopes it uses.
 permissions:
   contents: read
-  security-events: write
 
 concurrency:
   group: repo-audit-${{ github.ref }}
@@ -20,6 +20,9 @@ concurrency:
 jobs:
   repo-audit:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 

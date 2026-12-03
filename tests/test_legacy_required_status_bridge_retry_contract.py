@@ -21,8 +21,9 @@ def test_legacy_status_publishers_retry_transient_github_api_failures() -> None:
     payload = _workflow()
     jobs = payload["jobs"]
 
-    assert payload["permissions"]["statuses"] == "write"
+    assert payload["permissions"] == {"contents": "read"}
     for job_name in PUBLISHER_JOBS:
+        assert jobs[job_name]["permissions"] == {"contents": "read", "statuses": "write"}
         step = jobs[job_name]["steps"][0]
         assert step["with"]["retries"] == 4
         assert "github.rest.repos.createCommitStatus" in step["with"]["script"]

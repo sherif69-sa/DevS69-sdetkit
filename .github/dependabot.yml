@@ -19,6 +19,27 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "docker"
+    # The base image digests in Dockerfile and Dockerfile.runtime.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "security"
+      - "docker"
+    commit-message:
+      prefix: "chore(deps-docker)"
+    groups:
+      docker-base-images:
+        update-types: ["minor", "patch"]
+        patterns:
+          - "*"
+
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
