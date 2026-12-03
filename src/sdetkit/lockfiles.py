@@ -195,11 +195,20 @@ def _from_package_tables(rel: str, text: str) -> list[PinnedPackage]:
     return pins
 
 
-def _from_pipfile_lock(rel: str, text: str) -> list[PinnedPackage]:
+def _load_json(text: str) -> Any:
+    """The parsed document, or None when the text is not JSON the parser can read.
+
+    A lockfile is the audited repository's own file: deeply nested arrays raise
+    RecursionError, not ValueError, and must not stop the audit.
+    """
     try:
-        data = json.loads(text)
-    except ValueError:
-        return []
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _from_pipfile_lock(rel: str, text: str) -> list[PinnedPackage]:
+    data = _load_json(text)
     pins: list[PinnedPackage] = []
     for section in ("default", "develop"):
         packages = data.get(section) if isinstance(data, dict) else None
@@ -258,16 +267,21 @@ def _scan_unpinned_dependencies(root: Path) -> list[dict[str, Any]]:
 def _from_package_lock_json(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except ValueError:
-        return []
+    return _from_package_lock_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def _from_package_lock_text(text: str) -> list[dict[str, Any]]:
+    data = _load_json(text)
     packages: list[dict[str, Any]] = []
     pkgs_dict = data.get("packages", {}) if isinstance(data, dict) else {}
+    if not isinstance(pkgs_dict, dict):
+        return []
     for pkg_path, spec in pkgs_dict.items():
         if not pkg_path or not isinstance(spec, dict):
             continue
-        raw_name = spec.get("name") or pkg_path.split("node_modules/")[-1]
+        name_field = spec.get("name")
+        raw_name = name_field if isinstance(name_field, str) and name_field else None
+        raw_name = raw_name or pkg_path.split("node_modules/")[-1]
         name = normalize_name(raw_name)
         ver = str(spec.get("version", ""))
         lic = str(spec.get("license", ""))

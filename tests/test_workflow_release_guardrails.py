@@ -7,7 +7,7 @@ def _workflow(name: str) -> str:
     return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
 
 
-def test_release_workflow_installs_release_dependencies_with_constraints() -> None:
+def test_release_workflow_installs_release_dependencies_hash_checked() -> None:
     text = _workflow("release.yml")
     install_step = text[
         text.index("      - name: Install release validation dependencies") : text.index(
@@ -15,11 +15,14 @@ def test_release_workflow_installs_release_dependencies_with_constraints() -> No
         )
     ]
 
-    assert "python -m pip install -c constraints-ci.txt" in install_step
-    assert "-r requirements-test.txt" in install_step
-    assert "-r requirements-docs.txt" in install_step
-    assert "-e .[packaging]" in install_step
+    # locks/release.txt is the packaging extra plus requirements-test.txt and
+    # requirements-docs.txt, exported from uv.lock with hashes.
+    assert "python -m pip install --require-hashes -r locks/release.txt" in install_step
+    assert "python -m pip install --no-deps --no-build-isolation -e ." in install_step
     assert "python -m pip install -r requirements-test.txt" not in install_step
+    release_set = (ROOT / "locks" / "release.txt").read_text(encoding="utf-8")
+    for package in ("twine==", "check-wheel-contents==", "pytest==", "mkdocs=="):
+        assert f"\n{package}" in release_set
 
 
 def test_full_ci_docs_build_is_strict() -> None:

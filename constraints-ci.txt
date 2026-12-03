@@ -22,3 +22,5 @@ pymdown-extensions==12.3
 certifi==2026.11.20
 # Lockfile tool: `uv lock --check` keeps uv.lock in step with pyproject.toml.
 uv==0.13.10
+# Fuzzing engine for fuzz/ (Linux x86_64 wheels only; installed from locks/fuzz.txt).
+atheris==3.1.0

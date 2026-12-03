@@ -19,6 +19,10 @@ mutmut==3.9.0
 build==1.6.1
 twine==7.0.0
 
+# Build backend: the hash-checked installs in locks/ build the project without network
+setuptools==84.2.1
+wheel==0.48.0
+
 # Security/compliance tooling used in workflows
 pip==26.3
 pip-audit==2.10.1

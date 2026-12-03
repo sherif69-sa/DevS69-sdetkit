@@ -55,7 +55,8 @@ is at fault, such as:
 Run the local docs build path before proposing workflow changes:
 
 ```bash
-python -m pip install -c constraints-ci.txt -r requirements-docs.txt -e .
+python -m pip install --require-hashes -r locks/requirements-docs.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python scripts/check_public_surface_alignment.py
 NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict
 ```

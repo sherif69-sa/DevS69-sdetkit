@@ -825,6 +825,35 @@ jobs:
     assert "install_uses_constraints" not in payload["findings"]
 
 
+def _install_checklist(tmp_path: Path, run: str) -> str:
+    workflow = _write(
+        tmp_path / ".github" / "workflows" / "ci.yml",
+        "name: ci\non: [push]\npermissions:\n  contents: read\njobs:\n  test:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+        + "".join(f"          {line}\n" for line in run.splitlines()),
+    )
+    return analyze_workflow(tmp_path, workflow)["checklist"]["install_uses_constraints"]
+
+
+def test_workflow_governance_accepts_hash_checked_installs(tmp_path: Path) -> None:
+    run = (
+        "python -m pip install --require-hashes -r locks/dev-test.txt\n"
+        "python -m pip install --no-deps --no-build-isolation -e .\n"
+        "python -m pip install --no-deps dist/*.whl"
+    )
+
+    assert _install_checklist(tmp_path, run) == "yes"
+
+
+def test_workflow_governance_still_flags_installs_that_resolve_from_an_index(
+    tmp_path: Path,
+) -> None:
+    # --no-deps with a package name still downloads whatever version the index serves.
+    assert _install_checklist(tmp_path, "python -m pip install --no-deps requests") == "no"
+    assert _install_checklist(tmp_path, "python -m pip install -e .") == "no"
+    assert _install_checklist(tmp_path, "python -m pip install -r requirements.txt") == "no"
+
+
 def test_workflow_governance_does_not_flag_a_run_only_workflow_as_unpinned(tmp_path: Path) -> None:
     workflow = _write(
         tmp_path / ".github" / "workflows" / "lint.yml",

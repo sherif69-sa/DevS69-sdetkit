@@ -17,7 +17,9 @@ MYPY_ERROR_RE = re.compile(r"^(.+?\.py):\d+:\s+error:\s+(.+)$", re.MULTILINE)
 PYTHON_EXCEPTION_RE = re.compile(r"\b([A-Z][A-Za-z]+Error|Exception):\s*(.+)")
 EXIT_CODE_RE = re.compile(r"Process completed with exit code (?!0\b)(\d+)")
 FILE_PATH_RE = re.compile(r"\b(?:src|tests|docs)/[A-Za-z0-9_./-]+\.(?:py|md)\b")
-HOOK_FAILURE_RE = re.compile(r"^(.+?)\.+Failed$", re.MULTILINE)
+# The hook name, then its dot leader. Not `(.+?)\.+`, which backtracks quadratically on a
+# long run of dots (CI logs are untrusted input; tests/test_log_parser_complexity.py).
+HOOK_FAILURE_RE = re.compile(r"^(.*[^.\n]|\.)\.+Failed$", re.MULTILINE)
 HOOK_ID_RE = re.compile(r"- hook id:\s*([A-Za-z0-9_.-]+)")
 MKDOCS_ERROR_RE = re.compile(r"ERROR\s+-\s+(.+)")
 PYTEST_COLLECTION_RE = re.compile(r"ERROR collecting ([^\s]+)")

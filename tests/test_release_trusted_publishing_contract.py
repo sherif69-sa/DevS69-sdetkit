@@ -148,3 +148,19 @@ def test_release_workflow_fails_closed_with_narrow_permissions_and_budget() -> N
     assert text.count("      contents: write") == 1
     assert "      attestations: write" in text
     assert len(text.splitlines()) < 285
+
+
+def test_the_github_release_carries_its_signed_provenance() -> None:
+    """The attestation is a release asset too: OpenSSF Scorecard's Signed-Releases check reads
+    the last five releases' assets for `*.intoto.jsonl` provenance."""
+    text = _workflow()
+    attest = _section(text, "  attest-github:", "  publish-pypi:")
+    release = text[text.index("  github-release:") :]
+
+    assert "      - id: provenance\n" in attest
+    assert "BUNDLE: ${{ steps.provenance.outputs.bundle-path }}" in attest
+    assert "release-provenance/sdetkit-${RELEASE_VERSION}.intoto.jsonl" in attest
+    assert "name: release-provenance" in attest
+    assert "name: release-provenance" in release
+    assert "release-provenance/*.intoto.jsonl" in release
+    assert "fail_on_unmatched_files: true" in release

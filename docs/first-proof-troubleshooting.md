@@ -28,7 +28,8 @@ Fix:
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -c constraints-ci.txt -r requirements-test.txt -e .
+python -m pip install --require-hashes -r locks/requirements-test.txt
+python -m pip install --no-deps --no-build-isolation -e .
 make first-proof
 ```
 

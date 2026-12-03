@@ -72,6 +72,40 @@ whatsapp = [
   "twilio>=9.10.9,<10"
 ]
 
+# Everything CI installs besides the extras above, so uv.lock pins and hashes it too.
+# scripts/export_locked_requirements.py writes the hash-checked install files in locks/
+# from these groups and the extras; the versions are the pins in requirements*.txt and
+# constraints-ci.txt, which scripts/refresh_uv_lock.sh holds the lock to.
+[dependency-groups]
+# The build backend, so `pip install --no-deps --no-build-isolation -e .` downloads nothing.
+build = ["setuptools>=65.5.1", "wheel"]
+# requirements-test.txt and requirements-docs.txt, name for name.
+test-requirements = [
+  "filelock",
+  "httpx",
+  "hypothesis",
+  "idna",
+  "mutmut",
+  "mypy",
+  "pre-commit",
+  "pygments",
+  "pytest",
+  "pytest-asyncio",
+  "pytest-cov",
+  "pytest-xdist[psutil]",
+  "PyYAML",
+  "ruff",
+]
+docs-requirements = ["idna", "mkdocs", "mkdocs-material", "pygments", "pymdown-extensions"]
+# Tools a workflow installs on their own.
+pytest = ["pytest"]
+lock = ["uv"]
+audit = ["pip-audit"]
+sbom = ["cyclonedx-bom"]
+pre-commit = ["pre-commit"]
+# fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
+fuzz = ["atheris; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
 [tool.setuptools]
 
 [tool.setuptools.package-dir]

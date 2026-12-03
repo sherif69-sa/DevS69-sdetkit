@@ -1,0 +1,5 @@
+ruff.....................................................................Failed
+- hook id: ruff
+- exit code: 1
+
+src/sdetkit/a.py:1:1: F401 `os` imported but unused

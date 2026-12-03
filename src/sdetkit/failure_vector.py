@@ -18,7 +18,9 @@ MYPY_ERROR_RE = re.compile(r"(?P<path>(?:src|tests)/[A-Za-z0-9_./-]+\.py):\d+:\s
 RUFF_RULE_RE = re.compile(r"\b(?P<rule>[A-Z]\d{3})\b")
 EXIT_CODE_RE = re.compile(r"Process completed with exit code (?P<code>\d+)")
 PYTEST_NODE_ANY_RE = re.compile(r"(?P<node>(?:src|tests)/[A-Za-z0-9_./-]+\.py::[^\s]+)")
-PRECOMMIT_HOOK_RE = re.compile(r"^(?P<hook>.+?)\.+Failed$")
+# The hook name, then its dot leader. Not `(.+?)\.+`, which backtracks quadratically on a
+# long run of dots (CI logs are untrusted input; tests/test_log_parser_complexity.py).
+PRECOMMIT_HOOK_RE = re.compile(r"^(?P<hook>.*[^.\n]|\.)\.+Failed$")
 PYTEST_COLLECT_RE = re.compile(r"ERROR collecting (?P<path>\S+\.py)")
 PYTEST_BANNER_RE = re.compile(r"^[=_!]{3,}.*[=_!]{3,}$")
 

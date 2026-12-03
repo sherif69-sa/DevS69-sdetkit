@@ -1,0 +1,10 @@
+============================= test session starts ==============================
+tests/test_a.py F                                                        [100%]
+___________________________________ test_a ____________________________________
+    def test_a():
+>       assert 1 == 2
+E       assert 1 == 2
+
+tests/test_a.py:2: AssertionError
+FAILED tests/test_a.py::test_a - assert 1 == 2
+##[error]Process completed with exit code 1.

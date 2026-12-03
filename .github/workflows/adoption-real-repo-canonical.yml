@@ -30,7 +30,9 @@ jobs:
 
       - name: Install sdetkit from this repo
         # The fixture has a test suite, so `gate fast` needs a test runner.
-        run: python -m pip install -c constraints-ci.txt -e . pytest
+        run: |
+          python -m pip install --require-hashes -r locks/pytest.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Verify canonical goldens are fresh
         run: python scripts/regenerate_real_repo_adoption_goldens.py --check

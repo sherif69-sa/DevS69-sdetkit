@@ -31,11 +31,12 @@ jobs:
 
       - name: Install audit tooling
         run: |
-          python -m pip install -c constraints-ci.txt pip-audit==2.10.1
+          python -m pip install --require-hashes -r locks/pip-audit.txt
 
       - name: Audit dependencies (blocking, baseline aware)
         run: |
-          python -m pip install -c constraints-ci.txt -e .
+          python -m pip install --require-hashes -r locks/runtime.txt
+          python -m pip install --no-deps --no-build-isolation -e .
           pip-audit --format json -o pip-audit-report.json -r requirements-test.txt -r requirements-docs.txt
           python .github/scripts/check_pip_audit_baseline.py
 

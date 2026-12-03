@@ -62,12 +62,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            requirements-test.txt
-            requirements-docs.txt
-            constraints-ci.txt
       - name: Resolve release metadata
         id: meta
         shell: bash
@@ -76,8 +70,8 @@ jobs:
           printf 'version=%s\nsource_sha=%s\n' "$version" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install release validation dependencies
         run: |
-          python -m pip install -c constraints-ci.txt -e .[packaging] \
-            -r requirements-test.txt -r requirements-docs.txt
+          python -m pip install --require-hashes -r locks/release.txt
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Release metadata preflight
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
@@ -177,9 +171,22 @@ jobs:
         with:
           name: release-distributions
           path: release-candidate
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+      - id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: release-candidate/dist/*
+      # The signed SLSA provenance (a Sigstore bundle) as a release asset too.
+      - name: Keep the provenance for the GitHub release
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: mkdir -p release-provenance && cp "$BUNDLE" "release-provenance/sdetkit-${RELEASE_VERSION}.intoto.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-provenance
+          path: release-provenance/
+          retention-days: 30
+          if-no-files-found: error
   publish-pypi:
     needs: [build, qualify-wheel, attest-github]
     runs-on: ubuntu-latest
@@ -237,6 +244,10 @@ jobs:
         with:
           name: release-distributions
           path: release-candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-provenance
+          path: release-provenance
       - name: Create GitHub Release after PyPI verification
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3.0.5
         with:
@@ -244,4 +255,6 @@ jobs:
           name: ${{ needs.build.outputs.tag }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: release-candidate/dist/*
+          files: |
+            release-candidate/dist/*
+            release-provenance/*.intoto.jsonl

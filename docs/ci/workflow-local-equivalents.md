@@ -20,7 +20,8 @@ python -m sdetkit workflow-governance-report --root . --format text
 Workflow command hints extracted from the YAML for operator review:
 
 ```bash
-python -m pip install -c constraints-ci.txt -e .
+python -m pip install --require-hashes -r locks/pytest.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python scripts/regenerate_real_repo_adoption_goldens.py --check
 |
 python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
@@ -41,8 +42,9 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt pip-audit==2.10.0
-python -m pip install -c constraints-ci.txt -e .
+python -m pip install --require-hashes -r locks/pip-audit.txt
+python -m pip install --require-hashes -r locks/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python .github/scripts/check_pip_audit_baseline.py
 ```
 
@@ -93,7 +95,8 @@ python -m sdetkit workflow-governance-report --root . --format text
 Workflow command hints extracted from the YAML for operator review:
 
 ```bash
-python -m pip install -c constraints-ci.txt -e .
+python -m pip install --require-hashes -r locks/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
 |
 python tools/enforce_branch_protection.py \
 ```
@@ -110,11 +113,27 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt --upgrade pip
-python -m pip install -c constraints-ci.txt -r requirements-test.txt -e .
+python -m pip install --require-hashes -r locks/requirements-test.txt
+python -m pip install --no-deps --no-build-isolation -e .
 make first-proof-verify
 python - <<'PY'
 ```
+
+## `.github/workflows/fuzz.yml`
+
+Local equivalent command (Linux x86_64, Python 3.12 or newer; Atheris has no other wheels):
+
+```bash
+python -m pip install --require-hashes -r locks/fuzz.txt
+python -m pip install --no-deps --no-build-isolation -e .
+mkdir -p build/fuzz/corpus && cp -r fuzz/corpus/lockfiles/. build/fuzz/corpus/
+python fuzz/fuzz_lockfiles.py -max_total_time=60 -timeout=10 build/fuzz/corpus
+```
+
+Each harness's `check` is its contract, and `tests/test_fuzz_contracts.py` runs it on every
+file in `fuzz/corpus/<target>/` on any platform, without Atheris. When the fuzzer finds a
+crash or a slow input, the job uploads it (`fuzz-<target>-artifacts`): fix the parser and add
+the input to the corpus.
 
 ## `.github/workflows/legacy-required-status-bridge.yml`
 
@@ -136,7 +155,8 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt -e .[dev,test]
+python -m pip install --require-hashes -r locks/dev-test.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python - <<'PY'
 ```
 
@@ -166,7 +186,8 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt -r requirements-docs.txt -e .
+python -m pip install --require-hashes -r locks/requirements-docs.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python scripts/check_public_surface_alignment.py
 NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict
 ```
@@ -183,7 +204,7 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt pre-commit
+python -m pip install --require-hashes -r locks/pre-commit.txt
 pre-commit autoupdate --repo https://github.com/pre-commit/pre-commit-hooks
 ```
 
@@ -199,7 +220,8 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt -e .[dev,test,docs]
+python -m pip install --require-hashes -r locks/dev-test-docs.txt
+python -m pip install --no-deps --no-build-isolation -e .
 python -m sdetkit.doctor --ascii
 python -m pre_commit run -a
 bash quality.sh registry
@@ -220,7 +242,8 @@ Workflow command hints extracted from the YAML for operator review:
 |
 python scripts/release_preflight.py --tag "${{ steps.resolved.outputs.tag }}" --format json --out build/release-preflight.json
 python scripts/check_release_tag_version.py "${{ steps.resolved.outputs.tag }}"
-python -m pip install -c constraints-ci.txt -r requirements-test.txt -r requirements-docs.txt -e .[packaging]
+python -m pip install --require-hashes -r locks/release.txt
+python -m pip install --no-deps --no-build-isolation -e .
 bash quality.sh cov
 python -m build
 python -m twine check dist/*
@@ -247,8 +270,9 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install -c constraints-ci.txt -r requirements-test.txt -r requirements-docs.txt -e .
-python -m pip install -c constraints-ci.txt cyclonedx-bom==7.3.0
+python -m pip install --require-hashes -r locks/requirements-test-docs.txt
+python -m pip install --no-deps --no-build-isolation -e .
+python -m pip install --require-hashes -r locks/cyclonedx-bom.txt
 ```
 
 ## `.github/workflows/scorecard.yml`
@@ -284,6 +308,15 @@ Workflow command hints extracted from the YAML for operator review:
 ```bash
 |
 ```
+
+## Hash-checked installs
+
+Every workflow installs its dependencies from a set in `locks/` with `--require-hashes`, and
+the project itself with `--no-deps --no-build-isolation`, so pip checks the hash of every file
+it downloads and the project build fetches nothing. Each set is a `uv export` of `uv.lock`
+(`scripts/export_locked_requirements.py`); `make lock` refreshes `uv.lock` and the sets, and
+CI fails when they disagree. The versions are still the pins in `requirements*.txt` and
+`constraints-ci.txt`, which Dependabot moves.
 
 ## Workflow contracts
 

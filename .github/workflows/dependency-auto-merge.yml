@@ -45,8 +45,8 @@ jobs:
   refresh-lock:
     # Dependabot's pip updates change pyproject.toml and constraints-ci.txt but
     # not uv.lock, so CI's `uv lock --check` fails until the lock is refreshed.
-    # Nor workflow tool pins or the ruff and mypy hook revs in .pre-commit-config.yaml, which must match
-    # their pins (tests/test_toolchain_pin_contract.py).
+    # Nor the hash-checked sets in locks/ or the ruff and mypy hook revs in .pre-commit-config.yaml,
+    # which must match the lock and their pins (tests/test_toolchain_pin_contract.py).
     # Commits pushed with GITHUB_TOKEN never start CI, so the push uses
     # DEPENDENCY_LOCK_TOKEN (a Dependabot secret). Without it, the job comments
     # the command to run instead. The bot's own push is not by Dependabot, so it
@@ -77,17 +77,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # Only refresh pull requests that touch nothing but dependency files.
-          other="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxE 'pyproject\.toml|requirements(-[a-z]+)?\.txt|constraints-ci\.txt|uv\.lock|\.pre-commit-config\.yaml|\.github/workflows/(sbom|dependency-audit)\.yml' || true)"
+          other="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxE 'pyproject\.toml|requirements(-[a-z]+)?\.txt|constraints-ci\.txt|uv\.lock|\.pre-commit-config\.yaml|locks/[a-z-]+\.txt' || true)"
           if [ -n "$other" ]; then
             echo "Not a dependency-only pull request; leaving uv.lock alone:"
             echo "$other"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          python -m pip install -c constraints-ci.txt uv
+          python -m pip install --require-hashes -r locks/uv.txt
           bash scripts/refresh_uv_lock.sh
           python scripts/sync_pre_commit_revs.py
-          if git diff --quiet -- uv.lock .pre-commit-config.yaml .github/workflows/sbom.yml .github/workflows/dependency-audit.yml; then
+          python scripts/export_locked_requirements.py
+          if git diff --quiet -- uv.lock .pre-commit-config.yaml locks; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -100,7 +101,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(deps): refresh uv.lock and pinned tool revisions" -- uv.lock .pre-commit-config.yaml .github/workflows/sbom.yml .github/workflows/dependency-audit.yml
+          git commit -m "chore(deps): refresh uv.lock, locks/ and pinned tool revisions" -- uv.lock .pre-commit-config.yaml locks
           git push origin "HEAD:refs/heads/${HEAD_REF}"
 
       - name: Report incompatible dependency resolution

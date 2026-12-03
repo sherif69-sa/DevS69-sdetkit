@@ -1,85 +1,137 @@
+"""Workflows, Dockerfiles and scripts install dependencies from the hash-checked sets in locks/.
+
+Each set is a `uv export` of uv.lock (scripts/export_locked_requirements.py), so pip checks
+the hash of every file it downloads, and the project itself installs with `--no-deps`. These
+are the forms OpenSSF Scorecard's Pinned-Dependencies check accepts.
+"""
+
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Iterator
 from pathlib import Path
 
-WORKFLOW_DIR = Path(".github/workflows")
-
-# These installs are intentionally outside the repo dependency resolver contract.
-_ALLOWED_UNCONSTRAINED_PATTERNS = (
-    "python -m pip install --upgrade pip",
-    "python -m pip install -U pip",
-    'python -m pip install "$WHEEL_PATH"',
-    "python -m pip install --force-reinstall dist/*.whl",
-    "python -m pip install pip-audit==",
-    "python -m pip install cyclonedx-bom==",
-    "python -m pip install mutmut",
-)
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_DIR = ROOT / ".github" / "workflows"
+LOCKS = ROOT / "locks"
 
 # Reference/example workflows demonstrate third-party project behavior rather than
 # this repository's active dependency contract.
-_ALLOWED_WORKFLOW_PATH_PARTS = ("advanced-github-actions-reference",)
+_REFERENCE_WORKFLOW_PARTS = ("advanced-github-actions-reference",)
+
+# The release qualification jobs install the built wheel into a clean-room venv the way a
+# user would: its requirements resolve from PyPI within constraints-ci.txt.
+_CLEAN_ROOM_VENVS = (
+    '"$RUNNER_TEMP/release-venv/bin/python" -m pip install',
+    '"$RUNNER_TEMP/release-candidate-venv/bin/python" -m pip install',
+)
 
 
-def _is_allowed_unconstrained_install(path: Path, line: str) -> bool:
-    if any(part in path.name for part in _ALLOWED_WORKFLOW_PATH_PARTS):
-        return True
-    return any(pattern in line for pattern in _ALLOWED_UNCONSTRAINED_PATTERNS)
+def _active_workflows() -> list[Path]:
+    paths = sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml"))
+    return [p for p in paths if not any(part in p.name for part in _REFERENCE_WORKFLOW_PARTS)]
 
 
-def test_active_workflow_repo_dependency_installs_use_constraints() -> None:
-    offenders: list[str] = []
+def _pip_install_commands(path: Path) -> Iterator[tuple[int, str]]:
+    """Each `pip install` command in the file, continuation lines joined, `&&` lists split."""
+    pending = ""
+    start = 0
+    for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = raw.strip()
+        if stripped.startswith("run: "):
+            stripped = stripped[len("run: ") :]
+        if stripped.startswith("RUN "):
+            stripped = stripped[len("RUN ") :]
+        if not pending:
+            start = line_no
+        if stripped.endswith("\\"):
+            pending += stripped[:-1].strip() + " "
+            continue
+        logical, pending = pending + stripped, ""
+        for command in logical.split("&&"):
+            if "pip install" in command:
+                yield start, command.strip()
 
-    for path in sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        for line_no, line in enumerate(text.splitlines(), 1):
-            stripped = line.strip()
-            if "pip install" not in stripped:
-                continue
-            if "constraints-ci.txt" in stripped:
-                continue
-            if _is_allowed_unconstrained_install(path, stripped):
-                continue
-            installs_repo_dependencies = any(
-                marker in stripped
-                for marker in (
-                    "-e .",
-                    "-e .[",
-                    "-e '.[",
-                    "-r requirements-test.txt",
-                    "-r requirements-docs.txt",
-                    "pre-commit==",
-                )
-            )
-            if installs_repo_dependencies:
-                offenders.append(f"{path}:{line_no}: {stripped}")
 
-    assert not offenders, (
-        "Active GitHub workflows must install repo-managed dependencies through "
-        "constraints-ci.txt so CI, bot, docs, and local dependency behavior stay "
-        "aligned. Offending install lines:\n" + "\n".join(offenders)
+def _problem(command: str) -> str | None:
+    """Why this install is not hash-checked, or None when it is."""
+    if command.startswith(_CLEAN_ROOM_VENVS):
+        return None
+    args = shlex.split(command)
+    args = args[args.index("install") + 1 :]
+    if "--require-hashes" in args:
+        if "-r" not in args:
+            return "--require-hashes without a locks/ requirements file"
+        locked = args[args.index("-r") + 1]
+        if not re.fullmatch(r"locks/[a-z-]+\.txt", locked) or not (ROOT / locked).is_file():
+            return f"{locked} is not a set in locks/"
+        return None
+    targets = [token for token in args if not token.startswith("-")]
+    local = targets and all(t == "." or t.endswith(".whl") for t in targets)
+    if "--no-deps" in args and local:
+        return None
+    return (
+        "not hash-checked: install from locks/ with --require-hashes, or the project with --no-deps"
     )
 
 
-def test_workflows_do_not_hard_code_repo_managed_precommit_versions() -> None:
-    offenders: list[str] = []
+def _offenders(paths: list[Path]) -> list[str]:
+    found = []
+    for path in paths:
+        for line_no, command in _pip_install_commands(path):
+            problem = _problem(command)
+            if problem:
+                found.append(
+                    f"{path.relative_to(ROOT).as_posix()}:{line_no}: {command} ({problem})"
+                )
+    return found
 
-    for path in sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        for line_no, line in enumerate(text.splitlines(), 1):
-            if re.search(r"pre-commit==\d", line):
-                offenders.append(f"{path}:{line_no}: {line.strip()}")
+
+def test_workflow_installs_are_hash_checked() -> None:
+    offenders = _offenders(_active_workflows())
 
     assert not offenders, (
-        "GitHub workflows must not hard-code repo-managed pre-commit versions. "
-        "Install pre-commit through constraints-ci.txt so workflow tooling stays "
-        "aligned with pyproject.toml, requirements.txt, and constraints-ci.txt:\n"
+        "Workflows install dependencies with `python -m pip install --require-hashes -r "
+        "locks/<set>.txt` and the project with `python -m pip install --no-deps "
+        "--no-build-isolation -e .`. Offending installs:\n" + "\n".join(offenders)
+    )
+
+
+def test_dockerfile_and_script_installs_are_hash_checked() -> None:
+    paths = [ROOT / "Dockerfile", ROOT / "Dockerfile.runtime", *sorted(ROOT.glob("scripts/*.sh"))]
+    offenders = _offenders(paths)
+
+    assert not offenders, "Offending installs:\n" + "\n".join(offenders)
+
+
+def test_the_rule_rejects_unchecked_installs() -> None:
+    assert _problem("python -m pip install --require-hashes -r locks/runtime.txt") is None
+    assert _problem("python -m pip install --no-deps --no-build-isolation -e .") is None
+    assert _problem("python -m pip install --no-cache-dir --no-deps /tmp/wheels/*.whl") is None
+    assert _problem("python -m pip install -c constraints-ci.txt -e .")
+    assert _problem("python -m pip install --no-deps requests")
+    assert _problem("python -m pip install --require-hashes -r requirements.txt")
+    assert _problem("python -m pip install --require-hashes -r locks/no-such-set.txt")
+
+
+def test_workflows_do_not_hard_code_tool_versions() -> None:
+    offenders: list[str] = []
+
+    for path in _active_workflows():
+        text = path.read_text(encoding="utf-8")
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if re.search(r"(pre-commit|pip-audit|cyclonedx-bom|uv|mutmut)==\d", line):
+                offenders.append(f"{path.name}:{line_no}: {line.strip()}")
+
+    assert not offenders, (
+        "Workflows install their tools from locks/ (pinned in requirements*.txt or "
+        "constraints-ci.txt, locked in uv.lock), not with versions of their own:\n"
         + "\n".join(offenders)
     )
 
 
 def test_active_workflows_that_run_repo_code_install_repo_dependencies() -> None:
-    reference_workflow_name_parts = ("advanced-github-actions-reference",)
     repo_code_markers = (
         "python -m sdetkit",
         "PYTHONPATH=src python -m sdetkit",
@@ -91,15 +143,7 @@ def test_active_workflows_that_run_repo_code_install_repo_dependencies() -> None
         "make ",
         "sdetkit ",
     )
-    constrained_install_markers = (
-        "pip install -c constraints-ci.txt -e .",
-        "pip install -c constraints-ci.txt -e .[",
-        "pip install -c constraints-ci.txt -e '.[",
-        "pip install -c constraints-ci.txt -r requirements",
-        "pip install -c constraints-ci.txt pre-commit",
-        # scripts/refresh_uv_lock.sh needs only uv.
-        "pip install -c constraints-ci.txt uv",
-    )
+    locked_install = "python -m pip install --require-hashes -r locks/"
     stdlib_only_markers = (
         "Path('pyproject.toml')",
         'Path("pyproject.toml")',
@@ -108,10 +152,7 @@ def test_active_workflows_that_run_repo_code_install_repo_dependencies() -> None
     )
     offenders: list[str] = []
 
-    for workflow_path in sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml")):
-        if any(part in workflow_path.name for part in reference_workflow_name_parts):
-            continue
-
+    for workflow_path in _active_workflows():
         text = workflow_path.read_text(encoding="utf-8")
         if "setup-python" not in text:
             continue
@@ -119,13 +160,12 @@ def test_active_workflows_that_run_repo_code_install_repo_dependencies() -> None
             continue
         if not any(marker in text for marker in repo_code_markers):
             continue
-        if any(marker in text for marker in constrained_install_markers):
+        if locked_install in text:
             continue
 
         offenders.append(str(workflow_path))
 
     assert not offenders, (
         "Active workflows that run repo-owned Python, shell, Make, or CLI commands "
-        "after setup-python must install repo dependencies through constraints-ci.txt:\n"
-        + "\n".join(offenders)
+        "after setup-python must install repo dependencies from locks/:\n" + "\n".join(offenders)
     )

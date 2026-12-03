@@ -17,8 +17,6 @@ import yaml
 from sdetkit._toml import loads as toml_loads
 
 ROOT = Path(__file__).resolve().parents[1]
-# Tools CI installs that are not dependencies of the project.
-NOT_LOCKED = frozenset({"uv"})
 
 
 def _load(name: str) -> dict:
@@ -57,7 +55,7 @@ def test_ci_pins_match_the_lock() -> None:
     mismatched = [
         f"{name}=={version} (locked: {sorted(locked.get(_normalize(name), ())) or 'missing'})"
         for name, version in pins
-        if _normalize(name) not in NOT_LOCKED and version not in locked.get(_normalize(name), ())
+        if version not in locked.get(_normalize(name), ())
     ]
 
     assert pins
@@ -75,13 +73,15 @@ def test_make_lock_and_the_dependabot_job_share_one_refresh() -> None:
     make_lock = makefile.split("\nlock:", 1)[1].split("\n\n")[0]
     assert "bash scripts/refresh_uv_lock.sh" in make_lock
     assert "bash scripts/refresh_uv_lock.sh" in steps["Refresh uv.lock"]["run"]
+    assert "python scripts/export_locked_requirements.py" in make_lock
+    assert "python scripts/export_locked_requirements.py" in steps["Refresh uv.lock"]["run"]
     assert "python scripts/sync_pre_commit_revs.py" in make_lock
     assert "python scripts/sync_pre_commit_revs.py" in steps["Refresh uv.lock"]["run"]
     assert "github.event.pull_request.user.login == 'dependabot[bot]'" in job["if"]
     assert "github.actor == github.repository_owner" in job["if"]
     # A push with GITHUB_TOKEN would not start CI: push only with the secret.
     assert "HAS_LOCK_TOKEN == 'true'" in steps["Push the refreshed lock"]["if"]
-    assert "-- uv.lock .pre-commit-config.yaml" in steps["Push the refreshed lock"]["run"]
+    assert "-- uv.lock .pre-commit-config.yaml locks" in steps["Push the refreshed lock"]["run"]
     assert "HAS_LOCK_TOKEN != 'true'" in steps["Ask for a lock refresh"]["if"]
 
 
@@ -91,7 +91,7 @@ def test_requirements_pins_match_the_lock() -> None:
     pymdown-extensions and filelock drifted: the requirements kept 12.2 and 4.1.0 while
     the lock moved to 12.3 (and to filelock 4.2.0 on Python 3.11 and newer), because only
     constraints-ci.txt held the lock. scripts/refresh_uv_lock.sh now holds these pins too.
-    Packages the lock does not contain (audit and mutation tools) are not checked.
+    The audit, SBOM and mutation tools are locked too (pyproject.toml dependency groups).
     """
 
     locked = _locked_versions()
@@ -133,7 +133,8 @@ def test_the_refresh_holds_requirements_pins_of_locked_packages(tmp_path: Path) 
         'dependencies = [\n    { name = "mutmut" },\n]\n\n'
         '[[package]]\nname = "pytest-xdist"\nversion = "3.8.0"\n\n'
         '[[package]]\nname = "filelock"\nversion = "4.3.2"\n\n'
-        '[[package]]\nname = "idna"\nversion = "3.20"\n',
+        '[[package]]\nname = "idna"\nversion = "3.20"\n\n'
+        '[[package]]\nname = "uv"\nversion = "0.13.9"\n',
         encoding="utf-8",
     )
     (tmp_path / "constraints-ci.txt").write_text(
@@ -182,7 +183,69 @@ def test_the_refresh_holds_requirements_pins_of_locked_packages(tmp_path: Path) 
         "-P",
         "pytest-xdist==3.8.0",
         "-P",
+        "uv==0.13.9",
+        "-P",
         "filelock",
         "-P",
         "PyYAML==6.0.4",
     ]
+
+
+_REQUIREMENT = re.compile(r"(?m)^([A-Za-z0-9_.-]+)(\[[^\]]*\])?==")
+
+
+def _requirement_names(text: str) -> set[str]:
+    return {_normalize(name) + extras.lower() for name, extras in _REQUIREMENT.findall(text)}
+
+
+def test_dependency_groups_mirror_the_requirements_files() -> None:
+    """locks/requirements-*.txt install what requirements-test.txt and requirements-docs.txt name."""
+    groups = _load("pyproject.toml")["dependency-groups"]
+
+    for group, name in (
+        ("test-requirements", "requirements-test.txt"),
+        ("docs-requirements", "requirements-docs.txt"),
+    ):
+        # The groups list bare names (the lock holds the files' versions).
+        listed = _requirement_names("".join(f"{entry}==0\n" for entry in groups[group]))
+        assert listed == _requirement_names((ROOT / name).read_text(encoding="utf-8")), group
+
+
+def _export_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "export_locked_requirements", ROOT / "scripts/export_locked_requirements.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_locks_pin_the_lock_with_hashes() -> None:
+    """Each locks/ set is uv.lock's versions, every one with its hashes.
+
+    CI runs `python scripts/export_locked_requirements.py --check` (needs uv) for the exact
+    content; this runs offline.
+    """
+    export = _export_script()
+    names = [*export.PROJECT_SETS, *export.TOOL_SETS]
+    locks = ROOT / "locks"
+    assert sorted(p.name for p in locks.glob("*.txt")) == sorted(f"{n}.txt" for n in names)
+
+    locked = _locked_versions()
+    for name in names:
+        text = (locks / f"{name}.txt").read_text(encoding="utf-8")
+        assert text.startswith(export.header(name)), name
+        body = text[len(export.header(name)) :]
+        entries = re.split(r"(?m)^(?=[A-Za-z0-9])", body)
+        pins = [entry for entry in entries if entry.strip()]
+        assert pins, name
+        for entry in pins:
+            requirement, version = re.match(r"([A-Za-z0-9_.-]+)==([^\s;\\]+)", entry).groups()
+            assert version in locked[_normalize(requirement)], f"{name}: {requirement}=={version}"
+            assert "--hash=sha256:" in entry, f"{name}: {requirement} has no hash"
+        if name in export.PROJECT_SETS:
+            # The project's own install builds with these, without network.
+            assert "\nsetuptools==" in body and "\nwheel==" in body, name

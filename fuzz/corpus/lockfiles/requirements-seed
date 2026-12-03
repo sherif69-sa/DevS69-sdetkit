@@ -1,0 +1,6 @@
+# pinned
+httpx==0.28.1
+pytest-xdist[psutil] == 3.8.0
+idna==3.20 ; python_version >= '3.11'
+-e .
+--hash=sha256:00

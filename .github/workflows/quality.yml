@@ -46,7 +46,8 @@ jobs:
 
       - name: Install project + quality tooling
         run: |
-          python -m pip install -c constraints-ci.txt -e .[dev,test,docs]
+          python -m pip install --require-hashes -r locks/dev-test-docs.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Doctor (ASCII)
         run: python -m sdetkit.doctor --checkup --ascii

@@ -60,12 +60,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            requirements-test.txt
-            requirements-docs.txt
-            constraints-ci.txt
       - name: Resolve candidate metadata
         id: meta
         shell: bash
@@ -76,8 +70,8 @@ jobs:
             "$version" "$version" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install qualification dependencies
         run: |
-          python -m pip install -c constraints-ci.txt -e .[packaging] \
-            -r requirements-test.txt -r requirements-docs.txt
+          python -m pip install --require-hashes -r locks/release.txt
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Validate candidate metadata
         env:
           CANDIDATE_TAG: ${{ steps.meta.outputs.candidate_tag }}
@@ -149,10 +143,14 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
+      # The run's own commit, not a ref from a job output; the next step proves it is build's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.source_sha }}
           persist-credentials: false
+      - name: Confirm the checkout is the commit the build job built
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}

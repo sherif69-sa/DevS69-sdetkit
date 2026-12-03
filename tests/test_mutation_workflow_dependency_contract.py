@@ -13,5 +13,10 @@ def test_mutation_workflow_uses_requirements_test_for_mutmut() -> None:
 
     # Pinned, at whatever version Dependabot last moved it to.
     assert re.search(r"(?m)^mutmut==\S+$", requirements)
-    assert "python -m pip install -c constraints-ci.txt -r requirements-test.txt" in workflow
+    # requirements-test.txt, through uv.lock, as the hash-checked set locks/requirements-test*.
+    assert "python -m pip install --require-hashes -r locks/requirements-test-docs.txt" in workflow
+    assert "python -m pip install --require-hashes -r locks/requirements-test.txt" in workflow
+    assert re.search(
+        r"(?m)^mutmut==\S+ \\$", Path("locks/requirements-test.txt").read_text(encoding="utf-8")
+    )
     assert "python -m pip install mutmut" not in workflow
