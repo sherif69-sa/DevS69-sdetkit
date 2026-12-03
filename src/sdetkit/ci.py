@@ -93,6 +93,20 @@ def _validate_templates(root: Path) -> dict[str, Any]:
     }
 
 
+def _write_out_file(path: Path, text: str) -> bool:
+    """Write the `--out` file, creating missing parent folders.
+
+    On failure, say why on stderr and return False.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"ci: cannot write --out: {exc}\n")
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ci")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -127,8 +141,8 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"- {m}")
             output = "\n".join(lines) + "\n"
 
-        if ns.out:
-            Path(ns.out).write_text(output, encoding="utf-8")
+        if ns.out and not _write_out_file(Path(ns.out), output):
+            return 2
 
         sys.stdout.write(output)
 
