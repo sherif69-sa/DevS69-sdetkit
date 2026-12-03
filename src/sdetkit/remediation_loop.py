@@ -53,6 +53,9 @@ from sdetkit.trajectory_store import build_trajectory_records, summarize_traject
 from sdetkit.utils.patchio import decode_git_output, patch_bytes, write_patch
 from sdetkit.verdict import build_verdict, git_provenance
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.remediation_loop.v1"
 JOB_SCHEMA_VERSION = "sdetkit.remediation_loop.job.v1"
 DEFAULT_OUT_DIR = Path("build") / "sdetkit" / "remediation-loop"
@@ -88,14 +91,6 @@ DECISION_VERIFIED = "verified_candidate"
 DECISION_BLOCKED = "blocked_review_first"
 
 _REMOTE_RE = re.compile(r"[:/](?P<owner>[^/:\s]+)/(?P<name>[^/\s]+?)(?:\.git)?/?$")
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

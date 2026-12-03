@@ -22,6 +22,9 @@ from typing import Any
 
 from sdetkit.protected_proof_chain import verify_protected_proof_chain
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.decision_card.v1"
 COMMENT_MARKER = "<!-- sdetkit:decision-card -->"
 CARD_JSON = "decision-card.json"
@@ -52,14 +55,6 @@ _CHAIN_ARTIFACTS = {
 }
 
 JsonObject = dict[str, Any]
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

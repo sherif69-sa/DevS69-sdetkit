@@ -8,6 +8,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.doctor.diagnosis.v1"
 ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION = "sdetkit.adaptive.failure_bundle.v1"
 
@@ -47,14 +50,6 @@ _CHECK_COMMANDS = {
     "stdlib_shadowing": "python -m sdetkit doctor --format json",
     "upgrade_audit": "python -m sdetkit doctor --upgrade-audit --format json",
 }
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _severity(value: Any, *, fallback: str = "medium") -> str:

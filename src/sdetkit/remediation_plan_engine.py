@@ -19,6 +19,9 @@ from sdetkit.diagnostic_vector_engine import (
     SAFE_FIX_CANDIDATE,
 )
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.remediation_plan.v1"
 DEFAULT_GENERATED_AT = "1970-01-01T00:00:00Z"
 
@@ -105,18 +108,6 @@ REVIEW_STRATEGY = {
     "quality": STRATEGY_REVIEW_QUALITY,
     "unknown": STRATEGY_COLLECT_LOGS,
 }
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    return {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    if isinstance(value, list):
-        return value
-    return []
 
 
 def _string(value: Any) -> str:

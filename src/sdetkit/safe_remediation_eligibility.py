@@ -3,16 +3,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+
 SCHEMA_VERSION = "sdetkit.safe_remediation_eligibility.v1"
 
 JsonObject = dict[str, Any]
 
 FORMAT_SAFE_STRATEGY = "run_pre_commit"
 REVIEW_FIRST_STRATEGY = "review_first"
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
 
 
 def _string(value: Any) -> str:

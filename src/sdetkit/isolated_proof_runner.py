@@ -32,6 +32,9 @@ from sdetkit.proof_runtime_guard import (
     assess_runtime_guard,
 )
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.isolated_proof_runner.v4"
 DEFAULT_OUT_DIR = Path("build") / "isolated-proof-runner"
 EVIDENCE_JSON = "verification-evidence.json"
@@ -100,14 +103,6 @@ PROOF_PROFILES = {
         argv_suffix=("-m", "ruff", "check", "."),
     ),
 }
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:
