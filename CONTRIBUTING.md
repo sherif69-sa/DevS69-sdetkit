@@ -117,7 +117,7 @@ Before requesting review, check that:
 make lock
 ```
 
-`make lock` also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt`.
+`make lock` holds every package pinned in `constraints-ci.txt` at its pin, and every package the lock contains that only `requirements*.txt` pins (PyYAML, pygments, idna), so an update of either file moves the lock with it. It also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt` or `requirements*.txt`.
 
 Dependabot's pip updates change `pyproject.toml` and `constraints-ci.txt` but not `uv.lock` or the hook revs. The `refresh-lock` job in `.github/workflows/dependency-auto-merge.yml` runs the same refresh on those pull requests and pushes both files. Dependabot stops rebasing a pull request once someone else has pushed to it; comment `@dependabot recreate` to start it over.
 
