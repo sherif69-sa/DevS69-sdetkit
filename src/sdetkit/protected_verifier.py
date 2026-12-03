@@ -20,6 +20,9 @@ from sdetkit.remediation_plan_engine import (
     SAFE_TO_AUTO_FIX,
 )
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.protected_verifier.decision.v1"
 REMEDIATION_PLAN_CONTEXT_SCHEMA_VERSION = ".".join(
     ("sdetkit", "protected", "verifier", "remediation", "plan", "context", "v1")
@@ -218,14 +221,6 @@ RUNTIME_PROOF_PR_QUALITY_BENCHMARK_REPLAY_MERGE_AUTHORIZED_LABEL = " ".join(
     )
 )
 STRUCTURALLY_VERIFIED_CANDIDATE = "_".join(("structurally", "verified", "candidate"))
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

@@ -26,6 +26,9 @@ from sdetkit.diagnostic_vector_engine import (
     write_diagnostic_vector,
 )
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.diagnostic_job.v1"
 WORKER_RESULT_SCHEMA_VERSION = "sdetkit.diagnostic_worker_result.v1"
 REVIEW_HANDOFF_SCHEMA_VERSION = "sdetkit.queue_review_handoff.v1"
@@ -40,14 +43,6 @@ VECTOR_DIR = "vector"
 DEFAULT_OUT_DIR = Path("build") / "diagnostic-job"
 
 JsonObject = dict[str, Any]
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:

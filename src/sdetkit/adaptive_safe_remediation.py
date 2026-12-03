@@ -8,6 +8,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.adaptive_safe_remediation.v1"
 PLAN_SCHEMA_VERSION = "sdetkit.adaptive_safe_fix.v1"
 SAFE_FIX_TYPES = {"format_only", "ruff_fixable_lint"}
@@ -19,14 +22,6 @@ ALLOWED_PREFIXES = (
 BLOCKED_TOKENS = {"git", "gh", "hub", "twine"}
 
 CommandRunner = Callable[[list[str], Path], dict[str, Any]]
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _load_plan(path: Path) -> dict[str, Any]:

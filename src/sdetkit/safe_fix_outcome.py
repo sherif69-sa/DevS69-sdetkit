@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_list as _as_list
+
 JsonObject = dict[str, Any]
 SCHEMA_VERSION = ".".join(("sdetkit", "safe", "fix", "outcome", "v1"))
 
@@ -16,10 +18,6 @@ def _load_json(path: Path) -> JsonObject:
     except (OSError, json.JSONDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any, default: str = "") -> str:

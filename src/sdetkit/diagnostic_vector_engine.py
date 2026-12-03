@@ -7,6 +7,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.diagnostic_vector.v1"
 DEFAULT_GENERATED_AT = "1970-01-01T00:00:00Z"
 
@@ -81,18 +84,6 @@ ACTION_COLLECT_LOGS = "_".join(("collect", "logs", "and", "classify"))
 ACTION_REVIEW_DOCS = "_".join(("review", "first", "docs", "contract"))
 ACTION_REVIEW_WORKFLOW = "_".join(("review", "first", "workflow", "contract"))
 ACTION_RERUN_PROOF = "_".join(("rerun", "proof"))
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    return {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    if isinstance(value, list):
-        return value
-    return []
 
 
 def _string(value: Any) -> str:

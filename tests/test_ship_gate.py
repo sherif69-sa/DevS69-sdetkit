@@ -170,8 +170,11 @@ def test_render_ship_markdown_and_text(tmp_path: Path) -> None:
 
 
 def test_ship_cli_main_and_subcommand_routing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The checks run in the working directory. In this repository, with uncommitted
+    # changes, tier 1's `verify change --working-tree` would rerun the whole suite.
+    monkeypatch.chdir(tmp_path)
     rc = safety_gate.ship_main(["--tier", "1", "--blast-radius", "8.0", "--format", "json"])
     assert rc in (0, 1)
     captured = capsys.readouterr()

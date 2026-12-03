@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
+
 SCHEMA_VERSION = "sdetkit.network_boundary.v2"
 PROBE_SCHEMA_VERSION = "sdetkit.network_isolation_backend_probe.v1"
 DEFAULT_OUT_DIR = Path("build") / "network-boundary"
@@ -144,14 +147,6 @@ if os.environ.get("SDETKIT_OFFLINE_STRICT") == "1":
 
 def _string(value: Any) -> str:
     return str(value or "").replace("\r", " ").replace("\n", " ").strip()
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _sha256_path(path: Path) -> str:

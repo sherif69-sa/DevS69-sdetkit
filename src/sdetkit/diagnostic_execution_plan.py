@@ -20,6 +20,8 @@ from .adoption_repo_topology import SCHEMA_VERSION as REPO_TOPOLOGY_SCHEMA_VERSI
 from .adoption_repo_topology import build_repo_topology_payload
 from .adoption_surface import SCHEMA_VERSION as ADOPTION_SURFACE_SCHEMA_VERSION
 from .adoption_surface import discover_adoption_surface, validate_adoption_surface_payload
+from .utils.coerce import as_dict as _as_dict
+from .utils.coerce import as_list as _as_list
 
 SCHEMA_VERSION = "sdetkit.diagnostic_execution_plan.v1"
 DEFAULT_OUT = "build/sdetkit/diagnostic-execution-plan.json"
@@ -45,14 +47,6 @@ ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", re.DOTALL)
 SHELL_CONTROL_TOKENS = ("&&", "||", ";", "|", ">", "<", "`", "$(")
 
 JsonObject = dict[str, Any]
-
-
-def _as_dict(value: Any) -> JsonObject:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _string(value: Any) -> str:
