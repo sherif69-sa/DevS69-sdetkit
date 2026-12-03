@@ -516,7 +516,9 @@ def ship_checks(
     """
 
     checks = [
-        ShipCheck("doctor", ("doctor", "--ascii"), "Repository hygiene and ASCII compliance"),
+        ShipCheck(
+            "doctor", ("doctor", "--checkup", "--ascii"), "Repository hygiene and ASCII compliance"
+        ),
         ShipCheck(
             "gate_fast",
             ("gate", "fast", "--skip", "ci_templates,pytest,tests", "--format", "json"),

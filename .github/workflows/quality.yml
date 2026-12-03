@@ -49,7 +49,7 @@ jobs:
           python -m pip install -c constraints-ci.txt -e .[dev,test,docs]
 
       - name: Doctor (ASCII)
-        run: python -m sdetkit.doctor --ascii
+        run: python -m sdetkit.doctor --checkup --ascii
 
       - name: Lint
         shell: bash

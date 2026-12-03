@@ -1436,6 +1436,8 @@ def doctor_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> Jso
         json_out = out / "doctor.json"
         args = [
             "doctor",
+            # The setup checkup: the MCP tool returns in seconds and runs no project code.
+            "--checkup",
             "--format",
             "json",
             "--out",

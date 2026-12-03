@@ -485,6 +485,7 @@ def _run_doctor(
 ) -> tuple[int, dict[str, Any], Path]:
     doctor_json = out_dir / "doctor.json"
     args = [
+        "--checkup",
         "--json",
         "--repo",
         "--ci",

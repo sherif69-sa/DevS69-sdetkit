@@ -384,7 +384,7 @@ def test_doctor_tool_passes_selected_flags(tmp_path: Path, monkeypatch: pytest.M
     )
 
     [args] = ran
-    assert args[:2] == ["doctor", "--format"]
+    assert args[:3] == ["doctor", "--checkup", "--format"]
     assert "--release" in args
     assert "--ci" in args
     assert "--deps" in args

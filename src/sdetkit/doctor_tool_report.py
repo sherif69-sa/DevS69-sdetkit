@@ -1,0 +1,241 @@
+"""What `sdetkit doctor` adds to its report once it has run the project's tools.
+
+The payload keeps every key the setup checkup writes and adds ``findings``, ``tool_runs`` and
+``verdict``. The text report leads with the findings: each one names where the problem is,
+what the tool said, a fix and the command that proves the fix worked.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from typing import Any, TextIO
+
+from .doctor_tools import FAILED, NOT_RUN, PASSED, ToolReport, ToolRun
+from .findings import Finding, at_or_above
+from .verdict import NO_SHIP, REVIEW, SHIP, build_verdict
+from .verdict import NOT_RUN as VERDICT_NOT_RUN
+
+SCHEMA_VERSION = "sdetkit.doctor.v3"
+
+_LABELS = {
+    "test": "FAILING TEST",
+    "type": "TYPE ERROR",
+    "lint": "LINT",
+    "format": "FORMAT",
+    "tool_error": "TOOL ERROR",
+}
+
+
+def attach(data: dict[str, Any], report: ToolReport, threshold: str) -> bool:
+    """Add the tool runs and findings to the payload; False when a finding fails the gate."""
+
+    data["schema_version"] = SCHEMA_VERSION
+    data["tool_runs"] = [run.as_dict() for run in report.runs]
+    data["findings"] = [item.as_dict() for item in report.findings]
+    return not at_or_above(report.findings, threshold)
+
+
+def build_doctor_verdict(
+    data: dict[str, Any], report: ToolReport, threshold: str
+) -> dict[str, Any]:
+    over = at_or_above(report.findings, threshold)
+    failed_checks = [str(item) for item in data.get("failed_checks") or []]
+    unchecked = [run for run in report.runs if run.status == NOT_RUN and run.applies]
+    ran = [run for run in report.runs if run.status in (PASSED, FAILED)]
+    first = report.findings[0] if report.findings else None
+    next_action = f"{first.fix}; then run: {first.verify_text()}" if first else ""
+    if over or failed_checks:
+        reasons = (
+            [f"{_count(len(over), 'problem')} at or above {threshold} severity"] if over else []
+        )
+        reasons += [f"setup check {check_id} failed" for check_id in failed_checks]
+        return build_verdict(
+            source="doctor", decision=NO_SHIP, reasons=reasons, next_action=next_action
+        )
+    if report.findings:
+        return build_verdict(
+            source="doctor",
+            decision=REVIEW,
+            reasons=[f"{_count(len(report.findings), 'problem')} below {threshold} severity"],
+            next_action=next_action,
+        )
+    if unchecked or not ran:
+        reasons = [f"{run.tool} did not run: {run.reason}" for run in unchecked]
+        if not ran:
+            reasons.append(
+                "no tool checked this project: no tests, and no ruff or mypy configuration"
+            )
+        return build_verdict(
+            source="doctor",
+            decision=VERDICT_NOT_RUN,
+            reasons=reasons,
+            next_action=next((run.next_command for run in unchecked if run.next_command), ""),
+        )
+    return build_verdict(
+        source="doctor",
+        decision=SHIP,
+        reasons=[f"{', '.join(run.tool for run in ran)} found no problems"],
+    )
+
+
+def next_action_card(data: dict[str, Any]) -> dict[str, str] | None:
+    """The first finding as doctor's next action, or None when there is no finding."""
+
+    findings = data.get("findings")
+    if not isinstance(findings, list) or not findings:
+        return None
+    first = findings[0]
+    location = first.get("location") or {}
+    return {
+        "decision": "NO-SHIP" if not data.get("ok") else "REVIEW",
+        "classification": str(first.get("kind", "")),
+        "first_failure": str(first.get("id", "")),
+        "affected_file": str(location.get("file") or ""),
+        "next_command": " ".join(str(part) for part in first.get("verify") or []),
+        "authority": "review-first",
+    }
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _seconds(milliseconds: int) -> str:
+    return f"{milliseconds / 1000:.1f}s"
+
+
+def _join(names: Sequence[str]) -> str:
+    names = list(dict.fromkeys(names))
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _headline(project: str, report: ToolReport) -> str:
+    total_ms = sum(run.duration_ms for run in report.runs)
+    ran = [run.tool for run in report.runs if run.status in (PASSED, FAILED)]
+    if report.findings:
+        found_by = _join([item.tool for item in report.findings])
+        return (
+            f"{project}: {_count(len(report.findings), 'problem')} found by {found_by} "
+            f"(ran in {_seconds(total_ms)})"
+        )
+    if ran:
+        return f"{project}: no problems found by {_join(ran)} (ran in {_seconds(total_ms)})"
+    return f"{project}: no tool checked this project"
+
+
+def _finding_lines(number: int, item: Finding) -> list[str]:
+    label = _LABELS.get(item.kind, item.kind.upper())
+    where = item.location_text()
+    if item.kind == "test" and item.symbol:
+        head = f"{number}  {label}  {item.id.removeprefix('pytest:')}"
+    else:
+        head = f"{number}  {label}  {where}".rstrip()
+        if item.symbol:
+            head += f" in {item.symbol}()"
+        if item.kind == "lint":
+            head += f"  {item.code} {item.message}"
+        elif item.code and item.kind == "type":
+            head += f"  [{item.code}]"
+    lines = [head]
+    if item.source_line:
+        prefix = f"{item.file}:{item.line}" if item.kind == "test" else str(item.line)
+        lines.append(f"   {prefix} | {item.source_line}")
+    if item.kind in ("test", "type", "format", "tool_error"):
+        for line in item.output or (item.message,):
+            lines.append(f"   {line}")
+    lines.append(f"   fix: {item.fix}")
+    if item.verify:
+        lines.append(f"   verify: {item.verify_text()}")
+    return lines
+
+
+def _run_line(run: ToolRun) -> str:
+    if run.status == NOT_RUN:
+        line = f"  {run.tool:<12} not run  {run.reason}"
+        if run.next_command:
+            line += f"\n  {'':<12}          next: {run.next_command}"
+        return line
+    detail = run.summary or (_count(run.findings, "finding") if run.findings else "no findings")
+    return f"  {run.tool:<12} {run.status:<7}  {detail}, {_seconds(run.duration_ms)}"
+
+
+def _mapping(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def render_text(data: dict[str, Any], report: ToolReport, project: str) -> str:
+    lines = [_headline(project, report), ""]
+    for number, item in enumerate(report.findings, start=1):
+        lines.extend(_finding_lines(number, item))
+        lines.append("")
+    lines.append("tools:")
+    lines.extend(_run_line(run) for run in report.runs)
+    quality = _mapping(data.get("quality"))
+    passed = int(quality.get("passed_checks", 0) or 0)
+    failed = int(quality.get("failed_checks", 0) or 0)
+    not_run = int(quality.get("skipped_checks", 0) or 0)
+    checkup = f"setup checkup: {passed} passed, {failed} failed, {not_run} not run"
+    if not_run:
+        checkup += " (sdetkit doctor --checkup --all runs every check)"
+    lines.append(checkup)
+    checks = _mapping(data.get("checks"))
+    for check_id in data.get("failed_checks") or []:
+        check = _mapping(checks.get(check_id))
+        lines.append(f"  [FAIL] {check_id}: {check.get('summary') or ''}")
+        for fix in (check.get("fix") or [])[:1]:
+            lines.append(f"         fix: {fix}")
+    verdict = _mapping(data.get("verdict"))
+    if verdict:
+        reasons = "; ".join(str(reason) for reason in verdict.get("reasons") or [])
+        lines.append(f"verdict: {verdict.get('decision')}" + (f" ({reasons})" if reasons else ""))
+    ran = [run for run in report.runs if run.command and run.status != NOT_RUN]
+    if ran:
+        lines.append("ran:")
+        for run in ran:
+            for command in (run.command, *run.more_commands):
+                lines.append(f"  {' '.join(command)}")
+    return "\n".join(lines) + "\n"
+
+
+def render_markdown(report: ToolReport) -> str:
+    lines = ["### Problems found", ""]
+    if not report.findings:
+        lines.append("No problems found by the tools that ran.")
+    for item in report.findings:
+        where = item.location_text()
+        lines.append(
+            f"- **{_LABELS.get(item.kind, item.kind)}** `{where or item.id}` {item.message}"
+        )
+        lines.append(f"  - fix: {item.fix}")
+        if item.verify:
+            lines.append(f"  - verify: `{item.verify_text()}`")
+    lines.extend(["", "| Tool | Status | Detail |", "| --- | --- | --- |"])
+    for run in report.runs:
+        detail = (
+            run.reason
+            if run.status == NOT_RUN
+            else (run.summary or _count(run.findings, "finding"))
+        )
+        lines.append(f"| {run.tool} | {run.status.replace('_', ' ')} | {detail} |")
+    return "\n".join(lines) + "\n\n"
+
+
+def progress_printer(stream: TextIO | None = None) -> Any:
+    """Say on stderr when each tool starts and how it ended, so a slow test suite is visible."""
+
+    out = stream or sys.stderr
+
+    def report(tool: str, run: ToolRun | None) -> None:
+        if run is None:
+            out.write(f"doctor: running {tool}...\n")
+        elif run.status == NOT_RUN:
+            out.write(f"doctor: {tool} not run: {run.reason}\n")
+        else:
+            detail = run.summary or _count(run.findings, "finding")
+            out.write(f"doctor: {tool} {run.status} ({detail}) in {_seconds(run.duration_ms)}\n")
+        out.flush()
+
+    return report

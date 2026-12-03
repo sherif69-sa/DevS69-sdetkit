@@ -171,7 +171,7 @@ def _run_doctor_payload(root: Path) -> JsonObject:
     try:
         os.chdir(root)
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err_buf):
-            doctor.main(["--format", "json", "--ascii"])
+            doctor.main(["--checkup", "--format", "json", "--ascii"])
         raw = buf.getvalue()
         if not raw:
             return _doctor_not_run("doctor printed no report")

@@ -68,7 +68,7 @@ package-validate: venv
 	@bash -lc 'set -euo pipefail; $(ACTIVATE) && $(PIP_INSTALL) -e .[packaging] && rm -rf dist build && python -m build && python -m twine check dist/* && python -m check_wheel_contents --ignore W009 dist/*.whl && python -m venv .venv-smoke && . .venv-smoke/bin/activate && python -m pip install --force-reinstall dist/*.whl && sdetkit --help'
 
 release-preflight: venv
-	@bash -lc 'set -euo pipefail; $(ACTIVATE) && $(PIP_INSTALL) -r requirements-test.txt -r requirements-docs.txt -e .[packaging] && python scripts/release_preflight.py && python scripts/check_first_proof_summary_contract.py --summary build/first-proof/first-proof-summary.json --format json && python -m sdetkit doctor --release --skip clean_tree --format md && $(MAKE) package-validate'
+	@bash -lc 'set -euo pipefail; $(ACTIVATE) && $(PIP_INSTALL) -r requirements-test.txt -r requirements-docs.txt -e .[packaging] && python scripts/release_preflight.py && python scripts/check_first_proof_summary_contract.py --summary build/first-proof/first-proof-summary.json --format json && python -m sdetkit doctor --checkup --release --skip clean_tree --format md && $(MAKE) package-validate'
 
 docs: install
 	@bash -lc '$(ACTIVATE) && NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict'

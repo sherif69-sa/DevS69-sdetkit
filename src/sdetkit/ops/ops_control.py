@@ -27,7 +27,7 @@ class TaskDef:
 BUILTIN_TASKS: dict[str, TaskDef] = {
     "quality": TaskDef("quality", ("bash", "quality.sh")),
     "ci": TaskDef("ci", ("bash", "ci.sh"), deps=("quality",)),
-    "doctor": TaskDef("doctor", ("python3", "-m", "sdetkit", "doctor", "--ascii")),
+    "doctor": TaskDef("doctor", ("python3", "-m", "sdetkit", "doctor", "--checkup", "--ascii")),
     "repo-audit": TaskDef(
         "repo-audit",
         (

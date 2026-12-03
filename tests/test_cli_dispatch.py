@@ -187,7 +187,7 @@ def test_doctor_report_contract_writes_json_markdown_and_bundle(
     )
 
     assert rc == 0
-    assert fake.args == ["--dev", "--format", "json", "--no-workspace"]  # type: ignore[attr-defined]
+    assert fake.args == ["--dev", "--checkup", "--format", "json", "--no-workspace"]  # type: ignore[attr-defined]
     printed = json.loads(capsys.readouterr().out)
     assert json.loads(out.read_text(encoding="utf-8")) == printed
     manifest = json.loads((bundle / "doctor-report-manifest.json").read_text(encoding="utf-8"))

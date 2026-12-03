@@ -207,8 +207,11 @@ module = [
   "sdetkit.doctor_evidence",
   "sdetkit.doctor_output",
   "sdetkit.doctor_policy",
+  "sdetkit.doctor_tool_report",
+  "sdetkit.doctor_tools",
   "sdetkit.doctor_upgrade_audit",
   "sdetkit.evidence.evidence",
+  "sdetkit.findings",
   "sdetkit.gates.gate",
   "sdetkit.gates.gate_config",
   "sdetkit.gates.security_gate",
@@ -224,6 +227,7 @@ module = [
   "sdetkit.repo_precommit",
   "sdetkit.repo_render",
   "sdetkit.repo_scan",
+  "sdetkit.tool_readers",
 ]
 ignore_errors = false
 

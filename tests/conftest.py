@@ -20,6 +20,11 @@ if _existing:
 else:
     os.environ["PYTHONPATH"] = str(_SRC)
 
+# Plain `sdetkit doctor` runs the project's tests, so a test that runs doctor inside this
+# repository would start this whole suite again. Doctor sets this variable for the tools it runs
+# for the same reason; tests of the tool runs remove it.
+os.environ["SDETKIT_DOCTOR_NO_TOOLS"] = "1"
+
 from sdetkit.test_bootstrap import build_test_bootstrap_report  # noqa: E402
 
 _TRACKED_STATE_KEY = pytest.StashKey[dict[str, str]]()
