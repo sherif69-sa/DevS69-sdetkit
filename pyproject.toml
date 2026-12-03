@@ -211,6 +211,7 @@ module = [
   "sdetkit.doctor_tools",
   "sdetkit.doctor_upgrade_audit",
   "sdetkit.evidence.evidence",
+  "sdetkit.failure_context",
   "sdetkit.findings",
   "sdetkit.gates.gate",
   "sdetkit.gates.gate_config",

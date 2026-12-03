@@ -131,6 +131,15 @@ def test_doctor_reports_each_problem_with_its_place_and_the_tools_words(
     assert test["evidence"]["source_line"] == "assert total([100.0], discount=0.10) == 90.0"
     assert test["evidence"]["output"][0] == "assert 99.0 == 90.0"
     assert "where 99.0 = total([100.0], discount=0.1)" in test["evidence"]["output"][1]
+    assert test["evidence"]["comparison"] == {
+        "expected": "90.0",
+        "got": "99.0",
+        "from": "total([100.0], discount=0.1)",
+    }
+    assert test["evidence"]["called"] == [{"name": "total", "file": "src/shop/cart.py", "line": 4}]
+    assert test["fix"]["text"] == (
+        "make total([100.0], discount=0.1) return 90.0, or correct the expected value"
+    )
     assert types["symbol"] == "count"
     assert types["location"]["column"] == 12
     assert types["message"] == 'Incompatible return value type (got "str", expected "int")'
@@ -178,6 +187,14 @@ def test_the_text_report_leads_with_the_problems(tmp_path: Path, run_doctor: Run
     assert lines[0].startswith("shop: 3 problems found by pytest, mypy and ruff (ran in ")
     assert "1  FAILING TEST  tests/test_cart.py::test_total_with_ten_percent_discount" in lines
     assert "   tests/test_cart.py:5 | assert total([100.0], discount=0.10) == 90.0" in lines
+    # The finding says what the test expected and got, and the project code the line calls,
+    # instead of repeating pytest's own assertion lines.
+    first = lines.index("1  FAILING TEST  tests/test_cart.py::test_total_with_ten_percent_discount")
+    assert lines[first + 2 : first + 5] == [
+        "   expected 90.0, got 99.0 from total([100.0], discount=0.1)",
+        "   called on that line: total() at src/shop/cart.py:4",
+        "   fix: make total([100.0], discount=0.1) return 90.0, or correct the expected value",
+    ]
     assert "2  TYPE ERROR  src/shop/cart.py:10:12 in count()  [return-value]" in lines
     assert "3  LINT  src/shop/cart.py:1:8  F401 `os` imported but unused" in lines
     assert any(line.startswith("verdict: NO_SHIP") for line in lines)
@@ -526,6 +543,12 @@ def test_read_junit_reads_classes_parameters_fixtures_and_collection_errors(tmp_
     assert raised.output[0] == "src/pkg/mod.py:2: in count"
     assert raised.fix == "fix the NameError raised at src/pkg/mod.py:2 in count()"
     assert raised.verify == ("python", "-m", "pytest", "tests/test_edge.py::TestCount::test_count")
+    assert raised.comparison is None
+    assert [item.text() for item in raised.called] == ["count() at src/pkg/mod.py:1"]
+    param = found["pytest:tests/test_edge.py::test_param[2]"]
+    assert param.comparison is not None
+    assert param.comparison.text() == "expected 1, got 2"
+    assert param.fix == "make the code give 1 instead of 2, or correct the expected value"
     fixture = found["pytest:tests/test_edge.py::test_uses_fixture"]
     assert (fixture.line, fixture.source_line) == (17, 'raise RuntimeError("fixture exploded")')
     collection = found["pytest:tests/test_import.py"]
