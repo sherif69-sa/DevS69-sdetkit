@@ -4,6 +4,7 @@ import argparse
 import ast
 import json
 import os
+import shlex
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -649,11 +650,19 @@ SEVERITY_WEIGHTS: dict[str, float] = {
 }
 
 
-def _classify_log_issue(
-    log_text: str,
-) -> tuple[str, str, float, str, str, str]:
-    """Deterministically map a failure log into an operational category."""
+def _command(*parts: str) -> str:
+    """An `sdetkit` command line to paste as-is; a path with spaces is quoted."""
+    return shlex.join(parts)
+
+
+def _classify_log_issue(log_text: str, *, log_file: str) -> tuple[str, str, float, str, str, str]:
+    """Deterministically map a failure log into an operational category.
+
+    The command is one `sdetkit` accepts. A fix that no command applies (freezing a
+    clock, a schema migration) is the recommended action, for a person to make.
+    """
     lower = log_text.lower()
+    investigate_log = _command("sdetkit", "investigate", "failure", "--log", log_file)
 
     if any(
         k in lower
@@ -672,7 +681,7 @@ def _classify_log_issue(
             0.94,
             "Thread deadlock, unmanaged socket collision, or race condition detected in execution log",
             "Wrap shared state in synchronization primitives or bind sockets to ephemeral port 0.",
-            "sdetkit chaos --iterations 10",
+            _command("sdetkit", "chaos", "--profile", "race"),
         )
 
     if any(
@@ -692,7 +701,8 @@ def _classify_log_issue(
             0.96,
             "Unmocked wall-clock query or arbitrary sleep causing timing drift and assertion race",
             "Inject frozen clock fixture or pass explicit timestamp parameter.",
-            "sdetkit auto-fix --rule freeze-clock",
+            # Injected latency shows a test that depends on timing; freezing the clock is by hand.
+            _command("sdetkit", "chaos", "--profile", "latency"),
         )
 
     if any(
@@ -710,7 +720,7 @@ def _classify_log_issue(
             0.97,
             "Destructive SQL migration or breaking schema modification detected",
             "Apply expand-contract migration pattern; deprecate columns before dropping.",
-            "sdetkit doctor --ops-validity",
+            investigate_log,
         )
 
     if any(
@@ -729,7 +739,8 @@ def _classify_log_issue(
             0.93,
             "Missing environment variable or configuration parity gap between code and deploy templates",
             "Add missing environment variable key to .env.example or deployment manifests.",
-            "sdetkit doctor",
+            # doctor has no check for environment variables; the log names the missing key.
+            investigate_log,
         )
 
     if any(k in lower for k in ("assertionerror", "mutant", "unasserted")):
@@ -748,7 +759,7 @@ def _classify_log_issue(
         0.85,
         "Test failure occurred without matching known anti-pattern signature",
         "Inspect test traceback and assert expected invariants.",
-        "sdetkit investigate failure",
+        investigate_log,
     )
 
 
@@ -771,10 +782,11 @@ def run_operational_advisor(
         if lp.is_file():
             try:
                 log_content = lp.read_text(encoding="utf-8", errors="replace")
-                cat, sev, conf, ev, act, cmd = _classify_log_issue(log_content)
-                rel_loc = str(
-                    lp.relative_to(resolved_root) if lp.is_relative_to(resolved_root) else lp.name
-                )
+                inside_root = lp.is_relative_to(resolved_root)
+                # The command needs a path that opens the log, not just its name.
+                log_file = lp.relative_to(resolved_root).as_posix() if inside_root else str(lp)
+                cat, sev, conf, ev, act, cmd = _classify_log_issue(log_content, log_file=log_file)
+                rel_loc = str(lp.relative_to(resolved_root) if inside_root else lp.name)
                 raw_suggestions.append(
                     {
                         "category": cat,
@@ -826,7 +838,8 @@ def run_operational_advisor(
                                 "location": rel_t,
                                 "evidence": smell,
                                 "recommended_action": "Use pytest monkeypatch fixture to isolate environment mutations.",
-                                "exact_command": f"sdetkit auto-fix --target {rel_t} --rule isolate-env",
+                                # Shuffled reruns show a test that leaks environment changes.
+                                "exact_command": _command("sdetkit", "flake-hunter", rel_t),
                             }
                         )
                     elif "CLOCK_SMELL" in smell:
@@ -838,7 +851,9 @@ def run_operational_advisor(
                                 "location": rel_t,
                                 "evidence": smell,
                                 "recommended_action": "Inject frozen clock fixture or pass explicit timestamp parameter.",
-                                "exact_command": f"sdetkit auto-fix --target {rel_t} --rule freeze-clock",
+                                "exact_command": _command(
+                                    "sdetkit", "chaos", "--target", rel_t, "--profile", "latency"
+                                ),
                             }
                         )
                     elif "NETWORK_SMELL" in smell:
@@ -850,7 +865,15 @@ def run_operational_advisor(
                                 "location": rel_t,
                                 "evidence": smell,
                                 "recommended_action": "Bind sockets to ephemeral port 0 or use mock network fixtures.",
-                                "exact_command": f"sdetkit auto-fix --target {rel_t} --rule ephemeral-port",
+                                # Injected socket faults show a test that needs the real network.
+                                "exact_command": _command(
+                                    "sdetkit",
+                                    "chaos",
+                                    "--target",
+                                    rel_t,
+                                    "--profile",
+                                    "transient_error",
+                                ),
                             }
                         )
         except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
@@ -879,7 +902,7 @@ def run_operational_advisor(
                             "location": ".sdetkit/quarantine.json",
                             "evidence": f"{expired_cnt} test(s) in quarantine have expired TTLs",
                             "recommended_action": "Audit quarantine manifest and graduate stable tests or renew quarantine TTLs.",
-                            "exact_command": "sdetkit quarantine audit --prune-zombies",
+                            "exact_command": _command("sdetkit", "quarantine", "audit"),
                         }
                     )
                 else:
@@ -891,7 +914,7 @@ def run_operational_advisor(
                             "location": ".sdetkit/quarantine.json",
                             "evidence": f"{len(records)} test(s) are actively isolated in quarantine",
                             "recommended_action": "Run shadow test verification to evaluate flake stabilization.",
-                            "exact_command": "sdetkit quarantine shadow",
+                            "exact_command": _command("sdetkit", "quarantine", "shadow-run"),
                         }
                     )
         except (json.JSONDecodeError, OSError):

@@ -1630,6 +1630,13 @@ def auto_fix_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> J
             rules_str = rules_val
         else:
             raise ToolError("rules must be an array of strings or comma-separated string")
+        from sdetkit.auto_fix import SUPPORTED_RULES, unknown_rules
+
+        unknown = unknown_rules([r for r in rules_str.split(",") if r.strip()])
+        if unknown:
+            raise ToolError(
+                f"unknown rule(s): {', '.join(unknown)}; choose from: {', '.join(SUPPORTED_RULES)}"
+            )
     else:
         rules_str = None
 
