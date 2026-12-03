@@ -33,6 +33,15 @@
 
 ### Fixed
 
+- **Every command `sdetkit advise` prints runs.** Seven of its ten commands failed: `auto-fix --target ... --rule isolate-env` and `--rule ephemeral-port` (auto-fix has no `--target` and no such rules), `auto-fix --rule freeze-clock`, `chaos --iterations 10`, `doctor --ops-validity`, `quarantine audit --prune-zombies`, `quarantine shadow`, and `investigate failure` without its `--log`. The advisor now prints:
+  - **Timing:** `chaos --profile latency`, with `--target <test file>` for a test that sleeps or reads the clock. Freezing the clock stays the recommended action, done by hand.
+  - **Real sockets:** `chaos --target <test file> --profile transient_error`.
+  - **Environment leaks:** `flake-hunter <test file>`.
+  - **Races:** `chaos --profile race`.
+  - **A failure log:** `investigate failure --log <the log>`, for a migration error, a missing environment variable or an unrecognised failure. It used to suggest `doctor` for a missing variable, but doctor has no check for one.
+  - **Quarantine:** `quarantine audit` and `quarantine shadow-run`.
+  - A test runs every command the advisor can print through sdetkit's own argument parsers.
+- **`auto-fix` and `heal` refuse an unknown rule.** `--rules freeze-clock` (or `--rule`, which argparse reads as `--rules`) selected no check, so auto-fix printed "Working tree is clean" without looking at it. It now exits 2 with `unknown rule(s): freeze-clock; choose from: all, format, imports, unused_imports, whitespace, lint`, and the MCP `auto_fix` tool returns the same error.
 - **Reports no longer show values SDETKit did not measure.**
   - **`release-room` dossier:**
     - It no longer claims "SOC2 Type II / ISO 27001 / FedRAMP ... CERTIFIED" or prints automatic "APPROVED"/"CERTIFIED" sign-offs. `compliance.status` is now `NOT_ASSESSED`, `audit_sign_offs` is empty, and a new `sign_off` block reads `PENDING_HUMAN_REVIEW`.

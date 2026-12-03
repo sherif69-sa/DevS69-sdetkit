@@ -21,6 +21,27 @@ JsonObject = dict[str, Any]
 SUPPORTED_RULES = ("all", "format", "imports", "unused_imports", "whitespace", "lint")
 
 
+def unknown_rules(rules: Sequence[str]) -> list[str]:
+    """The rule names auto-fix does not know, in the order given."""
+    return [rule for rule in rules if rule.strip().lower() not in SUPPORTED_RULES]
+
+
+def parse_rules(text: str) -> list[str]:
+    """Split a comma-separated `--rules` value, refusing a rule auto-fix does not know.
+
+    An unknown rule used to select no check at all, so auto-fix reported a clean tree
+    without looking at it.
+    """
+
+    rules = [rule.strip().lower() for rule in text.split(",") if rule.strip()]
+    unknown = unknown_rules(rules)
+    if unknown:
+        raise ValueError(
+            f"unknown rule(s): {', '.join(unknown)}; choose from: {', '.join(SUPPORTED_RULES)}"
+        )
+    return rules
+
+
 def _safe_str(value: Any) -> str:
     return str(value or "").strip()
 
@@ -873,7 +894,11 @@ def heal_main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.repo_root).resolve()
 
-    rule_list = [r.strip() for r in str(args.rules).split(",") if r.strip()]
+    try:
+        rule_list = parse_rules(str(args.rules))
+    except ValueError as exc:
+        sys.stderr.write(f"heal error: {exc}\n")
+        return 2
 
     log_text: str | None = None
     if args.text:
@@ -965,7 +990,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.repo_root).resolve()
 
-    rule_list = [r.strip() for r in str(args.rules).split(",") if r.strip()]
+    try:
+        rule_list = parse_rules(str(args.rules))
+    except ValueError as exc:
+        sys.stderr.write(f"auto-fix error: {exc}\n")
+        return 2
 
     log_text: str | None = None
     if args.text:
