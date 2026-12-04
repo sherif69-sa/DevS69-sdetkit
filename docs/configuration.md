@@ -88,7 +88,7 @@ release_tag_check_script = "scripts/check_release_tag_version.py"
 
 | Flag | Effect |
 | --- | --- |
-| `--only ruff,pytest` / `--skip mypy` | Run only, or skip, the listed steps. `python -m sdetkit gate fast --list-steps` lists them. |
+| `--only ruff,pytest` / `--skip mypy` | Run only, or skip, the listed steps. `python -m sdetkit gate fast --list-steps` lists them; `lint`, `format`, `types` and `tests` select the JavaScript/TypeScript check scripts and the non-Python test suites. |
 | `--no-doctor`, `--no-ruff`, `--no-mypy`, `--no-pytest`, `--no-tests` | Leave out one step. |
 | `--python <interpreter>` | Run the repository's checks with this interpreter. |
 | `--profile adoption` | Run only `doctor`: prove SDETKit installs and emits evidence before enforcing the repository's policy. |
