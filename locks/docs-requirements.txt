@@ -1,6 +1,6 @@
-# Hash-checked install set `requirements-docs`, generated from uv.lock by
+# Hash-checked install set `docs-requirements`, generated from uv.lock by
 # scripts/export_locked_requirements.py (`make lock`); do not edit by hand.
-#   python -m pip install --require-hashes -r locks/requirements-docs.txt
+#   python -m pip install --require-hashes -r locks/docs-requirements.txt
 anyio==4.15.1 \
     --hash=sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101 \
     --hash=sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94

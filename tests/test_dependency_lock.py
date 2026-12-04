@@ -199,7 +199,7 @@ def _requirement_names(text: str) -> set[str]:
 
 
 def test_dependency_groups_mirror_the_requirements_files() -> None:
-    """locks/requirements-*.txt install what requirements-test.txt and requirements-docs.txt name."""
+    """locks/*-requirements.txt install what requirements-test.txt and requirements-docs.txt name."""
     groups = _load("pyproject.toml")["dependency-groups"]
 
     for group, name in (

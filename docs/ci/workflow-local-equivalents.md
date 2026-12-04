@@ -113,7 +113,7 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install --require-hashes -r locks/requirements-test.txt
+python -m pip install --require-hashes -r locks/test-requirements.txt
 python -m pip install --no-deps --no-build-isolation -e .
 make first-proof-verify
 python - <<'PY'
@@ -186,7 +186,7 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install --require-hashes -r locks/requirements-docs.txt
+python -m pip install --require-hashes -r locks/docs-requirements.txt
 python -m pip install --no-deps --no-build-isolation -e .
 python scripts/check_public_surface_alignment.py
 NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict
@@ -270,7 +270,7 @@ Workflow command hints extracted from the YAML for operator review:
 
 ```bash
 |
-python -m pip install --require-hashes -r locks/requirements-test-docs.txt
+python -m pip install --require-hashes -r locks/test-docs-requirements.txt
 python -m pip install --no-deps --no-build-isolation -e .
 python -m pip install --require-hashes -r locks/cyclonedx-bom.txt
 ```

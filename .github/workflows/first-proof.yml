@@ -38,7 +38,7 @@ jobs:
 
       - name: Install project
         run: |
-          python -m pip install --require-hashes -r locks/requirements-test.txt
+          python -m pip install --require-hashes -r locks/test-requirements.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Run first-proof lane + contract validation

@@ -29,7 +29,7 @@ venv:
 	@test -x $(VENV)/bin/python || python3 -m venv $(VENV)
 
 install: venv
-	@bash -lc '$(ACTIVATE) && python -m pip install --require-hashes -r locks/requirements-test-docs.txt && python -m pip install --no-deps --no-build-isolation -e .'
+	@bash -lc '$(ACTIVATE) && python -m pip install --require-hashes -r locks/test-docs-requirements.txt && python -m pip install --no-deps --no-build-isolation -e .'
 
 test: install
 	@bash -lc '$(ACTIVATE) && bash quality.sh test'
