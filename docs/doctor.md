@@ -193,6 +193,7 @@ The checkup looks at production-relevant failure modes:
 - toolchain availability and virtualenv posture
 - dependency graph consistency
 - repo cleanliness + release metadata (`--clean-tree` ignores untracked files SDETKit and the test run write on their own: `.sdetkit/`, `build/`, `__pycache__/`, `*.pyc` and tool caches; tracked files and any other untracked file count)
+  - release metadata (`--release`) reads the project's own version: `[project].version` in `pyproject.toml`, `Cargo.toml` (or `[workspace.package]`) or `package.json`. A version computed at build time (`dynamic = ["version"]`, `setup.py`) or taken from git tags (Go) is fine. When the project keeps a changelog (`CHANGELOG`, `CHANGES`, `HISTORY`, `NEWS`, `RELEASE_NOTES` or `RELEASES`, as `.md`, `.rst`, `.txt` or no extension), it must have a heading for that version: `## [1.2.3]`, `## v1.2.3`, `## Version 1.2.3`, or a reStructuredText title. A `.dev` or pre-release version counts under the release it leads to. A project with no changelog file is not failed for it: release notes may live in GitHub releases or the docs. A `[project]` table with no version and no `dynamic` version fails. With nothing to read at all, the check is skipped.
 - CI + governance file integrity
 - stdlib-shadowing and non-ASCII hygiene
 
