@@ -562,6 +562,8 @@ def _format_md(payload: dict[str, Any]) -> str:
 
 
 _NON_CODE_STEPS = SETUP_STEPS
+_INSTALL_AND_RERUN = "Install the missing tools and re-run: python -m sdetkit gate fast"
+
 _NOTHING_TO_CHECK = (
     "Add tests (tests/ or pytest configuration), or configure ruff or mypy in "
     "pyproject.toml, then run: python -m sdetkit gate fast"
@@ -919,7 +921,9 @@ def _run_fast(ns: argparse.Namespace) -> int:
             "ci_systems": list(model.ci_systems),
             "test_suites": [suite.step_id for suite in model.test_suites],
         },
-        "ok": not bool(failed),
+        # A detected suite whose tool is missing proved nothing: like a Python tool that is
+        # not installed, it fails the gate.
+        "ok": not failed and not unrunnable,
         "failed_steps": failed,
         "steps": steps,
         "environment": env.as_dict(),
@@ -948,13 +952,22 @@ def _run_fast(ns: argparse.Namespace) -> int:
             ],
             next_action=_NOTHING_TO_CHECK,
         )
-    if unrunnable and gate_payload["ok"]:
+    if unrunnable and not failed:
         # Green steps do not prove a release when the repository's own tests never ran.
+        reasons = [f"{item['id']} did not run: {item['reason']}" for item in unrunnable]
+        gate_payload["next_action"] = {
+            "decision": "NOT_RUN",
+            "classification": "environment",
+            "first_failure": reasons[0],
+            "affected_file": "",
+            "next_command": _INSTALL_AND_RERUN,
+            "authority": "review-first",
+        }
         gate_payload["verdict"] = build_verdict(
             source="gate fast",
             decision="NOT_RUN",
-            reasons=[f"{item['id']} did not run: {item['reason']}" for item in unrunnable],
-            next_action="Install the missing tools and re-run: python -m sdetkit gate fast",
+            reasons=reasons,
+            next_action=_INSTALL_AND_RERUN,
         )
 
     if ns.format == "json":
