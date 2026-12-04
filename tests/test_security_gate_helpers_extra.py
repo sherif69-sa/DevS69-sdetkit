@@ -39,6 +39,24 @@ def test_misc_helper_functions() -> None:
     assert isinstance(fp, str) and fp
 
 
+def test_security_gate_leaves_out_other_checkouts_inside_the_repository(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("print('x')\n", encoding="utf-8")
+    worktree = tmp_path / ".claude" / "worktrees" / "bold"
+    worktree.mkdir(parents=True)
+    (worktree / ".git").write_text("gitdir: ../../../.git/worktrees/bold\n", encoding="utf-8")
+    (worktree / "a.py").write_text("print('x')\n", encoding="utf-8")
+    (tmp_path / ".gitmodules").write_text(
+        '[submodule "lib"]\n\tpath = lib\n\turl = ../lib.git\n', encoding="utf-8"
+    )
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / ".git").write_text("gitdir: ../.git/modules/lib\n", encoding="utf-8")
+    (tmp_path / "lib" / "b.py").write_text("print('y')\n", encoding="utf-8")
+
+    rels = [f.relative_to(tmp_path).as_posix() for f in sg._iter_files(tmp_path)]
+
+    assert rels == ["a.py", "lib/b.py"]
+
+
 def test_security_gate_helper_paths_and_rendering(tmp_path: Path) -> None:
     src = tmp_path / "src"
     src.mkdir()

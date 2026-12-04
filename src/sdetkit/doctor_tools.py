@@ -1,5 +1,9 @@
 """Run the project's own linter, type checker and tests for `sdetkit doctor`, and read the results.
 
+The tests are pytest and every other suite the repository model names (JavaScript/TypeScript, Go,
+Rust and the rest, the commands `gate fast` runs), each in its own folder; `suite_readers` reads
+what their runners print.
+
 Each tool runs the way `sdetkit gate fast` runs it: the same project interpreter
 (`gates.project_env`), the same targets and arguments from the project's own configuration
 (`gates.gate_config`: `[tool.sdetkit.gate]`, `[tool.ruff]`, `[tool.mypy]`, the pre-commit hooks
@@ -25,7 +29,14 @@ from pathlib import Path
 from typing import Any
 
 from .findings import Finding, clear_caches, sort_findings
-from .gates.gate_config import GateConfig, load_gate_config, plan_mypy, plan_pytest, plan_ruff
+from .gates.gate_config import (
+    GateConfig,
+    load_gate_config,
+    plan_mypy,
+    plan_pytest,
+    plan_ruff,
+    plan_suite,
+)
 from .gates.project_env import (
     ProjectPython,
     checkout_problem,
@@ -36,7 +47,8 @@ from .gates.project_env import (
     resolve_project_python,
     setup_command,
 )
-from .repo_model import build_repo_model
+from .repo_model import RepoModel, build_repo_model
+from .suite_readers import read_suite_output, suite_environment_problem, suite_setup_problem
 from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format, ruff_format_json
 
 # Doctor sets this for every tool it runs. A test suite that runs `sdetkit doctor` then gets the
@@ -74,6 +86,11 @@ class ToolRun:
     # False when the project does not use the tool (not configured, no tests): its absence
     # leaves nothing unchecked that the project asked for.
     applies: bool = True
+    # True when the caller left the tool out (--quick skips the tests). Not in the payload:
+    # its reason says so. A tool that applies and could not run fails doctor; this one does not.
+    left_out: bool = False
+    # Where a suite ran, from the repository root, when not at the root (a web app in `web/`).
+    working_directory: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -85,7 +102,14 @@ class ToolRun:
             "findings": self.findings,
             "applies": self.applies,
         }
-        for key in ("more_commands", "reason", "next_command", "summary", "read_as"):
+        for key in (
+            "more_commands",
+            "reason",
+            "next_command",
+            "summary",
+            "read_as",
+            "working_directory",
+        ):
             value = getattr(self, key)
             if value:
                 out[key] = value
@@ -376,7 +400,9 @@ class _Runner:
             self.add(_skipped("pytest", plan.skip_reason))
             return
         if quick:
-            self.add(_not_run("pytest", "--quick skips the tests"))
+            skipped = _not_run("pytest", "--quick skips the tests")
+            skipped.left_out = True
+            self.add(skipped)
             return
         python = [env.executable]
         if "pytest" not in env.tools and not env.is_sdetkit:
@@ -433,6 +459,87 @@ class _Runner:
                 found = [_tool_error("pytest", shown, result)]
         self.add(_finish(run, result, found), found)
 
+    # every other suite ----------------------------------------------------------------------
+    def suites(self, model: RepoModel, *, quick: bool) -> None:
+        """Each JavaScript/TypeScript, Go, Rust (and other) suite the repository model names, run
+        as `gate fast` runs it: its configure, build and test commands in its own folder,
+        stopping at the first that fails."""
+
+        for suite in model.non_python_suites():
+            tool = suite.step_id
+            chain = suite.argv()
+            shown = chain[-1] if chain else []
+            where = "" if suite.working_directory == "." else suite.working_directory
+            if quick:
+                skipped = _not_run(tool, "--quick skips the tests")
+                skipped.left_out = True
+                self.add(skipped)
+                continue
+            plan = plan_suite(self.root, suite)
+            if plan.skipped:
+                exe = plan.skip_reason.removesuffix(" is not installed")
+                hint = (
+                    f"install {exe}, then: python -m sdetkit doctor"
+                    if exe != plan.skip_reason
+                    else ""
+                )
+                self.add(_not_run(tool, plan.skip_reason, shown, hint))
+                continue
+            setup = suite_setup_problem(self.root, suite)
+            if setup is not None:
+                self.add(_not_run(tool, setup.reason, shown, setup.next_command))
+                continue
+            self.start(tool)
+            ran: list[list[str]] = []
+            total_ms = 0
+            result = _Result(0, "", "", 0)
+            for argv in chain:
+                # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
+                exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
+                result = _run([exe, *argv[1:]], self.root / suite.working_directory, self.timeout)
+                ran.append(argv)
+                total_ms += result.duration_ms
+                if result.exit_code != 0:
+                    break
+            failed = ran[-1] if ran else shown
+            unchecked = None
+            if result.timed_out:
+                unchecked = _not_run(
+                    tool, f"stopped after {self.timeout} seconds (--timeout)", failed
+                )
+            elif result.error:
+                unchecked = _not_run(tool, f"could not start: {result.error}", failed)
+            elif result.exit_code != 0:
+                problem = suite_environment_problem(
+                    result.output, suite, result.exit_code, self.root
+                )
+                if problem is not None:
+                    unchecked = _not_run(tool, problem.reason, failed, problem.next_command)
+            if unchecked is not None:
+                unchecked.exit_code, unchecked.duration_ms = result.exit_code, total_ms
+                unchecked.working_directory = where
+                self.add(unchecked)
+                continue
+            read = read_suite_output(
+                result.output,
+                suite=suite,
+                root=self.root,
+                exit_code=result.exit_code,
+                command=failed,
+            )
+            run = ToolRun(
+                tool,
+                PASSED,
+                ran[0] if ran else shown,
+                more_commands=ran[1:],
+                summary=read.summary,
+                read_as="output" if read.unreadable else "text",
+                working_directory=where,
+            )
+            run = _finish(run, result, read.findings)
+            run.duration_ms = total_ms
+            self.add(run, read.findings)
+
     def _pytest_environment(
         self, result: _Result, env: ProjectPython, found: Sequence[Finding]
     ) -> str | None:
@@ -461,7 +568,8 @@ def run_tools(
     timeout: int | None = None,
     progress: Progress | None = None,
 ) -> ToolReport:
-    """Run ruff, ruff format, mypy and pytest on the project at `root`, cheapest first."""
+    """Run ruff, ruff format, mypy and pytest on the project at `root`, cheapest first, then
+    every other test suite the repository has."""
 
     clear_caches()
     runner = _Runner(root, timeout=timeout, progress=progress)
@@ -476,11 +584,12 @@ def run_tools(
     except ValueError as exc:
         for tool in tools:
             runner.add(_not_run(tool, str(exc)))
-        return runner.report
-    setup = f"{setup_command(root)} && python -m sdetkit doctor"
-    runner.ruff(env, config, setup)
-    runner.ruff_format(env, config, setup)
-    runner.mypy(env, config, setup)
-    runner.pytest(env, config, setup, quick=quick)
+    else:
+        setup = f"{setup_command(root)} && python -m sdetkit doctor"
+        runner.ruff(env, config, setup)
+        runner.ruff_format(env, config, setup)
+        runner.mypy(env, config, setup)
+        runner.pytest(env, config, setup, quick=quick)
+    runner.suites(build_repo_model(root), quick=quick)
     runner.report.findings = sort_findings(runner.report.findings)
     return runner.report

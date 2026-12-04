@@ -38,6 +38,34 @@ def test_one_walk_matches_what_rglob_found(tmp_path: Path) -> None:
     assert surface_core.walk_matching(tmp_path, "Makefile") == ["Makefile"]
 
 
+def test_other_checkouts_inside_the_repository_are_not_part_of_it(tmp_path: Path) -> None:
+    node_suite = json.dumps({"scripts": {"test": "node --test"}})
+    _write(tmp_path, "pyproject.toml", '[project]\nname = "shop"\n')
+    _write(tmp_path, "src/shop/__init__.py")
+    _write(tmp_path, "tests/test_shop.py", "def test_ok():\n    assert True\n")
+    # A git worktree, as Claude Code keeps them: its `.git` is a file.
+    _write(tmp_path, ".claude/worktrees/bold/.git", "gitdir: ../../../.git/worktrees/bold\n")
+    _write(tmp_path, ".claude/worktrees/bold/web/package.json", node_suite)
+    # A clone inside the clone: its `.git` is a folder.
+    _write(tmp_path, "scratch/clone/.git/HEAD", "ref: refs/heads/main\n")
+    _write(tmp_path, "scratch/clone/go.mod", "module example.com/clone\n\ngo 1.21\n")
+    _write(tmp_path, "scratch/clone/clone_test.go", "package clone\n")
+    # A submodule `.gitmodules` names is part of the checkout, as before.
+    _write(tmp_path, ".gitmodules", '[submodule "ui"]\n\tpath = ui\n\turl = ../ui.git\n')
+    _write(tmp_path, "ui/.git", "gitdir: ../.git/modules/ui\n")
+    _write(tmp_path, "ui/package.json", node_suite)
+
+    files = surface_core.walk_files(tmp_path)
+    model = repo_model.build_repo_model(tmp_path)
+
+    assert not [path for path in files if path.startswith((".claude/", "scratch/"))]
+    assert "ui/package.json" in files
+    assert "go" not in model.languages
+    assert [suite.step_id for suite in model.non_python_suites()] == [
+        "tests:javascript_typescript:ui"
+    ]
+
+
 def test_a_discovery_pass_walks_each_root_once(tmp_path: Path) -> None:
     _write(tmp_path, "a.py")
     with surface_core.shared_walk():
@@ -153,15 +181,36 @@ def test_a_failing_suite_blocks_and_names_its_command(
     assert payload["verdict"]["decision"] == "NO_SHIP"
 
 
-def test_a_suite_that_cannot_run_here_is_not_a_ship(
+def test_a_suite_that_cannot_run_here_fails_the_gate_as_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """google/uuid on a machine without Go: the gate exited 0 and its next action said to go
+    on to the release, though no test ran. A missing Python tool already exits 2."""
     code, payload, calls = _gate_fast(monkeypatch, capsys, _go_repo(tmp_path), installed=False)
 
-    assert code == 0
+    assert code == 2
     assert calls == []
+    assert (payload["ok"], payload["failed_steps"]) == (False, [])
     assert payload["verdict"]["decision"] == "NOT_RUN"
     assert payload["verdict"]["reasons"] == ["tests:go did not run: go is not installed"]
+    assert payload["next_action"] == {
+        "decision": "NOT_RUN",
+        "classification": "environment",
+        "first_failure": "tests:go did not run: go is not installed",
+        "affected_file": "",
+        "next_command": "Install the missing tools and re-run: python -m sdetkit gate fast",
+        "authority": "review-first",
+    }
+
+
+def test_leaving_the_suites_out_keeps_a_missing_tool_from_failing_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, payload, calls = _gate_fast(
+        monkeypatch, capsys, _go_repo(tmp_path), "--skip", "tests", installed=False
+    )
+
+    assert (code, calls, payload["ok"]) == (0, [], True)
 
 
 @pytest.mark.parametrize("flags", [("--no-tests",), ("--skip", "tests"), ("--profile", "adoption")])
