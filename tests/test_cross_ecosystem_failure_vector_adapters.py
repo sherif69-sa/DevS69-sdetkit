@@ -19,6 +19,22 @@ def _fixture(name: str) -> str:
     [
         ("typescript_tsc", "typescript", "type", "src/app.ts", "npx tsc --noEmit", 2),
         ("eslint", "eslint", "lint", "src/util.ts", "npx eslint .", 1),
+        (
+            "eslint_stylish",
+            "eslint",
+            "lint",
+            "/home/runner/work/shop/shop/src/cart.js",
+            "npx eslint .",
+            1,
+        ),
+        (
+            "prettier_check",
+            "prettier",
+            "formatter_only",
+            "src/cart.js",
+            "npx prettier --check .",
+            1,
+        ),
         ("jest", "jest", "test", "src/math.test.ts", "npm test", 1),
         (
             "go_test",
@@ -216,3 +232,25 @@ def test_cargo_test_is_not_misclassified_as_go_test() -> None:
 def test_adapter_rejects_unsupported_ecosystem() -> None:
     with pytest.raises(ValueError, match="unsupported ecosystem"):
         extract_ecosystem_failure_vector("failure", ecosystem="ruby")
+
+
+def test_eslint_s_stylish_output_names_its_first_error_not_a_warning() -> None:
+    result = extract_ecosystem_failure_vector(_fixture("eslint_stylish"), check="lint")
+
+    assert result.vector.first_failing_line == (
+        "/home/runner/work/shop/shop/src/cart.js:14:9 error "
+        "'total' is assigned a value but never used (no-unused-vars)"
+    )
+    assert result.vector.failing_test_or_check == (
+        "'total' is assigned a value but never used (no-unused-vars)"
+    )
+
+
+def test_an_eslint_error_with_no_rule_is_read_too() -> None:
+    log = "> eslint .\n\n/repo/src/price.ts\n  3:1  error  Parsing error: Unexpected token\n"
+
+    result = extract_ecosystem_failure_vector(log, check="lint")
+
+    assert result.vector.first_failing_line == (
+        "/repo/src/price.ts:3:1 error Parsing error: Unexpected token"
+    )
