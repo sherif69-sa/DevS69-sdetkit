@@ -424,7 +424,12 @@ def _attach_verdict(payload: dict[str, Any], *, source: str, root: Path) -> dict
     payload["verdict"] = build_verdict(
         source=source,
         decision="NO-SHIP" if failed else (card.get("decision") or "CONTINUE"),
-        reasons=[f"step failed: {step}" for step in failed],
+        reasons=[
+            f"{step} did not run against this repository: {problems[step]}"
+            if step in problems
+            else f"step failed: {step}"
+            for step in failed
+        ],
         next_action=str(card.get("next_command") or ""),
     )
     return payload
@@ -1229,6 +1234,23 @@ def _step_verdict(step: dict[str, Any]) -> dict[str, Any] | None:
     return verdict_from_artifact(data) if isinstance(data, dict) else None
 
 
+def _mark_nested_not_run(step: dict[str, Any]) -> None:
+    """A sub-step whose own verdict is NOT_RUN (gate fast whose suites could not run) failed
+    for its environment, not its code: the release reads NOT_RUN for it, with its reason and
+    next command, unless another step failed in the code."""
+
+    if step.get("ok") or step.get("environment_problem"):
+        return
+    verdict = _step_verdict(step)
+    if not verdict or verdict.get("decision") != "NOT_RUN":
+        return
+    card = _nested_next_action(step) or {}
+    reasons = [str(reason) for reason in verdict.get("reasons") or [] if str(reason).strip()]
+    problem = card.get("first_failure") or (reasons[0] if reasons else "it could not run")
+    next_command = card.get("next_command") or str(verdict.get("next_action") or "")
+    _mark_environment_problem(step, problem, next_command)
+
+
 def _run_release(ns: argparse.Namespace) -> int:
     root = Path(ns.root).resolve()
     try:
@@ -1277,6 +1299,8 @@ def _run_release(ns: argparse.Namespace) -> int:
 
     failed = [s["id"] for s in steps if not s.get("ok", False)]
     nested_verdicts = [verdict for verdict in map(_step_verdict, steps) if verdict]
+    for step in steps:
+        _mark_nested_not_run(step)
     # Diagnose from the raw step output before it is stripped for stable output.
     next_action = _next_action_card(
         {
@@ -1315,10 +1339,11 @@ def _run_release(ns: argparse.Namespace) -> int:
     _attach_verdict(payload, source="gate release", root=root)
     if any(verdict.get("decision") != "SHIP" for verdict in nested_verdicts):
         # A step that passed without proving anything (gate fast whose suites
-        # could not run) must not let the release read SHIP.
-        payload["verdict"] = combine_verdicts(
-            "gate release", [payload["verdict"], *nested_verdicts]
-        )
+        # could not run) must not let the release read SHIP. When the release's own
+        # verdict already says as much, it keeps its reasons, which name the cause.
+        combined = combine_verdicts("gate release", [payload["verdict"], *nested_verdicts])
+        if combined["decision"] != payload["verdict"]["decision"]:
+            payload["verdict"] = combined
 
     rendered = (
         json.dumps(payload, sort_keys=True) + "\n"
