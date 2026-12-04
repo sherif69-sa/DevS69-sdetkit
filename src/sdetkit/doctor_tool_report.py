@@ -156,9 +156,9 @@ def _finding_lines(number: int, item: Finding) -> list[str]:
     label = _LABELS.get(item.kind, item.kind.upper())
     where = item.location_text()
     if item.kind == "test" and item.symbol:
-        head = f"{number}  {label}  {item.id.removeprefix('pytest:')}"
+        head = f"{number}  {label}  {item.id.removeprefix(f'{item.tool}:')}"
     else:
-        head = f"{number}  {label}  {where}".rstrip()
+        head = f"{number}  {label}  {where or item.message}".rstrip()
         if item.symbol:
             head += f" in {item.symbol}()"
         if item.kind == "lint":
@@ -236,8 +236,9 @@ def render_text(data: dict[str, Any], report: ToolReport, project: str) -> str:
     if ran:
         lines.append("ran:")
         for run in ran:
+            place = f"  (in {run.working_directory})" if run.working_directory else ""
             for command in (run.command, *run.more_commands):
-                lines.append(f"  {' '.join(command)}")
+                lines.append(f"  {' '.join(command)}{place}")
     return "\n".join(lines) + "\n"
 
 
