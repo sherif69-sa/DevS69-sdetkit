@@ -100,7 +100,7 @@ folder, stopping at the first that fails. It then reads what the runner printed:
 
 | Runner | What it reads |
 | --- | --- |
-| `node --test` (the TAP it prints when not on a terminal, also under `npm test`) | each failing test's file, line and error, and for an assertion on two plain values what it expected and got; a test file node could not load |
+| `node --test`, also under `npm test` (its spec reporter, the default from Node 23, or its TAP, the default before when not on a terminal) | each failing test's file, line and error, and for an assertion on two plain values what it expected and got; a test file node could not load |
 | `cargo test` | each failing test, the line where it panicked and the panic message, and for `assert_eq!` with a literal side what it expected and got; each compile error at its place |
 | `go test` | each failing test and subtest at the line it logged, a panic at its first frame in the repository, and each compile error of a package that did not build |
 | `tsc` (when the test script runs it) | each error, as a type finding |

@@ -42,13 +42,32 @@ _FRAME = re.compile(
     r"\(?(?:file://)?(?P<path>/?[^\s()]+?\.[cm]?[jt]sx?):(?P<line>\d+):(?P<col>\d+)\)?"
 )
 _NODE_ERROR_LINE = re.compile(r"^# (?P<error>(?:\w+)?Error\b.*)$")
+# The spec reporter, node's default from Node 23 (and on a terminal before): a tree of results
+# marked with U+25B6 (a suite), U+2716 (failed), U+2714 (passed) or U+FE63 (skipped), the counts
+# after U+2139, then a `failing tests:` section with each failure's place, error and stack.
+_SPEC_LINE = re.compile(
+    r"^(?P<indent> *)(?P<mark>[▶✖✔﹣]) (?P<name>.+?)(?: \([\d.]+m?s\))?"
+    r"(?P<directive> # (?:SKIP|TODO)\b.*)?$"
+)
+_SPEC_SUITE, _SPEC_FAILED = "▶", "✖"
+_SPEC_COUNT = re.compile(r"^ℹ (?P<key>\w+) (?P<value>\d+)$")
+_SPEC_FAILING = "✖ failing tests:"
+_SPEC_AT = re.compile(r"^test at (?P<location>.+:\d+:\d+)$")
+_SPEC_ERROR = re.compile(
+    r"^(?P<name>[A-Za-z_$][\w$]*)(?: \[(?P<code>[A-Z0-9_]+)\])?: (?P<message>.*)$"
+)
+_SPEC_PROP = re.compile(r"^  (?P<key>\w+): (?P<value>.*?),?$")
+# Colours a CI system can force (FORCE_COLOR) on output that is not a terminal.
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 # --- cargo test ---------------------------------------------------------------------------------
 
 _CARGO_BLOCK = re.compile(r"^---- (?P<name>\S+) stdout ----$")
-# Rust 1.73 and later: `thread 'x' panicked at src/lib.rs:12:9:` and the message on the next lines.
+# Rust 1.73 and later: `thread 'x' panicked at src/lib.rs:12:9:` and the message on the next lines;
+# recent Rust names the thread's id too (`thread 'x' (1234) panicked at ...`).
 _CARGO_PANIC = re.compile(
-    r"^thread '(?P<thread>[^']*)' panicked at (?P<path>[^\s:]+\.rs):(?P<line>\d+):(?P<col>\d+):$"
+    r"^thread '(?P<thread>[^']*)'(?: \(\d+\))? panicked at "
+    r"(?P<path>[^\s:]+\.rs):(?P<line>\d+):(?P<col>\d+):$"
 )
 # Before 1.73: `thread 'x' panicked at 'message', src/lib.rs:12:9`.
 _CARGO_PANIC_OLD = re.compile(
@@ -252,12 +271,15 @@ def read_suite_output(
     printed. A failed run with nothing readable is one finding quoting its end."""
 
     wd = workdir(root, suite)
+    output = _ANSI.sub("", output)
     found: list[Finding] = []
     summary = ""
     if suite.ecosystem == "javascript_typescript":
-        tap = _read_node_tap(output, suite, root)
-        found += tap.findings
-        summary = tap.summary
+        node = _read_node_tap(output, suite, root)
+        if not (node.findings or node.summary):
+            node = _read_node_spec(output, suite, root)
+        found += node.findings
+        summary = node.summary
         found += _read_tsc(output, suite, root, wd, command)
     elif suite.ecosystem == "rust":
         cargo = _read_cargo(output, suite, root, wd)
@@ -387,7 +409,7 @@ def _tap_failures(lines: Sequence[str]) -> Iterator[_TapEntry]:
             level = len(failed.group("indent")) // 4
             names = [*stack[:level], failed.group("name")]
             fields, index = _tap_block(lines, index + 1, len(failed.group("indent")))
-            if " # TODO" not in line:  # a failing TODO test is expected to fail
+            if " # TODO" not in line:  # node expects a test it marks as to-do to fail
                 yield _TapEntry(names=names, fields=fields, diagnostics=diagnostics)
             diagnostics = []
             continue
@@ -423,6 +445,129 @@ def _tap_block(lines: Sequence[str], start: int, indent: int) -> tuple[dict[str,
             fields[current].append(line[key_indent + 2 :] if line.strip() else "")
         index += 1
     return fields, index
+
+
+def _read_node_spec(output: str, suite: TestSuite, root: Path) -> SuiteResult:
+    """node's spec reporter: each entry of its `failing tests:` section, named by its place in the
+    tree of results above it, read into the same fields as a TAP entry."""
+
+    lines = output.splitlines()
+    counts: dict[str, int] = {}
+    for line in lines:
+        count = _SPEC_COUNT.match(line.strip())
+        if count:
+            counts[count.group("key")] = int(count.group("value"))
+    section = next((i for i, line in enumerate(lines) if line.strip() == _SPEC_FAILING), None)
+    if "pass" not in counts and section is None:
+        return SuiteResult()
+    summary = ""
+    if "pass" in counts:
+        parts = [f"{counts['fail']} failed"] if counts.get("fail") else []
+        parts.append(f"{counts['pass']} passed")
+        summary = ", ".join(parts)
+    if section is None:
+        return SuiteResult(summary=summary)
+    tree_end = next((i for i, line in enumerate(lines) if _SPEC_COUNT.match(line.strip())), section)
+    leaves = _spec_failed_leaves(lines[:tree_end])
+    found: list[Finding] = []
+    for location, name, body in _spec_failures(lines[section + 1 :]):
+        index = next((i for i, leaf in enumerate(leaves) if leaf[0][-1] == name), None)
+        names, diagnostics = leaves.pop(index) if index is not None else ([name], [])
+        entry = _TapEntry(names=names, fields=_spec_fields(location, body), diagnostics=diagnostics)
+        found.append(_node_finding(entry, suite, root))
+    return SuiteResult(findings=found, summary=summary)
+
+
+def _spec_failed_leaves(lines: Sequence[str]) -> list[tuple[list[str], list[str]]]:
+    """Each failed test in the tree, in order: its suites and name, and the lines printed just
+    before it (a test file that could not load prints node's error there)."""
+
+    leaves: list[tuple[list[str], list[str]]] = []
+    stack: list[tuple[int, str]] = []
+    printed: list[str] = []
+    for line in lines:
+        result = _SPEC_LINE.match(line)
+        if not result:
+            if line.strip():
+                printed.append(f"# {line.rstrip()}")
+            continue
+        indent, mark, name = len(result.group("indent")), result.group("mark"), result.group("name")
+        while stack and stack[-1][0] >= indent and stack[-1] != (indent, name):
+            stack.pop()
+        if mark == _SPEC_SUITE:
+            stack.append((indent, name))
+        elif stack and stack[-1] == (indent, name):
+            stack.pop()  # the suite's own result closes it
+        elif mark == _SPEC_FAILED and not result.group("directive"):
+            leaves.append(([*(suite for _, suite in stack), name], printed))
+        printed = []
+    return leaves
+
+
+def _spec_failures(lines: Sequence[str]) -> Iterator[tuple[str, str, list[str]]]:
+    """The `failing tests:` section's entries: `test at <file:line:col>`, `<mark> <name>`, then the
+    error indented below it."""
+
+    location, name, body = "", "", list[str]()
+    for line in lines:
+        at = _SPEC_AT.match(line)
+        start = _SPEC_LINE.match(line) if line.startswith(f"{_SPEC_FAILED} ") else None
+        if at or start or (line and not line.startswith(" ")):
+            if name:
+                yield location, name, body
+                location, name, body = "", "", []
+            if at:
+                location = at.group("location")
+            elif start:
+                name = start.group("name")
+            continue
+        if name:
+            body.append(line[2:] if line.startswith("  ") else line.strip())
+    if name:
+        yield location, name, body
+
+
+def _spec_fields(location: str, body: Sequence[str]) -> dict[str, list[str]]:
+    """A spec entry's error, stack and `{ actual, expected, code }` as TAP's fields."""
+
+    fields: dict[str, list[str]] = {"type": ["test"]}
+    if location:
+        fields["location"] = [location]
+    message: list[str] = []
+    frames: list[str] = []
+    props: dict[str, str] = {}
+    in_props = False
+    for text in body:
+        if in_props:
+            if text.strip() == "}":
+                in_props = False
+            elif prop := _SPEC_PROP.match(text):
+                props[prop.group("key")] = prop.group("value")
+        elif text.startswith("    at "):
+            frames.append(text.strip().removesuffix(" {"))
+            in_props = text.rstrip().endswith(" {")
+        elif frames:
+            in_props = text.strip() == "{"
+        else:
+            message.append(text.rstrip())
+    while message and not message[-1].strip():
+        message.pop()
+    header = _SPEC_ERROR.match(message[0]) if message else None
+    if header:
+        if header.group("name") != "Error":  # TAP names only an error of a kind of its own
+            fields["name"] = [header.group("name")]
+        message = [header.group("message"), *message[1:]]
+    code = (header.group("code") if header else "") or props.get("code", "").strip("'")
+    if code:
+        fields["code"] = [code]
+    if message:
+        fields["error"] = [message[0]] if len(message) == 1 else ["", *message]
+    fields["stack"] = frames
+    for key in ("expected", "actual"):
+        value = props.get(key, "")
+        if value and not value.startswith(("{", "[")) and not value.endswith(("{", "[")):
+            fields[key] = [value]  # one plain value; an object's diff is in the error above
+    return fields
 
 
 def _scalar(value: list[str] | None) -> str:
@@ -772,12 +917,16 @@ class _GoFailure:
 
 
 def _go_module(wd: Path) -> str:
+    """The module path go.mod declares, or "" without one (package paths then stay as go
+    printed them)."""
+
     try:
-        for line in (wd / "go.mod").read_text(encoding="utf-8").splitlines():
-            if line.startswith("module "):
-                return line.split()[1].strip('"')
+        text = (wd / "go.mod").read_text(encoding="utf-8")
     except OSError:
-        pass
+        return ""
+    for line in text.splitlines():
+        if line.startswith("module "):
+            return line.split()[1].strip('"')
     return ""
 
 

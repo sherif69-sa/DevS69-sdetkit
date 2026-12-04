@@ -13,6 +13,7 @@ documented format. The end-to-end tests run node and cargo where they are instal
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -22,6 +23,7 @@ import pytest
 
 from sdetkit import doctor, doctor_tools
 from sdetkit.doctor_tools import NO_TOOLS_ENV
+from sdetkit.findings import Finding
 from sdetkit.repo_model import TestSuite as Suite  # a `Test*` name would be collected
 from sdetkit.repo_model import build_repo_model
 from sdetkit.suite_readers import (
@@ -194,6 +196,104 @@ test('top level fails', () => {
 });
 """
 
+# The same run with node 22 `node --test --test-reporter=spec`, the default reporter from Node 23:
+# the start of its tree of results, the counts and its `failing tests:` section.
+NODE_SPEC = """✔ a passing test (0.5ms)
+node:internal/modules/package_json_reader:314
+  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+        ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'nope-not-installed' imported from {root}/tests/zz-broken.test.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:314:9)
+    at packageResolve (node:internal/modules/esm/resolve:768:81)
+    at ModuleJob._link (node:internal/modules/esm/module_job:182:49) {
+  code: 'ERR_MODULE_NOT_FOUND'
+}
+
+Node.js v22.22.3
+✖ tests/zz-broken.test.js (51.327351ms)
+▶ planted
+  ✖ adds (1.187395ms)
+  ✖ throws (0.131998ms)
+  ▶ nested
+    ✖ deep (2.270249ms)
+  ✖ nested (2.495456ms)
+✖ planted (4.759817ms)
+✖ top level fails (0.213627ms)
+ℹ tests 1435
+ℹ suites 193
+ℹ pass 1430
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2875.275814
+
+✖ failing tests:
+
+test at tests/zz-broken.test.js:1:1
+✖ tests/zz-broken.test.js (51.327351ms)
+  'test failed'
+
+test at tests/zz-planted.test.js:5:3
+✖ adds (1.187395ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  2 !== 3
+
+      at TestContext.<anonymous> (file://{root}/tests/zz-planted.test.js:6:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/zz-planted.test.js:8:3
+✖ throws (0.131998ms)
+  Error: boom
+      at TestContext.<anonymous> (file://{root}/tests/zz-planted.test.js:9:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+
+test at tests/zz-planted.test.js:12:5
+✖ deep (2.270249ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   a: 1
+  -   a: 2
+    }
+
+      at TestContext.<anonymous> (file://{root}/tests/zz-planted.test.js:13:14)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 1 },
+    expected: { a: 2 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/zz-planted.test.js:18:1
+✖ top level fails (0.213627ms)
+  AssertionError [ERR_ASSERTION]: top level message
+      at TestContext.<anonymous> (file://{root}/tests/zz-planted.test.js:19:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+"""
+
 # cargo 1.75 `cargo test` on a library crate with two failing unit tests.
 CARGO_OUTPUT = """   Compiling shop v0.1.0 ({root})
     Finished test [unoptimized + debuginfo] target(s) in 7.77s
@@ -349,6 +449,48 @@ def test_node_test_failures_are_findings_with_their_line_and_what_they_compared(
     assert {item.kind for item in result.findings} == {"test"}
 
 
+def _same(item: Finding) -> tuple[object, ...]:
+    compared = item.comparison.text() if item.comparison else None
+    return (item.id, item.location_text(), item.message, item.code, compared, item.verify)
+
+
+def test_node_s_spec_reporter_reads_as_its_tap_output_does(tmp_path: Path) -> None:
+    _write(tmp_path, {"tests/zz-planted.test.js": PLANTED_TEST})
+
+    spec = _read(NODE_SPEC, JS, tmp_path)
+    tap = _read(NODE_TAP, JS, tmp_path)
+
+    assert spec.summary == tap.summary == "5 failed, 1430 passed"
+    assert [_same(item) for item in spec.findings] == [_same(item) for item in tap.findings]
+    broken, adds, _, deep, _ = spec.findings
+    assert "Error [ERR_MODULE_NOT_FOUND]" in broken.message
+    assert adds.source_line == "assert.strictEqual(1 + 1, 3);"
+    assert adds.comparison is not None
+    assert adds.comparison.restates == ("Expected values to be strictly equal:", "2 !== 3")
+    assert "+   a: 1" in deep.output and deep.comparison is None
+
+
+def test_colours_a_ci_system_forces_do_not_hide_node_s_failures(tmp_path: Path) -> None:
+    _write(tmp_path, {"tests/zz-planted.test.js": PLANTED_TEST})
+    coloured = re.sub(
+        r"^( *)([\u2716\u25b6\u2714])", "\\1\x1b[31m\\2\x1b[39m", NODE_SPEC, flags=re.M
+    )
+
+    result = _read(coloured, JS, tmp_path)
+
+    assert [_same(item) for item in result.findings] == [
+        _same(item) for item in _read(NODE_SPEC, JS, tmp_path).findings
+    ]
+
+
+def test_a_passing_spec_run_says_how_many_passed(tmp_path: Path) -> None:
+    passing = "\u2714 adds (0.4ms)\n\u2139 tests 1\n\u2139 pass 1\n\u2139 fail 0\n"
+
+    result = _read(passing, JS, tmp_path, exit_code=0)
+
+    assert (result.findings, result.summary) == ([], "1 passed")
+
+
 def test_a_passing_node_suite_has_no_findings_and_says_how_many_passed(tmp_path: Path) -> None:
     passing = (
         "# Subtest: adds\nok 1 - adds\n  ---\n  duration_ms: 1\n  ...\n1..1\n# pass 1\n# fail 0\n"
@@ -484,6 +626,18 @@ def test_assert_eq_with_a_literal_side_says_what_it_expected_and_got(
     [finding] = _read(output, RUST, tmp_path).findings
 
     assert (finding.comparison.text() if finding.comparison else None) == compared
+
+
+def test_a_panic_line_naming_the_thread_s_id_is_read_too(tmp_path: Path) -> None:
+    _write(tmp_path, {"src/lib.rs": CARGO_LIB})
+    output = CARGO_OUTPUT.replace("' panicked at", "' (8123) panicked at")
+
+    result = _read(output, RUST, tmp_path)
+
+    assert [item.location_text() for item in result.findings] == [
+        "src/lib.rs:12:9",
+        "src/lib.rs:22:9",
+    ]
 
 
 def test_cargo_before_rust_1_73_names_the_panic_after_its_message(tmp_path: Path) -> None:
