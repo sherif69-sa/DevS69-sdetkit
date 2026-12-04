@@ -78,9 +78,11 @@ otherwise (a project `.venv` reads as `.venv/bin/python`).
 - A tool the project does not configure (no `[tool.ruff]`, no `[tool.mypy]`, no tests) reads
   `not run` with the reason. It leaves nothing unchecked that the project asked for.
 - A tool that cannot run here (not installed, the project not importable, stopped by
-  `--timeout`, or `pytest` under `--quick`) reads `not run` with the reason and the command that
-  sets up the environment. The verdict is then `NOT_RUN`: doctor does not call the project
-  healthy.
+  `--timeout`, pytest collecting no test) reads `not run` with the reason and the command that
+  sets up the environment. The verdict is then `NOT_RUN` and doctor exits 2, as `gate fast`
+  does: nothing was proven, so a CI job that runs doctor does not pass.
+- A tool you leave out (`pytest` under `--quick`) reads `not run` too, and the verdict is
+  `NOT_RUN` when nothing else is found, but it does not fail doctor.
 - A tool that fails without output doctor can read is a `tool_error` finding that quotes its
   output.
 - Doctor changes no source file: ruff runs with `--no-fix` even when the project sets
@@ -128,16 +130,20 @@ violation is `medium`; a file ruff would reformat is `low`.
     `exit_code`, `duration_ms`, `findings`, `applies`, and `reason` and `next_command` when it did
     not run;
   - `verdict`: the shared `sdetkit.verdict.v1` verdict: `NO_SHIP` when a finding is at or above
-    `--fail-on` or a checkup check failed, `REVIEW` when findings are all below it, `NOT_RUN` when
-    a tool that applies did not run or none ran, `SHIP` otherwise.
+    `--fail-on` or a checkup check failed, `NOT_RUN` when a tool that applies could not run (even
+    with findings below `--fail-on`), `REVIEW` when findings are all below it, `NOT_RUN` when a
+    tool you left out did not run or none ran, `SHIP` otherwise.
 - `doctor --checkup` writes `schema_version: sdetkit.doctor.v2`, unchanged.
-- `ok` is false when a checkup check or a finding fails at or above `--fail-on`.
+- `ok` is false when a checkup check or a finding fails at or above `--fail-on`, or a tool the
+  project uses could not run.
 - Stable check IDs and deterministic JSON ordering.
 - Explicit failure classification in JSON error payloads (for example: `plan_id_mismatch`).
 - Exit codes:
   - `0`: no check that ran and no finding failed at or above the `--fail-on` threshold (default
-    `high`)
-  - `2`: a check or a finding failed at or above it, or contract mismatch in apply-plan flow
+    `high`), and every tool the project uses ran (or you left it out, as `--quick` leaves out
+    the tests)
+  - `2`: a check or a finding failed at or above it, a tool the project uses could not run, or
+    contract mismatch in apply-plan flow
 
 ## The setup checkup
 

@@ -153,15 +153,36 @@ def test_a_failing_suite_blocks_and_names_its_command(
     assert payload["verdict"]["decision"] == "NO_SHIP"
 
 
-def test_a_suite_that_cannot_run_here_is_not_a_ship(
+def test_a_suite_that_cannot_run_here_fails_the_gate_as_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """google/uuid on a machine without Go: the gate exited 0 and its next action said to go
+    on to the release, though no test ran. A missing Python tool already exits 2."""
     code, payload, calls = _gate_fast(monkeypatch, capsys, _go_repo(tmp_path), installed=False)
 
-    assert code == 0
+    assert code == 2
     assert calls == []
+    assert (payload["ok"], payload["failed_steps"]) == (False, [])
     assert payload["verdict"]["decision"] == "NOT_RUN"
     assert payload["verdict"]["reasons"] == ["tests:go did not run: go is not installed"]
+    assert payload["next_action"] == {
+        "decision": "NOT_RUN",
+        "classification": "environment",
+        "first_failure": "tests:go did not run: go is not installed",
+        "affected_file": "",
+        "next_command": "Install the missing tools and re-run: python -m sdetkit gate fast",
+        "authority": "review-first",
+    }
+
+
+def test_leaving_the_suites_out_keeps_a_missing_tool_from_failing_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, payload, calls = _gate_fast(
+        monkeypatch, capsys, _go_repo(tmp_path), "--skip", "tests", installed=False
+    )
+
+    assert (code, calls, payload["ok"]) == (0, [], True)
 
 
 @pytest.mark.parametrize("flags", [("--no-tests",), ("--skip", "tests"), ("--profile", "adoption")])
