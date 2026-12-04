@@ -260,6 +260,17 @@ def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+# How ruff has coded a file it cannot parse: E999 (to 0.4), no code (0.5 to 0.11) and
+# invalid-syntax (0.12 on). None of them works with `--select` in a ruff that writes it.
+_RUFF_SYNTAX_CODES = frozenset({"", "E999", "invalid-syntax"})
+
+
+def _ruff_location(item: dict[str, object]) -> tuple[int | None, int | None]:
+    raw_location = item.get("location")
+    location: dict[str, object] = raw_location if isinstance(raw_location, dict) else {}
+    return _int(location.get("row")), _int(location.get("column"))
+
+
 def read_ruff(stdout: str, root: Path, *, ruff: Sequence[str]) -> list[Finding] | None:
     """The violations in `ruff check --output-format json` output; None when it is not that JSON."""
 
@@ -274,13 +285,12 @@ def read_ruff(stdout: str, root: Path, *, ruff: Sequence[str]) -> list[Finding] 
         if not isinstance(item, dict):
             continue
         file = relative_path(str(item.get("filename") or ""), root)
-        raw_location = item.get("location")
-        location: dict[str, object] = raw_location if isinstance(raw_location, dict) else {}
-        row = _int(location.get("row"))
-        column = _int(location.get("column"))
+        row, column = _ruff_location(item)
         code = str(item.get("code") or "")
         message = str(item.get("message") or "")
-        syntax_error = not code
+        syntax_error = code in _RUFF_SYNTAX_CODES
+        if syntax_error:
+            code = ""
         fix_text, safe = _ruff_fix(item, code, file, ruff)
         findings.append(
             Finding(
@@ -335,12 +345,47 @@ def _ruff_fix(
 _WOULD_REFORMAT = re.compile(r"^Would reformat: (?P<file>.+?)\s*$", re.MULTILINE)
 
 
-def read_ruff_format(output: str, root: Path, *, ruff: Sequence[str]) -> list[Finding]:
-    """One finding per file `ruff format --check` would reformat."""
+def ruff_format_json(output: str) -> list[object] | None:
+    """The diagnostics of `ruff format --check --output-format json` (ruff 0.16 and later) at
+    the start of `output`, before anything ruff wrote to stderr; None when there are none."""
 
-    findings = []
-    for match in _WOULD_REFORMAT.finditer(output or ""):
-        file = relative_path(match["file"], root)
+    text = (output or "").lstrip()
+    if not text.startswith("["):
+        return None
+    try:
+        items, _ = json.JSONDecoder().raw_decode(text)
+    except json.JSONDecodeError:
+        return None
+    return items if isinstance(items, list) else None
+
+
+def read_ruff_format(output: str, root: Path, *, ruff: Sequence[str]) -> list[Finding]:
+    """One finding per file `ruff format --check` would reformat.
+
+    Reads the JSON of `--output-format json` and, from a ruff before 0.16, its
+    `Would reformat:` lines. A file ruff cannot parse is left to `ruff check`, which reports it.
+    """
+
+    places: list[tuple[str, int | None, int | None, str]] = []
+    items = ruff_format_json(output)
+    if items is None:
+        for match in _WOULD_REFORMAT.finditer(output or ""):
+            places.append((relative_path(match["file"], root), None, None, match.group(0).strip()))
+    for item in items or ():
+        if not isinstance(item, dict) or str(item.get("code") or "") in _RUFF_SYNTAX_CODES:
+            continue
+        file = relative_path(str(item.get("filename") or ""), root)
+        row, column = _ruff_location(item)
+        where = ":".join(str(part) for part in (file, row, column) if part is not None)
+        message = str(item.get("message") or "File would be reformatted")
+        places.append((file, row, column, f"{where}: {message}"))
+
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for file, row, column, said in places:
+        if file in seen:
+            continue
+        seen.add(file)
         findings.append(
             Finding(
                 id=f"ruff-format:{file}",
@@ -349,8 +394,11 @@ def read_ruff_format(output: str, root: Path, *, ruff: Sequence[str]) -> list[Fi
                 severity="low",
                 message="ruff format would reformat this file",
                 file=file,
+                line=row,
+                column=column,
                 code="format",
-                output=(match.group(0).strip(),),
+                source_line=source_line(root, file, row),
+                output=(said,),
                 fix=f"`{shlex.join([*ruff, 'format', file])}` reformats it",
                 fix_safe=True,
                 verify=(*ruff, "format", "--check", file),
