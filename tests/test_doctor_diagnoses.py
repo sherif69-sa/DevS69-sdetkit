@@ -544,6 +544,95 @@ def test_a_project_doctor_cannot_check_is_not_called_healthy(
     assert "no tool checked this project" in payload["verdict"]["reasons"][-1]
 
 
+def _without(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
+    """Run doctor as if `tools` were not installed: `python -m <tool>` says so, as Python does."""
+    real = doctor_tools._run
+
+    def fake_run(cmd: list[str], root: Path, timeout: int | None) -> doctor_tools._Result:
+        if len(cmd) > 2 and cmd[1] == "-m" and cmd[2] in tools:
+            return doctor_tools._Result(1, "", f"{cmd[0]}: No module named {cmd[2]}\n", 1)
+        return real(cmd, root, timeout)
+
+    monkeypatch.setattr(doctor_tools, "_run", fake_run)
+
+
+@needs_tools
+def test_a_tool_the_project_uses_that_cannot_run_fails_doctor_as_gate_fast_does(
+    tmp_path: Path, run_doctor: RunDoctor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """psf/requests lints with ruff, which its dev environment does not install: gate fast
+    exited 2 and doctor exited 0, though neither checked the code with ruff."""
+    root = _shop(tmp_path / "shop", cart=FIXED_CART)
+    _without(monkeypatch, "ruff")
+
+    rc, out, _ = run_doctor(root, "--format", "json")
+
+    payload = json.loads(out)
+    assert (rc, payload["ok"]) == (2, False)
+    statuses = {run["tool"]: run["status"] for run in payload["tool_runs"]}
+    assert statuses == {
+        "ruff": "not_run",
+        "ruff format": "not_run",
+        "mypy": "passed",
+        "pytest": "passed",
+    }
+    assert payload["verdict"]["decision"] == "NOT_RUN"
+    assert [reason.split(":")[0] for reason in payload["verdict"]["reasons"]] == [
+        "ruff did not run",
+        "ruff format did not run",
+    ]
+    [ruff] = [run for run in payload["tool_runs"] if run["tool"] == "ruff"]
+    card = payload["next_action"]
+    assert (card["decision"], card["classification"]) == ("NOT_RUN", "environment")
+    assert card["first_failure"].startswith("ruff did not run: ruff is not installed in the")
+    assert card["next_command"] == ruff["next_command"] != ""
+
+
+@needs_tools
+def test_problems_below_the_threshold_do_not_hide_a_tool_that_could_not_run(
+    tmp_path: Path, run_doctor: RunDoctor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _shop(tmp_path / "shop", cart="import os\n\n\n" + FIXED_CART)
+    _without(monkeypatch, "mypy")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    assert (rc, payload["ok"]) == (2, False)
+    assert [item["code"] for item in payload["findings"]] == ["F401"]
+    verdict = payload["verdict"]
+    assert verdict["decision"] == "NOT_RUN"
+    assert [reason.split(":")[0] for reason in verdict["reasons"]] == [
+        "mypy did not run",
+        "pytest did not run",
+        "1 problem below high severity",
+    ]
+    [mypy] = [run for run in payload["tool_runs"] if run["tool"] == "mypy"]
+    assert verdict["next_action"] == mypy["next_command"]
+    card = payload["next_action"]
+    assert (card["decision"], card["next_command"]) == ("NOT_RUN", mypy["next_command"])
+
+
+def test_a_project_whose_tools_could_not_run_is_not_said_to_have_none(
+    tmp_path: Path, run_doctor: RunDoctor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project has tests and configures ruff and mypy: the verdict listed each tool that
+    did not run, then said the project had no tests and no ruff or mypy configuration."""
+    root = _shop(tmp_path / "shop", cart=FIXED_CART)
+    _without(monkeypatch, "ruff", "mypy")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    assert rc == 2
+    assert [reason.split(":")[0] for reason in payload["verdict"]["reasons"]] == [
+        "ruff did not run",
+        "ruff format did not run",
+        "mypy did not run",
+        "pytest did not run",
+    ]
+
+
 def test_timeout_stops_a_tool_and_says_so(tmp_path: Path, run_doctor: RunDoctor) -> None:
     root = tmp_path / "slow"
     (root / "tests").mkdir(parents=True)
