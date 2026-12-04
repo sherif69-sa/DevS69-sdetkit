@@ -12,6 +12,8 @@ it never decides on its own to run them.
 
 from __future__ import annotations
 
+import json
+import re
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -255,6 +257,39 @@ def _test_suites(commands: list[Any], languages: tuple[str, ...]) -> tuple[TestS
     return tuple(suites)
 
 
+_CARGO_FUZZ = re.compile(r"^\s*cargo-fuzz\s*=\s*true\b", re.MULTILINE)
+
+
+def _without_placeholders(root: Path, suites: tuple[TestSuite, ...]) -> tuple[TestSuite, ...]:
+    """Leave out what only looks like a test suite: a JavaScript workspace whose test script is
+    npm's placeholder (`echo "Error: no test specified" && exit 1`), which has no tests and only
+    fails, and a cargo-fuzz crate (`[package.metadata] cargo-fuzz = true`), whose fuzz targets
+    `cargo test` does not run."""
+
+    def placeholder(suite: TestSuite) -> bool:
+        if suite.ecosystem == "rust":
+            try:
+                manifest = (root / suite.working_directory / "Cargo.toml").read_text(
+                    encoding="utf-8"
+                )
+            except (OSError, ValueError):
+                return False
+            return bool(_CARGO_FUZZ.search(manifest))
+        if suite.ecosystem != "javascript_typescript":
+            return False
+        try:
+            package = json.loads(
+                (root / suite.working_directory / "package.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return False
+        scripts = package.get("scripts") if isinstance(package, dict) else None
+        test = scripts.get("test") if isinstance(scripts, dict) else None
+        return isinstance(test, str) and "no test specified" in test
+
+    return tuple(suite for suite in suites if not placeholder(suite))
+
+
 def _python_sources(files: tuple[str, ...]) -> bool:
     for path in files:
         if not path.endswith(".py"):
@@ -293,7 +328,7 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         security_tools=_names(surface.get("security_tools")),
         ci_security_evidence=_ci_security_tools(surface.get("security_tools"), ci_files),
         quality_commands=quality,
-        test_suites=_test_suites(command_items, languages),
+        test_suites=_without_placeholders(repo_root, _test_suites(command_items, languages)),
         file_count=len(files),
         python_sources=_python_sources(files),
         surface=surface,
