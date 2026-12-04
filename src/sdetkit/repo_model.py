@@ -12,6 +12,7 @@ it never decides on its own to run them.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
@@ -69,6 +70,45 @@ CI_SECURITY_TOOLS = (
     "yarn audit",
 )
 _PYTHON_TEST_DIRS = ("tests", "test")
+# The scripts in package.json a project checks its own code with, by what they check, in the
+# order the names are tried. A script named `format` or `lint:fix` changes files: not a check.
+CHECK_SCRIPT_NAMES: Mapping[str, tuple[str, ...]] = {
+    "lint": ("lint", "lint:check", "check:lint", "eslint"),
+    "format": (
+        "format:check",
+        "check:format",
+        "fmt:check",
+        "check:fmt",
+        "prettier:check",
+        "check:prettier",
+        "format-check",
+        "check-format",
+    ),
+    "types": (
+        "typecheck",
+        "type-check",
+        "types",
+        "check:types",
+        "check:type",
+        "types:check",
+        "type:check",
+        "check-types",
+        "tsc",
+    ),
+}
+# A flag that makes a script change files (`--fix`, `--write`) or never end (`--watch`).
+_NOT_A_CHECK = re.compile(r"(?<![\w-])(?:--fix|--write|--watch|-w)(?![\w-])")
+# `npm run lint:js`, `pnpm lint:js`, `yarn lint:js`: another script of the same package.json.
+_SCRIPT_CALL = re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?P<name>[^\s&|;]+)")
+# `run-s lint:*`, `npm-run-all -p lint:*`: scripts by name or by glob.
+_SCRIPT_RUNNER = re.compile(r"\b(?:run-s|run-p|npm-run-all2?)\s+(?P<names>[^&|;]+)")
+_LOCKFILES = (
+    ("pnpm-lock.yaml", "pnpm"),
+    ("yarn.lock", "yarn"),
+    ("bun.lock", "bun"),
+    ("bun.lockb", "bun"),
+    ("package-lock.json", "npm"),
+)
 
 
 @dataclass(frozen=True)
@@ -100,6 +140,38 @@ class TestSuite:
 
 
 @dataclass(frozen=True)
+class CheckScript:
+    """A check a workspace defines for its own code, such as the `lint` script of package.json."""
+
+    kind: str  # lint, format or types
+    ecosystem: str
+    working_directory: str
+    script: str
+    command: str
+    evidence: tuple[str, ...] = ()
+
+    @property
+    def step_id(self) -> str:
+        if self.working_directory == ".":
+            return f"{self.kind}:{self.ecosystem}"
+        return f"{self.kind}:{self.ecosystem}:{self.working_directory}"
+
+    def argv(self) -> list[str]:
+        return shlex.split(self.command)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "step_id": self.step_id,
+            "kind": self.kind,
+            "ecosystem": self.ecosystem,
+            "working_directory": self.working_directory,
+            "script": self.script,
+            "command": self.command,
+            "evidence": list(self.evidence),
+        }
+
+
+@dataclass(frozen=True)
 class RepoModel:
     root: Path
     languages: tuple[str, ...]
@@ -113,6 +185,7 @@ class RepoModel:
     file_count: int
     python_sources: bool
     surface: Mapping[str, Any] = field(repr=False, compare=False, default_factory=dict)
+    check_scripts: tuple[CheckScript, ...] = ()
 
     @property
     def has_python(self) -> bool:
@@ -164,6 +237,7 @@ class RepoModel:
             "ci_security_tools": list(self.ci_security_tools()),
             "quality_commands": list(self.quality_commands),
             "test_suites": [suite.to_dict() for suite in self.test_suites],
+            "check_scripts": [check.to_dict() for check in self.check_scripts],
             "file_count": self.file_count,
             "size": self.size(),
             "has_python": self.has_python,
@@ -290,6 +364,92 @@ def _without_placeholders(root: Path, suites: tuple[TestSuite, ...]) -> tuple[Te
     return tuple(suite for suite in suites if not placeholder(suite))
 
 
+def _node_runner(root: Path, workspace: str, manifest: Mapping[str, Any]) -> str:
+    """The package manager a workspace runs its scripts with: its `packageManager`, else the
+    lockfile in the workspace or the nearest folder above it in the repository, else npm."""
+
+    declared = str(manifest.get("packageManager") or "").split("@", 1)[0].strip()
+    if declared in {"npm", "pnpm", "yarn", "bun"}:
+        return declared
+    parts = PurePosixPath(workspace).parts if workspace != "." else ()
+    for depth in range(len(parts), -1, -1):
+        folder = root.joinpath(*parts[:depth])
+        for lockfile, runner in _LOCKFILES:
+            if (folder / lockfile).is_file():
+                return runner
+    return "npm"
+
+
+def _changes_files(name: str, scripts: Mapping[str, str], seen: set[str]) -> bool:
+    """Whether a script, or a script it runs, changes files or never ends."""
+
+    if name in seen:
+        return False
+    seen.add(name)
+    body = scripts.get(name, "")
+    if _NOT_A_CHECK.search(body):
+        return True
+    called = [match["name"] for match in _SCRIPT_CALL.finditer(body)]
+    for match in _SCRIPT_RUNNER.finditer(body):
+        for pattern in match["names"].split():
+            if not pattern.startswith("-"):
+                called.extend(fnmatch.filter(scripts, pattern))
+    return any(_changes_files(other, scripts, seen) for other in called if other in scripts)
+
+
+def _package_scripts(manifest: Mapping[str, Any]) -> dict[str, str]:
+    scripts = manifest.get("scripts")
+    if not isinstance(scripts, dict):
+        return {}
+    return {str(name): str(body) for name, body in scripts.items() if str(body).strip()}
+
+
+def _check_scripts(root: Path, surface: Mapping[str, Any]) -> tuple[CheckScript, ...]:
+    """Each JavaScript/TypeScript workspace's own lint, format and type-check scripts."""
+
+    manifests: set[str] = set()
+    for item in surface.get("detected_languages") or []:
+        if isinstance(item, dict) and item.get("name") == "javascript_typescript":
+            manifests.update(
+                str(path)
+                for path in item.get("evidence") or []
+                if PurePosixPath(str(path)).name == "package.json"
+            )
+    checks: list[CheckScript] = []
+    for manifest_path in sorted(manifests):
+        workspace = PurePosixPath(manifest_path).parent.as_posix()
+        try:
+            manifest = json.loads((root / manifest_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        scripts = _package_scripts(manifest)
+        runner = _node_runner(root, workspace, manifest)
+        for kind, names in CHECK_SCRIPT_NAMES.items():
+            name = next(
+                (
+                    name
+                    for name in names
+                    if name in scripts and not _changes_files(name, scripts, set())
+                ),
+                None,
+            )
+            if name is None:
+                continue
+            checks.append(
+                CheckScript(
+                    kind=kind,
+                    ecosystem="javascript_typescript",
+                    working_directory=workspace,
+                    script=name,
+                    command=f"{runner} run {name}",
+                    evidence=(manifest_path,),
+                )
+            )
+    return tuple(checks)
+
+
 def _python_sources(files: tuple[str, ...]) -> bool:
     for path in files:
         if not path.endswith(".py"):
@@ -332,4 +492,5 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         file_count=len(files),
         python_sources=_python_sources(files),
         surface=surface,
+        check_scripts=_check_scripts(repo_root, surface),
     )
