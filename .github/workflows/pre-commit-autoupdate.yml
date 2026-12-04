@@ -31,7 +31,7 @@ jobs:
 
       - name: Install pre-commit
         run: |
-          python -m pip install -c constraints-ci.txt pre-commit
+          python -m pip install --require-hashes -r locks/pre-commit.txt
 
       # ruff and mypy hook revs follow their pins in constraints-ci.txt, which Dependabot
       # updates; bumping them here alone would fail tests/test_toolchain_pin_contract.py.

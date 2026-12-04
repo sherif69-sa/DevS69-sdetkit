@@ -49,10 +49,11 @@ jobs:
             --out-json build/workflow-contracts/report.json \
             --out-md build/workflow-contracts/report.md
 
-      - name: uv.lock matches pyproject.toml
+      - name: uv.lock matches pyproject.toml, and locks/ matches uv.lock
         run: |
-          python -m pip install -c constraints-ci.txt uv
+          python -m pip install --require-hashes -r locks/uv.txt
           uv lock --check
+          python scripts/export_locked_requirements.py --check
 
       - name: Upload workflow contract report
         if: always()
@@ -85,8 +86,8 @@ jobs:
 
       - name: Install project
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .
+          python -m pip install --require-hashes -r locks/runtime.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Run repo audit
         run: sdetkit repo check --format json --out report.json --force
@@ -118,8 +119,8 @@ jobs:
 
       - name: Install project + dev/test extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test]
+          python -m pip install --require-hashes -r locks/dev-test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Ruff lint baseline
         run: python -m ruff check src tests
@@ -209,8 +210,8 @@ jobs:
 
       - name: Install project
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .
+          python -m pip install --require-hashes -r locks/runtime.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Run deterministic example
         run: |
@@ -240,8 +241,8 @@ jobs:
 
       - name: Install project + dev extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test]
+          python -m pip install --require-hashes -r locks/dev-test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       # The action as users run it, from this checkout: sdetkit installed in its own
       # environment, the repository's checks run with the job's python.
@@ -281,8 +282,8 @@ jobs:
 
       - name: Install project + dev extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test]
+          python -m pip install --require-hashes -r locks/dev-test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       # The action as users run it, from this checkout, on this pull request (or on the
       # pushed commit): the verifier's own tests on the base and on the change, without the
@@ -354,8 +355,8 @@ jobs:
 
       - name: Install project + dev extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test]
+          python -m pip install --require-hashes -r locks/dev-test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       # pre-commit installs the sdetkit-gate hook from this checkout, as it would from a
       # tag, and runs it on fixture projects: passing, failing, and with no environment.
@@ -379,8 +380,8 @@ jobs:
 
       - name: Install project + dev extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test]
+          python -m pip install --require-hashes -r locks/dev-test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       # The GitLab CI and Jenkins templates' shell steps (the gate, and verify change on a fix,
       # a weakened test and a break), run in order with SDETKit installed from this checkout.
@@ -401,8 +402,8 @@ jobs:
 
       - name: Install packaging tooling
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,packaging]
+          python -m pip install --require-hashes -r locks/dev-packaging.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Build distributions
         run: python -m build
@@ -451,11 +452,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # The artifact holds dist/ and build/package-validate.json, so it unpacks at the root.
       - name: Download dist artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist
-          path: dist
+          path: .
 
       - name: Install wheel in isolated venv + installed-wheel contracts
         shell: bash
@@ -467,7 +469,10 @@ jobs:
             echo "No wheel found under dist/ after artifact download" >&2
             exit 1
           fi
-          python -m pip install -c constraints-ci.txt "$WHEEL_PATH"
+          python -m pip install --require-hashes -r locks/runtime.txt
+          python -m pip install --no-deps dist/*.whl
+          # The wheel's own requirements are all installed.
+          python -m pip check
           python tests/contract/check_installed_wheel.py \
             --python .venv-smoke/bin/python \
             --repo-root .
@@ -489,8 +494,8 @@ jobs:
 
       - name: Install project + all extras
         run: |
-          python -m pip install -c constraints-ci.txt --upgrade pip
-          python -m pip install -c constraints-ci.txt -e .[dev,test,docs]
+          python -m pip install --require-hashes -r locks/dev-test-docs.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Pre-commit
         run: python -m pre_commit run -a

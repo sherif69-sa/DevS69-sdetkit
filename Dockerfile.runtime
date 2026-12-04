@@ -8,11 +8,16 @@ WORKDIR /opt/sdetkit
 
 RUN groupadd -r sdetkit && useradd -r -g sdetkit -u 10001 sdetkit
 
-COPY pyproject.toml README.md LICENSE constraints-ci.txt /opt/sdetkit/
+COPY pyproject.toml README.md LICENSE /opt/sdetkit/
+COPY locks/runtime.txt /opt/sdetkit/locks/
 COPY src /opt/sdetkit/src
 
-# The base image's pip, and the dependency versions CI tests (constraints-ci.txt).
-RUN python -m pip install --no-cache-dir . -c constraints-ci.txt
+# Hash-checked dependencies and build backend (locks/runtime.txt, from uv.lock), then a
+# wheel of the project built without network and installed without dependencies.
+RUN python -m pip install --no-cache-dir --require-hashes -r locks/runtime.txt \
+ && python -m pip wheel --no-cache-dir --no-deps --no-build-isolation -w /tmp/wheels . \
+ && python -m pip install --no-cache-dir --no-deps /tmp/wheels/*.whl \
+ && rm -rf /tmp/wheels build
 
 USER sdetkit
 WORKDIR /workspace

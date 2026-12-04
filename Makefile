@@ -23,13 +23,13 @@ help:
 	@echo "package-validate   build, twine-check and smoke-install the wheel"
 	@echo "release-preflight  release checks + package validation"
 	@echo "docs               build the documentation site (strict)"
-	@echo "lock               refresh uv.lock after changing dependencies in pyproject.toml"
+	@echo "lock               refresh uv.lock and locks/ after changing dependencies"
 
 venv:
 	@test -x $(VENV)/bin/python || python3 -m venv $(VENV)
 
 install: venv
-	@bash -lc '$(ACTIVATE) && $(PIP_INSTALL) -r requirements-test.txt -r requirements-docs.txt -e .'
+	@bash -lc '$(ACTIVATE) && python -m pip install --require-hashes -r locks/test-docs-requirements.txt && python -m pip install --no-deps --no-build-isolation -e .'
 
 test: install
 	@bash -lc '$(ACTIVATE) && bash quality.sh test'
@@ -74,7 +74,7 @@ docs: install
 	@bash -lc '$(ACTIVATE) && NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict'
 
 lock: venv
-	@bash -lc '$(ACTIVATE) && $(PIP_INSTALL) uv && bash scripts/refresh_uv_lock.sh && python scripts/sync_pre_commit_revs.py'
+	@bash -lc '$(ACTIVATE) && python -m pip install --require-hashes -r locks/uv.txt && bash scripts/refresh_uv_lock.sh && python scripts/sync_pre_commit_revs.py && python scripts/export_locked_requirements.py'
 
 clean:
 	rm -rf build dist .venv-smoke .pytest_cache .mypy_cache .ruff_cache

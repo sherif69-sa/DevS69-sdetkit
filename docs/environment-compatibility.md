@@ -46,7 +46,8 @@ Fix:
 
 ```bash
 source .venv/bin/activate
-python -m pip install -c constraints-ci.txt -r requirements-test.txt -r requirements-docs.txt -e .
+python -m pip install --require-hashes -r locks/test-docs-requirements.txt
+python -m pip install --no-deps --no-build-isolation -e .
 make first-proof
 ```
 

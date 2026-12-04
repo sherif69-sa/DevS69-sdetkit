@@ -1,0 +1,11 @@
+version = 1
+
+[[package]]
+name = "sdetkit"
+version = "2.0.0"
+source = { editable = "." }
+
+[[package]]
+name = "httpx"
+version = "0.28.1"
+source = { registry = "https://pypi.org/simple" }

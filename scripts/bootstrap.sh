@@ -8,4 +8,7 @@ if [ ! -x .venv/bin/python ] || [ ! -f .venv/bin/activate ]; then
   python3 -m venv .venv
 fi
 
-.venv/bin/python -m pip install -c constraints-ci.txt -r requirements-test.txt -r requirements-docs.txt -e .
+# Hash-checked dependencies and build backend (locks/, generated from uv.lock), then the
+# project itself, built without network.
+.venv/bin/python -m pip install --require-hashes -r locks/test-docs-requirements.txt
+.venv/bin/python -m pip install --no-deps --no-build-isolation -e .

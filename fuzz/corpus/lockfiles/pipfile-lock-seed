@@ -1,0 +1,1 @@
+{"_meta": {}, "default": {"httpx": {"version": "==0.28.1"}}, "develop": {"pytest": {"version": "==9.2.0"}, "local": {"path": "."}}}

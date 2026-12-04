@@ -117,9 +117,11 @@ Before requesting review, check that:
 make lock
 ```
 
-`make lock` holds every package pinned in `constraints-ci.txt` at its pin, and every package the lock contains that only `requirements*.txt` pins (PyYAML, pygments, idna), so an update of either file moves the lock with it. It also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt` or `requirements*.txt`.
+`make lock` holds every package pinned in `constraints-ci.txt` at its pin, and every package the lock contains that only `requirements*.txt` pins (PyYAML, pygments, idna, mutmut, pip-audit, setuptools), so an update of either file moves the lock with it. It also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`), and rewrites the hash-checked install sets in `locks/` from the lock (`scripts/export_locked_requirements.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt` or `requirements*.txt`, or when `locks/` disagrees with `uv.lock`.
 
-Dependabot's pip updates change `pyproject.toml` and `constraints-ci.txt` but not `uv.lock` or the hook revs. The `refresh-lock` job in `.github/workflows/dependency-auto-merge.yml` runs the same refresh on those pull requests and pushes both files. Dependabot stops rebasing a pull request once someone else has pushed to it; comment `@dependabot recreate` to start it over.
+Every workflow, both Dockerfiles and `scripts/bootstrap.sh` install with `python -m pip install --require-hashes -r locks/<set>.txt`, then the project with `python -m pip install --no-deps --no-build-isolation -e .`. A tool a workflow needs goes in a `pyproject.toml` dependency group (and a pin in `requirements.txt` or `constraints-ci.txt`), then in a set in `scripts/export_locked_requirements.py`; never `pip install tool==version` in a workflow.
+
+Dependabot's pip updates change `pyproject.toml` and `constraints-ci.txt` but not `uv.lock`, `locks/` or the hook revs. The `refresh-lock` job in `.github/workflows/dependency-auto-merge.yml` runs the same refresh on those pull requests and pushes the result. Dependabot stops rebasing a pull request once someone else has pushed to it; comment `@dependabot recreate` to start it over.
 
 Branch protection requires a pull request to be up to date with `main` before it merges, and auto-merge does not update a pull request that is behind. So after every push to `main`, the `update-behind` job of the same workflow merges `main` into each open Dependabot pull request that has auto-merge on; its checks run again, and auto-merge finishes when they pass. A pull request whose merge conflicts gets a warning in the job log: comment `@dependabot recreate` on it.
 
@@ -132,7 +134,7 @@ Maintainers configure two optional tokens. A push or pull request made with a wo
 | `DEPENDENCY_LOCK_TOKEN` | Settings → Secrets and variables → **Dependabot**, and the same token under **Actions** | Contents, Pull requests and Workflows: read and write | `refresh-lock` in `dependency-auto-merge.yml`, which pushes refreshed lockfiles to Dependabot pull requests (Dependabot secret), and `update-behind`, which merges `main` into Dependabot pull requests that are behind it (Actions secret) |
 | `PRE_COMMIT_AUTOUPDATE_TOKEN` | Settings → Secrets and variables → **Actions** | Contents and Pull requests: read and write | `pre-commit-autoupdate.yml`, which opens the weekly `pre-commit-hooks` update |
 
-Use a fine-grained personal access token or a GitHub App installation token scoped to this repository. Workflows that Dependabot triggers can only read Dependabot secrets, and other workflows only Actions secrets, so `DEPENDENCY_LOCK_TOKEN` is stored in both. It needs Workflows write because a lock refresh can change a tool pin in `.github/workflows/` and merging `main` can bring in workflow changes; GitHub refuses those pushes otherwise. Without the Dependabot secret, the `refresh-lock` job comments with the command to run instead; without the Actions secret, `update-behind` says so in its log and Dependabot pull requests behind `main` wait for a manual update; without `PRE_COMMIT_AUTOUPDATE_TOKEN`, the autoupdate pull request still opens, with a warning that CI will not run. The ruff and mypy hook revs are not autoupdated: they follow their pins in `constraints-ci.txt`.
+Use a fine-grained personal access token or a GitHub App installation token scoped to this repository. Workflows that Dependabot triggers can only read Dependabot secrets, and other workflows only Actions secrets, so `DEPENDENCY_LOCK_TOKEN` is stored in both. It needs Workflows write because merging `main` can bring in workflow changes; GitHub refuses those pushes otherwise. Without the Dependabot secret, the `refresh-lock` job comments with the command to run instead; without the Actions secret, `update-behind` says so in its log and Dependabot pull requests behind `main` wait for a manual update; without `PRE_COMMIT_AUTOUPDATE_TOKEN`, the autoupdate pull request still opens, with a warning that CI will not run. The ruff and mypy hook revs are not autoupdated: they follow their pins in `constraints-ci.txt`.
 
 ## License
 
@@ -146,7 +148,7 @@ remain individual review items; a green run is evidence, not a promise that ever
 future update is compatible.
 
 Run `make lock` on the update branch to synchronize `uv.lock`, the Ruff/mypy hook
-revisions and external workflow tool pins. The refresh helper accepts only the
+revisions and the hash-checked install sets in `locks/`. The refresh helper accepts only the
 listed dependency files, including its own generated pin changes. It can run when
 the repository owner updates an existing Dependabot branch, not just when the bot
 is the actor. Resolution failures must be fixed before merging; do not reduce
@@ -159,8 +161,7 @@ not a security-update exemption; assess relevant advisories separately.
 
 Auto-merge remains limited to patch/minor metadata and is subject to all required
 branch checks. The repository must allow auto-merge. A repair push still needs an
-existing Dependabot `DEPENDENCY_LOCK_TOKEN` capable of triggering CI. When a tool
-pin inside `.github/workflows/` changes, that token also needs workflow-file write
-permission. Do not broaden a token silently; review repository-scoped permissions
+existing Dependabot `DEPENDENCY_LOCK_TOKEN` capable of triggering CI. Do not
+broaden a token silently; review repository-scoped permissions
 with the owner. Without it, run and push `make lock` manually. Grouping and tests
 do not replace review for unsupported Python versions or major updates.

@@ -274,8 +274,41 @@ def _is_exact_public_pypi_verification(line: str) -> bool:
     return bool(name and version)
 
 
+def _install_args(line: str) -> list[str] | None:
+    try:
+        tokens = shlex.split(line)
+    except ValueError:
+        return None
+    try:
+        return tokens[tokens.index("install") + 1 :]
+    except ValueError:
+        return None
+
+
+def _uses_hash_checking(line: str) -> bool:
+    """`pip install --require-hashes -r locked.txt`: pip checks every file it downloads."""
+    args = _install_args(line)
+    return args is not None and "--require-hashes" in args
+
+
+def _installs_local_project_only(line: str) -> bool:
+    """`pip install --no-deps -e .` or `--no-deps dist/*.whl`: nothing comes from an index."""
+    args = _install_args(line)
+    if args is None or "--no-deps" not in args:
+        return False
+    targets = [token for token in args if not token.startswith("-")]
+    return bool(targets) and all(
+        target == "." or target.startswith("./") or target.endswith(".whl") for target in targets
+    )
+
+
 def _install_is_reproducible(line: str) -> bool:
-    return _uses_constraints(line) or _is_exact_public_pypi_verification(line)
+    return (
+        _uses_constraints(line)
+        or _uses_hash_checking(line)
+        or _installs_local_project_only(line)
+        or _is_exact_public_pypi_verification(line)
+    )
 
 
 def _permissions_least_privilege(text: str) -> bool:
@@ -456,7 +489,7 @@ FINDING_GUIDANCE: dict[str, dict[str, str]] = {
     },
     "install_uses_constraints": {
         "priority": "P2",
-        "product_reason": "Constrained installs improve reproducibility of workflow proof lanes.",
+        "product_reason": "Constrained or hash-checked installs improve reproducibility of workflow proof lanes.",
         "recommended_change_type": "dependency_install_reproducibility",
     },
     "local_equivalent_command_documented": {

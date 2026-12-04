@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 pins=()
 while read -r pin; do
   pins+=(-P "$pin")
-done < <(sed -nE '/;/!s/^([A-Za-z0-9_.-]+)==([^ ;#]+).*/\1==\2/p' constraints-ci.txt | grep -v '^uv==')
+done < <(sed -nE '/;/!s/^([A-Za-z0-9_.-]+)==([^ ;#]+).*/\1==\2/p' constraints-ci.txt)
 while read -r name; do
   pins+=(-P "$name")
 done < <(sed -nE 's/^([A-Za-z0-9_.-]+)==[^ ;#]+ *;.*/\1/p' constraints-ci.txt | sort -u)
