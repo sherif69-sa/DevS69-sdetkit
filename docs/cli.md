@@ -72,6 +72,8 @@ A failure that comes from the environment, not the code, reads `NOT_RUN` with `c
 
 `gate fast`, `gate release`, `mission-control run`, `release-room plan` and `diagnose run` each add a `verdict` object (`sdetkit.verdict.v1`) to their JSON output. It uses four decisions, `SHIP`, `REVIEW`, `NOT_RUN` and `NO_SHIP`, and every authority flag in it is `false`.
 
+`gate release` reads each step's own verdict. A step that could not run against the repository (`gate fast` whose suites could not run, say) makes the release `NOT_RUN`, not `NO_SHIP`, with that step's reason (`gate_fast did not run against this repository: tests:go did not run: go is not installed`) and next command. A step that failed in the code outranks it: the release reads `NO_SHIP`, and its reasons still name the step that could not run.
+
 Pass results forward instead of re-running them:
 
 ```bash
