@@ -79,13 +79,12 @@ git diff tests/field_corpus/
 | [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | ruff, ruff format, mypy and pytest pass |
 | [psf/requests](https://github.com/psf/requests) | Python | `NOT_RUN` | `NOT_RUN` | ruff is configured but not in its dev requirements, so it cannot run; pytest passes |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `NO_SHIP` | `NO_SHIP` | 5 tests fail at this commit: they expect help and error text that the click and rich versions its constraints hold print differently |
-| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `npm test` passes |
+| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | its `check:lint` (eslint), `check:format` (prettier), `check:type` (tsc) and `npm test` pass; doctor runs `npm test` |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `cargo test` passes |
 | [google/uuid](https://github.com/google/uuid) | Go | `SHIP` | `SHIP` | `go test` passes |
 
-Each verdict was checked against the project's own tools when it was recorded. Two are known
-gaps rather than goals: commander's lint and type-check scripts (`eslint`, `prettier`, `tsc`)
-are not run yet, and attrs' failures come from the one-commit clone, not from attrs.
+Each verdict was checked against the project's own tools when it was recorded. One is a known
+gap rather than a goal: attrs' failures come from the one-commit clone, not from attrs.
 
 The expected files were recorded on Linux with the toolchains the workflow sets up: Python 3.12,
 Node 22, Go 1.25 and Rust 1.100.1. Changing one is an intended change (see below).

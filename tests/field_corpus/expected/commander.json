@@ -73,6 +73,24 @@
         "status": "passed"
       },
       {
+        "cmd": "npm run check:lint",
+        "id": "lint:javascript_typescript",
+        "status": "passed",
+        "working_directory": "."
+      },
+      {
+        "cmd": "npm run check:format",
+        "id": "format:javascript_typescript",
+        "status": "passed",
+        "working_directory": "."
+      },
+      {
+        "cmd": "npm run check:type",
+        "id": "types:javascript_typescript",
+        "status": "passed",
+        "working_directory": "."
+      },
+      {
         "cmd": "npm test",
         "id": "tests:javascript_typescript",
         "status": "passed",
