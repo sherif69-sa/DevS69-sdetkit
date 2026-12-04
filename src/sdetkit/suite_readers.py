@@ -205,10 +205,16 @@ def _in(suite: TestSuite, command: str) -> str:
 
 
 def suite_environment_problem(
-    output: str, suite: TestSuite, exit_code: int | None, root: Path
+    output: str,
+    suite: TestSuite,
+    exit_code: int | None,
+    root: Path,
+    *,
+    rerun: str = "python -m sdetkit doctor",
 ) -> SetupProblem | None:
     """Why a failed run says nothing about the code: the runner or a tool it calls is missing,
-    the toolchain is too old for the project, or the dependencies could not be downloaded."""
+    the toolchain is too old for the project, or the dependencies could not be downloaded.
+    Each next command ends with `rerun`, the check to run again once that is fixed."""
 
     missing = _NOT_FOUND.search(output)
     if exit_code == 127 or missing:
@@ -218,11 +224,11 @@ def suite_environment_problem(
             install = _in(suite, _js_install(root, workdir(root, suite)))
             return SetupProblem(
                 reason=f"{exe} is not installed (the project's dependencies provide it)",
-                next_command=f"{install} && python -m sdetkit doctor",
+                next_command=f"{install} && {rerun}",
             )
         return SetupProblem(
             reason=f"{exe} is not installed",
-            next_command=f"install {exe}, then: python -m sdetkit doctor",
+            next_command=f"install {exe}, then: {rerun}",
         )
     if suite.ecosystem == "rust":
         if _CARGO_TOO_OLD.search(output):
@@ -232,13 +238,14 @@ def suite_environment_problem(
             return SetupProblem(
                 reason=f"{cargo} is too old for the project or its dependencies: "
                 + _first_line_matching(output, _CARGO_TOO_OLD),
-                next_command="rustup update && python -m sdetkit doctor",
+                next_command=f"rustup update && {rerun}",
             )
-        if _CARGO_DOWNLOAD.search(output):
+        # Tests that ran and failed are a finding, whatever they printed.
+        if _CARGO_DOWNLOAD.search(output) and "test result: FAILED" not in output:
             return SetupProblem(
                 reason="cargo could not download the dependencies: "
                 + _first_line_matching(output, _CARGO_DOWNLOAD),
-                next_command="cargo fetch && python -m sdetkit doctor",
+                next_command=f"{_in(suite, 'cargo fetch')} && {rerun}",
             )
     if suite.ecosystem == "go":
         too_old = _GO_TOO_OLD.search(output)
@@ -246,13 +253,13 @@ def suite_environment_problem(
             return SetupProblem(
                 reason=f"go {too_old.group('have')} is older than the go "
                 f"{too_old.group('want')} that go.mod requires",
-                next_command=f"install go {too_old.group('want')} or newer, then: python -m sdetkit doctor",
+                next_command=f"install go {too_old.group('want')} or newer, then: {rerun}",
             )
         if _GO_DOWNLOAD.search(output) and "--- FAIL" not in output:
             return SetupProblem(
                 reason="go could not download the modules: "
                 + _first_line_matching(output, _GO_DOWNLOAD),
-                next_command="go mod download && python -m sdetkit doctor",
+                next_command=f"{_in(suite, 'go mod download')} && {rerun}",
             )
     return None
 
