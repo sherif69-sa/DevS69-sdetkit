@@ -12,7 +12,7 @@
     "maximum_metadata_drift_workflow_count": 2,
     "maximum_monolithic_workflow_count": 0,
     "maximum_unpinned_action_count": 0,
-    "maximum_workflow_count": 23,
+    "maximum_workflow_count": 24,
     "maximum_write_permission_workflow_count": 9,
     "minimum_reusable_workflow_count": 0,
     "target_primary_workflow_count": 9
@@ -25,6 +25,7 @@
     ".github/workflows/dependency-review.yml",
     ".github/workflows/docs-link-check.yml",
     ".github/workflows/enforce-branch-protection.yml",
+    ".github/workflows/field-corpus.yml",
     ".github/workflows/first-proof.yml",
     ".github/workflows/fuzz.yml",
     ".github/workflows/legacy-required-status-bridge.yml",
@@ -62,13 +63,13 @@
     "versioning.yml"
   ],
   "reviewed_growth": {
-    "current_workflow_count": 23,
+    "current_workflow_count": 24,
     "current_write_permission_workflow_count": 9,
     "durable_target_primary_workflow_count": 9,
     "follow_up": "none",
-    "previous_workflow_count": 22,
+    "previous_workflow_count": 23,
     "previous_write_permission_workflow_count": 9,
-    "reason": "add fuzz.yml: Atheris fuzzes the lockfile and CI log parsers on pull requests that change them and weekly, read-only (OpenSSF Scorecard Fuzzing); release.yml passes 250 lines by attaching its signed provenance to the GitHub release (OpenSSF Scorecard Signed-Releases), so heavy workflows go from 1 to 2 (ci.yml, release.yml)",
+    "reason": "add field-corpus.yml: sdetkit gate fast and doctor on real public repositories at pinned commits (tests/field_corpus/corpus.toml), weekly and by hand, never on pull requests, read-only; a record that differs from its expected file fails the job",
     "reviewer": "sherif69-sa"
   },
   "schema_version": "devs69.workflow_topology.v1"

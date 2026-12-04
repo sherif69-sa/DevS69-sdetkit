@@ -1,0 +1,32 @@
+# The Python packages this corpus entry installs, at the versions its expected record was
+# made with: `pip freeze --all --exclude-editable` of the project's .venv. The install
+# reads it as PIP_CONSTRAINT, so a new release of a dependency changes nothing until
+# `scripts/field_corpus.py --only NAME --unpinned --update` rewrites it.
+Pygments==2.21.0
+ast_serialize==0.13.1
+cachetools==8.0.5
+colorama==0.4.6
+distlib==0.4.4
+filelock==4.3.2
+iniconfig==2.3.1
+librt==0.17.0
+mypy==2.4.1
+mypy_extensions==1.2.0
+nodeenv==1.12.0
+packaging==26.4
+pathspec==1.1.1
+pip==26.3
+platformdirs==4.14.9
+pluggy==1.7.0
+pyproject-api==1.12.6
+pyright==1.1.414
+pytest==9.2.0
+python-discovery==1.9.10
+ruff==0.17.6
+tomli_w==1.2.0
+tox-uv-bare==1.37.11
+tox-uv==1.37.11
+tox==4.67.19
+typing_extensions==4.16.0
+uv==0.13.13
+virtualenv==21.15.14

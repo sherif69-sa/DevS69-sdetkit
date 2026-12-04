@@ -1,0 +1,78 @@
+{
+  "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "doctor": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_checks": [],
+    "findings": [],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff check --output-format json --no-fix --extend-exclude=*.md .",
+        "status": "passed",
+        "tool": "ruff"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff format --check --output-format json --extend-exclude=*.md .",
+        "status": "passed",
+        "tool": "ruff format"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m mypy -O json",
+        "status": "passed",
+        "tool": "mypy"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m pytest -q",
+        "status": "passed",
+        "tool": "pytest"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff check --extend-exclude=*.md .",
+        "id": "ruff",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff format --check --extend-exclude=*.md .",
+        "id": "ruff_format",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m mypy",
+        "id": "mypy",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m pytest -q",
+        "id": "pytest",
+        "status": "passed"
+      }
+    ]
+  },
+  "name": "click",
+  "repository": "https://github.com/pallets/click",
+  "schema_version": "sdetkit.field_corpus.record.v1"
+}

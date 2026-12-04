@@ -1,0 +1,75 @@
+# The field corpus: real public repositories that `scripts/field_corpus.py` runs
+# `sdetkit gate fast` and `sdetkit doctor` on, at a pinned commit, comparing each reduced
+# result with expected/<name>.json. See docs/field-corpus.md.
+#
+# Each entry:
+#   name       the expected file's name, and the matrix job's (lowercase, unique)
+#   url        the repository to fetch
+#   commit     the full commit SHA to fetch (one commit, no history)
+#   ecosystem  python, node, rust or go
+#   install    the commands that install the project's development environment, the way the
+#              project documents it, run in the clone. A Python project gets a virtual
+#              environment of its own in .venv first; {python} is its interpreter.
+#   env        optional extra environment variables for the install and for sdetkit
+#
+# A Python entry installs with constraints/<name>.txt as PIP_CONSTRAINT: the versions its
+# expected record was made with.
+#
+# The expected files were recorded on Linux with Python 3.12, Node 22, Go 1.25 and
+# Rust 1.100.1, the toolchains .github/workflows/field-corpus.yml sets up.
+
+[[repository]]
+name = "click"
+url = "https://github.com/pallets/click"
+commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
+ecosystem = "python"
+install = ["{python} -m pip install -e . --group dev --group tests --group typing"]
+
+[[repository]]
+name = "attrs"
+url = "https://github.com/python-attrs/attrs"
+commit = "cfc9a33b8f8624b8d02075b18a1984fa2f367377"
+ecosystem = "python"
+install = ["{python} -m pip install -e . --group dev --group tests --group lint"]
+
+[[repository]]
+name = "httpx"
+url = "https://github.com/encode/httpx"
+commit = "e347fb5e93b91f7cf63a575f595f33db8d90fe20"
+ecosystem = "python"
+install = ["{python} -m pip install -e . -r requirements.txt"]
+
+[[repository]]
+name = "requests"
+url = "https://github.com/psf/requests"
+commit = "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
+ecosystem = "python"
+install = ["{python} -m pip install -e . --group test -r requirements-dev.txt"]
+
+[[repository]]
+name = "typer"
+url = "https://github.com/fastapi/typer"
+commit = "ee53314c1a832640a440b857f74d3f886ca521d5"
+ecosystem = "python"
+install = ["{python} -m pip install -e . --group dev --group tests"]
+
+[[repository]]
+name = "commander"
+url = "https://github.com/tj/commander.js"
+commit = "a5a7dc084d4d2b7932e85ca049c5204e50a2c721"
+ecosystem = "node"
+install = ["npm ci"]
+
+[[repository]]
+name = "semver"
+url = "https://github.com/dtolnay/semver"
+commit = "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe"
+ecosystem = "rust"
+install = []
+
+[[repository]]
+name = "uuid"
+url = "https://github.com/google/uuid"
+commit = "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+ecosystem = "go"
+install = []

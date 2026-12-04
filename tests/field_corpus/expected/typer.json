@@ -1,0 +1,99 @@
+{
+  "commit": "ee53314c1a832640a440b857f74d3f886ca521d5",
+  "doctor": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "failed_checks": [],
+    "findings": [
+      {
+        "count": 2,
+        "file": "tests/test_tutorial/test_options/test_help/test_tutorial004.py",
+        "kind": "test",
+        "tool": "pytest"
+      },
+      {
+        "count": 2,
+        "file": "tests/test_tutorial/test_parameter_types/test_enum/test_tutorial003.py",
+        "kind": "test",
+        "tool": "pytest"
+      },
+      {
+        "count": 1,
+        "file": "tests/test_type_conversion.py",
+        "kind": "test",
+        "tool": "pytest"
+      }
+    ],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff check --output-format json --no-fix .",
+        "status": "passed",
+        "tool": "ruff"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff format --check --output-format json .",
+        "status": "passed",
+        "tool": "ruff format"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m mypy typer -O json",
+        "status": "passed",
+        "tool": "mypy"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m pytest -q",
+        "status": "failed",
+        "tool": "pytest"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "failed_steps": [
+      "pytest"
+    ],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff check .",
+        "id": "ruff",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff format --check .",
+        "id": "ruff_format",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m mypy typer",
+        "id": "mypy",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m pytest -q",
+        "id": "pytest",
+        "status": "failed"
+      }
+    ]
+  },
+  "name": "typer",
+  "repository": "https://github.com/fastapi/typer",
+  "schema_version": "sdetkit.field_corpus.record.v1"
+}
