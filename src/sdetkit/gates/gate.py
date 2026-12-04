@@ -13,6 +13,7 @@ from typing import Any
 
 from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import build_repo_model
+from ..suite_readers import suite_environment_problem
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
 from .gate_config import (
@@ -952,13 +953,24 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 record_skip(suite.step_id, suite_plan.skip_reason)
                 unrunnable.append({"id": suite.step_id, "reason": suite_plan.skip_reason})
                 continue
-            steps.append(
-                {
-                    "id": suite.step_id,
-                    "working_directory": suite.working_directory,
-                    **_run_chain(suite.argv(), cwd=root / suite.working_directory),
-                }
-            )
+            suite_step = {
+                "id": suite.step_id,
+                "working_directory": suite.working_directory,
+                **_run_chain(suite.argv(), cwd=root / suite.working_directory),
+            }
+            if not suite_step["ok"]:
+                # A toolchain too old for the project, or dependencies that could not be
+                # downloaded, says nothing about the code: NOT_RUN, naming the cause.
+                problem = suite_environment_problem(
+                    f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}",
+                    suite,
+                    suite_step.get("rc"),
+                    root,
+                    rerun="python -m sdetkit gate fast",
+                )
+                if problem is not None:
+                    _mark_environment_problem(suite_step, problem.reason, problem.next_command)
+            steps.append(suite_step)
 
     failed = [s["id"] for s in steps if not s.get("ok", False)]
     gate_payload: dict[str, Any] = {
