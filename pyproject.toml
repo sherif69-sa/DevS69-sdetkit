@@ -262,6 +262,7 @@ module = [
   "sdetkit.repo_precommit",
   "sdetkit.repo_render",
   "sdetkit.repo_scan",
+  "sdetkit.suite_readers",
   "sdetkit.tool_readers",
 ]
 ignore_errors = false

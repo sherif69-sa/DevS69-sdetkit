@@ -493,7 +493,24 @@ def _should_scan_file(path: Path) -> bool:
 
 
 def _iter_files(root: Path) -> list[Path]:
+    # Imported here: the detectors' package is heavy, and only the walk needs this rule.
+    from ..adoption_surface.core import is_other_checkout, submodule_paths
+
     resolved_root = root.resolve(strict=True)
+    submodules = submodule_paths(root)
+    other_checkout: dict[str, bool] = {}
+
+    def in_other_checkout(parts: tuple[str, ...]) -> bool:
+        """Whether a folder above the file is another checkout (a git worktree or a nested
+        clone), whose files are that checkout's, not this repository's."""
+        for depth in range(1, len(parts)):
+            folder = "/".join(parts[:depth])
+            if folder not in other_checkout:
+                other_checkout[folder] = is_other_checkout(str(root / folder), folder, submodules)
+            if other_checkout[folder]:
+                return True
+        return False
+
     files: list[Path] = []
     for p in root.rglob("*"):
         if not p.is_file():
@@ -505,7 +522,8 @@ def _iter_files(root: Path) -> list[Path]:
         if resolved != resolved_root and resolved_root not in resolved.parents:
             continue
         # Only directories inside the repo count: a checkout under /srv/build/ is still scanned.
-        if any(part in SKIP_DIRS for part in p.relative_to(root).parts):
+        parts = p.relative_to(root).parts
+        if any(part in SKIP_DIRS for part in parts) or in_other_checkout(parts):
             continue
         rel = p.relative_to(root).as_posix()
         if any(rel.startswith(prefix) for prefix in SKIP_PATH_PREFIXES):
