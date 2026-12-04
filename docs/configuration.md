@@ -32,7 +32,7 @@ For each tool, the first source that applies wins:
 1. `--mypy-args` on the command line
 2. `mypy_args` in `[tool.sdetkit.gate]`
 3. `files` in your mypy configuration (`[tool.mypy]`, `mypy.ini`, `.mypy.ini` or `setup.cfg`): the gate runs plain `mypy`
-4. your pre-commit mypy hook: its arguments as they are with `pass_filenames: false`, otherwise its arguments plus the files it selects
+4. your pre-commit mypy hook: its arguments as they are with `pass_filenames: false`, otherwise its arguments plus the files it selects. That is mirrors-mypy's `mypy` hook, or a local hook whose `entry` runs mypy (`mypy`, `python -m mypy`, or through `uv run`, `poetry run`, `pdm run`, `hatch run`, `rye run` or `pipenv run`), whose `entry` arguments come first: `entry: uv run mypy typer` is `mypy typer`
 5. each `mypy ...` command in `tox.ini`, run in order
 6. `mypy src` (or `mypy .` without a `src` directory)
 

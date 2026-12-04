@@ -540,3 +540,41 @@ def test_gate_fast_fails_when_no_steps_are_enabled(tmp_path: Path) -> None:
     assert payload["failed_steps"] == ["configuration"]
     assert payload["steps"] == []
     assert payload["recommendations"][0].startswith("No gate steps are enabled.")
+
+
+def test_a_launcher_on_path_runs_by_its_bare_name(tmp_path: Path, monkeypatch) -> None:
+    # On Windows `npm` is `npm.cmd`, which Windows cannot start by the bare name `npm`.
+    from sdetkit.gates import gate as gate_module
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if os.name == "nt":
+        (bin_dir / "fake-npm.cmd").write_text("@echo off\r\necho fake npm %*\r\n", encoding="utf-8")
+    else:
+        launcher = bin_dir / "fake-npm"
+        launcher.write_text('#!/bin/sh\necho "fake npm $*"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    result = gate_module._run(["fake-npm", "test"], cwd=tmp_path)
+
+    assert (result["rc"], result["stdout"].strip()) == (0, "fake npm test")
+    assert result["cmd"] == ["fake-npm", "test"]  # shown as the project wrote it
+
+
+def test_a_program_that_cannot_start_fails_its_step_not_the_gate(tmp_path: Path) -> None:
+    from sdetkit.gates import gate as gate_module
+
+    result = gate_module._run(["sdetkit-no-such-program", "test"], cwd=tmp_path)
+
+    assert (result["rc"], result["ok"]) == (127, False)
+    assert result["stderr"].startswith("sdetkit-no-such-program could not start: ")
+
+
+def test_a_command_with_a_path_is_run_as_written(monkeypatch) -> None:
+    from sdetkit.gates import gate as gate_module
+
+    monkeypatch.setattr(gate_module.shutil, "which", lambda name: f"/resolved/{name}")
+
+    assert gate_module._launchable(["./gradlew", "test"]) == ["./gradlew", "test"]
+    assert gate_module._launchable(["npm", "test"]) == ["/resolved/npm", "test"]

@@ -4,6 +4,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -109,14 +110,38 @@ PRUNED_DIRS = frozenset(
 )
 
 _WALK_CACHE: dict[str, tuple[str, ...]] | None = None
+_SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(?P<path>.+?)\s*$", re.MULTILINE)
+
+
+def submodule_paths(root: Path | str) -> frozenset[str]:
+    """The folders the root's `.gitmodules` names, as relative POSIX paths."""
+
+    try:
+        text = (Path(root) / ".gitmodules").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return frozenset()
+    return frozenset(
+        PurePosixPath(match.group("path").strip("\"'")).as_posix()
+        for match in _SUBMODULE_PATH.finditer(text)
+    )
+
+
+def is_other_checkout(directory: str, rel: str, submodules: frozenset[str]) -> bool:
+    """A folder below the root that holds its own `.git` (a git worktree, such as the ones
+    Claude Code keeps in `.claude/worktrees/`, or a clone inside the clone) and is not one of the
+    root's submodules: another checkout, often of the same repository, not part of this one."""
+
+    return rel not in submodules and os.path.lexists(os.path.join(directory, ".git"))
 
 
 def walk_files(root: Path) -> tuple[str, ...]:
-    """Every file under ``root`` as a sorted relative POSIX path, walked once."""
+    """Every file under ``root`` as a sorted relative POSIX path, walked once. Other checkouts
+    inside it (see `is_other_checkout`) are left out, as git leaves them out of `git ls-files`."""
 
     key = os.path.abspath(root)
     if _WALK_CACHE is not None and key in _WALK_CACHE:
         return _WALK_CACHE[key]
+    submodules = submodule_paths(key)
     files: list[str] = []
     pending = [("", key)]
     while pending:
@@ -129,7 +154,9 @@ def walk_files(root: Path) -> tuple[str, ...]:
             rel = f"{prefix}{entry.name}"
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in PRUNED_DIRS:
+                    if entry.name not in PRUNED_DIRS and not is_other_checkout(
+                        entry.path, rel, submodules
+                    ):
                         pending.append((f"{rel}/", entry.path))
                 elif entry.is_file():
                     files.append(rel)

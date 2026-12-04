@@ -1,0 +1,1096 @@
+"""Read what a repository's own non-Python test suite printed, as doctor findings.
+
+`sdetkit doctor` runs each JavaScript/TypeScript, Go and Rust suite the repository model names
+(the commands `gate fast` runs) and reads the runner's own output:
+
+- `node --test`, whose TAP output (what it prints when not on a terminal) gives each failing test
+  its file and line, the error, and what an assertion expected and got;
+- `cargo test`: each failing test, where it panicked and the panic message, and each compile
+  error with its place;
+- `go test`: each failing test and subtest, with the file and line it reported, and each compile
+  error of a package that did not build;
+- TypeScript's `tsc` (often part of `npm test`): each error, as a type finding.
+
+A suite that failed without anything here to read is one finding quoting the end of its output.
+A suite that could not run (its tool missing, its dependencies not installed, a toolchain too old
+for the project) is not a finding at all: `suite_setup_problem` and `suite_environment_problem`
+say why, and doctor reports the suite as not run.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from .findings import Comparison, Finding, relative_path, source_line
+from .repo_model import TestSuite
+
+_MAX_OUTPUT_LINES = 20
+
+# --- node --test (TAP) -------------------------------------------------------------------------
+
+_TAP_SUBTEST = re.compile(r"^(?P<indent> *)# Subtest: (?P<name>.*)$")
+_TAP_NOT_OK = re.compile(r"^(?P<indent> *)not ok \d+ - (?P<name>.*?)(?: # (?:SKIP|TODO).*)?$")
+_TAP_RESULT = re.compile(r"^(?P<indent> *)(?:not )?ok \d+ - ")
+_TAP_KEY = re.compile(r"^(?P<indent> *)(?P<key>[A-Za-z_]+):(?: (?P<value>.*))?$")
+# A frame of a stack: `name (file:///path/to/file.js:6:12)` or a bare `file:///path:6:12`.
+_FRAME = re.compile(
+    r"\(?(?:file://)?(?P<path>/?[^\s()]+?\.[cm]?[jt]sx?):(?P<line>\d+):(?P<col>\d+)\)?"
+)
+_NODE_ERROR_LINE = re.compile(r"^# (?P<error>(?:\w+)?Error\b.*)$")
+# The spec reporter, node's default from Node 23 (and on a terminal before): a tree of results
+# marked with U+25B6 (a suite), U+2716 (failed), U+2714 (passed) or U+FE63 (skipped), the counts
+# after U+2139, then a `failing tests:` section with each failure's place, error and stack.
+_SPEC_LINE = re.compile(
+    r"^(?P<indent> *)(?P<mark>[▶✖✔﹣]) (?P<name>.+?)(?: \([\d.]+m?s\))?"
+    r"(?P<directive> # (?:SKIP|TODO)\b.*)?$"
+)
+_SPEC_SUITE, _SPEC_FAILED = "▶", "✖"
+_SPEC_COUNT = re.compile(r"^ℹ (?P<key>\w+) (?P<value>\d+)$")
+_SPEC_FAILING = "✖ failing tests:"
+_SPEC_AT = re.compile(r"^test at (?P<location>.+:\d+:\d+)$")
+_SPEC_ERROR = re.compile(
+    r"^(?P<name>[A-Za-z_$][\w$]*)(?: \[(?P<code>[A-Z0-9_]+)\])?: (?P<message>.*)$"
+)
+_SPEC_PROP = re.compile(r"^  (?P<key>\w+): (?P<value>.*?),?$")
+# Colours a CI system can force (FORCE_COLOR) on output that is not a terminal.
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+# --- cargo test ---------------------------------------------------------------------------------
+
+_CARGO_BLOCK = re.compile(r"^---- (?P<name>\S+) stdout ----$")
+# Rust 1.73 and later: `thread 'x' panicked at src/lib.rs:12:9:` and the message on the next lines;
+# recent Rust names the thread's id too (`thread 'x' (1234) panicked at ...`).
+_CARGO_PANIC = re.compile(
+    r"^thread '(?P<thread>[^']*)'(?: \(\d+\))? panicked at "
+    r"(?P<path>[^\s:]+\.rs):(?P<line>\d+):(?P<col>\d+):$"
+)
+# Before 1.73: `thread 'x' panicked at 'message', src/lib.rs:12:9`.
+_CARGO_PANIC_OLD = re.compile(
+    r"^thread '(?P<thread>[^']*)' panicked at '(?P<message>.*)', "
+    r"(?P<path>[^\s:]+\.rs):(?P<line>\d+):(?P<col>\d+)$",
+    re.S,
+)
+_RUST_ERROR = re.compile(r"^error(?:\[(?P<code>E\d+)\])?: (?P<message>.+)$")
+_RUST_ARROW = re.compile(r"^\s*--> (?P<path>[^\s:]+\.rs):(?P<line>\d+):(?P<col>\d+)$")
+_CARGO_RESULT = re.compile(r"^test result: \w+\. (?P<passed>\d+) passed; (?P<failed>\d+) failed")
+
+# --- go test ------------------------------------------------------------------------------------
+
+_GO_FAIL = re.compile(r"^(?P<indent> *)--- FAIL: (?P<name>\S+) \([\d.]+s\)$")
+_GO_MESSAGE = re.compile(r"^ +(?P<file>[\w.-]+\.go):(?P<line>\d+): ?(?P<message>.*)$")
+_GO_PACKAGE_FAIL = re.compile(
+    r"^FAIL\s+(?P<package>\S+)(?:\s+[\d.]+s|\s+\[build failed\]|\s+\[setup failed\])"
+)
+_GO_PACKAGE_OK = re.compile(r"^ok\s+(?P<package>\S+)\s")
+_GO_BUILD_HEADER = re.compile(r"^# (?P<package>\S+)")
+_GO_COMPILE = re.compile(r"^(?P<path>[^\s:]+\.go):(?P<line>\d+):(?P<col>\d+): (?P<message>.+)$")
+_GO_PANIC = re.compile(r"^panic: (?P<message>.+?)(?: \[recovered\])?$")
+# A frame of a goroutine trace: an absolute path (`C:/...` on Windows) and the line.
+_GO_FRAME = re.compile(r"^\t(?P<path>(?:[A-Za-z]:)?/\S+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+)?$")
+
+# --- tsc ----------------------------------------------------------------------------------------
+
+_TSC_ERROR = re.compile(
+    r"^(?P<path>[^\s(:][^():]*\.(?:[cm]?tsx?|[cm]?jsx?))"
+    r"(?:\((?P<line>\d+),(?P<col>\d+)\)|:(?P<line2>\d+):(?P<col2>\d+)) ?[-:] ?"
+    r"error (?P<code>TS\d+): (?P<message>.+)$"
+)
+
+# --- environment --------------------------------------------------------------------------------
+
+# What a shell prints when a command is missing: `sh: 1: jest: not found` (npm scripts),
+# `bash: jest: command not found`, and cmd.exe's `'jest' is not recognized as ...`.
+_NOT_FOUND = re.compile(
+    r"^(?:/bin/)?(?:sh|bash|dash|zsh)(?:: line \d+)?: (?:\d+: )?(?P<exe>[\w.@/+-]+): "
+    r"(?:command )?not found\s*$"
+    r"|^'(?P<win>[^']+)' is not recognized as an internal or external command",
+    re.M,
+)
+_CARGO_TOO_OLD = re.compile(
+    r"feature `[\w-]+` is required|requires rustc [\d.]+ or newer|"
+    r"is not supported by this version of Cargo|this version of Cargo is older than"
+)
+_CARGO_DOWNLOAD = re.compile(
+    r"failed to download|Unable to update registry|failed to get `[^`]+` as a dependency|"
+    r"Could not resolve host|failed to fetch"
+)
+_GO_TOO_OLD = re.compile(r"go\.mod requires go >= (?P<want>[\d.]+) \(running go (?P<have>[\d.]+)")
+_GO_DOWNLOAD = re.compile(
+    r"dial tcp|proxy\.golang\.org.*(?:timeout|refused|no such host)|i/o timeout"
+)
+_CARGO_VERSION = re.compile(r"Cargo \((?P<version>[\d.]+)\)|cargo (?P<v2>[\d.]+)")
+
+_JS_LOCKFILES = (
+    ("pnpm-lock.yaml", "pnpm install --frozen-lockfile"),
+    ("yarn.lock", "yarn install --frozen-lockfile"),
+    ("bun.lockb", "bun install"),
+    ("bun.lock", "bun install"),
+    ("package-lock.json", "npm ci"),
+    ("npm-shrinkwrap.json", "npm ci"),
+)
+
+
+@dataclass(frozen=True)
+class SetupProblem:
+    reason: str
+    next_command: str
+
+
+@dataclass
+class SuiteResult:
+    findings: list[Finding] = field(default_factory=list)
+    summary: str = ""
+    # The run failed and nothing in its output could be read: one finding quotes its end.
+    unreadable: bool = False
+
+
+def workdir(root: Path, suite: TestSuite) -> Path:
+    return root / suite.working_directory
+
+
+def suite_setup_problem(root: Path, suite: TestSuite) -> SetupProblem | None:
+    """Why the suite cannot run yet, seen before running it: a JavaScript workspace whose
+    dependencies are not installed would fail every test on a missing module."""
+
+    if suite.ecosystem != "javascript_typescript":
+        return None
+    wd = workdir(root, suite)
+    try:
+        package = json.loads((wd / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(package, dict):
+        return None
+    declared = any(
+        isinstance(package.get(key), dict) and package[key]
+        for key in ("dependencies", "devDependencies", "optionalDependencies")
+    )
+    if not declared:
+        return None
+    # Workspaces hoist node_modules to the repository root (or any folder between).
+    for folder in (wd, *wd.parents):
+        if (folder / "node_modules").is_dir():
+            return None
+        if folder == root:
+            break
+    install = _js_install(root, wd)
+    where = "" if suite.working_directory == "." else f" in {suite.working_directory}"
+    return SetupProblem(
+        reason=f"the JavaScript dependencies are not installed{where} (no node_modules)",
+        next_command=f"{_in(suite, install)} && python -m sdetkit doctor",
+    )
+
+
+def _js_install(root: Path, wd: Path) -> str:
+    for folder in (wd, *wd.parents):
+        for name, command in _JS_LOCKFILES:
+            if (folder / name).is_file():
+                return command
+        if folder == root:
+            break
+    return "npm install"
+
+
+def _in(suite: TestSuite, command: str) -> str:
+    """`command` run in the suite's folder, as a shell command typed at the repository root."""
+
+    if suite.working_directory == ".":
+        return command
+    return f"(cd {shlex.quote(suite.working_directory)} && {command})"
+
+
+def suite_environment_problem(
+    output: str, suite: TestSuite, exit_code: int | None, root: Path
+) -> SetupProblem | None:
+    """Why a failed run says nothing about the code: the runner or a tool it calls is missing,
+    the toolchain is too old for the project, or the dependencies could not be downloaded."""
+
+    missing = _NOT_FOUND.search(output)
+    if exit_code == 127 or missing:
+        exe = (missing.group("exe") or missing.group("win")) if missing else ""
+        exe = exe or (suite.argv()[-1][0] if suite.argv() else "a command")
+        if suite.ecosystem == "javascript_typescript":
+            install = _in(suite, _js_install(root, workdir(root, suite)))
+            return SetupProblem(
+                reason=f"{exe} is not installed (the project's dependencies provide it)",
+                next_command=f"{install} && python -m sdetkit doctor",
+            )
+        return SetupProblem(
+            reason=f"{exe} is not installed",
+            next_command=f"install {exe}, then: python -m sdetkit doctor",
+        )
+    if suite.ecosystem == "rust":
+        if _CARGO_TOO_OLD.search(output):
+            found = _CARGO_VERSION.search(output)
+            version = (found.group("version") or found.group("v2")) if found else ""
+            cargo = f"cargo {version}" if version else "this cargo"
+            return SetupProblem(
+                reason=f"{cargo} is too old for the project or its dependencies: "
+                + _first_line_matching(output, _CARGO_TOO_OLD),
+                next_command="rustup update && python -m sdetkit doctor",
+            )
+        if _CARGO_DOWNLOAD.search(output):
+            return SetupProblem(
+                reason="cargo could not download the dependencies: "
+                + _first_line_matching(output, _CARGO_DOWNLOAD),
+                next_command="cargo fetch && python -m sdetkit doctor",
+            )
+    if suite.ecosystem == "go":
+        too_old = _GO_TOO_OLD.search(output)
+        if too_old:
+            return SetupProblem(
+                reason=f"go {too_old.group('have')} is older than the go "
+                f"{too_old.group('want')} that go.mod requires",
+                next_command=f"install go {too_old.group('want')} or newer, then: python -m sdetkit doctor",
+            )
+        if _GO_DOWNLOAD.search(output) and "--- FAIL" not in output:
+            return SetupProblem(
+                reason="go could not download the modules: "
+                + _first_line_matching(output, _GO_DOWNLOAD),
+                next_command="go mod download && python -m sdetkit doctor",
+            )
+    return None
+
+
+def _first_line_matching(output: str, pattern: re.Pattern[str]) -> str:
+    for line in output.splitlines():
+        if pattern.search(line):
+            return line.strip()
+    return ""
+
+
+def read_suite_output(
+    output: str, *, suite: TestSuite, root: Path, exit_code: int | None, command: Sequence[str]
+) -> SuiteResult:
+    """The findings in a failed suite's output (a run that passed has none), and the counts it
+    printed. A failed run with nothing readable is one finding quoting its end."""
+
+    wd = workdir(root, suite)
+    output = _ANSI.sub("", output)
+    found: list[Finding] = []
+    summary = ""
+    if suite.ecosystem == "javascript_typescript":
+        node = _read_node_tap(output, suite, root)
+        if not (node.findings or node.summary):
+            node = _read_node_spec(output, suite, root)
+        found += node.findings
+        summary = node.summary
+        found += _read_tsc(output, suite, root, wd, command)
+    elif suite.ecosystem == "rust":
+        cargo = _read_cargo(output, suite, root, wd)
+        found += cargo.findings
+        summary = cargo.summary
+    elif suite.ecosystem == "go":
+        found += _read_go(output, suite, root, wd)
+    if exit_code == 0:
+        return SuiteResult(summary=summary)
+    if not found:
+        return SuiteResult(
+            findings=[_unreadable(output, suite, exit_code, command)],
+            summary=summary,
+            unreadable=True,
+        )
+    return SuiteResult(findings=found, summary=summary)
+
+
+def _unreadable(
+    output: str, suite: TestSuite, exit_code: int | None, command: Sequence[str]
+) -> Finding:
+    shown = shlex.join(command)
+    tail = tuple(line.rstrip() for line in output.splitlines() if line.strip())[-_MAX_OUTPUT_LINES:]
+    return Finding(
+        id=f"{suite.step_id}:exit-{exit_code}",
+        tool=command[0] if command else suite.ecosystem,
+        kind="test",
+        severity="high",
+        message=f"{shown} failed with exit code {exit_code}",
+        output=tail,
+        fix=f"read the end of the output above and fix what `{shown}` reports",
+        verify=tuple(_verify_suite(suite, command)),
+    )
+
+
+def _verify_suite(suite: TestSuite, command: Sequence[str]) -> list[str]:
+    """The suite's command, run from the repository root."""
+
+    argv = list(command)
+    wd = suite.working_directory
+    if wd == "." or not argv:
+        return argv
+    exe = argv[0]
+    if exe == "npm":
+        return ["npm", "--prefix", wd, *argv[1:]]
+    if exe == "pnpm":
+        return ["pnpm", "-C", wd, *argv[1:]]
+    if exe == "yarn":
+        return ["yarn", "--cwd", wd, *argv[1:]]
+    if exe == "go":
+        return ["go", "-C", wd, *argv[1:]]
+    if exe == "cargo" and len(argv) > 1:
+        return ["cargo", argv[1], "--manifest-path", f"{wd}/Cargo.toml", *argv[2:]]
+    if exe == "mvn":
+        return ["mvn", "-f", f"{wd}/pom.xml", *argv[1:]]
+    if exe in {"gradle", "./gradlew"}:
+        wrapper = "gradle" if exe == "gradle" else f"./{wd}/gradlew"
+        return [wrapper, "-p", wd, *argv[1:]]
+    if exe == "dotnet" and len(argv) > 1:
+        return ["dotnet", argv[1], wd, *argv[2:]]
+    if exe == "make":
+        return ["make", "-C", wd, *argv[1:]]
+    return argv
+
+
+def _rel(root: Path, wd: Path, path: str) -> str:
+    path = path.removeprefix("file://")
+    if Path(path).is_absolute() or path.startswith("/"):
+        return relative_path(path, root)
+    joined = PurePosixPath(wd.relative_to(root).as_posix() if wd != root else ".") / path
+    return relative_path(joined.as_posix(), root)
+
+
+# --- node --test ---------------------------------------------------------------------------------
+
+
+@dataclass
+class _TapEntry:
+    names: list[str]
+    fields: dict[str, list[str]]
+    diagnostics: list[str]
+
+
+def _read_node_tap(output: str, suite: TestSuite, root: Path) -> SuiteResult:
+    lines = output.splitlines()
+    if not any("# Subtest:" in line for line in lines):
+        return SuiteResult()
+    found: list[Finding] = []
+    for entry in _tap_failures(lines):
+        fields = entry.fields
+        kind = _scalar(fields.get("type"))
+        failure = _scalar(fields.get("failureType"))
+        if kind != "test" or failure == "subtestsFailed":
+            continue
+        found.append(_node_finding(entry, suite, root))
+    summary = ""
+    counts = {key: _tap_count(lines, key) for key in ("pass", "fail")}
+    if counts["pass"] is not None:
+        parts = [f"{counts['fail']} failed"] if counts["fail"] else []
+        parts.append(f"{counts['pass']} passed")
+        summary = ", ".join(parts)
+    return SuiteResult(findings=found, summary=summary)
+
+
+def _tap_count(lines: Sequence[str], key: str) -> int | None:
+    for line in reversed(lines):
+        match = re.match(rf"^# {key} (\d+)$", line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _tap_failures(lines: Sequence[str]) -> Iterator[_TapEntry]:
+    stack: list[str] = []
+    diagnostics: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        subtest = _TAP_SUBTEST.match(line)
+        if subtest:
+            level = len(subtest.group("indent")) // 4
+            stack = [*stack[:level], subtest.group("name")]
+            index += 1
+            continue
+        failed = _TAP_NOT_OK.match(line)
+        if failed:
+            level = len(failed.group("indent")) // 4
+            names = [*stack[:level], failed.group("name")]
+            fields, index = _tap_block(lines, index + 1, len(failed.group("indent")))
+            if " # TODO" not in line:  # node expects a test it marks as to-do to fail
+                yield _TapEntry(names=names, fields=fields, diagnostics=diagnostics)
+            diagnostics = []
+            continue
+        if _TAP_RESULT.match(line):
+            diagnostics = []
+        elif line.startswith("# ") and not line.startswith("# Subtest:"):
+            diagnostics.append(line)
+        index += 1
+
+
+def _tap_block(lines: Sequence[str], start: int, indent: int) -> tuple[dict[str, list[str]], int]:
+    """The YAML block after a `not ok` line: each key with its value's lines (dedented)."""
+
+    fields: dict[str, list[str]] = {}
+    index = start
+    if index >= len(lines) or lines[index].strip() != "---":
+        return fields, index
+    index += 1
+    key_indent = indent + 2
+    current = ""
+    while index < len(lines):
+        line = lines[index]
+        if line.strip() == "..." and len(line) - len(line.lstrip()) == key_indent:
+            return fields, index + 1
+        key = _TAP_KEY.match(line)
+        if key and len(key.group("indent")) == key_indent:
+            current = key.group("key")
+            value = key.group("value") or ""
+            # A block value (`|-`, or a nested mapping on the lines below) starts with an empty
+            # line, so it is never mistaken for a one-line value.
+            fields[current] = [""] if value in ("|-", "|", ">-", "") else [value]
+        elif current:
+            fields[current].append(line[key_indent + 2 :] if line.strip() else "")
+        index += 1
+    return fields, index
+
+
+def _read_node_spec(output: str, suite: TestSuite, root: Path) -> SuiteResult:
+    """node's spec reporter: each entry of its `failing tests:` section, named by its place in the
+    tree of results above it, read into the same fields as a TAP entry."""
+
+    lines = output.splitlines()
+    counts: dict[str, int] = {}
+    for line in lines:
+        count = _SPEC_COUNT.match(line.strip())
+        if count:
+            counts[count.group("key")] = int(count.group("value"))
+    section = next((i for i, line in enumerate(lines) if line.strip() == _SPEC_FAILING), None)
+    if "pass" not in counts and section is None:
+        return SuiteResult()
+    summary = ""
+    if "pass" in counts:
+        parts = [f"{counts['fail']} failed"] if counts.get("fail") else []
+        parts.append(f"{counts['pass']} passed")
+        summary = ", ".join(parts)
+    if section is None:
+        return SuiteResult(summary=summary)
+    tree_end = next((i for i, line in enumerate(lines) if _SPEC_COUNT.match(line.strip())), section)
+    leaves = _spec_failed_leaves(lines[:tree_end])
+    found: list[Finding] = []
+    for location, name, body in _spec_failures(lines[section + 1 :]):
+        index = next((i for i, leaf in enumerate(leaves) if leaf[0][-1] == name), None)
+        names, diagnostics = leaves.pop(index) if index is not None else ([name], [])
+        entry = _TapEntry(names=names, fields=_spec_fields(location, body), diagnostics=diagnostics)
+        found.append(_node_finding(entry, suite, root))
+    return SuiteResult(findings=found, summary=summary)
+
+
+def _spec_failed_leaves(lines: Sequence[str]) -> list[tuple[list[str], list[str]]]:
+    """Each failed test in the tree, in order: its suites and name, and the lines printed just
+    before it (a test file that could not load prints node's error there)."""
+
+    leaves: list[tuple[list[str], list[str]]] = []
+    stack: list[tuple[int, str]] = []
+    printed: list[str] = []
+    for line in lines:
+        result = _SPEC_LINE.match(line)
+        if not result:
+            if line.strip():
+                printed.append(f"# {line.rstrip()}")
+            continue
+        indent, mark, name = len(result.group("indent")), result.group("mark"), result.group("name")
+        while stack and stack[-1][0] >= indent and stack[-1] != (indent, name):
+            stack.pop()
+        if mark == _SPEC_SUITE:
+            stack.append((indent, name))
+        elif stack and stack[-1] == (indent, name):
+            stack.pop()  # the suite's own result closes it
+        elif mark == _SPEC_FAILED and not result.group("directive"):
+            leaves.append(([*(suite for _, suite in stack), name], printed))
+        printed = []
+    return leaves
+
+
+def _spec_failures(lines: Sequence[str]) -> Iterator[tuple[str, str, list[str]]]:
+    """The `failing tests:` section's entries: `test at <file:line:col>`, `<mark> <name>`, then the
+    error indented below it."""
+
+    location, name, body = "", "", list[str]()
+    for line in lines:
+        at = _SPEC_AT.match(line)
+        start = _SPEC_LINE.match(line) if line.startswith(f"{_SPEC_FAILED} ") else None
+        if at or start or (line and not line.startswith(" ")):
+            if name:
+                yield location, name, body
+                location, name, body = "", "", []
+            if at:
+                location = at.group("location")
+            elif start:
+                name = start.group("name")
+            continue
+        if name:
+            body.append(line[2:] if line.startswith("  ") else line.strip())
+    if name:
+        yield location, name, body
+
+
+def _spec_fields(location: str, body: Sequence[str]) -> dict[str, list[str]]:
+    """A spec entry's error, stack and `{ actual, expected, code }` as TAP's fields."""
+
+    fields: dict[str, list[str]] = {"type": ["test"]}
+    if location:
+        fields["location"] = [location]
+    message: list[str] = []
+    frames: list[str] = []
+    props: dict[str, str] = {}
+    in_props = False
+    for text in body:
+        if in_props:
+            if text.strip() == "}":
+                in_props = False
+            elif prop := _SPEC_PROP.match(text):
+                props[prop.group("key")] = prop.group("value")
+        elif text.startswith("    at "):
+            frames.append(text.strip().removesuffix(" {"))
+            in_props = text.rstrip().endswith(" {")
+        elif frames:
+            in_props = text.strip() == "{"
+        else:
+            message.append(text.rstrip())
+    while message and not message[-1].strip():
+        message.pop()
+    header = _SPEC_ERROR.match(message[0]) if message else None
+    if header:
+        if header.group("name") != "Error":  # TAP names only an error of a kind of its own
+            fields["name"] = [header.group("name")]
+        message = [header.group("message"), *message[1:]]
+    code = (header.group("code") if header else "") or props.get("code", "").strip("'")
+    if code:
+        fields["code"] = [code]
+    if message:
+        fields["error"] = [message[0]] if len(message) == 1 else ["", *message]
+    fields["stack"] = frames
+    for key in ("expected", "actual"):
+        value = props.get(key, "")
+        if value and not value.startswith(("{", "[")) and not value.endswith(("{", "[")):
+            fields[key] = [value]  # one plain value; an object's diff is in the error above
+    return fields
+
+
+def _scalar(value: list[str] | None) -> str:
+    if not value or len(value) != 1:
+        return ""
+    text = value[0].strip()
+    if len(text) >= 2 and text[0] == text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    return text
+
+
+def _node_finding(entry: _TapEntry, suite: TestSuite, root: Path) -> Finding:
+    fields = entry.fields
+    wd = workdir(root, suite)
+    error_lines = [line.rstrip() for line in fields.get("error", [])]
+    error = _scalar(fields.get("error")) or "\n".join(error_lines).strip()
+    location = _scalar(fields.get("location"))
+    loc = _FRAME.search(location) if location else None
+    file = _rel(root, wd, loc.group("path")) if loc else ""
+    line = int(loc.group("line")) if loc else None
+    column = int(loc.group("col")) if loc else None
+    # The failing line: the first frame of the stack in the test's own file.
+    for frame_text in fields.get("stack", []):
+        frame = _FRAME.search(frame_text)
+        if frame and file and _rel(root, wd, frame.group("path")) == file:
+            line, column = int(frame.group("line")), int(frame.group("col"))
+            break
+    name = " > ".join(entry.names)
+    code = _scalar(fields.get("name")) or (
+        "AssertionError" if _scalar(fields.get("code")) == "ERR_ASSERTION" else ""
+    )
+    is_file = (
+        error == "test failed"
+        and file
+        and entry.names
+        and entry.names[-1].endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"))
+    )
+    if is_file:
+        cause = next(
+            (
+                match.group("error")
+                for raw in entry.diagnostics
+                if (match := _NODE_ERROR_LINE.match(raw))
+            ),
+            "it exited with an error",
+        )
+        return Finding(
+            id=f"node:{file}",
+            tool="node",
+            kind="test",
+            severity="high",
+            message=f"node could not load {file}: {cause}",
+            file=file,
+            output=tuple(raw.removeprefix("# ") for raw in entry.diagnostics)[-_MAX_OUTPUT_LINES:],
+            fix=f"fix the import or syntax error so node can load {file}; none of its tests ran",
+            verify=tuple(_verify_node(suite, file)),
+        )
+    expected = _scalar(fields.get("expected"))
+    actual = _scalar(fields.get("actual"))
+    lines = tuple(part for part in error.splitlines() if part.strip())
+    compared = None
+    if expected and actual and code == "AssertionError":
+        # `Expected values to be strictly equal:` then `2 !== 3` say the comparison again.
+        said = {f"{actual} !== {expected}", f"{actual} != {expected}"}
+        restates = tuple(
+            text
+            for text in lines
+            if text.strip() in said
+            or (text.startswith("Expected values to be ") and text.endswith(":"))
+        )
+        if not any(text.strip() in said for text in restates):
+            restates = ()
+        compared = Comparison(expected=expected, got=actual, restates=restates)
+    parts = [part.strip() for part in error.splitlines() if part.strip()]
+    message = parts[0] if parts else "the test failed"
+    if message.endswith(":") and len(parts) > 1 and len(parts[1]) <= 80:
+        # `Expected values to be strictly equal:` says what failed on its next line.
+        message = f"{message} {parts[1]}"
+    return Finding(
+        id=f"node:{file}::{name}",
+        tool="node",
+        kind="test",
+        severity="high",
+        message=message,
+        file=file,
+        line=line,
+        column=column,
+        code=code,
+        symbol=name,
+        source_line=source_line(root, file, line) if file else "",
+        output=lines[-_MAX_OUTPUT_LINES:],
+        fix=_fix(code, compared),
+        verify=tuple(_verify_node(suite, file)),
+        comparison=compared,
+    )
+
+
+def _verify_node(suite: TestSuite, file: str) -> list[str]:
+    return ["node", "--test", file] if file else _verify_suite(suite, suite.argv()[-1])
+
+
+def _fix(code: str, compared: Comparison | None) -> str:
+    if compared is not None and compared.got_from:
+        return f"make {compared.got_from} return {compared.expected}, or correct the expected value"
+    if compared is not None:
+        return (
+            f"make the code give {compared.expected} instead of {compared.got}, "
+            "or correct the expected value"
+        )
+    if code == "AssertionError":
+        return "make the code return what the test expects, or correct the test if its expectation is wrong"
+    return "read the failure above and fix its cause"
+
+
+# --- cargo test ----------------------------------------------------------------------------------
+
+
+def _read_cargo(output: str, suite: TestSuite, root: Path, wd: Path) -> SuiteResult:
+    lines = output.splitlines()
+    found: list[Finding] = []
+    index = 0
+    while index < len(lines):
+        block = _CARGO_BLOCK.match(lines[index])
+        if not block:
+            index += 1
+            continue
+        name = block.group("name")
+        body: list[str] = []
+        index += 1
+        while index < len(lines) and not (
+            _CARGO_BLOCK.match(lines[index]) or lines[index] == "failures:"
+        ):
+            body.append(lines[index])
+            index += 1
+        found.append(_cargo_finding(name, body, suite, root, wd))
+    found += _read_rustc(lines, suite, root, wd)
+    passed = failed = 0
+    seen = False
+    for line in lines:
+        result = _CARGO_RESULT.match(line)
+        if result:
+            seen = True
+            passed += int(result.group("passed"))
+            failed += int(result.group("failed"))
+    summary = ""
+    if seen:
+        summary = ", ".join(([f"{failed} failed"] if failed else []) + [f"{passed} passed"])
+    return SuiteResult(findings=found, summary=summary)
+
+
+_RUST_ASSERT_EQ = re.compile(r"^\s*(?:core::|std::)?assert_eq!\s*\((?P<args>.*)\)\s*;?\s*$")
+# What `assert_eq!` printed for each side: `  left: 99.0` (Rust 1.73 and later) or
+# `  left: \`99.0\`,` (before).
+_RUST_SIDE = re.compile(r"^\s*(?P<side>left|right): (?P<value>.*?)\s*$")
+_RUST_SCALAR = re.compile(
+    r"""^(?:-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?(?:[iuf](?:8|16|32|64|128|size))?"""
+    r"""|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)+'|true|false|None)$"""
+)
+_RUST_WRAPPERS = ("Some(", "Ok(", "Err(", "vec![", "[", "&[", "&")
+_RUST_CLOSERS = {"(": ")", "[": "]", "{": "}"}
+
+
+def _rust_arguments(text: str) -> list[str]:
+    """The macro's arguments, split at the commas outside brackets and strings."""
+
+    parts: list[str] = []
+    depth, start, quote, index = 0, 0, "", 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char == '"':
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+        index += 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def _rust_expected(text: str) -> bool:
+    """A side of `assert_eq!` the test wrote as what it expects: a literal (`90.0`, `"ab"`,
+    `Some(3)`, `vec![1, 2]`, `&[]`) or a name starting with `expected` or `want`."""
+
+    text = text.strip()
+    if _RUST_SCALAR.match(text) or re.match(r"^(?:expected|want)\w*$", text):
+        return True
+    for opener in _RUST_WRAPPERS:
+        if text.startswith(opener):
+            inner = text[len(opener) :]
+            if opener == "&":
+                return bool(inner) and _rust_expected(inner)
+            closer = _RUST_CLOSERS[opener[-1]]
+            if not inner.endswith(closer):
+                return False
+            items = _rust_arguments(inner[: -len(closer)])
+            return all(_rust_expected(item) for item in items)
+    return False
+
+
+def _cargo_comparison(source: str, message_lines: Sequence[str]) -> Comparison | None:
+    """Expected and got for a failing `assert_eq!(got, expected)` whose one side is a literal."""
+
+    call = _RUST_ASSERT_EQ.match(source)
+    if call is None:
+        return None
+    arguments = _rust_arguments(call.group("args"))
+    if len(arguments) < 2:
+        return None
+    printed: dict[str, str] = {}
+    restates: list[str] = []
+    for text in message_lines:
+        side = _RUST_SIDE.match(text)
+        if side and side.group("side") not in printed:
+            printed[side.group("side")] = side.group("value").rstrip(",").strip("`")
+            restates.append(text)
+    if len(printed) != 2:
+        return None
+    left, right = arguments[0], arguments[1]
+    if _rust_expected(right) and not _rust_expected(left):
+        expected, got, got_from = printed["right"], printed["left"], left
+    elif _rust_expected(left) and not _rust_expected(right):
+        expected, got, got_from = printed["left"], printed["right"], right
+    else:
+        return None
+    if not re.search(r"\w\s*(?:!\s*)?\(", got_from):
+        got_from = ""  # a plain variable says nothing the values do not
+    return Comparison(expected=expected, got=got, got_from=got_from, restates=tuple(restates))
+
+
+def _cargo_finding(
+    name: str, body: Sequence[str], suite: TestSuite, root: Path, wd: Path
+) -> Finding:
+    file, message_lines = "", list[str]()
+    line: int | None = None
+    column: int | None = None
+    for index, text in enumerate(body):
+        new = _CARGO_PANIC.match(text)
+        old = None
+        if new is None and text.startswith("thread '") and "' panicked at '" in text:
+            # The message before Rust 1.73 can span lines; the place ends its last one.
+            for end in range(index, min(index + _MAX_OUTPUT_LINES, len(body))):
+                old = _CARGO_PANIC_OLD.match("\n".join(body[index : end + 1]))
+                if old:
+                    break
+        match = new or old
+        if not match:
+            continue
+        file = _rel(root, wd, match.group("path"))
+        line, column = int(match.group("line")), int(match.group("col"))
+        if old:
+            message_lines = old.group("message").splitlines()
+            break
+        for rest in body[index + 1 :]:
+            if rest.startswith("note: run with `RUST_BACKTRACE") or rest.startswith(
+                "stack backtrace:"
+            ):
+                break
+            message_lines.append(rest.rstrip())
+        break
+    message_lines = [text for text in message_lines if text.strip()]
+    message = message_lines[0].strip() if message_lines else "the test panicked"
+    code = "assertion" if message.startswith("assertion") else "panic"
+    where = f"{file}::" if file else ""
+    source = source_line(root, file, line) if file else ""
+    compared = _cargo_comparison(source, message_lines) if code == "assertion" else None
+    return Finding(
+        id=f"cargo:{where}{name}",
+        tool="cargo",
+        kind="test",
+        severity="high",
+        message=message,
+        file=file,
+        line=line,
+        column=column,
+        code=code,
+        symbol=name,
+        source_line=source,
+        output=tuple(message_lines)[:_MAX_OUTPUT_LINES],
+        comparison=compared,
+        fix=_fix("AssertionError" if code == "assertion" else "", compared),
+        verify=tuple(_verify_suite(suite, ["cargo", "test", name, "--", "--exact"])),
+    )
+
+
+def _read_rustc(lines: Sequence[str], suite: TestSuite, root: Path, wd: Path) -> list[Finding]:
+    found: list[Finding] = []
+    for index, text in enumerate(lines):
+        error = _RUST_ERROR.match(text)
+        if not error:
+            continue
+        arrow = next(
+            (
+                match
+                for following in lines[index + 1 : index + 4]
+                if (match := _RUST_ARROW.match(following))
+            ),
+            None,
+        )
+        if arrow is None:
+            continue  # `error: could not compile ...` and other summaries name no place
+        file = _rel(root, wd, arrow.group("path"))
+        line, column = int(arrow.group("line")), int(arrow.group("col"))
+        code = error.group("code") or ""
+        block = [text]
+        for following in lines[index + 1 :]:
+            if not following.strip() or _RUST_ERROR.match(following):
+                break
+            block.append(following.rstrip())
+        found.append(
+            Finding(
+                id=f"rustc:{file}:{line}:{column}:{code}",
+                tool="cargo",
+                kind="type",
+                severity="high",
+                message=error.group("message"),
+                file=file,
+                line=line,
+                column=column,
+                code=code,
+                source_line=source_line(root, file, line),
+                output=tuple(block)[:_MAX_OUTPUT_LINES],
+                fix="fix the compile error; no test in this crate ran",
+                verify=tuple(_verify_suite(suite, ["cargo", "test", "--no-run"])),
+            )
+        )
+    return found
+
+
+# --- go test -------------------------------------------------------------------------------------
+
+
+@dataclass
+class _GoFailure:
+    name: str
+    indent: int
+    lines: list[str] = field(default_factory=list)
+    has_subtest_failure: bool = False
+
+
+def _go_module(wd: Path) -> str:
+    """The module path go.mod declares, or "" without one (package paths then stay as go
+    printed them)."""
+
+    try:
+        text = (wd / "go.mod").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        if line.startswith("module "):
+            return line.split()[1].strip('"')
+    return ""
+
+
+def _go_package_dir(module: str, package: str) -> str:
+    if module and package == module:
+        return "."
+    if module and package.startswith(module + "/"):
+        return package[len(module) + 1 :]
+    return "."
+
+
+def _read_go(output: str, suite: TestSuite, root: Path, wd: Path) -> list[Finding]:
+    module = _go_module(wd)
+    lines = output.splitlines()
+    found: list[Finding] = []
+    pending: list[_GoFailure] = []
+    open_failures: list[_GoFailure] = []
+    build_package = ""
+    for text in lines:
+        header = _GO_BUILD_HEADER.match(text)
+        if header:
+            build_package = header.group("package").split(" ")[0]
+            continue
+        compile_error = _GO_COMPILE.match(text)
+        if compile_error and build_package:
+            found.append(_go_compile_finding(compile_error, suite, root, wd))
+            continue
+        failed = _GO_FAIL.match(text)
+        if failed:
+            indent = len(failed.group("indent"))
+            failure = _GoFailure(name=failed.group("name"), indent=indent)
+            open_failures = [item for item in open_failures if item.indent < indent]
+            for parent in open_failures:
+                parent.has_subtest_failure = True
+            open_failures.append(failure)
+            pending.append(failure)
+            continue
+        package_fail = _GO_PACKAGE_FAIL.match(text)
+        package_ok = _GO_PACKAGE_OK.match(text)
+        if package_fail or package_ok:
+            package = (package_fail or package_ok).group("package")  # type: ignore[union-attr]
+            directory = _go_package_dir(module, package)
+            for failure in pending:
+                if failure.has_subtest_failure and not any(
+                    _GO_MESSAGE.match(x) for x in failure.lines
+                ):
+                    continue
+                found.append(_go_finding(failure, directory, suite, root, wd))
+            pending, open_failures, build_package = [], [], ""
+            continue
+        if not open_failures:
+            continue
+        if text.startswith(" "):
+            # A test's log lines sit four spaces deeper than its `--- FAIL` line.
+            depth = len(text) - len(text.lstrip(" "))
+            owners = [item for item in open_failures if item.indent < depth]
+            (owners or open_failures)[-1].lines.append(text)
+        elif text.startswith(("\t", "panic:")):
+            open_failures[-1].lines.append(text)
+    for failure in pending:  # output cut off before the package line
+        if not failure.has_subtest_failure:
+            found.append(_go_finding(failure, ".", suite, root, wd))
+    return found
+
+
+def _go_finding(
+    failure: _GoFailure, directory: str, suite: TestSuite, root: Path, wd: Path
+) -> Finding:
+    package_dir = wd / directory if directory != "." else wd
+    file, line, message = "", None, ""
+    output: list[str] = []
+    for text in failure.lines:
+        reported = _GO_MESSAGE.match(text)
+        if reported and not file:
+            file = _rel(root, package_dir, reported.group("file"))
+            line = int(reported.group("line"))
+            message = reported.group("message").strip()
+        panic = _GO_PANIC.match(text.strip())
+        if panic and not message:
+            message = f"panic: {panic.group('message')}"
+        frame = _GO_FRAME.match(text)
+        if frame and not file:
+            candidate = relative_path(frame.group("path"), root)
+            if not candidate.startswith("/") and ":" not in candidate:
+                file, line = candidate, int(frame.group("line"))
+        if text.strip():
+            output.append(text.strip())
+    run_pattern = "/".join(f"^{_re2_escape(part)}$" for part in failure.name.split("/"))
+    package_arg = "./" + directory if directory != "." else "."
+    return Finding(
+        id=f"go:{file or directory}::{failure.name}",
+        tool="go",
+        kind="test",
+        severity="high",
+        message=message or "the test failed",
+        file=file,
+        line=line,
+        code="panic" if message.startswith("panic:") else "",
+        symbol=failure.name,
+        source_line=source_line(root, file, line) if file else "",
+        output=tuple(output)[:_MAX_OUTPUT_LINES],
+        fix=f"make {failure.name} pass: fix the code, or the test if its expectation is wrong",
+        verify=tuple(_verify_suite(suite, ["go", "test", "-run", run_pattern, package_arg])),
+    )
+
+
+def _re2_escape(text: str) -> str:
+    return re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", text)
+
+
+def _go_compile_finding(match: re.Match[str], suite: TestSuite, root: Path, wd: Path) -> Finding:
+    file = _rel(root, wd, match.group("path"))
+    line, column = int(match.group("line")), int(match.group("col"))
+    return Finding(
+        id=f"go-build:{file}:{line}:{column}",
+        tool="go",
+        kind="type",
+        severity="high",
+        message=match.group("message"),
+        file=file,
+        line=line,
+        column=column,
+        source_line=source_line(root, file, line),
+        output=(match.group(0),),
+        fix="fix the compile error; no test in this package ran",
+        verify=tuple(_verify_suite(suite, ["go", "vet", "./..."])),
+    )
+
+
+# --- tsc -----------------------------------------------------------------------------------------
+
+
+def _read_tsc(
+    output: str, suite: TestSuite, root: Path, wd: Path, command: Sequence[str]
+) -> list[Finding]:
+    found: list[Finding] = []
+    seen: set[str] = set()
+    for text in output.splitlines():
+        error = _TSC_ERROR.match(text.strip())
+        if not error:
+            continue
+        file = _rel(root, wd, error.group("path"))
+        line = int(error.group("line") or error.group("line2"))
+        column = int(error.group("col") or error.group("col2"))
+        code = error.group("code")
+        key = f"tsc:{file}:{line}:{column}:{code}"
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(
+            Finding(
+                id=key,
+                tool="tsc",
+                kind="type",
+                severity="high",
+                message=error.group("message"),
+                file=file,
+                line=line,
+                column=column,
+                code=code,
+                source_line=source_line(root, file, line),
+                output=(text.strip(),),
+                fix="fix the type error TypeScript reports on that line",
+                verify=tuple(_verify_suite(suite, command)),
+            )
+        )
+    return found

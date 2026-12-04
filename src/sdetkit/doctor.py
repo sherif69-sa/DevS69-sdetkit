@@ -1477,7 +1477,9 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_next_pass_only(ns, data)
 
     _attach_next_action(data)
-    card = doctor_tool_report.next_action_card(data) if tool_report is not None else None
+    card = (
+        doctor_tool_report.next_action_card(data, tool_report) if tool_report is not None else None
+    )
     if card is not None:
         data["next_action"] = card
     if is_json:

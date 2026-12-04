@@ -94,6 +94,9 @@ def _is_allowed_scanner_vocabulary(rel: str, line: str) -> bool:
     # `.todo` is the JavaScript test runners' own keyword for a pending test.
     if rel.startswith("src/sdetkit/js_tests.py") and "todo" in lowered:
         return True
+    # `# TODO` is `node --test`'s own directive for a test expected to fail.
+    if rel.startswith("src/sdetkit/suite_readers.py") and "todo" in lowered:
+        return True
     if rel.startswith("src/sdetkit/index.py") and any(
         marker in lowered for marker in ("todo", "fixme", "xxx")
     ):

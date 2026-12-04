@@ -20,7 +20,12 @@ import pytest
 from sdetkit import gate
 from sdetkit.gates.gate_config import GateConfig, plan_mypy, plan_ruff
 from sdetkit.gates.project_env import setup_command
-from sdetkit.gates.repo_commands import pre_commit_files, pre_commit_hook, tox_mypy_commands
+from sdetkit.gates.repo_commands import (
+    entry_args,
+    pre_commit_files,
+    pre_commit_hook,
+    tox_mypy_commands,
+)
 
 PRE_COMMIT = """\
 exclude: 'docs/|ext/'
@@ -148,6 +153,93 @@ def test_mypy_without_files_follows_the_pre_commit_hook(requests_like: Path) -> 
 
     assert plan.source == "pre-commit mypy hook"
     assert plan.args == ("src/pkg/__init__.py", "testing/test_a.py")
+
+
+# fastapi/typer: `uv run mypy typer` from a local hook. With the hook missed, the gate ran
+# `mypy .` and doctor reported 13 errors in docs_src/ and scripts/, which typer never checks.
+TYPER_LIKE = """\
+repos:
+-   repo: local
+    hooks:
+      - id: local-ruff-format
+        entry: uv run ruff format --force-exclude --exit-non-zero-on-format
+        language: unsupported
+        types_or: [python, markdown]
+
+      - id: local-mypy
+        name: mypy check
+        entry: uv run mypy typer
+        require_serial: true
+        language: unsupported
+        pass_filenames: false
+"""
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ("uv run mypy typer", ("typer",)),
+        ("uv run --frozen mypy src tests", ("src", "tests")),
+        ("poetry run mypy .", (".",)),
+        ("pdm run mypy --strict pkg", ("--strict", "pkg")),
+        ("hatch run mypy", ()),
+        ("python -m mypy src", ("src",)),
+        ("python3 -m mypy", ()),
+        ("mypy", ()),
+        ("/opt/venv/bin/mypy pkg", ("pkg",)),
+        ("uv run ty check typer", None),
+        ("uv run ruff check", None),
+        ("dmypy run -- src", None),
+        ("bash -c 'mypy src'", None),
+        ("uv run mypy 'unclosed", None),
+    ],
+)
+def test_a_hook_entry_that_runs_mypy_gives_its_arguments(
+    entry: str, expected: tuple[str, ...] | None
+) -> None:
+    assert entry_args({"id": "x", "entry": entry}, "mypy") == expected
+
+
+def test_a_local_hook_that_runs_mypy_is_how_the_repository_runs_mypy(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.mypy]\nstrict = true\n", encoding="utf-8")
+    (tmp_path / ".pre-commit-config.yaml").write_text(TYPER_LIKE, encoding="utf-8")
+
+    plan = plan_mypy(tmp_path, GateConfig(), None)
+
+    assert (plan.args, plan.source) == (("typer",), "pre-commit local-mypy hook")
+
+
+@needs_git
+def test_a_local_mypy_hook_that_takes_filenames_gets_them_after_its_own_arguments(
+    tmp_path: Path,
+) -> None:
+    """pre-commit runs `entry args files`; a local hook has no mirrors-mypy default args."""
+    (tmp_path / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "conf.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: typecheck\n"
+        "        entry: poetry run mypy --strict\n"
+        "        language: system\n"
+        "        types: [python]\n"
+        "        files: ^src/\n"
+        "        args: [--no-incremental]\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+    plan = plan_mypy(tmp_path, GateConfig(), None)
+
+    assert (plan.args, plan.source) == (
+        ("--strict", "--no-incremental", "src/a.py"),
+        "pre-commit typecheck hook",
+    )
 
 
 def test_mypy_without_files_follows_tox(tmp_path: Path) -> None:
@@ -279,7 +371,7 @@ def _yaml_view(text: str) -> dict[str, Any]:
     view["hooks"] = [
         {
             key: str(hook[key]).lower() if key == "pass_filenames" else hook[key]
-            for key in ("id", "files", "exclude", "args", "pass_filenames")
+            for key in ("id", "entry", "files", "exclude", "args", "pass_filenames")
             if key in hook
         }
         for repo in data.get("repos") or []
@@ -293,11 +385,12 @@ def _yaml_view(text: str) -> dict[str, Any]:
     [
         TRICKY,
         PRE_COMMIT,
+        TYPER_LIKE,
         (Path(__file__).resolve().parents[1] / ".pre-commit-config.yaml").read_text(
             encoding="utf-8"
         ),
     ],
-    ids=["tricky", "requests-like", "this-repository"],
+    ids=["tricky", "requests-like", "typer-like", "this-repository"],
 )
 def test_the_pre_commit_reader_agrees_with_pyyaml(text: str) -> None:
     from sdetkit.gates.repo_commands import read_pre_commit

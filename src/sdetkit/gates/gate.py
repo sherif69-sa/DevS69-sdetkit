@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -92,18 +93,39 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _launchable(cmd: list[str]) -> list[str]:
+    """The command with its program found on PATH. On Windows `npm`, `pnpm`, `yarn` and other
+    launchers are `.cmd` files, which only a PATH lookup that tries PATHEXT finds; started by
+    their bare name, Windows cannot find them."""
+
+    if not cmd or "/" in cmd[0] or "\\" in cmd[0]:
+        return cmd
+    found = shutil.which(cmd[0])
+    return [found, *cmd[1:]] if found else cmd
+
+
 def _run(cmd: list[str], cwd: Path) -> dict[str, Any]:
     started = time.time()
-    # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
-    proc = subprocess.run(
-        cmd,
-        cwd=cwd,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    try:
+        # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
+        proc = subprocess.run(
+            _launchable(cmd),
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:  # the program is gone or cannot be started: the step fails, not the gate
+        return {
+            "cmd": cmd,
+            "rc": 127,
+            "ok": False,
+            "duration_ms": int((time.time() - started) * 1000),
+            "stdout": "",
+            "stderr": f"{cmd[0] if cmd else 'the command'} could not start: {exc}\n",
+        }
     dur_ms = int((time.time() - started) * 1000)
     return {
         "cmd": cmd,
@@ -540,6 +562,8 @@ def _format_md(payload: dict[str, Any]) -> str:
 
 
 _NON_CODE_STEPS = SETUP_STEPS
+_INSTALL_AND_RERUN = "Install the missing tools and re-run: python -m sdetkit gate fast"
+
 _NOTHING_TO_CHECK = (
     "Add tests (tests/ or pytest configuration), or configure ruff or mypy in "
     "pyproject.toml, then run: python -m sdetkit gate fast"
@@ -897,7 +921,9 @@ def _run_fast(ns: argparse.Namespace) -> int:
             "ci_systems": list(model.ci_systems),
             "test_suites": [suite.step_id for suite in model.test_suites],
         },
-        "ok": not bool(failed),
+        # A detected suite whose tool is missing proved nothing: like a Python tool that is
+        # not installed, it fails the gate.
+        "ok": not failed and not unrunnable,
         "failed_steps": failed,
         "steps": steps,
         "environment": env.as_dict(),
@@ -926,13 +952,22 @@ def _run_fast(ns: argparse.Namespace) -> int:
             ],
             next_action=_NOTHING_TO_CHECK,
         )
-    if unrunnable and gate_payload["ok"]:
+    if unrunnable and not failed:
         # Green steps do not prove a release when the repository's own tests never ran.
+        reasons = [f"{item['id']} did not run: {item['reason']}" for item in unrunnable]
+        gate_payload["next_action"] = {
+            "decision": "NOT_RUN",
+            "classification": "environment",
+            "first_failure": reasons[0],
+            "affected_file": "",
+            "next_command": _INSTALL_AND_RERUN,
+            "authority": "review-first",
+        }
         gate_payload["verdict"] = build_verdict(
             source="gate fast",
             decision="NOT_RUN",
-            reasons=[f"{item['id']} did not run: {item['reason']}" for item in unrunnable],
-            next_action="Install the missing tools and re-run: python -m sdetkit gate fast",
+            reasons=reasons,
+            next_action=_INSTALL_AND_RERUN,
         )
 
     if ns.format == "json":

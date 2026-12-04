@@ -21,9 +21,6 @@ ensure_venv() {
   . .venv/bin/activate
 }
 
-ensure_venv
-python3 scripts/check_repo_layout.py
-
 mode=${1:-all}
 if [[ "$mode" == "-h" || "$mode" == "--help" || "$mode" == "help" ]]; then
   mode=help
@@ -85,6 +82,24 @@ if match:
     print(match[0])
 PY
 }
+
+# Help and an unknown mode need no environment: answer them before building one, which
+# can mean creating .venv and installing into it (scripts/bootstrap.sh).
+if [[ "$mode" == "help" ]]; then
+  usage
+  exit 0
+fi
+if [[ " ${valid_modes[*]} " != *" $mode "* ]]; then
+  usage
+  suggestion="$(mode_suggestion "$mode" || true)"
+  if [[ -n "$suggestion" ]]; then
+    echo "Did you mean: bash quality.sh $suggestion" >&2
+  fi
+  exit 2
+fi
+
+ensure_venv
+python3 scripts/check_repo_layout.py
 
 run_fmt() { need_cmd ruff; python -m ruff format .; }
 run_fmt_check() { need_cmd ruff; python -m ruff format --check .; }
