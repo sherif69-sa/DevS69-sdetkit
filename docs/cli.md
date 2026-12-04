@@ -30,7 +30,7 @@ This is the primary product path for first-time adoption and release-confidence 
 | `tests:<ecosystem>[:<dir>]` | the repository model found a non-Python test suite | the workspace's own chain, for example `go test ./...`, `npm test`, `cargo test`, `mvn test`, `dotnet test`, or `cmake --preset` → `cmake --build` → `ctest` |
 | `ci_templates` | opted in | SDETKit CI template validation |
 
-When the targets come from pre-commit or tox, the step records it in `targets_from`. Skipped steps are listed under `skipped_steps` with a reason. Selecting a step with `--only <step>` forces it to run; `--only tests`, `--skip tests` and `--no-tests` select the non-Python suites. A suite whose tool is not installed is skipped, and the verdict is then `NOT_RUN`, not `SHIP`: green steps do not prove a release when the repository's own tests never ran. Override any default in `pyproject.toml`:
+When the targets come from pre-commit or tox, the step records it in `targets_from`. Skipped steps are listed under `skipped_steps` with a reason. Selecting a step with `--only <step>` forces it to run; `--only tests`, `--skip tests` and `--no-tests` select the non-Python suites. A suite whose tool is not installed is skipped, the verdict is then `NOT_RUN`, not `SHIP`, and the gate exits 2, as for a Python tool that is not installed: green steps do not prove a release when the repository's own tests never ran. `--skip tests` leaves the non-Python suites out on a machine that cannot run them. Override any default in `pyproject.toml`:
 
 ```toml
 [tool.sdetkit.gate]

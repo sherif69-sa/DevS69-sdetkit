@@ -74,6 +74,9 @@ class ToolRun:
     # False when the project does not use the tool (not configured, no tests): its absence
     # leaves nothing unchecked that the project asked for.
     applies: bool = True
+    # True when the caller left the tool out (--quick skips the tests). Not in the payload:
+    # its reason says so. A tool that applies and could not run fails doctor; this one does not.
+    left_out: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -376,7 +379,9 @@ class _Runner:
             self.add(_skipped("pytest", plan.skip_reason))
             return
         if quick:
-            self.add(_not_run("pytest", "--quick skips the tests"))
+            skipped = _not_run("pytest", "--quick skips the tests")
+            skipped.left_out = True
+            self.add(skipped)
             return
         python = [env.executable]
         if "pytest" not in env.tools and not env.is_sdetkit:

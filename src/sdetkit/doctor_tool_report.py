@@ -28,12 +28,23 @@ _LABELS = {
 
 
 def attach(data: dict[str, Any], report: ToolReport, threshold: str) -> bool:
-    """Add the tool runs and findings to the payload; False when a finding fails the gate."""
+    """Add the tool runs and findings to the payload; False when they fail the gate: a
+    finding at or above the threshold, or a tool the project uses that could not run here."""
 
     data["schema_version"] = SCHEMA_VERSION
     data["tool_runs"] = [run.as_dict() for run in report.runs]
     data["findings"] = [item.as_dict() for item in report.findings]
-    return not at_or_above(report.findings, threshold)
+    return not at_or_above(report.findings, threshold) and not could_not_run(report)
+
+
+def could_not_run(report: ToolReport) -> list[ToolRun]:
+    """The tools the project uses that did not run here (not installed, could not start, stopped
+    by --timeout, pytest collected nothing) and that the caller did not leave out. They proved
+    nothing, so doctor fails, as gate fast does."""
+
+    return [
+        run for run in report.runs if run.status == NOT_RUN and run.applies and not run.left_out
+    ]
 
 
 def build_doctor_verdict(
@@ -45,6 +56,7 @@ def build_doctor_verdict(
     ran = [run for run in report.runs if run.status in (PASSED, FAILED)]
     first = report.findings[0] if report.findings else None
     next_action = f"{first.fix}; then run: {first.verify_text()}" if first else ""
+    below = [f"{_count(len(report.findings), 'problem')} below {threshold} severity"]
     if over or failed_checks:
         reasons = (
             [f"{_count(len(over), 'problem')} at or above {threshold} severity"] if over else []
@@ -53,16 +65,15 @@ def build_doctor_verdict(
         return build_verdict(
             source="doctor", decision=NO_SHIP, reasons=reasons, next_action=next_action
         )
-    if report.findings:
+    if report.findings and not could_not_run(report):
         return build_verdict(
-            source="doctor",
-            decision=REVIEW,
-            reasons=[f"{_count(len(report.findings), 'problem')} below {threshold} severity"],
-            next_action=next_action,
+            source="doctor", decision=REVIEW, reasons=below, next_action=next_action
         )
     if unchecked or not ran:
         reasons = [f"{run.tool} did not run: {run.reason}" for run in unchecked]
-        if not ran:
+        if report.findings:
+            reasons += below
+        if not any(run.applies for run in report.runs):
             reasons.append(
                 "no tool checked this project: no tests, and no ruff or mypy configuration"
             )
@@ -70,7 +81,9 @@ def build_doctor_verdict(
             source="doctor",
             decision=VERDICT_NOT_RUN,
             reasons=reasons,
-            next_action=next((run.next_command for run in unchecked if run.next_command), ""),
+            next_action=next(
+                (run.next_command for run in unchecked if run.next_command), next_action
+            ),
         )
     return build_verdict(
         source="doctor",
@@ -79,9 +92,22 @@ def build_doctor_verdict(
     )
 
 
-def next_action_card(data: dict[str, Any]) -> dict[str, str] | None:
-    """The first finding as doctor's next action, or None when there is no finding."""
+def next_action_card(data: dict[str, Any], report: ToolReport) -> dict[str, str] | None:
+    """Doctor's next action: setting up a tool that could not run when nothing outranks it, as
+    gate fast says, else the first finding, or None when there is neither."""
 
+    verdict = data.get("verdict") or {}
+    unrunnable = could_not_run(report)
+    if unrunnable and verdict.get("decision") == VERDICT_NOT_RUN:
+        first_run = unrunnable[0]
+        return {
+            "decision": "NOT_RUN",
+            "classification": "environment",
+            "first_failure": f"{first_run.tool} did not run: {first_run.reason}",
+            "affected_file": "",
+            "next_command": first_run.next_command or "python -m sdetkit doctor",
+            "authority": "review-first",
+        }
     findings = data.get("findings")
     if not isinstance(findings, list) or not findings:
         return None
