@@ -61,7 +61,7 @@ A failure that comes from the environment, not the code, reads `NOT_RUN` with `c
 
 ## One repository model
 
-`gate fast`, `doctor --ci`, `init` and `fit --root` read the repository through one model (`sdetkit.repo_model.v1`), built from the same discovery as `sdetkit adoption-surface`. It covers Python, JavaScript/TypeScript, Go, Java, Rust, .NET and C++, and GitHub Actions, GitLab CI, Jenkins, CircleCI and Azure Pipelines. Directories named `fixtures`, `node_modules`, `vendor`, `build`, `dist` and similar are not part of the model.
+`gate fast`, `doctor --ci`, `init` and `fit --root` read the repository through one model (`sdetkit.repo_model.v1`), built from the same discovery as `sdetkit adoption-surface`. It covers Python, JavaScript/TypeScript, Go, Java, Rust, .NET and C++, and GitHub Actions, GitLab CI, Jenkins, CircleCI and Azure Pipelines. Directories named `fixtures`, `node_modules`, `vendor`, `build`, `dist` and similar are not part of the model, and neither is another checkout inside the repository: a folder with its own `.git`, such as a git worktree (Claude Code keeps them in `.claude/worktrees/`) or a clone inside the clone, unless `.gitmodules` names it as a submodule. `gate fast`'s security scan leaves those checkouts out too.
 
 - `gate fast` runs each workspace's own test chain and stops running pytest in repositories without Python. The payload's `repo` field records the languages, CI systems and suites it saw.
 - `doctor --ci` accepts CI on any detected system: a CI file that runs a linter or formatter satisfies the quality group, and one that runs a security scanner satisfies the security group. The GitHub workflow names `ci.yml`, `quality.yml` and `security.yml` still count.
