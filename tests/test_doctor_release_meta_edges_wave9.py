@@ -129,19 +129,26 @@ def test_check_release_meta_ok_summary_for_version(tmp_path: Path) -> None:
     assert meta["version"] == "1.2.3"
 
 
+def test_check_release_meta_has_nothing_to_check_in_an_empty_folder(tmp_path: Path) -> None:
+    ok, summary, evidence, fix, meta = d._check_release_meta(tmp_path)
+    assert ok is True
+    assert summary == "no version, changelog or release script to check"
+    assert (evidence, fix) == ([], [])
+    assert meta == {"changelog": "", "checked": False}
+
+
 def test_check_release_meta_collects_missing_components(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname="x"\n', encoding="utf-8")
+    (tmp_path / "CHANGES.md").write_text("## 0.9.0\n", encoding="utf-8")
     ok, summary, evidence, fix, meta = d._check_release_meta(tmp_path)
     assert ok is False
     assert summary == "release metadata missing or inconsistent"
-    assert meta == {}
+    assert meta["version_source"] == "pyproject.toml"
 
-    types = {e["type"] for e in evidence}
-    assert "pyproject_version" in types
-    assert "missing_file" in types
+    assert [e["type"] for e in evidence] == ["pyproject_version"]
 
     joined = "\n".join(fix)
     assert "Set [project].version" in joined
-    assert "Add CHANGELOG.md" in joined
     # Release workflow wiring is a convention the repository has not declared.
     assert "release.yml" not in joined
 
