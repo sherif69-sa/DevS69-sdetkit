@@ -1,9 +1,10 @@
 # Doctor
 
 `sdetkit doctor` diagnoses a project. It runs the project's own linter, type checker and tests
-(ruff, mypy and pytest, configured as the project configures them), reports each problem with
-where it is, what the tool said, a fix and the command that proves the fix, and then runs the
-setup checkup (environment, packaging and repository checks).
+(ruff, mypy and pytest, configured as the project configures them, and each JavaScript or
+TypeScript, Go and Rust test suite the repository holds), reports each problem with where it is,
+what the tool said, a fix and the command that proves the fix, and then runs the setup checkup
+(environment, packaging and repository checks).
 
 ```text
 $ sdetkit doctor
@@ -39,7 +40,7 @@ verdict: NO_SHIP (2 problems at or above high severity)
 ## Commands
 
 - `sdetkit doctor`: the tools, then the setup checkup.
-- `sdetkit doctor --quick`: the linter and the type checker, without the test suite.
+- `sdetkit doctor --quick`: the linter and the type checker, without the test suites.
 - `sdetkit doctor --timeout 600`: stop any one tool that runs longer than 600 seconds (no limit
   by default).
 - `sdetkit doctor --checkup`: the setup checkup only. It runs no project code. Every SDETKit
@@ -81,8 +82,8 @@ otherwise (a project `.venv` reads as `.venv/bin/python`).
   `--timeout`, pytest collecting no test) reads `not run` with the reason and the command that
   sets up the environment. The verdict is then `NOT_RUN` and doctor exits 2, as `gate fast`
   does: nothing was proven, so a CI job that runs doctor does not pass.
-- A tool you leave out (`pytest` under `--quick`) reads `not run` too, and the verdict is
-  `NOT_RUN` when nothing else is found, but it does not fail doctor.
+- A tool you leave out (`pytest` and the other test suites under `--quick`) reads `not run` too,
+  and the verdict is `NOT_RUN` when nothing else is found, but it does not fail doctor.
 - A tool that fails without output doctor can read is a `tool_error` finding that quotes its
   output.
 - Doctor changes no source file: ruff runs with `--no-fix` even when the project sets
@@ -90,6 +91,45 @@ otherwise (a project `.venv` reads as `.venv/bin/python`).
 - Doctor sets `SDETKIT_DOCTOR_NO_TOOLS=1` for every tool it runs, and runs no tools itself while
   it is set. A test suite that runs `sdetkit doctor` then gets the checkup instead of running
   itself again.
+
+### Test suites in other languages
+
+Doctor runs each non-Python test suite that `gate fast` runs (the `tests:<ecosystem>[:<dir>]`
+steps in [cli.md](cli.md)): the workspace's own configure, build and test commands, in its own
+folder, stopping at the first that fails. It then reads what the runner printed:
+
+| Runner | What it reads |
+| --- | --- |
+| `node --test` (the TAP it prints when not on a terminal, also under `npm test`) | each failing test's file, line and error, and for an assertion on two plain values what it expected and got; a test file node could not load |
+| `cargo test` | each failing test, the line where it panicked and the panic message, and for `assert_eq!` with a literal side what it expected and got; each compile error at its place |
+| `go test` | each failing test and subtest at the line it logged, a panic at its first frame in the repository, and each compile error of a package that did not build |
+| `tsc` (when the test script runs it) | each error, as a type finding |
+
+```text
+1  FAILING TEST  src/lib.rs::tests::total_with_discount
+   src/lib.rs:12 | assert_eq!(total(&[100.0], 0.1), 90.0);
+   expected 90.0, got 99.0 from total(&[100.0], 0.1)
+   assertion `left == right` failed
+   fix: make total(&[100.0], 0.1) return 90.0, or correct the expected value
+   verify: cargo test tests::total_with_discount -- --exact
+```
+
+- The verify command runs the one failing test from the repository root: `node --test <file>`,
+  `cargo test <name> -- --exact`, `go test -run '^TestName$/^subtest$' ./<package>`. A suite in a
+  subfolder names its folder (`npm --prefix web test`, `go -C api ...`,
+  `cargo ... --manifest-path crates/core/Cargo.toml`, `mvn -f svc/pom.xml`, `gradle -p svc`,
+  `dotnet test svc`, `make -C svc`).
+- A suite that failed with nothing doctor can read (Jest, Vitest, Maven and the rest) is one
+  finding that quotes the last 20 lines of its output.
+- A suite that cannot run here reads `not run` with the reason and the command that sets it up,
+  and fails doctor as above: its tool is not installed (`install go, then: python -m sdetkit
+  doctor`), a JavaScript workspace has no `node_modules` (`npm ci && python -m sdetkit doctor`,
+  or the pnpm, Yarn or Bun install its lockfile names), the toolchain is older than the project
+  or its dependencies need (`cargo 1.75.0 is too old for the project or its dependencies:
+  feature edition2024 is required`, `go 1.21 is older than the go 1.22 that go.mod requires`),
+  the shell could not find a command the script calls, or a download failed.
+- Doctor leaves out what only looks like a suite, as `gate fast` does: npm's placeholder
+  `"test": "echo \"Error: no test specified\" && exit 1"` and a cargo-fuzz crate.
 
 ### What a failing test's finding says
 
@@ -127,8 +167,9 @@ violation is `medium`; a file ruff would reformat is `low`.
     `fix` (`text`, and `safe` when the tool certifies its fix), `verify` (the command, as a list)
     and `cause_id` (null until root causes group findings);
   - `tool_runs`: one per tool, with `status` (`passed`, `failed`, `not_run`), `command`,
-    `exit_code`, `duration_ms`, `findings`, `applies`, and `reason` and `next_command` when it did
-    not run;
+    `exit_code`, `duration_ms`, `findings`, `applies`, `reason` and `next_command` when it did
+    not run, and `working_directory` when a suite ran in a subfolder (its `tool` is the suite's
+    step, such as `tests:go` or `tests:javascript_typescript:web`);
   - `verdict`: the shared `sdetkit.verdict.v1` verdict: `NO_SHIP` when a finding is at or above
     `--fail-on` or a checkup check failed, `NOT_RUN` when a tool that applies could not run (even
     with findings below `--fail-on`), `REVIEW` when findings are all below it, `NOT_RUN` when a
