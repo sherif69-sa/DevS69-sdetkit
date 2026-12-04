@@ -70,8 +70,8 @@ otherwise (a project `.venv` reads as `.venv/bin/python`).
 
 | Tool | What doctor adds | What it reads |
 | --- | --- | --- |
-| ruff | `check --output-format json --no-fix` | each violation's code, file, line, column, message, and whether ruff marks its fix safe |
-| ruff format | `format --check` | each file it would reformat |
+| ruff | `check --output-format json --no-fix` | each violation's code, file, line, column, message, and whether ruff marks its fix safe; a syntax error however ruff codes it (`invalid-syntax`, no code, `E999`) |
+| ruff format | `format --check --output-format json` (ruff 0.12 and older: `format --check`) | each file it would reformat, with the line and column where it first differs (ruff 0.16 and later) |
 | mypy | `-O json` (mypy 1.11 and later; older versions: `--show-column-numbers --show-error-codes --no-error-summary --no-pretty`) | each error's file, line, column, code and message, with mypy's notes and hints |
 | pytest | `--junitxml=<temp file> -o junit_family=xunit1 --tb=short` | each failed test's id and file, the failing line, pytest's `E` lines, the frames below the test, and modules pytest could not collect |
 

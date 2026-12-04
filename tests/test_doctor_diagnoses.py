@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from sdetkit import doctor
+from sdetkit import doctor, doctor_tools
 from sdetkit.doctor_tools import NO_TOOLS_ENV, run_tools
 from sdetkit.tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format
 
@@ -407,6 +407,87 @@ def test_ruff_format_leaves_out_the_markdown_a_pre_commit_hook_does_not_get(
     ]
 
 
+@needs_tools
+def test_a_file_ruff_format_would_change_is_a_finding_with_its_place(
+    tmp_path: Path, run_doctor: RunDoctor
+) -> None:
+    """ruff 0.16 and later print a diff for `format --check` (the locks pin 0.17.6). Doctor
+    read it as nothing and reported one unreadable error with no file."""
+    cart = FIXED_CART.replace("return len(items)", "return len( items )")
+    root = _shop(tmp_path / "shop", cart=cart)
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    [run] = [run for run in payload["tool_runs"] if run["tool"] == "ruff format"]
+    assert (run["status"], run["read_as"]) == ("failed", "json")
+    assert "--output-format" in run["command"]
+    assert [item for item in payload["findings"] if item["kind"] == "tool_error"] == []
+    [finding] = [item for item in payload["findings"] if item["code"] == "format"]
+    assert (finding["location"]["file"], finding["location"]["line"]) == ("src/shop/cart.py", 7)
+    assert finding["fix"]["safe"] is True
+
+
+@needs_tools
+def test_a_syntax_error_is_one_high_finding_whose_verify_command_runs(
+    tmp_path: Path, run_doctor: RunDoctor
+) -> None:
+    """ruff 0.12 and later code a syntax error `invalid-syntax`. Doctor rated it medium, gave
+    it `--select invalid-syntax` (a usage error in every ruff), and added an unreadable error
+    from ruff format for the same file."""
+    root = _shop(tmp_path / "shop", cart="def total(prices:\n")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    lint = [item for item in payload["findings"] if item["tool"] == "ruff"]
+    assert [(item["code"], item["severity"], item["location"]["file"]) for item in lint] == [
+        ("syntax-error", "high", "src/shop/cart.py")
+    ]
+
+    def exit_code(command: list[str]) -> int:
+        return subprocess.run(command, cwd=root, capture_output=True, check=False).returncode
+
+    verify = lint[0]["verify"]
+    assert exit_code(verify) == 1  # fails now: the file does not parse
+    (root / "src" / "shop" / "cart.py").write_text(FIXED_CART, encoding="utf-8")
+    assert exit_code(verify) == 0
+
+
+def test_ruff_before_0_13_formats_without_the_json_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ruff 0.12 and older reject `format --output-format`: doctor runs the check again
+    without it and reads the `Would reformat:` lines."""
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    (tmp_path / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], root: Path, timeout: int | None) -> doctor_tools._Result:
+        calls.append(list(cmd))
+        if "format" not in cmd:
+            return doctor_tools._Result(0, "[]", "", 1)
+        if "--output-format" in cmd:
+            rejected = "error: unexpected argument '--output-format' found\n"
+            return doctor_tools._Result(2, "", rejected, 1)
+        return doctor_tools._Result(
+            1, "Would reformat: mod.py\n1 file would be reformatted\n", "", 1
+        )
+
+    monkeypatch.setattr(doctor_tools, "_run", fake_run)
+
+    report = run_tools(tmp_path, quick=True)
+
+    [run] = [run for run in report.runs if run.tool == "ruff format"]
+    assert (run.status, run.read_as) == ("failed", "text")
+    assert "--output-format" not in run.command
+    assert [item.file for item in report.findings if item.code == "format"] == ["mod.py"]
+    assert [cmd[cmd.index("format") :] for cmd in calls if "format" in cmd] == [
+        ["format", "--check", "--output-format", "json", "."],
+        ["format", "--check", "."],
+    ]
+
+
 def test_a_project_doctor_cannot_check_is_not_called_healthy(
     tmp_path: Path, run_doctor: RunDoctor
 ) -> None:
@@ -510,9 +591,12 @@ def test_output_in_another_format_reads_as_unreadable(tmp_path: Path) -> None:
     assert read_junit(tmp_path / "missing.xml", tmp_path, python=["python"]) is None
 
 
-def test_read_ruff_reports_a_syntax_error_as_high(tmp_path: Path) -> None:
+# ruff has coded a syntax error three ways: E999 (to 0.4), no code (0.5 to 0.11) and
+# invalid-syntax (0.12 on). `--select invalid-syntax` is a usage error in every version.
+@pytest.mark.parametrize("code", [None, "E999", "invalid-syntax"])
+def test_read_ruff_reports_a_syntax_error_as_high(tmp_path: Path, code: str | None) -> None:
     item = {
-        "code": None,
+        "code": code,
         "filename": str(tmp_path / "bad.py"),
         "location": {"row": 1, "column": 9},
         "message": "SyntaxError: Expected ')', found newline",
@@ -523,6 +607,8 @@ def test_read_ruff_reports_a_syntax_error_as_high(tmp_path: Path) -> None:
     [finding] = read_ruff(json.dumps([item]), tmp_path, ruff=["ruff"]) or []
 
     assert (finding.file, finding.severity, finding.code) == ("bad.py", "high", "syntax-error")
+    assert finding.id == "ruff:bad.py:1:9:syntax"
+    assert finding.fix.startswith("fix the syntax error")
     assert finding.verify == ("ruff", "check", "--no-fix", "bad.py")
 
 
@@ -534,6 +620,45 @@ def test_read_ruff_format_names_each_file(tmp_path: Path) -> None:
     assert [item.file for item in findings] == ["src/a.py", "tests/b.py"]
     assert all(item.fix_safe for item in findings)
     assert findings[0].verify == ("ruff", "format", "--check", "src/a.py")
+
+
+def test_read_ruff_format_reads_the_json_of_ruff_0_16_and_later(tmp_path: Path) -> None:
+    """`ruff format --check --output-format json`, as ruff 0.17.6 writes it. Without the flag
+    ruff 0.16 and later print a diff, which doctor read as nothing and reported as unreadable."""
+    unformatted = {
+        "cell": None,
+        "code": "unformatted",
+        "end_location": {"column": 5, "row": 2},
+        "filename": str(tmp_path / "scripts" / "release.py"),
+        "fix": {
+            "applicability": "safe",
+            "edits": [
+                {
+                    "content": '"a": 37, "b": 42, "c": ',
+                    "end_location": {"column": 5, "row": 2},
+                    "location": {"column": 6, "row": 1},
+                }
+            ],
+            "message": None,
+        },
+        "location": {"column": 6, "row": 1},
+        "message": "File would be reformatted",
+        "name": "unformatted",
+        "noqa_row": None,
+        "severity": "error",
+        "url": None,
+    }
+    # A file ruff cannot parse: ruff check reports it, so the format step does not again.
+    syntax = {**unformatted, "code": "invalid-syntax", "name": "invalid-syntax", "fix": None}
+    syntax["filename"] = str(tmp_path / "bad.py")
+
+    [finding] = read_ruff_format(json.dumps([unformatted, syntax]), tmp_path, ruff=["ruff"])
+
+    assert (finding.file, finding.line, finding.column) == ("scripts/release.py", 1, 6)
+    assert (finding.kind, finding.code, finding.severity) == ("format", "format", "low")
+    assert finding.id == "ruff-format:scripts/release.py"
+    assert finding.fix_safe is True
+    assert finding.verify == ("ruff", "format", "--check", "scripts/release.py")
 
 
 EDGE_TESTS = """import pytest

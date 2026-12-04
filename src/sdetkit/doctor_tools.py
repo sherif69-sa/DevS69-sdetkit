@@ -37,7 +37,7 @@ from .gates.project_env import (
     setup_command,
 )
 from .repo_model import build_repo_model
-from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format
+from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format, ruff_format_json
 
 # Doctor sets this for every tool it runs. A test suite that runs `sdetkit doctor` then gets the
 # setup checkup only, instead of running itself again.
@@ -289,16 +289,28 @@ class _Runner:
             self.add(_skipped("ruff format", plan.skip_reason))
             return
         ruff = env.runner("ruff")
-        cmd = [*ruff, "format", "--check", *plan.args]
-        shown = _display(cmd, self.root)
+        # The JSON names each file and where it first differs. Without the flag ruff 0.16 and
+        # later print a diff (or whatever `output-format` the project configures).
+        cmd = [*ruff, "format", "--check", "--output-format", "json", *plan.args]
         self.start("ruff format")
         result = self.run_command(cmd)
+        if (
+            result.exit_code == 2
+            and "unexpected argument" in result.output
+            and "--output-format" in result.output
+        ):
+            # ruff 0.12 and older have no formatter output formats: read `Would reformat:`.
+            # (0.13 to 0.15 take the flag but print those lines unless preview is on.)
+            cmd = [*ruff, "format", "--check", *plan.args]
+            result = self.run_command(cmd)
+        shown = _display(cmd, self.root)
         unrunnable = _unrunnable("ruff format", cmd[0], shown, result, setup, self.timeout)
         if unrunnable:
             self.add(unrunnable)
             return
         found = read_ruff_format(result.output, self.root, ruff=_display(ruff, self.root))
-        run = ToolRun("ruff format", PASSED, shown, read_as="text")
+        read_as = "json" if ruff_format_json(result.output) is not None else "text"
+        run = ToolRun("ruff format", PASSED, shown, read_as=read_as)
         syntax_reported = any(item.code == "syntax-error" for item in self.report.findings)
         if result.exit_code not in (0, 1) and not syntax_reported:
             # A file ruff check found unparsable makes format fail too; that is one problem.
