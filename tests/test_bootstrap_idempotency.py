@@ -39,10 +39,17 @@ def _assert_no_tracked_changes(root: Path) -> None:
     assert status == ""
 
 
-def test_bootstrap_is_idempotent_and_toolchain_works() -> None:
-    root = Path(__file__).resolve().parents[1]
+def test_bootstrap_is_idempotent_and_toolchain_works(tmp_path: Path) -> None:
+    source = Path(__file__).resolve().parents[1]
 
-    _ensure_git_clean(root)
+    _ensure_git_clean(source)
+    # Bootstrap a clone of the checkout, never the checkout itself: there it deletes and
+    # rebuilds the .venv that other tests, and `gate fast` (which runs the project's .venv),
+    # are using at that moment.
+    root = tmp_path / "repo"
+    head = _run(["git", "rev-parse", "HEAD"], cwd=source).strip()
+    _run(["git", "clone", "--quiet", "--no-checkout", str(source), str(root)], cwd=tmp_path)
+    _run(["git", "checkout", "--quiet", "--detach", head], cwd=root)
 
     for _ in range(2):
         _run(["bash", "scripts/bootstrap.sh"], cwd=root)
