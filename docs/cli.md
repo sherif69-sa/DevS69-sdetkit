@@ -27,10 +27,21 @@ This is the primary product path for first-time adoption and release-confidence 
 | `ruff`, `ruff_format` | ruff is configured (`[tool.ruff]`, `ruff.toml`, or a pre-commit ruff hook) | `ruff check .` / `ruff format --check .`, the whole project as your ruff configuration scopes it (its `include`, `exclude` and `extend-exclude`, `.gitignore`, ruff's default excludes); when the pre-commit ruff hook or the config's top level sets `files` or `exclude`, exactly the files pre-commit would pass to that hook; with a pre-commit ruff hook that sets neither, `.` without Markdown (`--extend-exclude=*.md`), as pre-commit passes that hook Python files |
 | `mypy` | mypy is configured (`[tool.mypy]`, `mypy.ini`, or `setup.cfg [mypy]`) | `mypy` with your configured `files`; else the files and arguments of your pre-commit mypy hook (mirrors-mypy's, or a local hook whose `entry` runs mypy, such as `uv run mypy typer`); else each `mypy ...` command in `tox.ini`; else `mypy src` |
 | `pytest` | the repository has Python and tests are detected (`tests/`, `test/`, or pytest config) | `pytest -q` |
+| `lint:`, `format:`, `types:javascript_typescript[:<dir>]` | a JavaScript/TypeScript workspace's `package.json` has a lint, format-check or type-check script | the workspace's own script, run with its package manager: `npm run lint`, `pnpm run check:format`, `yarn run typecheck` (see below) |
 | `tests:<ecosystem>[:<dir>]` | the repository model found a non-Python test suite | the workspace's own chain, for example `go test ./...`, `npm test`, `cargo test`, `mvn test`, `dotnet test`, or `cmake --preset` → `cmake --build` → `ctest` |
 | `ci_templates` | opted in | SDETKit CI template validation |
 
-When the targets come from pre-commit or tox, the step records it in `targets_from`. Skipped steps are listed under `skipped_steps` with a reason. Selecting a step with `--only <step>` forces it to run; `--only tests`, `--skip tests` and `--no-tests` select the non-Python suites. A suite whose tool is not installed is skipped, the verdict is then `NOT_RUN`, not `SHIP`, and the gate exits 2, as for a Python tool that is not installed: green steps do not prove a release when the repository's own tests never ran. `--skip tests` leaves the non-Python suites out on a machine that cannot run them. Override any default in `pyproject.toml`:
+When the targets come from pre-commit or tox, the step records it in `targets_from`. Skipped steps are listed under `skipped_steps` with a reason. Selecting a step with `--only <step>` forces it to run; `--only tests`, `--skip tests` and `--no-tests` select the non-Python suites, and `lint`, `format` and `types` the check scripts (`--skip types`, `--only lint,format`). A suite or check whose tool is not installed is skipped, the verdict is then `NOT_RUN`, not `SHIP`, and the gate exits 2, as for a Python tool that is not installed: green steps do not prove a release when the repository's own tests and checks never ran. `--skip tests` leaves the non-Python suites out on a machine that cannot run them.
+
+A check script is the first of these names that `package.json` defines, so a project's own command is what runs:
+
+| Step | Script names, in the order they are tried |
+| --- | --- |
+| `lint:` | `lint`, `lint:check`, `check:lint`, `eslint` |
+| `format:` | `format:check`, `check:format`, `fmt:check`, `check:fmt`, `prettier:check`, `check:prettier`, `format-check`, `check-format` |
+| `types:` | `typecheck`, `type-check`, `types`, `check:types`, `check:type`, `types:check`, `type:check`, `check-types`, `tsc` |
+
+A script that changes files or never ends is not a check: one whose command, or a script it runs (`npm run lint:js`, `run-s lint:*`), has `--fix`, `--write`, `--watch` or `-w` is passed over for the next name. The package manager is the workspace's `packageManager`, else the lockfile in the workspace or the nearest folder above it (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `package-lock.json`), else npm. A workspace that declares dependencies needs them installed (`node_modules` in it or a folder above it, or Yarn's `.pnp.cjs`); otherwise its checks do not run and say `its dependencies are not installed (no node_modules): run npm install`. When a check fails, the next action names the first eslint error (`lib/option.js:379:7 error ... (no-unused-vars)`) or the first file `prettier --check` would change, and the command to re-run is the script itself. Override any default in `pyproject.toml`:
 
 ```toml
 [tool.sdetkit.gate]

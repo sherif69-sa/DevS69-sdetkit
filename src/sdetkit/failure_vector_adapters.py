@@ -18,6 +18,15 @@ from sdetkit.safety_gate import evaluate_failure_vector
 
 TS_ERROR = re.compile(r"(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx))\(\d+,\d+\): error (?P<check>TS\d+):")
 JS_LOCATION = re.compile(r"(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx)):\d+:\d+\s+error\s+(?P<check>.+)")
+# eslint's default (stylish) output: each file on a line of its own, then its problems under it.
+ESLINT_FILE = re.compile(r"^(?P<path>[^\s>].*\.(?:[cm]?[jt]sx?|vue|svelte))$")
+ESLINT_PROBLEM = re.compile(
+    r"^\s+(?P<line>\d+):(?P<col>\d+)\s+error\s+(?P<message>.+?)(?:\s{2,}(?P<rule>[@\w/-]+))?$"
+)
+# The one-line form a stylish problem is read as (the path may hold a drive letter).
+ESLINT_LINE = re.compile(r"^(?P<path>.+?):\d+:\d+ error (?P<check>.+)$")
+# `prettier --check`: each file it would change, then a closing line that names no file.
+PRETTIER_FILE = re.compile(r"^\[warn\] (?P<path>\S+)$")
 JS_TEST = re.compile(
     r"^(?:FAIL|\u276F)\s+(?P<path>[\w./-]+\.(?:test|spec)\.(?:ts|tsx|js|jsx))",
     re.MULTILINE,
@@ -342,7 +351,9 @@ def _detect(log_text: str) -> str:
     lower = log_text.lower()
     if TS_ERROR.search(log_text) or JS_LOCATION.search(log_text) or JS_TEST.search(log_text):
         return "javascript_typescript"
-    if any(token in lower for token in ("jest", "vitest", "eslint", "tsc --noemit")):
+    if any(token in lower for token in ("jest", "vitest", "eslint", "prettier", "tsc --noemit")):
+        return "javascript_typescript"
+    if _eslint_stylish(log_text):
         return "javascript_typescript"
     if _looks_like_rust(log_text):
         return "rust"
@@ -373,10 +384,22 @@ def _javascript_result(
         return _result(
             log_text, check, log_url, environment, match, "type", "typescript", "npx tsc --noEmit"
         )
-    match = JS_LOCATION.search(log_text)
+    match = JS_LOCATION.search(log_text) or _eslint_stylish(log_text)
     if match:
         return _result(
             log_text, check, log_url, environment, match, "lint", "eslint", "npx eslint ."
+        )
+    match = _prettier_check(log_text)
+    if match:
+        return _result(
+            log_text,
+            check,
+            log_url,
+            environment,
+            match,
+            "formatter_only",
+            "prettier",
+            "npx prettier --check .",
         )
     match = JS_TEST.search(log_text)
     if match or "assertionerror" in lower or "test failed" in lower:
@@ -390,6 +413,36 @@ def _javascript_result(
         environment,
         "javascript_failure_not_classified",
     )
+
+
+def _eslint_stylish(log_text: str) -> re.Match[str] | None:
+    """The first error of eslint's stylish output, read as one line: path:line:col error."""
+
+    path = ""
+    for line in log_text.splitlines():
+        found = ESLINT_FILE.match(line.rstrip())
+        if found:
+            path = found["path"]
+            continue
+        problem = ESLINT_PROBLEM.match(line)
+        if path and problem:
+            rule = f" ({problem['rule']})" if problem["rule"] else ""
+            return ESLINT_LINE.match(
+                f"{path}:{problem['line']}:{problem['col']} error {problem['message']}{rule}"
+            )
+        if not line.strip():
+            path = ""
+    return None
+
+
+def _prettier_check(log_text: str) -> re.Match[str] | None:
+    """The first file `prettier --check` would reformat."""
+
+    for line in log_text.splitlines():
+        found = PRETTIER_FILE.match(line.strip())
+        if found:
+            return found
+    return None
 
 
 def _go_result(

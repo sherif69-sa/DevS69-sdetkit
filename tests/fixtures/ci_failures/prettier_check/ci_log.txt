@@ -1,0 +1,10 @@
+$ npm run format:check
+
+> shop@1.0.0 format:check
+> prettier --check .
+
+Checking formatting...
+[warn] src/cart.js
+[warn] src/price.ts
+[warn] Code style issues found in 2 files. Run Prettier with --write to fix.
+Process completed with exit code 1
