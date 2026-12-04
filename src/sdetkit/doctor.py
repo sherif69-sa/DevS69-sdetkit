@@ -221,6 +221,99 @@ def _project_version_from_pyproject(root: Path) -> tuple[str | None, str | None]
     return version.strip(), None
 
 
+# Where projects keep their release notes, most common first.
+_CHANGELOG_NAMES = (
+    "CHANGELOG.md",
+    "CHANGES.md",
+    "HISTORY.md",
+    "NEWS.md",
+    "RELEASE_NOTES.md",
+    "RELEASES.md",
+    "CHANGELOG.rst",
+    "CHANGES.rst",
+    "HISTORY.rst",
+    "NEWS.rst",
+    "CHANGELOG.txt",
+    "CHANGES.txt",
+    "HISTORY.txt",
+    "NEWS.txt",
+    "CHANGELOG",
+    "CHANGES",
+    "HISTORY",
+    "NEWS",
+)
+
+
+def _release_version(root: Path) -> tuple[str | None, str, str | None]:
+    """The version the project releases, the file it comes from, and why it is missing.
+
+    A version computed at build time (PEP 621 `dynamic`, setup.py) or taken from git tags (Go)
+    is not missing: there is just no fixed version to look up in the changelog. A project
+    with no manifest at all has no version to check.
+    """
+
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            payload = _toml.loads(pyproject.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return None, "pyproject.toml", f"pyproject.toml parse failed: {exc}"
+        project = payload.get("project") if isinstance(payload, dict) else None
+        if isinstance(project, dict):
+            version = project.get("version")
+            if isinstance(version, str) and version.strip():
+                return version.strip(), "pyproject.toml", None
+            dynamic = project.get("dynamic")
+            if isinstance(dynamic, list) and "version" in dynamic:
+                return None, "pyproject.toml", None
+            return None, "pyproject.toml", "[project].version is missing"
+    for name in _LEGACY_PYTHON_PROJECT_FILES:
+        if (root / name).is_file():
+            return None, name, None
+    cargo = root / "Cargo.toml"
+    if cargo.is_file():
+        try:
+            manifest = _toml.loads(cargo.read_text(encoding="utf-8"))
+        except Exception:
+            return None, "Cargo.toml", None
+        package = manifest.get("package") if isinstance(manifest, dict) else None
+        workspace = manifest.get("workspace") if isinstance(manifest, dict) else None
+        shared = workspace.get("package") if isinstance(workspace, dict) else None
+        for table in (package, shared):
+            version = table.get("version") if isinstance(table, dict) else None
+            if isinstance(version, str) and version.strip():
+                return version.strip(), "Cargo.toml", None
+        return None, "Cargo.toml", None
+    package_json = root / "package.json"
+    if package_json.is_file():
+        try:
+            manifest = json.loads(package_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, "package.json", None
+        version = manifest.get("version") if isinstance(manifest, dict) else None
+        if isinstance(version, str) and version.strip():
+            return version.strip(), "package.json", None
+        return None, "package.json", None
+    return None, "", None
+
+
+def _changelog_mentions(text: str, version: str) -> bool:
+    """Whether the changelog has a heading for `version`: `## [1.2.3] - 2026-01-15`,
+    `## v1.2.3`, `## Version 1.2.3`, or a reStructuredText title `Version 1.2.3`. A
+    development or pre-release version (`8.6.0.dev`, `2.0.0-rc.1`) also counts under the
+    release it leads to."""
+
+    release = re.match(r"\d+(?:\.\d+)*", version)
+    candidates = [re.escape(version)]
+    if release and release.group(0) != version:
+        candidates.append(re.escape(release.group(0)))
+    pattern = re.compile(
+        rf"^(?:#+[ \t]*)?\[?(?:(?:version|release)[ \t]+)?v?(?:{'|'.join(candidates)})(?![\w.-])",
+        re.M | re.I,
+    )
+    return bool(pattern.search(text))
+
+
 def _release_tag_check_script(root: Path) -> str:
     """Return ``[tool.sdetkit.doctor] release_tag_check_script`` when declared."""
 
@@ -245,33 +338,35 @@ def _check_release_meta(
     fix: list[str] = []
     meta: dict[str, Any] = {}
 
-    version, verr = _project_version_from_pyproject(root)
+    version, source, verr = _release_version(root)
     if verr:
         evidence.append({"type": "pyproject_version", "message": verr, "path": "pyproject.toml"})
-        fix.append("Set [project].version in pyproject.toml.")
-    else:
-        meta["version"] = version
-
-    changelog = root / "CHANGELOG.md"
-    if not changelog.exists():
-        evidence.append(
-            {"type": "missing_file", "message": "CHANGELOG.md is missing", "path": "CHANGELOG.md"}
+        fix.append(
+            "Fix pyproject.toml syntax."
+            if verr.startswith("pyproject.toml parse failed")
+            else "Set [project].version in pyproject.toml, or list it in [project].dynamic."
         )
-        fix.append("Add CHANGELOG.md with a version heading for the current release.")
-    elif version:
+    if version:
+        meta["version"] = version
+    if source:
+        meta["version_source"] = source
+
+    # Release notes may live in a changelog file or elsewhere (GitHub releases, the docs):
+    # a changelog that exists must cover the version; none at all is not a failure.
+    changelog = next((root / name for name in _CHANGELOG_NAMES if (root / name).is_file()), None)
+    meta["changelog"] = changelog.name if changelog else ""
+    if changelog is not None and version:
         text = changelog.read_text(encoding="utf-8", errors="replace")
-        # Accept Keep a Changelog headings such as "## [1.2.3] - 2026-01-15".
-        pat = re.compile(rf"^##\s+\[?v?{re.escape(version)}\]?(?:\s|$)", re.M)
-        if not pat.search(text):
+        if not _changelog_mentions(text, version):
             evidence.append(
                 {
                     "type": "changelog",
                     "message": f"missing changelog heading for {version}",
-                    "path": "CHANGELOG.md",
+                    "path": changelog.name,
                 }
             )
             fix.append(
-                f"Add a CHANGELOG.md heading for {version} (e.g., ## [{version}] or ## v{version})."
+                f"Add a {changelog.name} heading for {version} (e.g., ## [{version}] or ## v{version})."
             )
 
     # The release workflow/tag-check wiring is a repository convention, so it is
@@ -315,12 +410,20 @@ def _check_release_meta(
             fix.append(f"Add {tag_check_script} used by the release workflow.")
 
     ok = not bool(evidence)
-    if ok and version:
-        summary = f"release metadata present for v{version}"
-    elif ok:
-        summary = "release metadata present"
-    else:
+    # Nothing declares a version, a changelog or a release script: nothing to check.
+    meta["checked"] = bool(source or changelog is not None or tag_check_script)
+    if not ok:
         summary = "release metadata missing or inconsistent"
+    elif not meta["checked"]:
+        summary = "no version, changelog or release script to check"
+    elif version:
+        summary = f"release metadata present for v{version}"
+        if changelog is None:
+            summary += "; no changelog file"
+    elif changelog is not None:
+        summary = f"release metadata present; no fixed version to look up in {changelog.name}"
+    else:
+        summary = "release metadata present; no fixed version and no changelog file"
     return ok, summary, evidence, fix, meta
 
 
@@ -925,10 +1028,11 @@ def _run_selected_checks(
             summary=rel_summary,
             evidence=rel_ev,
             fix=rel_fix,
-            skipped=False,
+            skipped=not rel_meta.get("checked", True),
             meta=rel_meta,
         )
-        score_items.append(rel_ok)
+        if _check_ran(data["checks"]["release_meta"]):
+            score_items.append(rel_ok)
 
     if ns.ascii and _is_selected("ascii"):
         bad, bad_err = _scan_non_ascii(root)
