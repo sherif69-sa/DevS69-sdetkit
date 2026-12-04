@@ -454,6 +454,44 @@ def test_a_syntax_error_is_one_high_finding_whose_verify_command_runs(
     assert exit_code(verify) == 0
 
 
+@needs_tools
+def test_mypy_runs_as_the_repositorys_local_pre_commit_hook_runs_it(
+    tmp_path: Path, run_doctor: RunDoctor
+) -> None:
+    """fastapi/typer type-checks `typer` with a local hook, `entry: uv run mypy typer`. Doctor
+    missed the hook, ran `mypy .` and reported 13 errors in docs_src/ and scripts/."""
+    root = tmp_path / "typer"
+    (root / "typer").mkdir(parents=True)
+    (root / "docs_src" / "tutorial001").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "typer"\nversion = "0.1.0"\n\n[tool.mypy]\nstrict = true\n',
+        encoding="utf-8",
+    )
+    (root / "typer" / "__init__.py").write_text(
+        'def greet(name: str) -> str:\n    return f"hi {name}"\n', encoding="utf-8"
+    )
+    # A docs example that imports a sibling module by name: `mypy .` cannot find it.
+    (root / "docs_src" / "tutorial001" / "main.py").write_text("import items\n", "utf-8")
+    (root / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "-   repo: local\n"
+        "    hooks:\n"
+        "      - id: local-mypy\n"
+        "        entry: uv run mypy typer\n"
+        "        language: unsupported\n"
+        "        pass_filenames: false\n",
+        encoding="utf-8",
+    )
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    [run] = [run for run in payload["tool_runs"] if run["tool"] == "mypy"]
+    assert run["status"] == "passed"
+    assert run["command"][-3:] == ["typer", "-O", "json"]
+    assert [item for item in payload["findings"] if item["tool"] == "mypy"] == []
+
+
 def test_ruff_before_0_13_formats_without_the_json_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

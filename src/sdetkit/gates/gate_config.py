@@ -25,6 +25,7 @@ from .._toml import loads as _toml_loads
 from ..repo_model import RepoModel, TestSuite
 from .repo_commands import (
     MIRRORS_MYPY_DEFAULT_ARGS,
+    entry_args,
     hook_args,
     narrows_files,
     passes_filenames,
@@ -218,19 +219,23 @@ def plan_mypy(
     if declares_files:
         return StepPlan(())
     # No `files`: run mypy the way the repository runs it, before falling back to `src`.
-    hook = pre_commit_hook(root, {"mypy"})
-    if hook is not None and not passes_filenames(hook):
-        # `pass_filenames: false`: pre-commit runs the hook's arguments as they are.
-        args = hook_args(hook, ())
-        if any(not arg.startswith("-") for arg in args):
-            return StepPlan(args, source="pre-commit mypy hook")
-    elif hook is not None:
-        files = pre_commit_files(root, hook)
-        if files:
-            return StepPlan(
-                (*hook_args(hook, MIRRORS_MYPY_DEFAULT_ARGS), *files),
-                source="pre-commit mypy hook",
-            )
+    # The hook is mirrors-mypy's (`id: mypy`) or a local one whose entry runs mypy
+    # (`entry: uv run mypy typer`); pre-commit runs `entry args [files]`.
+    hook = pre_commit_hook(root, {"mypy"}, runs="mypy")
+    if hook is not None:
+        label = f"pre-commit {hook.get('id')} hook"
+        entry = entry_args(hook, "mypy")
+        # mirrors-mypy's entry is in its own repository, with default arguments of its own.
+        defaults = MIRRORS_MYPY_DEFAULT_ARGS if entry is None else ()
+        if not passes_filenames(hook):
+            # `pass_filenames: false`: pre-commit runs the hook's arguments as they are.
+            args = (*(entry or ()), *hook_args(hook, ()))
+            if any(not arg.startswith("-") for arg in args):
+                return StepPlan(args, source=label)
+        else:
+            files = pre_commit_files(root, hook)
+            if files:
+                return StepPlan((*(entry or ()), *hook_args(hook, defaults), *files), source=label)
     tox_commands = [args for args in tox_mypy_commands(root) if args]
     if tox_commands:
         return StepPlan(tox_commands[0], more=tuple(tox_commands[1:]), source="tox.ini")

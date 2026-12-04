@@ -26,7 +26,7 @@ _POSARGS = re.compile(r"\{posargs(?::(?P<default>[^}]*))?\}")
 
 
 _KEY = re.compile(r"^(?P<indent>\s*)(?P<dash>-\s+)?(?P<key>[A-Za-z_][\w-]*):(?:\s+(?P<value>.*))?$")
-_PRE_COMMIT_KEYS = {"files", "exclude", "args", "id", "pass_filenames"}
+_PRE_COMMIT_KEYS = {"files", "exclude", "args", "id", "entry", "pass_filenames"}
 
 
 def _unquote(text: str) -> str:
@@ -74,7 +74,7 @@ def read_pre_commit(text: str) -> dict[str, Any]:
     """The parts of a pre-commit config the gate reads, without a YAML dependency.
 
     Returns the top-level ``files``/``exclude`` and a ``hooks`` list of dicts with each
-    hook's ``id``, ``files``, ``exclude``, ``args`` and ``pass_filenames``. Block scalars (``|``, ``>``), flow
+    hook's ``id``, ``entry``, ``files``, ``exclude``, ``args`` and ``pass_filenames``. Block scalars (``|``, ``>``), flow
     and block lists, quoting and comments are handled; anything else is ignored.
     """
 
@@ -145,12 +145,42 @@ def _load_pre_commit(root: Path) -> dict[str, Any] | None:
         return None
 
 
-def pre_commit_hook(root: Path, hook_ids: set[str]) -> dict[str, Any] | None:
-    """The first hook in .pre-commit-config.yaml whose id is one of ``hook_ids``."""
+def pre_commit_hook(
+    root: Path, hook_ids: set[str], *, runs: str | None = None
+) -> dict[str, Any] | None:
+    """The first hook in .pre-commit-config.yaml whose id is one of ``hook_ids``, or whose
+    ``entry`` runs the tool ``runs`` (a local hook: ``entry: uv run mypy typer``)."""
 
     for hook in (_load_pre_commit(root) or {}).get("hooks") or []:
-        if hook.get("id") in hook_ids:
+        if hook.get("id") in hook_ids or (runs and entry_args(hook, runs) is not None):
             return dict(hook)
+    return None
+
+
+# Commands that run the rest of their arguments in the project's environment.
+_RUNNERS = {"uv", "poetry", "pdm", "hatch", "rye", "pipenv"}
+
+
+def entry_args(hook: dict[str, Any], tool: str) -> tuple[str, ...] | None:
+    """The arguments a hook's ``entry`` gives ``tool``: ``("typer",)`` for ``uv run mypy
+    typer``. None when the entry does not run ``tool`` itself (a shell, a daemon, another tool).
+    """
+
+    entry = hook.get("entry")
+    if not isinstance(entry, str):
+        return None
+    try:
+        words = shlex.split(entry)
+    except ValueError:
+        return None
+    if len(words) >= 2 and words[0] in _RUNNERS and words[1] == "run":
+        words = words[2:]
+        while words and words[0].startswith("-"):  # `uv run --frozen mypy`
+            words = words[1:]
+    if len(words) >= 3 and Path(words[0]).name.startswith("python") and words[1] == "-m":
+        words = words[2:]
+    if words and Path(words[0]).name in {tool, f"{tool}.exe"}:
+        return tuple(words[1:])
     return None
 
 
