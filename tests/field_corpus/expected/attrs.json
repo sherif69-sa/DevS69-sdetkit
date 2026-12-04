@@ -1,0 +1,89 @@
+{
+  "commit": "cfc9a33b8f8624b8d02075b18a1984fa2f367377",
+  "doctor": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "failed_checks": [],
+    "findings": [
+      {
+        "count": 3,
+        "file": "tests/test_packaging.py",
+        "kind": "test",
+        "tool": "pytest"
+      }
+    ],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff check --output-format json --no-fix .",
+        "status": "passed",
+        "tool": "ruff"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m ruff format --check --output-format json .",
+        "status": "passed",
+        "tool": "ruff format"
+      },
+      {
+        "applies": true,
+        "cmd": "<sdetkit-python> -m mypy typing_tests --python-executable=<repo>/.venv/bin/python -O json",
+        "reason": "mypy is not installed in the interpreter that ran it (<sdetkit-python>)",
+        "status": "not_run",
+        "tool": "mypy"
+      },
+      {
+        "applies": true,
+        "cmd": "<repo>/.venv/bin/python -m pytest -q",
+        "status": "failed",
+        "tool": "pytest"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "failed_steps": [
+      "mypy",
+      "pytest"
+    ],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff check .",
+        "id": "ruff",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m ruff format --check .",
+        "id": "ruff_format",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m mypy typing_tests python",
+        "id": "mypy",
+        "status": "not_run"
+      },
+      {
+        "cmd": "python -m pytest -q",
+        "id": "pytest",
+        "status": "failed"
+      }
+    ]
+  },
+  "name": "attrs",
+  "repository": "https://github.com/python-attrs/attrs",
+  "schema_version": "sdetkit.field_corpus.record.v1"
+}

@@ -1,0 +1,86 @@
+{
+  "commit": "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe",
+  "doctor": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_checks": [],
+    "findings": [],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff"
+      },
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff format"
+      },
+      {
+        "applies": false,
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)",
+        "status": "not_run",
+        "tool": "mypy"
+      },
+      {
+        "applies": false,
+        "reason": "no Python detected (repository languages: rust)",
+        "status": "not_run",
+        "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": "cargo test",
+        "status": "passed",
+        "tool": "tests:rust"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      },
+      {
+        "id": "ruff",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "ruff_format",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "mypy",
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)"
+      },
+      {
+        "id": "pytest",
+        "reason": "no Python detected (repository languages: rust)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "cargo test",
+        "id": "tests:rust",
+        "status": "passed",
+        "working_directory": "."
+      }
+    ]
+  },
+  "name": "semver",
+  "repository": "https://github.com/dtolnay/semver",
+  "schema_version": "sdetkit.field_corpus.record.v1"
+}

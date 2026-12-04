@@ -101,6 +101,25 @@ python -m pip install --no-deps --no-build-isolation -e .
 python tools/enforce_branch_protection.py \
 ```
 
+## `.github/workflows/field-corpus.yml`
+
+Local equivalent command (Linux or WSL, with git, network access, and Node 22, Go 1.25 and
+Rust 1.100.1 for the entries that need them):
+
+```bash
+python -m pip install --require-hashes -r locks/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
+python scripts/field_corpus.py --only click
+```
+
+Each matrix job runs one entry of `tests/field_corpus/corpus.toml` and fails when its reduced
+record differs from `tests/field_corpus/expected/<name>.json`. The job uploads
+`field-corpus-<name>` (the record, the raw reports, the installed versions, the logs and the
+diff). Python entries install with `tests/field_corpus/constraints/<name>.txt` as
+`PIP_CONSTRAINT`. After an intended change, `--update` rewrites the expected files;
+`--from-raw --out-dir <artifact>` makes them from a workflow run's artifact. See
+`docs/field-corpus.md`.
+
 ## `.github/workflows/first-proof.yml`
 
 Local equivalent command:
