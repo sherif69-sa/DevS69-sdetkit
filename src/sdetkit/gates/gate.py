@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -92,18 +93,39 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _launchable(cmd: list[str]) -> list[str]:
+    """The command with its program found on PATH. On Windows `npm`, `pnpm`, `yarn` and other
+    launchers are `.cmd` files, which only a PATH lookup that tries PATHEXT finds; started by
+    their bare name, Windows cannot find them."""
+
+    if not cmd or "/" in cmd[0] or "\\" in cmd[0]:
+        return cmd
+    found = shutil.which(cmd[0])
+    return [found, *cmd[1:]] if found else cmd
+
+
 def _run(cmd: list[str], cwd: Path) -> dict[str, Any]:
     started = time.time()
-    # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
-    proc = subprocess.run(
-        cmd,
-        cwd=cwd,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    try:
+        # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
+        proc = subprocess.run(
+            _launchable(cmd),
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:  # the program is gone or cannot be started: the step fails, not the gate
+        return {
+            "cmd": cmd,
+            "rc": 127,
+            "ok": False,
+            "duration_ms": int((time.time() - started) * 1000),
+            "stdout": "",
+            "stderr": f"{cmd[0] if cmd else 'the command'} could not start: {exc}\n",
+        }
     dur_ms = int((time.time() - started) * 1000)
     return {
         "cmd": cmd,

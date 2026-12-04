@@ -41,6 +41,7 @@
 
 ### Fixed
 
+- **`gate fast` runs npm, pnpm and Yarn suites on Windows.** On Windows those launchers are `.cmd` files, which Windows cannot start by the bare name the suite's command uses, so `gate fast` on any repository whose tests run `npm test` stopped with a `FileNotFoundError` traceback (exit 1). Each command's program is now found on `PATH` first, as doctor already does, and a program that cannot start fails its step with exit 127 and the reason, not the whole gate.
 - **doctor reads ruff 0.12 and later.** Two misreadings, both with the ruff the locks pin (0.17.6):
   - **A file ruff format would change** read as one unreadable `ruff format` error with no file, because ruff 0.16 and later print a diff for `format --check`. Doctor now asks for `--output-format json` and reports each file with the line and column where it first differs. A ruff before 0.13, which has no formatter output formats, is run again without the flag and read from its `Would reformat:` lines, as before.
   - **A syntax error** read as a medium lint violation with the code `invalid-syntax`, ruff's code for it since 0.12. Its verify command `ruff check --select invalid-syntax` was a usage error in every ruff version, and ruff format added an unreadable error for the same file. It is one high `syntax-error` finding again, whichever way ruff codes it (`invalid-syntax`, no code, or `E999`).
