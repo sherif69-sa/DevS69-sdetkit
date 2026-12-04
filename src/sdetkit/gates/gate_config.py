@@ -15,6 +15,7 @@ Selecting a step explicitly (``--only <step>``) forces it to run.
 from __future__ import annotations
 
 import configparser
+import json
 import shlex
 import shutil
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .._toml import loads as _toml_loads
-from ..repo_model import RepoModel, TestSuite
+from ..repo_model import CheckScript, RepoModel, TestSuite
 from .repo_commands import (
     MIRRORS_MYPY_DEFAULT_ARGS,
     entry_args,
@@ -204,6 +205,44 @@ def plan_suite(root: Path, suite: TestSuite) -> StepPlan:
         if not executable or not (local or shutil.which(executable)):
             return StepPlan(skip_reason=f"{executable or 'command'} is not installed")
     return StepPlan(suite.commands)
+
+
+def _node_dependencies_installed(root: Path, workdir: Path) -> bool:
+    """A workspace that declares dependencies has them in node_modules (its own or one above it
+    in the repository) or in Yarn Plug'n'Play's `.pnp.cjs`."""
+
+    try:
+        manifest = json.loads((workdir / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(manifest, dict) or not any(
+        manifest.get(key) for key in ("dependencies", "devDependencies")
+    ):
+        return True
+    top = root.resolve()
+    folder = workdir.resolve()
+    while True:
+        if any((folder / name).exists() for name in ("node_modules", ".pnp.cjs", ".pnp.js")):
+            return True
+        if folder == top or folder.parent == folder:
+            return False
+        folder = folder.parent
+
+
+def plan_check(root: Path, check: CheckScript) -> StepPlan:
+    """Run a check script the project defines (lint, format, types), or say why it cannot run."""
+
+    workdir = root / check.working_directory
+    if not workdir.is_dir():
+        return StepPlan(skip_reason=f"working directory {check.working_directory} is missing")
+    runner = (check.argv() or [""])[0]
+    if not runner or not shutil.which(runner):
+        return StepPlan(skip_reason=f"{runner or 'command'} is not installed")
+    if not _node_dependencies_installed(root, workdir):
+        return StepPlan(
+            skip_reason=f"its dependencies are not installed (no node_modules): run {runner} install"
+        )
+    return StepPlan((check.command,))
 
 
 def plan_mypy(

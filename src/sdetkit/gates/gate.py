@@ -15,7 +15,14 @@ from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import build_repo_model
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
-from .gate_config import load_gate_config, plan_mypy, plan_pytest, plan_ruff, plan_suite
+from .gate_config import (
+    load_gate_config,
+    plan_check,
+    plan_mypy,
+    plan_pytest,
+    plan_ruff,
+    plan_suite,
+)
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
     ProjectPython,
@@ -37,8 +44,13 @@ AVAILABLE_STEPS = [
     "ruff_format",
     "mypy",
     "pytest",
+    "lint",
+    "format",
+    "types",
     "tests",
 ]
+# Steps that run a workspace's own command there: its check scripts and its test suite.
+_WORKSPACE_STEP_PREFIXES = ("lint:", "format:", "types:", "tests:")
 
 
 def _normalize_gate_payload(payload: dict[str, object]) -> dict[str, object]:
@@ -263,6 +275,17 @@ def _nested_next_action(step: dict[str, Any] | None) -> dict[str, str] | None:
 _NEXT_ACTION_KEYS = ("classification", "first_failure", "affected_file", "next_command")
 
 
+def _inside_root(path: str, root: object) -> str:
+    """A tool's absolute path (eslint prints them) as the repository-relative path."""
+
+    if not path or not isinstance(root, str) or not root or not Path(path).is_absolute():
+        return path
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return path
+
+
 def _next_action_card(payload: dict[str, Any]) -> dict[str, str]:
     profile = str(payload.get("profile", "fast") or "fast")
     ok = coerce_bool(payload.get("ok"), default=False)
@@ -335,8 +358,12 @@ def _next_action_card(payload: dict[str, Any]) -> dict[str, str]:
         vector = extract_ecosystem_failure_vector(log_text, check=first_step_id).vector
         classification = vector.failure_class or "unknown"
         first_failure = vector.actual_failure or vector.first_failing_line or first_step_id
-        affected_file = vector.affected_files[0] if vector.affected_files else ""
-        if vector.local_repro_command:
+        affected_file = _inside_root(
+            vector.affected_files[0] if vector.affected_files else "", payload.get("root")
+        )
+        # A workspace's own command (`npm run lint`, run in its folder) already replays the
+        # failure; the log's generic repro (`npx eslint .`) would not run there.
+        if vector.local_repro_command and not first_step_id.startswith(_WORKSPACE_STEP_PREFIXES):
             next_command = vector.local_repro_command
             # The gate may have run in another repository or interpreter. The
             # follow-up must replay there too, not in the caller's directory.
@@ -593,7 +620,7 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
         if step.get("environment_problem"):
             recommendations.append(str(step.get("next_command") or ""))
             continue
-        if step_id.startswith("tests:"):
+        if step_id.startswith(_WORKSPACE_STEP_PREFIXES):
             command = shlex.join(str(token) for token in step.get("cmd") or [])
             workdir = str(step.get("working_directory") or ".")
             recommendations.append(command if workdir == "." else f"cd {workdir} && {command}")
@@ -696,6 +723,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
         ns.no_mypy = True
         ns.no_pytest = True
         ns.no_tests = True
+        ns.no_checks = True
 
     unknown = sorted((only | skip) - set(AVAILABLE_STEPS))
     if unknown:
@@ -783,6 +811,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
             ns.no_mypy = True
             ns.no_pytest = True
             ns.no_tests = True
+            ns.no_checks = True
 
     if not ns.no_doctor and should_run("doctor"):
         if gate_profile == "adoption":
@@ -900,6 +929,22 @@ def _run_fast(ns: argparse.Namespace) -> int:
     _mark_checkout_problem(steps, root, env, setup_then_rerun)
 
     unrunnable: list[dict[str, str]] = []
+    for check in () if getattr(ns, "no_checks", False) else model.check_scripts:
+        if not should_run(check.kind):
+            continue
+        check_plan = plan_check(root, check)
+        if check_plan.skipped:
+            record_skip(check.step_id, check_plan.skip_reason)
+            unrunnable.append({"id": check.step_id, "reason": check_plan.skip_reason})
+            continue
+        steps.append(
+            {
+                "id": check.step_id,
+                "working_directory": check.working_directory,
+                "script": check.script,
+                **_run(check.argv(), cwd=root / check.working_directory),
+            }
+        )
     if not getattr(ns, "no_tests", False) and should_run("tests"):
         for suite in model.non_python_suites():
             suite_plan = plan_suite(root, suite)
