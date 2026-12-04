@@ -35,7 +35,6 @@ from .repo_commands import (
 
 DEFAULT_DOCTOR_ARGS: tuple[str, ...] = ("--dev", "--deps", "--clean-tree")
 _TEST_DIR_NAMES = ("tests", "test")
-_DEFAULT_SOURCE_PATHS = ("src", "tests")
 
 
 @dataclass(frozen=True)
@@ -249,13 +248,24 @@ def plan_ruff(
     if not force and not ruff_configured(root):
         return StepPlan(skip_reason="ruff is not configured (pyproject [tool.ruff] or ruff.toml)")
     hook = pre_commit_hook(root, _RUFF_HOOKS.get(command, set()))
-    if hook is not None and passes_filenames(hook) and narrows_files(root, hook):
-        # The repository's pre-commit hook excludes files: check exactly what it checks.
-        files = pre_commit_files(root, hook)
+    if hook is not None and passes_filenames(hook):
         label = f"pre-commit {hook.get('id')} hook"
-        if files == ():
-            return StepPlan(skip_reason=f"the {label} selects no Python files")
-        if files is not None:
-            return StepPlan(("--force-exclude", *files), source=label)
-    existing = tuple(path for path in _DEFAULT_SOURCE_PATHS if (root / path).exists())
-    return StepPlan(existing or (".",))
+        if narrows_files(root, hook):
+            # The repository's pre-commit hook excludes files: check exactly what it checks.
+            files = pre_commit_files(root, hook)
+            if files == ():
+                return StepPlan(skip_reason=f"the {label} selects no Python files")
+            if files is not None:
+                return StepPlan(("--force-exclude", *files), source=label)
+        else:
+            # The hook gets every Python file in the project: the whole project, less the
+            # Markdown that ruff 0.17 formats by default. ruff-pre-commit's hooks take only
+            # Python files up to v0.15.9 (pallets/click pins it), so there the code blocks of
+            # the docs are not the repository's policy. Later ruff-format hooks take Markdown
+            # too: leaving it out may miss a code block, but never reports one the hook skips.
+            # One argument: `--extend-exclude` takes several values and would read `.` as one.
+            return StepPlan(("--extend-exclude=*.md", "."), source=label)
+    # The whole project, as the repository's ruff configuration scopes it (its include,
+    # exclude and extend-exclude, .gitignore and ruff's default excludes): what a bare
+    # `ruff check` covers. Guessing `src` and `tests` would skip a flat-layout package.
+    return StepPlan((".",))

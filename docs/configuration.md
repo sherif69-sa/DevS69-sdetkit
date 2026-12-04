@@ -17,7 +17,7 @@ ci_templates = false
 | --- | --- | --- | --- |
 | `pytest_args` | list of strings | `["-q"]` when tests are detected | Arguments for the `pytest` step. |
 | `mypy_args` | list of strings | see [how mypy targets are chosen](#how-gate-fast-chooses-what-to-check) | Arguments for the `mypy` step. |
-| `ruff_paths` | list of strings | `src` and `tests` (whichever exist), else `.` | Paths for `ruff check` and `ruff format --check`. |
+| `ruff_paths` | list of strings | `.`, scoped by your ruff configuration (see [how ruff targets are chosen](#how-gate-fast-chooses-what-to-check)) | Paths for `ruff check` and `ruff format --check`. |
 | `doctor_args` | list of strings | `["--dev", "--deps", "--clean-tree"]` | Arguments for the `doctor` step. |
 | `ci_templates` | boolean | `false` | Run SDETKit's CI template validation (`ci_templates` step). |
 
@@ -41,8 +41,8 @@ The step is skipped when mypy is not configured at all.
 **ruff**
 
 1. `ruff_paths` in `[tool.sdetkit.gate]`
-2. the files your pre-commit `ruff`/`ruff-check` and `ruff-format` hooks would check, when the hook or the config's top level sets `files` or `exclude`
-3. `src` and `tests`, or `.`
+2. the files your pre-commit `ruff`/`ruff-check` and `ruff-format` hooks would check, when the hook or the config's top level sets `files` or `exclude`; when they set neither, `.` without Markdown (`--extend-exclude=*.md`): pre-commit passes the hook Python files, while ruff 0.17 on `.` also formats the code blocks of `.md` files
+3. `.`: the whole project, as a bare `ruff check` sees it. Your ruff configuration's `include`, `exclude` and `extend-exclude`, your `.gitignore` and ruff's default excludes (`.venv`, `build`, `dist` and the like) decide which files that is. A package at the root next to `tests/` (a flat layout) is checked too.
 
 The step is skipped when ruff is not configured (`[tool.ruff]`, `ruff.toml`, `.ruff.toml` or a pre-commit ruff hook).
 

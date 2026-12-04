@@ -110,6 +110,19 @@ def test_plan_ruff_uses_configured_paths(tmp_path: Path) -> None:
     assert plan.args == ("lib",)
 
 
+@pytest.mark.parametrize("layout", [("src", "tests"), ("pkg", "tests"), ("pkg",), ()])
+def test_plan_ruff_defaults_to_the_whole_project(tmp_path: Path, layout: tuple[str, ...]) -> None:
+    """Without ruff_paths or a narrowing pre-commit hook, ruff checks what a bare `ruff check`
+    checks: `.`, scoped by the repository's own ruff configuration. A flat-layout package
+    (`pkg/` next to `tests/`) is part of it."""
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    for name in layout:
+        (tmp_path / name).mkdir()
+    for command in ("check", "format"):
+        plan = gc.plan_ruff(tmp_path, gc.GateConfig(), command=command)
+        assert (plan.args, plan.source, plan.skip_reason) == ((".",), "", "")
+
+
 def test_plan_pytest_full_suite_overrides_config(tmp_path: Path) -> None:
     config = gc.GateConfig(pytest_args=("-q", "tests/smoke"))
     assert gc.plan_pytest(tmp_path, config, None, True).args == ("-q",)

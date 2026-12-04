@@ -284,7 +284,7 @@ def test_gate_fast_full_pytest_uses_entire_suite(monkeypatch, tmp_path: Path, ca
     assert calls[0][3:] == ["-q"]
 
 
-def test_gate_fast_default_ruff_scope_targets_src_and_tests(
+def test_gate_fast_default_ruff_scope_is_the_whole_project(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
     calls: list[list[str]] = []
@@ -313,11 +313,13 @@ def test_gate_fast_default_ruff_scope_targets_src_and_tests(
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert [s["id"] for s in payload["steps"]] == ["ruff", "ruff_format"]
-    assert calls[0][3:] == ["check", "src", "tests"]
-    assert calls[1][3:] == ["format", "--check", "src", "tests"]
+    # `.` as the repository's ruff configuration scopes it: scripts, setup.py and the like
+    # are part of the project too.
+    assert calls[0][3:] == ["check", "."]
+    assert calls[1][3:] == ["format", "--check", "."]
 
 
-def test_gate_fast_ruff_scope_falls_back_to_repo_root_when_src_tests_absent(
+def test_gate_fast_ruff_scope_covers_a_flat_layout_package(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
     calls: list[list[str]] = []
@@ -327,6 +329,10 @@ def test_gate_fast_ruff_scope_falls_back_to_repo_root_when_src_tests_absent(
         return {"cmd": cmd, "rc": 0, "ok": True, "duration_ms": 1, "stdout": "", "stderr": ""}
 
     monkeypatch.setattr(gate, "_run", fake_run)
+    # The package sits at the root next to tests/, as in httpx and typer. Linting `tests`
+    # alone left the package itself unchecked and reported a pass.
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "tests").mkdir()
     (tmp_path / "ruff.toml").write_text("line-length = 100\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 

@@ -113,14 +113,33 @@ def test_ruff_honours_each_hooks_exclusions(requests_like: Path) -> None:
     assert plan_ruff(requests_like, GateConfig(ruff_paths=("src",))).args == ("src",)
 
 
-def test_ruff_without_narrowing_hooks_keeps_the_default_paths(tmp_path: Path) -> None:
+def test_a_hook_that_narrows_nothing_checks_the_python_files_of_the_whole_project(
+    tmp_path: Path,
+) -> None:
+    """pallets/click: `ruff-check` and `ruff-format` hooks with no files or exclude. pre-commit
+    passes them every Python file; ruff 0.17 on `.` would also reformat Markdown code blocks."""
     (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / ".pre-commit-config.yaml").write_text(
-        "repos:\n- repo: r\n  hooks:\n  - id: ruff-format\n", encoding="utf-8"
+        "repos:\n- repo: r\n  hooks:\n  - id: ruff-check\n  - id: ruff-format\n", encoding="utf-8"
     )
 
-    assert plan_ruff(tmp_path, GateConfig(), command="format").args == ("src",)
+    for command, hook in (("check", "ruff-check"), ("format", "ruff-format")):
+        plan = plan_ruff(tmp_path, GateConfig(), command=command)
+        assert (plan.args, plan.source) == (
+            ("--extend-exclude=*.md", "."),
+            f"pre-commit {hook} hook",
+        )
+
+
+def test_without_a_ruff_hook_ruff_checks_the_whole_project(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    (tmp_path / ".pre-commit-config.yaml").write_text(
+        "repos:\n- repo: r\n  hooks:\n  - id: codespell\n", encoding="utf-8"
+    )
+
+    plan = plan_ruff(tmp_path, GateConfig(), command="format")
+    assert (plan.args, plan.source) == ((".",), "")
 
 
 @needs_git
@@ -322,4 +341,4 @@ def test_a_hook_that_takes_no_filenames_runs_its_arguments_as_is(tmp_path: Path)
     fmt = plan_ruff(tmp_path, GateConfig(), command="format")
 
     assert (mypy.args, mypy.source) == (("src",), "pre-commit mypy hook")
-    assert (fmt.args, fmt.source) == (("src",), "")
+    assert (fmt.args, fmt.source) == ((".",), "")

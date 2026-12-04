@@ -340,6 +340,73 @@ def test_a_lint_problem_alone_fails_doctor_only_from_medium(
     assert json.loads(out)["verdict"]["decision"] == "NO_SHIP"
 
 
+@needs_tools
+def test_ruff_checks_a_flat_layout_package_too(tmp_path: Path, run_doctor: RunDoctor) -> None:
+    """The package at the root next to tests/ (httpx, typer): ruff ran on `tests` only and
+    doctor reported "ruff: passed" with an unused import in the package itself."""
+    root = tmp_path / "shop"
+    (root / "shop").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "shop"\nversion = "0.1.0"\n\n[tool.ruff]\nline-length = 100\n',
+        encoding="utf-8",
+    )
+    (root / "shop" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "shop" / "cart.py").write_text("import os\n\n\n" + FIXED_CART, encoding="utf-8")
+    (root / "tests" / "test_cart.py").write_text(TESTS, encoding="utf-8")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    lint = [
+        (item["tool"], item["location"]["file"], item["location"]["line"], item["code"])
+        for item in payload["findings"]
+    ]
+    assert lint == [("ruff", "shop/cart.py", 1, "F401")]
+    assert payload["tool_runs"][0]["status"] == "failed"
+
+
+@needs_tools
+def test_ruff_format_leaves_out_the_markdown_a_pre_commit_hook_does_not_get(
+    tmp_path: Path, run_doctor: RunDoctor
+) -> None:
+    """pallets/click runs ruff from pre-commit (ruff-pre-commit v0.15.9, Python files only).
+    ruff 0.17 on `.` also formats Markdown code blocks: 12 docs read as findings."""
+    root = _shop(tmp_path / "shop", cart=FIXED_CART)
+    (root / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+        "    rev: v0.15.9\n"
+        "    hooks:\n"
+        "      - id: ruff-check\n"
+        "      - id: ruff-format\n",
+        encoding="utf-8",
+    )
+    unformatted = "x = {  'a':37,'b':42,\n'c':927}\n"
+    (root / "README.md").write_text(f"# shop\n\n```python\n{unformatted}```\n", encoding="utf-8")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    assert [item for item in payload["findings"] if item["tool"] == "ruff format"] == []
+    assert [(run["tool"], run["status"]) for run in payload["tool_runs"][:2]] == [
+        ("ruff", "passed"),
+        ("ruff format", "passed"),
+    ]
+
+    # The Python files are still checked, in every directory.
+    (root / "scripts").mkdir()
+    (root / "scripts" / "release.py").write_text(unformatted, encoding="utf-8")
+
+    rc, out, _ = run_doctor(root, "--quick", "--format", "json")
+
+    payload = json.loads(out)
+    assert [(run["tool"], run["status"]) for run in payload["tool_runs"][:2]] == [
+        ("ruff", "passed"),
+        ("ruff format", "failed"),
+    ]
+
+
 def test_a_project_doctor_cannot_check_is_not_called_healthy(
     tmp_path: Path, run_doctor: RunDoctor
 ) -> None:
