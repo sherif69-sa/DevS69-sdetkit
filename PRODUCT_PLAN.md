@@ -344,7 +344,7 @@ import pytest
 
 # No [project] table: the planted project needs no install, so gate fast can run its tests.
 PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
-FAILING_TEST = "def test_planted_failure():\n    assert 1 == 2\n"
+FAILING_TEST = "def test_planted_failure():\n    assert 2 + 2 == 5\n"
 
 
 def _sdetkit(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
