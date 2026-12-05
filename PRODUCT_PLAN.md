@@ -1,31 +1,62 @@
-# sdetkit product plan: the full picture
+# sdetkit product plan: every direction, one honest verdict
 
-Written 2026-12-05 from a full read of the code (all 72 commands, about 110,000 lines), the whole docs site (160 pages) and the field test of 2026-12-04 on eight real repositories. The owner is Shiko. Every agent working on sdetkit reads this file and `AGENTS.md` before it starts.
+Written 2026-12-05. It draws on:
+- a full read of the code (all 72 commands, about 110,000 lines);
+- the whole docs site (160 pages);
+- the field tests of 2026-12-04 on eight real repositories;
+- the CHANGELOG and the last 25 merged PRs (#2572 to #2597).
 
-Line numbers below are from main at a8f47c7f. Check each one on current main before you change it.
+The owner is Shiko. Every agent working on sdetkit reads this file and `AGENTS.md` before it starts.
+
+Line numbers below are from main at 1c89631a. Check each one on current main before you change it.
+
+**In short.** sdetkit attacks a repository from every side that applies before it ships:
+- its own checks, its tests, its code, its dependencies and its security;
+- its install and environment, its CI failures and its flaky tests;
+- later, the running app and the database.
+
+It ends in one honest verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), every real problem with its evidence, a fix and a verify command, and a plain list of what was not tested.
+
+Today about 10 of the 72 commands are real, 25 partial and 35 shallow. Seven commands can print a false SHIP.
+
+The order of work, so that every direction feeds one shared evidence contract:
+- **Phase 0:** remove every false pass.
+- **Phase 1:** fix the open field findings and hide what is shallow.
+- **Phase 2:** build the front door that runs every attack.
+- **Phase 3:** deepen each attack across languages.
+- **Phase 4:** prove it with planted defects and real repositories.
+- **Phase 5:** make the docs and releases trustworthy.
+- **Phase 6:** attack the running app and the database when a customer asks.
+
+The targets: release 2.1.0 ships the front door with zero false SHIP paths. Release 3.0.0 ships every repository-level attack, deep in Python, JavaScript/TypeScript, Go, Rust and Java.
 
 ---
 
 ## 1. What sdetkit is meant to be
 
-**sdetkit attacks a project before it ships.** It goes at a repository from every side and ends in three things:
-- one honest verdict;
-- every real problem it found, with evidence and a fix you can run;
-- a plain list of what it could not test.
+### 1.1 One sentence
 
-The sides are:
-- the project's own checks;
-- its tests;
-- its code;
-- its dependencies;
-- its install;
-- later, the running app and its database.
+sdetkit attacks a project before it ships, from every direction that applies. It tells you one honest verdict, every real problem with its fix, and what nobody tested.
 
 It uses proven engines where they exist, and its own code where it is stronger.
 
-**What a company buys:** "Before we released, sdetkit attacked our product the way a hostile tester would, in every language we use. It told us what is broken, what is weak, how to fix each one, and what nobody tested." The run takes minutes, on the company's own machine or CI, and their code never leaves them.
+### 1.2 What one run gives
 
-### The three promises (never traded away)
+| Output | What it is | Where it comes from today |
+|---|---|---|
+| Verdict | SHIP, REVIEW, NOT_RUN or NO_SHIP, from `build_verdict` and the checks that really ran | `gate`, `doctor` and `verify change` already share it |
+| Findings | Ranked blocker, major or minor. Each has a file and line (or a package or a command), evidence, a fix command and a verify command | doctor's prescriptions, `verify change` reasons |
+| Not tested | Each attack that could not run here, why, and the command that would make it run | NOT_RUN reasons in `gate` and `doctor` |
+| Bugs your tests would not catch | Surviving mutants, each with its file and line | `changed_mutation.py` inside `verify change` |
+| Artifacts | JSON (`sdetkit.verdict.v1`), a Markdown summary, a PR comment, a signed attestation | Each command makes its own today; not yet combined |
+
+### 1.3 What a company buys
+
+"Before we released, sdetkit attacked our product the way a hostile tester would, in every language we use. It told us what is broken, what is weak, how to fix each one, and what nobody tested."
+
+The run takes minutes, on the company's own machine or CI, and their code never leaves them.
+
+### 1.4 The three promises (never traded away)
 
 1. **Never a false pass.**
    - SHIP means every check that applies to this project ran against it and passed.
@@ -56,23 +87,25 @@ About **10 of the 72 commands are real**: they run real checks and catch real pr
 | `triage-ci`, `investigate failure` | Finds the first real failure in a CI log, across many ecosystems. |
 | `adoption-surface` | Maps languages, test commands and CI systems. `gate` builds its suite list from it. |
 | `prune`, `verify-mocks` | AST checks for tests that assert nothing, unused fixtures and broken mocks. |
-| `polyglot` | Runs the test tools of 4 ecosystems. It has a false PASS (Phase 0). |
-| `bisect` | Separate git worktree per commit. Its verdict is flawed: a commit where the test did not exist yet gets blamed. |
-| Field corpus | Every Monday, CI runs sdetkit on 8 real repositories at fixed commits and fails if a verdict changes (`docs/field-corpus.md`). |
+| `polyglot` | Runs the test tools of 4 ecosystems. It has a false PASS (Phase 0.5). |
+| `bisect` | Checks each commit in its own git worktree. It can blame the wrong commit (Phase 0.9). |
+| Field corpus | Every Monday, CI runs sdetkit on 8 real repositories at fixed commits and fails if a verdict changes (`docs/field-corpus.md`). The recorded verdicts: click, httpx, commander, semver and uuid read SHIP; attrs and typer read NO_SHIP (a failing pytest); requests reads NOT_RUN (ruff is not installed). |
 
 ### 2.2 Commands that print a false SHIP (Phase 0 fixes them first)
 
-These break promise 1. Each one was seen on a scratch project with a planted failing test.
+These break promise 1. Each one was seen on a scratch project with a planted failing test. The first row was checked again on 1c89631a: `gate fast` reads NO_SHIP, and cockpit, radar and scan read SHIP 100/100.
 
 | Command | What is wrong | Where |
 |---|---|---|
-| `cockpit`, `radar`, `scan` | Printed SHIP 100/100 where `gate fast` said NO_SHIP. They run only `doctor --checkup`, never the tests. The "mutation engine active" panel is a fixed dict. | `cockpit.py` ~767-777 (mutation dict), ~796-814 (verdict) |
-| `release-room dossier` | Uses the cockpit verdict, so it printed SHIP 100/100 too. | `release_room.py` ~286-310 |
+| `cockpit`, `radar`, `scan` | Print SHIP 100/100 where `gate fast` says NO_SHIP. They run only `doctor --checkup`, never the tests. The "mutation engine active" panel is a fixed dict. | `cockpit.py` ~766-777 (mutation dict), ~796-814 (verdict) |
+| `release-room dossier` | Uses the cockpit verdict, so it prints SHIP 100/100 too. | `release_room.py` ~286-310 |
 | `ship` | Runs `gate fast` with `--skip ci_templates,pytest,tests`, so a failing test can ship. Its risk tier is the number of uncommitted files times 5%. | `safety_gate.py` ~524 |
-| `boost` | Its security check returns nothing (a stub), and it prints SHIP at score 85 or more. | `boost.py` ~147-148, ~182-184 |
+| `boost` | Its security check returns nothing (a stub), and it prints SHIP at a score of 85 or more. | `boost.py` ~147-148, ~182-184 |
 | `polyglot` | PASS when one suite passes and the other languages' tools are unavailable. | `test_bootstrap.py` ~460-468 |
 | `advise` | Printed SHIP with no log on a failing project. Keyword matching turns a plain `KeyError` into a BLOCKER. | `investigate.py` ~959-963 |
 | `heal`, `auto-fix` | The default "dry run" runs `ruff --fix` on the real files and then restores them. The restore can change LF line endings to CRLF. | `auto_fix.py` ~400-420, ~111-117 |
+
+`bisect` prints no SHIP, but it can blame the wrong commit, which breaks the same promise. See Phase 0.9.
 
 ### 2.3 Built around sdetkit's own repository, not a customer's
 
@@ -87,11 +120,11 @@ These break promise 1. Each one was seen on a scratch project with a planted fai
 ### 2.4 Shallow commands (Phase 1 hides them)
 
 These mostly re-read other commands' JSON, check that files exist or print fixed text:
-- `kv`, `trend`, `slo`, `shadow`, `serve`, `inspect-compare`, `inspect-project`, `readiness`, `adaptive`, `ci`, `review`, `boost`, `index`, `kits`
+- `kv`, `trend`, `slo`, `shadow`, `serve`, `inspect-compare`, `inspect-project`, `readiness`, `adaptive`, `ci`, `review`, `index`, `kits`
 - `intelligence` (except `upgrade-audit`), `integration`, `forensics`, `contract`, `example`, `notify`
-- `release`, `evidence`, `report`, `ship`, `advise`, `release-room`, `mission-control`
-- `adoption-proof-recommendations`, `adoption-repo-topology`, `fit`, `adoption`, `init`, `dev`
-- `cockpit`, `radar`, `scan`
+- `release`, `evidence`, `report`, `mission-control`
+- `adoption-proof-recommendations`, `adoption-repo-topology`, `fit`, `adoption`, `dev`
+- the Phase 0 commands until they earn their place back: `cockpit`, `radar`, `scan`, `ship`, `boost`, `advise`, `release-room`
 
 Many overlap:
 - Six commands parse a saved failure log.
@@ -131,11 +164,101 @@ Many overlap:
 
 ## 3. The target shape
 
-### 3.1 Few commands that never lie
+### 3.1 The twelve directions
 
-**The front door.** One command runs every attack that applies and writes one report. Its name is Shiko's choice; the working name is `sdetkit attack`.
+Every direction is a lane. Every lane returns the same record shape (3.4), so the front door can merge them. No lane may return its own private "score" or "pass" that bypasses `build_verdict`.
 
-**Kept in the main help** (about 10):
+| # | Direction (lane id) | What it proves | Engine | Today (main, 2026-12-05) | Target |
+|---|---|---|---|---|---|
+| 1 | The project's own checks (`project_checks`) | The project's configured lint, format, types and tests pass in its own environment | The project's tools, through `gate fast` | Deep in Python. JS/TS lint, format, types and tests run (#2591). Go, Rust, Java, .NET and C++ suites run | Add `go vet`, `gofmt`, `cargo clippy`, `cargo fmt --check`, Gradle and Maven checks |
+| 2 | Test strength (`test_strength`) | The tests would catch a planted bug in changed or risky code | Own engine, `changed_mutation.py` | Only inside `verify change --mutate`, changed lines only | Its own attack, with a "risky files" mode for whole-repo runs |
+| 3 | Test integrity (`test_integrity`) | A change did not remove, empty, skip, rename away or configure away tests, or lower thresholds | `verify change` | Real across pytest, vitest, jest, `node --test`, `go test`, Maven and Gradle | Keep; feed it into the combined report |
+| 4 | Flakiness (`flakiness`) | Tests pass whatever the order, seed and repetition | flake-hunter plus each runner's own shuffle | Seeds only; never shuffles order | Order shuffle per runner (pytest-randomly, `go test -shuffle=on`, `jest --randomize`) |
+| 5 | Source code security (`code_security`) | No secrets in any file or in git history; no dangerous code patterns in any language | gitleaks and Semgrep CE (optional engines) plus sdetkit's own Python rules | Python only. `TEXT_EXTENSIONS` skips `.js`, `.ts`, `.go`, `.rs`, `.java`. Two secret scanners with different patterns | One scanner, every text extension, git history; engines optional, NOT_RUN when missing |
+| 6 | Dependencies (`dependencies`) | No known vulnerabilities, no disallowed licenses, no look-alike names; an SBOM written | The OSV database (optional engine) plus sdetkit's own tables | 3-package vulnerability list, 9 typosquat names, 45 licenses, no SBOM | The offline OSV database, a CycloneDX SBOM, larger tables, every lockfile format |
+| 7 | Install and environment (`install`) | A fresh clone installs from the lockfile into a clean environment and its tests pass | The field corpus's install logic | Corpus only (weekly CI) | Offered to users, with a throwaway venv or container |
+| 8 | CI failures (`ci_failure`) | A CI log reduces to its first real failure, with the exact command to re-run it | `triage-ci`, `investigate failure` | Real across many ecosystems; six commands overlap | One implementation, one entry point |
+| 9 | Repository health (`repo_health`) | Lockfiles, CI presence, a clean tree, tooling, release metadata | `doctor`, `doctor --release` | Real; some checks assume sdetkit's own layout | Remove the sdetkit-only assumptions (Phase 1.9) |
+| 10 | The running app (`running_app`) | Start the app and fuzz its API from its OpenAPI spec | Schemathesis (optional) | Not built | Phase 6, when a customer asks |
+| 11 | The database (`database`) | Migrations up, down and up again on a throwaway database; schema drift | The project's migration tool in a container | Not built | Phase 6, when a customer asks |
+| 12 | Fix suggestion (`fix`) | Every finding carries a fix command and a verify command | doctor's prescriptions, `diagnose run --prove` | Python first | Every phase extends it to the lane it deepens |
+
+**`fix` is not a lane that runs on its own.** It is the `fix` and `verify` fields every finding carries (3.4). So eleven lanes run: nine at the repository level, plus `running_app` and `database` once they are built.
+
+### 3.2 The engine rule
+
+sdetkit runs a proven external engine when it is installed. When it is missing, sdetkit prints the install command and reads NOT_RUN for that attack, never passed. `gate fast` already works this way for ruff and mypy.
+
+Licenses of the engines named here:
+- gitleaks: MIT.
+- Semgrep CE: LGPL-2.1, run as a separate program.
+- OSV-Scanner: Apache-2.0; works offline from a downloaded database.
+- Schemathesis: MIT.
+
+**Dependencies need Shiko's yes.** Every engine stays optional. None becomes a hard dependency without his approval.
+
+### 3.3 The combination rule
+
+The front door merges the lane records with these rules, in this order:
+
+1. Any lane that **failed** (a check in it failed, or it has a blocker finding): **NO_SHIP**.
+2. Otherwise, any lane that could not run: **NOT_RUN**, listing every such lane and its setup command.
+3. Otherwise, any lane that reads **review** (weakened tests, surviving mutants above the configured tolerance, major findings): **REVIEW**.
+4. Otherwise: **SHIP**.
+
+**How NOT_RUN ranks.** NOT_RUN always outranks SHIP. It never outranks NO_SHIP, because a real failure is more useful than a missing tool.
+
+This is the order `combine_verdicts` already uses (`verdict.py` ~27: NO_SHIP, then NOT_RUN, then REVIEW, then SHIP). It matches #2594 (a release step that could not run reads NOT_RUN, not NO_SHIP) and #2586 (a check that could not run fails doctor and gate fast alike).
+
+### 3.4 Shared contracts every lane must obey
+
+These hold every lane together. Phase 0.10 adds them, and Phase 2 runs them on every PR. Every later lane must conform before it enters the front door.
+
+**Lane record (`sdetkit.lane.v1`)**
+
+| Field | Type | Rule |
+|---|---|---|
+| `lane` | string | One of the eleven running lane ids in 3.1 |
+| `status` | enum | `passed`, `failed`, `review`, `not_run` |
+| `not_run_reason` | string or null | Required when `not_run`: a plain sentence plus `setup_command` |
+| `tool_runs[]` | list | For each tool: command, cwd, rc, duration, stdout and stderr paths, and the interpreter (the project's, never sdetkit's) |
+| `findings[]` | list | See the finding record below |
+| `evidence_dir` | path | Where the raw outputs live, outside the project tree |
+| `engine` | object | `name`, `version`, `installed` (bool), `install_command` |
+
+**Finding (`sdetkit.finding.v1`)**
+
+| Field | Rule |
+|---|---|
+| `severity` | `blocker`, `major` or `minor` |
+| `location` | `{file, line}`, `{package, version}` or `{command}`; never empty |
+| `message` | The tool's own words first, then sdetkit's reading |
+| `evidence` | Quoted output, a comparison (expected, got) or a mutant diff |
+| `fix` | A command or a one-line edit; may be null only for `minor` |
+| `verify` | A command that fails now and passes once fixed; required when `fix` is set |
+| `rule_id` | A stable id, so the field corpus can diff on it |
+
+**Verdict (`sdetkit.verdict.v1`)**
+- It already exists.
+- Extend it with `lanes[]` (the lane records), `not_tested[]` (derived from the `not_run` lanes) and `surviving_mutants[]`.
+- Adding fields keeps v1. Bump to v2 only if a field changes meaning.
+- **Reading it today:** in `gate fast`'s JSON, `verdict` is this object (`gates/gate.py` ~1008, ~1028), so read `["verdict"]["decision"]`. Some older commands, cockpit among them, print a plain string. New code reads either through `verdict_from_output` (`verdict.py`).
+
+### 3.5 The conformance test
+
+One test module, `tests/test_lane_contract.py`, loads every registered lane and runs it on three fixture projects: a clean one, one with a planted failure, and one with a tool missing. It asserts:
+- exactly one of the four statuses;
+- a `not_run` lane has a setup command;
+- every finding has a location and evidence;
+- no lane ever returns `passed` with zero tool runs.
+
+A new lane must pass this test before it can be registered. This test is what stops the next false SHIP from being born.
+
+### 3.6 The front door and the main help
+
+**The front door.** One command runs every lane that applies and writes one report. Its name is Shiko's choice; the working name is `sdetkit attack`.
+
+**The main help lists about 10 commands:**
 - the front door
 - `gate fast`, `gate release`
 - `doctor`
@@ -144,96 +267,240 @@ Many overlap:
 - `flake-hunter`
 - `security`
 - `mcp`
+- `experimental`
 
 **Everything else** moves under `sdetkit experimental <command>` (hidden from the main help, marked experimental in its output) or is removed. Shiko approves the list first.
 
-### 3.2 The attacks
+### 3.7 The report
 
-| # | Attack | What it does | Engine | Today | Phase |
-|---|---|---|---|---|---|
-| 1 | Run what it has | All suites, linters and type checks, in every language | Project's own tools | Python deep; other languages run tests only | 3 adds go vet, clippy, cargo fmt and others |
-| 2 | Attack the tests | Plant bugs in changed and risky code; a surviving bug means a test that would not catch it | Own engine (`changed_mutation.py`) | Hidden inside `verify change` | 3 |
-| 3 | Shake the tests | Random order, random seeds, repeated runs | flake-hunter plus each runner's own shuffle (`go test -shuffle=on`, `jest --randomize`, pytest-randomly when installed) | Seeds only | 3 |
-| 4 | Attack the code | Secrets in every file and in git history; dangerous code in every language | gitleaks (MIT) for secrets, Semgrep CE (LGPL-2.1, run as a separate program), plus sdetkit's own Python rules | Python only | 3 |
-| 5 | Attack the dependencies | Known vulnerabilities, licenses, look-alike package names | OSV database (OSV-Scanner, Apache-2.0, works offline from a downloaded database) | 3-package list | 3 |
-| 6 | Attack the install | Fresh clone, install from the lockfile into a clean environment, run the tests | The field-corpus runner's install logic | Corpus only | 3 offers it to users |
-| 7 | Attack the running app | Start it and fuzz its API from its OpenAPI spec | Schemathesis (MIT) | Not built | 6, when a customer asks |
-| 8 | Attack the database | Migrations up, down and up again on a throwaway database; schema drift | The project's migration tool in a container | Not built | 6, when a customer asks |
-| 9 | Suggest the fix | Every finding carries a fix and a verify command | doctor's prescriptions | Python first | Every phase |
-
-**The engine rule.** sdetkit runs a proven engine when it is installed. When it is missing, sdetkit prints the install command and reads NOT_RUN for that attack, never passed. That is the pattern `gate` already uses for ruff and mypy.
-
-**Dependencies need Shiko's yes.** Every new engine stays optional and none becomes a hard dependency without his approval.
-
-### 3.3 The report
-
-1. The verdict (SHIP, REVIEW, NOT_RUN, NO_SHIP), from `build_verdict` and the checks that really ran.
+1. The verdict, from `build_verdict` and the checks that really ran.
 2. Problems ranked by risk (blocker, major, minor). Each has its evidence, its fix and its verify command.
-3. **Not tested:** each attack that could not run here, and why.
+3. **Not tested:** each lane that could not run here, why, and its setup command.
 4. **Bugs your tests would not catch:** the surviving mutants, each with its file and line.
 5. Formats:
-   - JSON (the `sdetkit.verdict.v1` schema)
+   - JSON (`sdetkit.verdict.v1` with `lanes[]`)
    - a Markdown summary
    - a pull request comment through the GitHub Action
+   - a signed attestation
    - HTML only if a customer asks
 
-### 3.4 How we prove it catches everything: the planted-bug benchmark
+### 3.8 The planted-defect matrix: proof that it catches everything
 
-"It catches every real problem" has to be a number, not a slogan:
-1. Take copies of the corpus repositories.
-2. Plant known problems of each kind in them:
-   - a failing test;
-   - a failing test hidden behind a test-loading error;
-   - a type error and a lint error;
-   - a secret in a JS, Go, Rust or YAML file;
-   - a vulnerable dependency pin;
-   - a test that fails only in another order;
-   - a weakened test;
-   - lockfile drift that breaks a fresh install;
-   - an unsafe code pattern in each language.
-3. Run sdetkit and count what it caught.
+"It catches every real problem" has to be a number, not a slogan.
 
-The result reads "caught X of Y planted problems, by category, with 0 false SHIPs". It runs weekly next to the corpus, and the numbers go on the proof page. A catch rate that goes down fails the job.
+**What it is.** `tests/planted/` holds one minimal repository per language: Python, JS/TS, Go, Rust and Java. Each gets one planted defect per lane:
+- a failing test;
+- a failing test hidden behind a test-loading error;
+- a weakened assertion, a skipped test and a lowered threshold;
+- a test that fails only in another order;
+- a secret in a file, and a secret in git history;
+- a vulnerable dependency pin, a look-alike package name and a disallowed license;
+- a lockfile that breaks a fresh install;
+- a lint error and a type error;
+- a surviving mutant.
+
+**How it runs.** CI runs the front door with `--profile release` on each repository. It asserts the expected finding `rule_id` appears and the verdict is NO_SHIP or REVIEW, as specified.
+
+**The result** reads "caught X of Y planted problems, by category, with 0 false SHIPs". It runs weekly next to the corpus, and the numbers go on the proof page. A catch rate that goes down fails the job.
+
+**The first slice** (one failing test, one secret, one missing tool) is built in Phase 0.8.
 
 ---
 
 ## 4. The road, in order
 
-Each phase ends with a test that must pass before the next phase starts.
+Each phase ends with an exit gate that must pass before the next phase starts. The week estimates assume Shiko plus coding agents working in parallel on separate branches under `AGENTS.md`. They are estimates, not commitments.
 
-### Phase 0: stop the false SHIPs
+### Phase 0: remove every false SHIP (now, about 1 to 2 weeks)
 
-This starts in the week of 2026-12-07. Shiko chose it on 2026-12-05.
+This starts in the week of 2026-12-07. Shiko chose it on 2026-12-05. Nothing else ships until it is done.
 
-Each item gets its own branch and PR, and a test that fails on main and passes with the fix (the planted failing test, run through the command).
+Each item gets its own branch and PR, titled `Phase 0.n: ...`, and a test that fails on main and passes with the fix.
 
-- **0.1 cockpit, radar, scan:**
-  - The verdict comes from `gate fast` (run it, or read its artifact when that is for this exact commit and tree). Without it, the verdict is NOT_RUN.
-  - Remove the fixed mutation panel, or show real data.
-  - The score must not read 100 when tests did not run.
-- **0.2 release-room dossier:** fixed by 0.1, but it needs its own test.
-- **0.3 ship:**
-  - Run the tests, or never print SHIP: at most REVIEW, with "tests not run" as the reason.
-  - Base the risk tier on the diff against the base branch, not on the count of uncommitted files.
-- **0.4 boost:** it is a risk ranking, not a gate. It prints no SHIP or NO-SHIP. Remove the security stub, or make it real.
-- **0.5 polyglot:** an applicable suite whose tool is unavailable makes the whole result NOT_RUN, unless something failed (then FAIL).
-- **0.6 advise:**
-  - Without a log or other evidence, the verdict is NOT_RUN.
-  - A BLOCKER needs evidence beyond a keyword.
-- **0.7 heal, auto-fix:**
-  - The dry run works on a temporary copy and never touches the real files.
+**0.1 cockpit, radar, scan** (branch `fix/cockpit-false-ship`)
+- **Wrong:**
+  - They print SHIP 100/100 where `gate fast` reads NO_SHIP. They run only `doctor --checkup`, never the tests.
+  - The mutation panel is a fixed dict that reads `"status": "active"`.
+- **Fix:**
+  1. The verdict comes from the same plan `gate fast` runs, fed into `build_verdict`. Run it, or read its artifact when that is for this exact commit and tree. If a quick mode skips the tests, the tests step is `not_run` ("skipped by --quick") and the verdict is NOT_RUN, never SHIP.
+  2. Delete the fixed mutation dict. Until Phase 3 makes mutation its own lane, the panel reads `{"status": "not_run", "not_run_reason": "mutation runs inside verify change --mutate; run it against a base to fill this panel"}`.
+  3. radar and scan use cockpit's verdict record. They do not compute their own.
+  4. No score above the verdict: 100/100 next to NO_SHIP is not allowed. Derive the score from the findings, or drop it.
+- **Proof:** the test below.
+  - On main at 1c89631a, all four cases fail for the right reason: three print SHIP while `gate fast` reads NO_SHIP, and the panel reads `active`.
+  - The planted project has no `[project]` table on purpose. With one, `gate fast` reads NOT_RUN ("planted is not installed"), and the test would fail for the wrong reason.
+- **Real repository:**
+  - Run `cockpit --format json` on attrs or typer at their corpus pins, before and after the fix. Both read NO_SHIP from a failing pytest in `tests/field_corpus/expected/`. Show both verdicts in the PR.
+  - Not requests: it reads NOT_RUN there.
+
+```python
+# tests/test_cockpit_verdict_truth.py
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+# No [project] table: the planted project needs no install, so gate fast can run its tests.
+PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+FAILING_TEST = "def test_planted_failure():\n    assert 2 + 2 == 5\n"
+
+
+def _sdetkit(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "sdetkit", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+
+def _decision(stdout: str) -> str:
+    # gate fast prints the shared verdict object; cockpit prints a plain string today.
+    verdict = json.loads(stdout)["verdict"]
+    return verdict["decision"] if isinstance(verdict, dict) else verdict
+
+
+@pytest.fixture
+def planted_repo(tmp_path: Path) -> Path:
+    (tmp_path / "pyproject.toml").write_text(PYPROJECT)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_planted.py").write_text(FAILING_TEST)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"],
+        cwd=tmp_path,
+        check=True,
+    )
+    return tmp_path
+
+
+@pytest.mark.parametrize("command", [["cockpit"], ["radar"], ["scan"]])
+def test_no_ship_when_gate_fast_fails(planted_repo: Path, command: list[str]) -> None:
+    gate_verdict = _decision(_sdetkit(["gate", "fast", "--format", "json"], planted_repo).stdout)
+    assert gate_verdict == "NO_SHIP"
+
+    verdict = _decision(_sdetkit([*command, "--format", "json"], planted_repo).stdout)
+    assert verdict != "SHIP", f"{command[0]} printed SHIP while gate fast read {gate_verdict}"
+    assert verdict == gate_verdict
+
+
+def test_cockpit_mutation_panel_is_not_fixed(planted_repo: Path) -> None:
+    payload = json.loads(_sdetkit(["cockpit", "--format", "json"], planted_repo).stdout)
+    mutation = payload.get("mutation", {})
+    assert mutation.get("status") in {"not_run", "passed", "failed", "review"}
+    if mutation.get("status") == "not_run":
+        assert mutation.get("not_run_reason")
+```
+
+**0.2 release-room dossier**
+- **Wrong:** it inherits cockpit's false verdict.
+- **Fix:** it uses the 0.1 verdict record.
+- **Proof:** its own test: the same planted project reads NO_SHIP.
+
+**0.3 ship**
+- **Wrong:**
+  - It runs `gate fast --skip ci_templates,pytest,tests`.
+  - Its risk tier is the number of uncommitted files times 5%.
+- **Fix:**
+  - Remove the skip, or never print SHIP: at most REVIEW, with "tests not run" as the reason.
+  - Base the risk tier on the findings and the diff against the base branch, or remove it.
+- **Proof:** a planted failing test cannot ship.
+
+**0.4 boost**
+- **Wrong:**
+  - Its security check is a stub.
+  - It prints SHIP at a score of 85 or more without running the tests.
+- **Fix:**
+  - boost is a risk ranking, not a gate. It prints no SHIP and no NO-SHIP.
+  - The security check calls the real security scan, or is removed.
+- **Proof:** on a planted secret and on a planted failing test, boost prints no SHIP.
+
+**0.5 polyglot**
+- **Wrong:** PASS when one suite passes and the other languages' tools are missing.
+- **Fix:** a language whose tool is missing reads `not_run`, and the overall result is NOT_RUN, unless something failed (then FAIL).
+- **Proof:** a Python-only toolchain on a Python and Go fixture reads NOT_RUN.
+
+**0.6 advise**
+- **Wrong:**
+  - SHIP with no log.
+  - A keyword match turns a plain `KeyError` into a BLOCKER.
+- **Fix:**
+  - No log or other evidence reads NOT_RUN.
+  - Severity comes only from parsed structure, never from a keyword.
+- **Proof:** a run with no log reads NOT_RUN, and a `KeyError` in a passing log is not a blocker.
+
+**0.7 heal, auto-fix**
+- **Wrong:**
+  - The "dry run" runs `ruff --fix` on the real files, then restores them.
+  - The restore can flip LF to CRLF.
+- **Fix:**
+  - The dry run works on a throwaway copy, the same pattern as `diagnose run --prove`.
   - Any restore writes back the exact original bytes.
-  - The test checks the file bytes are identical after a dry run.
-- **0.8 The sweep:**
-  - Find every place that prints SHIP. Each must come from `build_verdict` with the checks that ran.
-  - Add one contract test that runs every verdict-printing command on a project with a planted failing test and asserts that none of them says SHIP.
+- **Proof:** the working-tree hash is identical before and after a dry run, on LF and CRLF fixtures.
 
-**Exit:** that contract test passes in CI.
+**0.8 The sweep and the first planted slice**
+- Find every place that prints SHIP. Each must come from `build_verdict` with the checks that ran.
+- Build the first slice of the planted-defect matrix (3.8): one failing test, one secret, one missing tool.
+- Add one contract test that runs every verdict-printing command on that slice and asserts none of them says SHIP.
 
-### Phase 1: cut to what is true
+**0.9 bisect**
+- **Wrong** (seen in the code, `flake_hunter/flaky_bisect.py`; reproduce it first):
+  - A commit where the test file does not exist yet reads "broken" and gets blamed (~141-146).
+  - When `git worktree add` fails, it runs the hunt on the current files instead of that commit (~117-126).
+- **Fix:**
+  - A commit without the test file reads `not_run` for that commit, and bisect goes on.
+  - A commit it could not check out reads `not_run`, and is never tested on other files.
+- **Proof:**
+  - A fixture history with the test added mid-range blames the right commit.
+  - A failed checkout never produces a culprit.
 
-- **1.1** Hide the shallow and sdetkit-shaped commands under `experimental` (section 2.4). Shiko approves the list first.
-- **1.2** Make every help text say only what the code does. Today's mismatches:
+**0.10 The lane contract**
+- Add `sdetkit.lane.v1` and `sdetkit.finding.v1` (3.4): the record types and their validation.
+- Add the conformance test (3.5) with its three fixture projects.
+- Phase 2 registers the lanes and runs the test on every PR.
+
+**Exit gate:** the 0.8 contract test passes in CI. On the first planted slice, every command that prints a verdict reads NO_SHIP or NOT_RUN. Zero SHIPs.
+
+### Phase 1: cut to what is true (now, about 1 to 2 weeks)
+
+**Part A: the open field findings from 2026-12-04.** They need no approval list, so agents can start here while Shiko reviews the Part B lists. Each one is its own branch. Reproduce it on current main first.
+
+- **1.1 (#6)** A failing test hidden behind a test-loading error was missed and mislabelled. It is the closest to a false pass, so it goes first.
+- **1.2 (the rest of #2)** Four false security findings on click. Inside `gate release`, the `gate fast` step fails where `gate fast` on its own passes.
+- **1.3 (#4)** Diagnosis stops at the symptom. On attrs it advised editing code when the cause was a shallow clone's version.
+- **1.4 (#7)** Shown commands contain this machine's absolute paths.
+- **1.5 (#9)** The "not installed in the interpreter that ran it" message is confusing.
+- **1.6 (#8)** Stop writing into the customer's project. `.sdetkit/` and `build/` go to a user cache directory or to `--out`.
+
+**Part B: the command surface.** Shiko approves each list before its PR.
+
+- **1.7** Add the `sdetkit experimental <command>` namespace. It is hidden from the main help, and its output is stamped experimental.
+- **1.8** Move the shallow list (2.4) there.
+  - Removing a command, rather than moving it, needs Shiko's approval for each command.
+  - Before moving one, check that the GitHub Action, the docs and the tests do not call it.
+- **1.9** Unhook the sdetkit-only expectations (2.3), finding #3 included:
+  - `doctor --repo` (`ci.sh`, `quality.sh`, `security.sh`, `check_repo_layout.py`);
+  - `pip check` in sdetkit's environment;
+  - readiness's 250 scenarios;
+  - maintenance's 22 workflows;
+  - the ci templates;
+  - boost's `.github/workflows` requirement;
+  - the one-line `security.yml` from `init`.
+
+  Each becomes either a generic check, or NOT_RUN with the reason "sdetkit-internal check, not applicable".
+- **1.10** Collapse the duplicates:
+  - six log parsers into one `investigate`;
+  - five doctor, gate and security chains into the front door;
+  - `heal` and `auto-fix` into one command;
+  - two secret scanners into one;
+  - `verify` stops re-exposing 20 commands.
+
+  The old names stay as thin aliases for one release, with a deprecation line.
+- **1.11** Make every help text say only what the code does, and cut the main help to the list in 3.6, with a snapshot test on `--help`. Today's mismatches:
   - mcp says "8 tools" but has 30;
   - `release room` promises PDF;
   - `dev` promises IDE integration;
@@ -243,93 +510,226 @@ Each item gets its own branch and PR, and a test that fails on main and passes w
   - `shadow` claims "autonomous multi-environment";
   - `provenance` claims "SBOM";
   - `replay` claims "deterministic".
-- **1.3** Stop writing into the customer's project (finding #8). `.sdetkit/` and `build/` go to a user cache directory or to `--out`.
-- **1.4** For the commands in section 2.3: either read the project's own setup, or keep them for sdetkit's own repository only (as scripts, not product commands).
-- **1.5** Make the docs a front door. For Shiko to approve:
-  - 2.0.0 everywhere, one quickstart, one verdict vocabulary, one command list;
-  - no internal notes in the nav;
-  - no repeated padding;
-  - no broken tables or links;
-  - a nav of about 25 pages;
-  - the business pages either rewritten short or moved out of the public site.
 
-**Exit:**
-- the main help shows about 10 commands;
-- no page calls 1.2.0 the latest;
-- no internal note is in the nav;
-- the docs build is clean.
+**Exit gate:**
+- findings 1.1 to 1.6 are closed, each with its test;
+- `python -m sdetkit --help` matches the approved list;
+- every experimental command prints its stamp;
+- no command demands a file that only sdetkit has.
 
-### Phase 2: the open field findings
+### Phase 2: the front door (next, about 2 to 3 weeks)
 
-From the 2026-12-04 field test, in this order:
-- **#6:** a failing test hidden behind a test-loading error was missed and mislabelled.
-- **The rest of #2:** four false security findings on click; the `gate fast` step inside `gate release` fails where `gate fast` on its own passes.
-- **#3:** doctor's `pip check` runs in sdetkit's environment, not the project's.
-- **#4:** diagnosis stops at the symptom.
-- **#7:** shown commands contain this machine's absolute paths.
-- **#9:** the "not installed in the interpreter that ran it" message is confusing.
+It is an orchestrator, not new logic. It registers lanes, runs the ones that apply, merges their records by the rule in 3.3 and writes one report.
 
-(#8 is in Phase 1.)
+- **2.1 The lane registry.** Each lane is a module exposing `applies(repo_model) -> bool` and `run(repo_model, ctx) -> LaneRecord`. `adoption-surface` builds `repo_model`.
+- **2.2 Wrap the existing engines as lanes:**
+  - `project_checks` (gate fast);
+  - `repo_health` (doctor);
+  - `test_integrity` and `test_strength` (verify change, when `--base` is given or the working tree is dirty);
+  - `flakiness` (flake-hunter);
+  - `code_security` (the security scan);
+  - `dependencies` (the existing scan);
+  - `ci_failure` (only when a log is passed).
+- **2.3 The combined report** (3.7): JSON `sdetkit.verdict.v1` with `lanes[]`, the Markdown summary in four sections, and the PR comment through the existing GitHub Action.
+- **2.4 Profiles:**
+  - `--profile fast`: project checks, repo health and secrets.
+  - `--profile release`: everything that applies, with mutation on the changed lines.
+  - `--profile pr`: everything, plus `verify change` against the base.
+  - `--only` and `--skip` take lane ids.
+- **2.5 gate release stays as it is in this phase.**
+  - The front door runs its steps as lanes.
+  - `gate release`, its goldens, the corpus records and the GitHub Action do not change.
+  - Once the exit gate below holds, Shiko decides whether `gate release` becomes an alias of the front door's `--profile release`.
+  - `gate fast` stays the fast path.
+- **2.6 MCP:** add the front door as a tool next to `verify_change` and `gate_fast`, with the same record shape.
+- **2.7** The conformance test (3.5) runs in CI on every PR.
 
-### Phase 3: attack depth
+**Exit gate:**
+- On each of the 8 field-corpus repositories, the front door with `--profile release` reads the same verdict as `gate release`, or a stricter one, never a looser one.
+- The record diff is committed as the new expected file.
 
-Attacks 1 to 6 of section 3.2:
-1. Linters and type checkers for Go, Rust and the other languages.
-2. Mutation brought out of `verify change`.
-3. Order shuffling.
-4. Secrets and code checks in every language.
-5. The OSV vulnerability database.
-6. The fresh-install check.
+### Phase 3: deepen every attack across languages (next, about 4 to 6 weeks, lanes in parallel)
 
-Each engine is optional, reads NOT_RUN when missing and is proven on the corpus before it ships.
+- **Project checks.**
+  - Add `go vet`, `gofmt -l`, `cargo clippy`, `cargo fmt --check`, and Gradle `check` and Maven `verify` where they are configured.
+  - Run them with the project's toolchain, never sdetkit's Python. `perf`, `polyglot`, `shadow` and `maintenance` still use sdetkit's.
+  - **Accept:** a planted `go vet` error and a planted clippy warning in the corpus repos (uuid, semver) become findings with file and line.
+- **Test strength.**
+  - Expose mutation as its own lane.
+  - The whole-repo mode is limited to files changed in the last N commits, or named by `--files`.
+  - Operator tables already exist for Python, JS, Java and Go.
+  - **Accept:** the surviving-mutant list on commons-cli reproduces the `argCount > 1` case.
+- **Flakiness.**
+  - Shuffle the order per runner, with a configurable repeat count.
+  - A test that fails under shuffle is a major finding, with the seed and order to reproduce it.
+  - **Accept:** a planted order-dependent test is caught on pytest, jest and go fixtures.
+- **Code security.**
+  - One scanner, covering every text extension.
+  - Git history through gitleaks when it is installed.
+  - Semgrep CE as an optional engine, run as a separate process.
+  - sdetkit's own Python rules are kept.
+  - **Accept:** a planted AWS key is found in `.js`, `.go`, `.rs` and `.java` files, and in a past commit.
+- **Dependencies.**
+  - The offline OSV database: the download command is printed, and the lane reads NOT_RUN when it is absent.
+  - A CycloneDX SBOM.
+  - A typosquat table grown from a real list, and a larger license table.
+  - Every lockfile format the fuzzers already cover.
+  - **Accept:** a known-vulnerable pin in each of `requirements.txt`, `package-lock.json`, `go.sum` and `Cargo.lock` produces a finding with the package, version, advisory id and fix version.
+- **Install.**
+  - A fresh clone to a temp folder.
+  - Install from the lockfile into a throwaway venv, `node_modules` or `target`, then run `project_checks`.
+  - A container is optional.
+  - **Accept:** the corpus repos read the same verdict from the install lane as from the weekly job.
+- **CI failure.**
+  - One parser, covering GitHub Actions, GitLab and Jenkins log formats.
+  - It gives the first failure plus the command to re-run it.
+  - **Accept:** the existing fixtures pass, plus one new fixture per CI system.
+- **Fix suggestion.**
+  - Extend the prescriptions to JS/TS (`eslint --fix`, safe fixes only), Go (`gofmt`, `go mod tidy`) and Rust (`cargo fmt`, and `cargo fix --allow-dirty` in a copy only).
+  - **Accept:** each fix's verify command fails before the fix and passes after it, on a fixture.
 
-**Exit:** each attack has corpus records and passes its part of the planted-bug benchmark.
+**Exit gate:**
+- The full planted-defect matrix (3.8) is green: every planted defect is found in every language where its lane claims support.
+- The compatibility matrix (4.3) is published, with no "supported" cell that lacks a passing fixture.
 
-### Phase 4: the front door and the report
+### Phase 4: prove it (next, runs alongside Phase 3)
 
-- The front-door command, the report in section 3.3, and the GitHub Action posting it on every PR.
-- One page of docs for it.
+- **4.1 The planted-defect matrix** (3.8) runs in CI.
+- **4.2 The field corpus grows from 8 to 15 repositories:**
+  - one Java project (commons-cli, already used by hand);
+  - one Rust workspace;
+  - one monorepo (Python, JS and Go);
+  - one GitLab-CI project;
+  - one Jenkins project.
 
-### Phase 5: proof at scale
+  It then grows toward 30+ real applications for the finish line in 5.5: a Django or FastAPI app, a Next.js app, a Go service, a Rust CLI, a Java Spring Boot service, a .NET app and a C++ CMake project. The weekly job does not change.
+- **4.3 A compatibility matrix page,** generated from the planted-defect results. Each lane and language reads supported, beta or not supported. A cell can say "supported" only if its fixture passes in CI.
+- **4.4 Fuzzing** is extended to the new parsers: OSV output, SBOM, Semgrep JSON and shuffle output.
+- **4.5 Trust signals:**
+  - the OpenSSF Best Practices badge (Shiko registers at bestpractices.dev);
+  - Scorecard from 7.9 to about 8.7, with more signed releases;
+  - a second reviewer on PRs, when one exists.
 
-- **The corpus grows from 8 to 30+ repositories,** including real applications, not only libraries:
-  - a Django or FastAPI app;
-  - a Next.js app;
-  - a Go service;
-  - a Rust CLI;
-  - a Java Spring Boot service;
-  - a .NET app;
-  - a C++ CMake project.
-- **The planted-bug benchmark** runs weekly.
-- **A public proof page** shows the numbers.
+### Phase 5: docs and release truth (next, about 1 week; can start during Phase 1)
 
-**Exit:**
-- no known false SHIP or false NO_SHIP on the corpus;
-- the catch rate per category is published.
+Every change to a public page of the docs site needs Shiko's yes.
 
-### Phase 6: the running app and the database
+- **5.1 One version everywhere.** Install, Quickstart, the FAQ and every page pin the same release as the home page (2.0.0 today). A test greps the docs for stale pins.
+- **5.2 One count everywhere.** The MCP tool count and the command count are generated from the code into the docs at build time, never typed.
+- **5.3 One safety story:** "sdetkit never changes your project unless you pass `--apply`, and then only after showing the diff". It goes on every page that mentions fixing. Pages that contradict it are removed.
+- **5.4 Cut:**
+  - six tier schemes become one;
+  - three or four roadmaps become this file only;
+  - internal notes (nav cleanup, telemetry proposal, star KPIs) leave the public site;
+  - the business pages with 48 or 52 repeated blocks are deleted or rewritten.
+- **5.5 Label the adoption walkthroughs as hypothetical** until a named customer exists.
+- **5.6 The docs structure:**
+  - **Start:** 5 minutes, the front door.
+  - **Operate:** what the verdicts mean, the not-tested list, fixing.
+  - **Lanes:** one page per direction, with its engine and its matrix row.
+  - **Integrate:** GitHub, GitLab, Jenkins, MCP.
+  - **Reference:** CLI, artifacts, schemas.
+  - **Trust:** security policy, provenance, corpus, Scorecard.
+- **5.7 Releases.**
+  - 2.1.0 comes after the Phase 2 exit gate, and 3.0.0 after the Phase 3 and Phase 4 exit gates.
+  - Each release has signed provenance, a verification log and a CHANGELOG entry per lane.
+  - Shiko publishes releases; agents never do.
+- **5.8 The first offer is a service:** a "release readiness check".
+  - sdetkit runs on the company's repository in its own CI.
+  - The company gets the report and the fixes.
+  - The GitHub Action stays on every PR.
+  - With permission, each customer's lessons feed the corpus. Private code is never published.
 
-Attacks 7 and 8, when a paying customer asks for them.
+### Phase 6: the running app and the database (later, when a customer asks)
 
-### Phase 7: trust and business
+- **The running app.**
+  - Engine: Schemathesis (MIT), optional.
+  - It detects an OpenAPI spec and takes the start command from `[tool.sdetkit.app]` or a Procfile.
+  - It fuzzes for 5xx responses, schema violations and response-time outliers.
+  - Each finding carries the failing request as a curl command, which is its verify command.
+- **The database.**
+  - Engine: the project's migration tool (Alembic, Django, Prisma, Flyway, golang-migrate) in a container.
+  - It runs migrations up, down and up again on a throwaway database, and checks for drift between the models and the schema.
+  - Each finding carries the migration id and the SQL that failed.
 
-- **Release 2.1.0 after Phases 0 and 1,** signed and with provenance. Every signed release raises Scorecard's Signed-Releases score.
-- **The OpenSSF Best Practices badge:** Shiko registers at bestpractices.dev.
-- **A second reviewer on PRs,** for Scorecard's Code-Review check.
-- **The first offer is a service,** a "release readiness check":
-  - sdetkit runs on the company's repo in its own CI;
-  - the company gets the report and the fixes;
-  - the GitHub Action stays on every PR;
-  - with permission, each customer's lessons feed the corpus, and private code is never published.
+Both lanes obey the lane contract from day one. They enter the planted-defect matrix before they leave experimental.
 
 ---
 
-## 5. The product Shiko dreams of is done when
+## 5. Priorities, milestones and the finish line
+
+### 5.1 Priority scoring
+
+ICE = Impact × Confidence × Ease ÷ 10. Ease is rated for Shiko plus agents. Confidence is high where the field tests of 2026-12-04 already showed the defect.
+
+Priority is set by dependency as well as by score: the Must items gate a later phase.
+
+| # | Item | Impact | Conf | Ease | ICE | Priority | Horizon |
+|---|---|---|---|---|---|---|---|
+| 1 | Phase 0.1 to 0.9: the false SHIP and false blame fixes | 10 | 10 | 7 | 70.0 | Must | Now |
+| 2 | Phase 0.10: lane contract and conformance test (3.4, 3.5) | 9 | 9 | 7 | 56.7 | Must | Now |
+| 3 | Phase 1.1 to 1.6: the open field findings | 8 | 10 | 7 | 56.0 | Must | Now |
+| 4 | Phase 1.7, 1.8 and 1.11: experimental namespace and help list | 7 | 9 | 8 | 50.4 | Must | Now |
+| 5 | Phase 1.9: unhook the sdetkit-only checks | 8 | 9 | 6 | 43.2 | Must | Now |
+| 6 | Phase 2: the front door | 10 | 8 | 5 | 40.0 | Must | Next |
+| 7 | Phase 4.1: the planted-defect matrix | 9 | 8 | 5 | 36.0 | Must | Next |
+| 8 | Phase 5.1 to 5.3: docs version, counts, safety story | 7 | 9 | 7 | 44.1 | Should | Now |
+| 9 | Phase 3: code security in every language, plus history | 9 | 8 | 5 | 36.0 | Should | Next |
+| 10 | Phase 3: dependencies through OSV, plus an SBOM | 8 | 7 | 5 | 28.0 | Should | Next |
+| 11 | Phase 3: project checks (go vet, clippy, cargo fmt) | 7 | 8 | 6 | 33.6 | Should | Next |
+| 12 | Phase 3: flakiness order shuffle | 6 | 8 | 7 | 33.6 | Should | Next |
+| 13 | Phase 3: the install lane for users | 7 | 7 | 5 | 24.5 | Could | Next |
+| 14 | Phase 3: test strength as its own lane | 7 | 7 | 4 | 19.6 | Could | Next |
+| 15 | Phase 4.2: corpus to 15 repositories | 6 | 8 | 6 | 28.8 | Should | Next |
+| 16 | Phase 1.10: collapse the duplicates | 5 | 9 | 5 | 22.5 | Could | Next |
+| 17 | Phase 4.5: trust signals (badge, Scorecard) | 5 | 7 | 8 | 28.0 | Should | Next |
+| 18 | Phase 6: the running app lane | 8 | 4 | 3 | 9.6 | Not yet | Later |
+| 19 | Phase 6: the database lane | 8 | 4 | 3 | 9.6 | Not yet | Later |
+
+### 5.2 Milestones and releases
+
+| Milestone | Contents | Exit gate | Release |
+|---|---|---|---|
+| M0 Truth | Phase 0 complete, the lane contract merged | Zero false SHIPs on the first planted slice | 2.0.1 (verdict fixes only) |
+| M1 Clean surface | Phase 1 complete, Phase 5.1 to 5.3 | The approved help list; the docs pin one version | 2.0.2 |
+| M2 Front door | Phase 2 complete | Corpus verdicts equal or stricter | 2.1.0 |
+| M3 Every language | Phases 3 and 4 complete | The planted matrix is green; the compatibility matrix is published | 3.0.0 |
+| M4 Docs and trust | Phase 5 complete, the badge registered | The docs site rebuilt on the 5.6 structure | 3.0.x |
+| M5 Runtime | Phase 6, on request | The lanes pass the contract and the planted matrix | 3.1.0 |
+
+### 5.3 Success metrics
+
+| Metric | Today | M2 target | M3 target | How it is measured |
+|---|---|---|---|---|
+| Commands that can print a false SHIP | 7 | 0 | 0 | The planted slice in CI |
+| Lanes conforming to `sdetkit.lane.v1` | 0 | 8 | 9 (plus 2 experimental) | The conformance test |
+| Languages "supported" in code security | 1 | 1 | 5 | The compatibility matrix |
+| Offline vulnerability coverage | 3 packages | 3 | The OSV database | The dependency lane's fixture |
+| Field corpus repositories | 8 | 8 | 15 | `corpus.toml` |
+| Planted defects caught / planted | none yet | 15 / 15 (Python) | 70 / 70 (5 languages × 14) | The `tests/planted/` CI job |
+| Docs pages with a stale version pin | several | 0 | 0 | The docs grep test |
+| OpenSSF Scorecard | 7.9 | 8.2 | 8.7 | The weekly Scorecard run |
+| PyPI downloads, last 30 days | 552 | 1,000 | 3,000 | pypistats (an estimate; growth follows the 2.1.0 and 3.0.0 posts) |
+
+### 5.4 Risks and what we do about them
+
+| Risk | Likelihood | Impact | What we do |
+|---|---|---|---|
+| A new lane sneaks in a private pass path | Medium | High | The conformance test blocks its registration; `AGENTS.md`'s rule "never a false pass" |
+| External engines (gitleaks, Semgrep, OSV) add install friction | High | Medium | They stay optional and read NOT_RUN with the install command; never a hard dependency without approval |
+| Phase 3 lanes drift in record shape | Medium | High | The schema is versioned; the conformance test runs on every PR |
+| Windows-only test failures hide a real regression | High | Medium | The full suite on Linux before a push (`AGENTS.md`); compare with main |
+| The docs promise what the code does not do | Medium | High | Counts and versions generated from the code; the rule "no claim the code does not do" |
+| Shiko is the only one who merges, so agents wait on approval | High | Medium | One item per branch, small PRs, the status board in section 6 |
+| Scope creeps back to 72 commands | Medium | High | Anything new starts under `experimental` and earns the main help through the planted matrix |
+| The field corpus breaks on upstream dependency releases | Medium | Low | `PIP_CONSTRAINT` per repository already pins; `--unpinned --update` only on purpose |
+
+### 5.5 The product Shiko dreams of is done when
 
 1. **Proven at scale.** On 30+ real repositories in 7 languages, there is no known false SHIP and no known false NO_SHIP.
-2. **The benchmark is high and public.** The planted-bug benchmark catches at least 90% of every category, with zero false SHIPs, and the numbers are public.
+2. **The benchmark is high and public.** The planted-defect matrix catches at least 90% of every category, with zero false SHIPs, and the numbers are public.
 3. **Every finding is actionable.** It has evidence, a fix and a command that proves the fix.
-4. **Gaps are named.** Every attack that could not run says so, with the command that would make it run.
+4. **Gaps are named.** Every lane that could not run says so, with the command that would make it run.
 5. **The project is left alone.** sdetkit never changes it unless asked.
 6. **The docs tell the truth.** A new visitor reaches a first verdict in five minutes from one page, and every claim on the site matches the code.
 7. **Someone pays for it.** At least one company pays for it.
@@ -342,6 +742,12 @@ Attacks 7 and 8, when a paying customer asks for them.
 
 **What is finished** is recorded in the table below. The PR that finishes an item marks its own row done. When two PRs both edit the table, keep both rows when you bring a branch up to date.
 
+**Waiting on Shiko:**
+- name the front door;
+- confirm the lane ids (3.1) and the main help list (3.6);
+- approve the Phase 1.8 move list;
+- register at bestpractices.dev, which is independent of the code work.
+
 | Item | State | PR |
 |---|---|---|
 | 0.1 cockpit, radar, scan | open | |
@@ -351,4 +757,17 @@ Attacks 7 and 8, when a paying customer asks for them.
 | 0.5 polyglot | open | |
 | 0.6 advise | open | |
 | 0.7 heal, auto-fix dry run | open | |
-| 0.8 SHIP sweep and contract test | open | |
+| 0.8 SHIP sweep, first planted slice and contract test | open | |
+| 0.9 bisect blames the right commit | open | |
+| 0.10 lane contract and conformance test | open | |
+| 1.1 #6 failing test behind a loading error | open | |
+| 1.2 the rest of #2 (click security findings, nested gate fast) | open | |
+| 1.3 #4 diagnosis past the symptom | open | |
+| 1.4 #7 no absolute paths in shown commands | open | |
+| 1.5 #9 clearer "not installed" message | open | |
+| 1.6 #8 no writes into the project | open | |
+| 1.7 experimental namespace | open | |
+| 1.8 move the shallow commands | open | |
+| 1.9 unhook sdetkit-only checks | open | |
+| 1.10 collapse duplicates | open | |
+| 1.11 honest help texts and main help list | open | |
