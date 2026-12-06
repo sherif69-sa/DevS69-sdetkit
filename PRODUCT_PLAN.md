@@ -764,7 +764,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.2 the rest of #2 (click security findings, nested gate fast) | open | |
 | 1.3 #4 diagnosis past the symptom | open | |
 | 1.4 #7 no absolute paths in shown commands | open | |
-| 1.5 #9 clearer "not installed" message | done | |
+| 1.5 #9 clearer "not installed" message | done | #2599 |
 | 1.6 #8 no writes into the project | open | |
 | 1.7 experimental namespace | open | |
 | 1.8 move the shallow commands | open | |
