@@ -240,6 +240,24 @@ def test_which_missing_modules_are_the_environment(tmp_path: Path) -> None:
 
     assert problem("demo._speedups", venv) is not None
     assert problem("requests", sdetkit_env) is not None
+    # Each reason names the interpreter, why it ran the tests and what to do about it.
+    assert problem("demo._speedups", venv) == (
+        "pytest could not import this project's own package 'demo': the project is not "
+        "installed in the project's environment (/p/.venv/bin/python), which ran the tests; "
+        "install the project in the project's environment (pip install -e .)"
+    )
+    assert problem("demo._speedups", sdetkit_env) == (
+        "pytest could not import this project's own package 'demo': the project is not "
+        f"installed in SDETKit's own interpreter ({sys.executable}), which ran the tests "
+        "because no environment of the project's own was found; create the project's "
+        "environment and install the project in it"
+    )
+    assert problem("requests", sdetkit_env) == (
+        "pytest could not import 'requests': no environment of the project's own was found, so "
+        f"the tests ran with SDETKit's own interpreter ({sys.executable}), which does not have "
+        "the project's dependencies; create the project's environment with its dependencies "
+        "installed"
+    )
     # In the project's own environment a missing dependency may be a real undeclared one.
     assert problem("requests", venv) is None
     # A missing tool is missing_tool_problem's to report.
@@ -249,16 +267,58 @@ def test_which_missing_modules_are_the_environment(tmp_path: Path) -> None:
 
 def test_a_tool_the_interpreter_does_not_have_is_the_environment() -> None:
     python = "/p/.venv/bin/python"
+    venv = ProjectPython(python, ".venv", frozenset({"pytest"}))
 
     # `python -m pytest` with no pytest prints the name without quotes.
-    assert missing_tool_problem(f"{python}: No module named pytest\n", "pytest", python) == (
-        f"pytest is not installed in the interpreter that ran it ({python})"
+    assert missing_tool_problem(f"{python}: No module named pytest\n", "pytest", python, venv) == (
+        f"pytest is not installed in the project's environment ({python}), which ran it; "
+        "install pytest in the project's environment"
     )
-    assert missing_tool_problem("No module named 'ruff'", "ruff", python) is not None
+    assert missing_tool_problem("No module named 'ruff'", "ruff", python, venv) is not None
     # A module the code under test imports is not the tool, and neither is a plugin.
-    assert missing_tool_problem("E   No module named 'requests'\n", "pytest", python) is None
-    assert missing_tool_problem("No module named 'pytest_cov'\n", "pytest", python) is None
-    assert missing_tool_problem("Found 2 errors in 1 file\n", "mypy", python) is None
+    assert missing_tool_problem("E   No module named 'requests'\n", "pytest", python, venv) is None
+    assert missing_tool_problem("No module named 'pytest_cov'\n", "pytest", python, venv) is None
+    assert missing_tool_problem("Found 2 errors in 1 file\n", "mypy", python, venv) is None
+
+
+def test_a_missing_tool_says_which_interpreter_ran_it_and_what_to_do() -> None:
+    sdetkit_python = sys.executable
+    project_python = "/p/.venv/bin/python"
+    output = "No module named 'ruff'\n"
+
+    # No environment of the project's own: SDETKit's interpreter ran the tool.
+    none_found = missing_tool_problem(
+        output, "ruff", sdetkit_python, ProjectPython(sdetkit_python, SDETKIT_SOURCE)
+    )
+    # The project has an environment, but no ruff in it: SDETKit's own ran instead.
+    fell_back = missing_tool_problem(
+        output,
+        "ruff",
+        sdetkit_python,
+        ProjectPython(project_python, ".venv", frozenset({"pytest"})),
+    )
+    # The project's own environment ran the tool and does not have it.
+    in_project = missing_tool_problem(
+        output,
+        "ruff",
+        project_python,
+        ProjectPython(project_python, ".venv", frozenset({"ruff"})),
+    )
+
+    assert none_found == (
+        f"ruff is not installed in SDETKit's own interpreter ({sdetkit_python}), which ran it "
+        "because no environment of the project's own was found; create the project's "
+        "environment and install ruff in it"
+    )
+    assert fell_back == (
+        f"ruff is not installed in the project's environment ({project_python}) or in SDETKit's "
+        f"own interpreter ({sdetkit_python}), which ran it instead; install ruff in the "
+        "project's environment"
+    )
+    assert in_project == (
+        f"ruff is not installed in the project's environment ({project_python}), which ran it; "
+        "install ruff in the project's environment"
+    )
 
 
 def _fake_interpreter(directory: Path) -> Path:
@@ -413,7 +473,11 @@ def test_a_project_missing_from_sdetkits_interpreter_is_not_this_checkout(tmp_pa
     )
 
     assert problem is not None and problem.installed is False
-    assert problem.reason.startswith("demo is not installed in the interpreter")
+    assert problem.reason == (
+        f"demo is not installed in SDETKit's own interpreter ({sys.executable}), which ran the "
+        "checks because no environment of the project's own was found, so demo's dependencies "
+        "are missing there; create the project's environment and install demo in it"
+    )
     # In the project's own environment a missing install shows up in pytest's own output.
     assert in_venv is None
 

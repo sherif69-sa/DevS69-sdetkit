@@ -29,7 +29,7 @@
       {
         "applies": true,
         "cmd": "<sdetkit-python> -m mypy typing_tests --python-executable=<repo>/.venv/bin/python -O json",
-        "reason": "mypy is not installed in the interpreter that ran it (<sdetkit-python>)",
+        "reason": "mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment",
         "status": "not_run",
         "tool": "mypy"
       },

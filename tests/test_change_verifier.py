@@ -1058,6 +1058,54 @@ def test_a_run_that_collects_no_tests_says_so() -> None:
     )[1] == ["no test ran (pytest exit code 4: no tests ran in 0.01s)"]
 
 
+def test_a_missing_pytest_names_the_interpreter_why_it_ran_and_what_to_do() -> None:
+    from sdetkit.gates.project_env import SDETKIT_SOURCE, ProjectPython
+
+    head = {
+        "runner": "pytest",
+        "pytest_missing": True,
+        "timed_out": False,
+        "exit_code": 1,
+        "outcomes": {},
+        "output_tail": "/usr/bin/python3: No module named pytest\n",
+    }
+    comparison = change_verifier.compare_runs(None, head)
+
+    def reasons(env: ProjectPython | None) -> tuple[str, list[str]]:
+        return change_verifier.decide(
+            head_run=head,
+            base_run=None,
+            comparison=comparison,
+            findings=[],
+            not_imported=[],
+            python_env=env,
+        )
+
+    assert reasons(ProjectPython(sys.executable, SDETKIT_SOURCE)) == (
+        "NOT_RUN",
+        [
+            f"pytest is not installed in SDETKit's own interpreter ({sys.executable}), which "
+            "ran the tests because no environment of the project's own was found; create the "
+            "project's environment and install pytest in it"
+        ],
+    )
+    assert reasons(ProjectPython("/p/.venv/bin/python", ".venv", frozenset({"ruff"}))) == (
+        "NOT_RUN",
+        [
+            "pytest is not installed in the project's environment (/p/.venv/bin/python), which "
+            "ran the tests; install pytest in the project's environment"
+        ],
+    )
+    # A caller that does not say which interpreter ran the tests still gets the action.
+    assert reasons(None) == (
+        "NOT_RUN",
+        [
+            "pytest is not installed in the interpreter that ran the tests; install pytest in "
+            "the project's environment"
+        ],
+    )
+
+
 def test_working_tree_repeated_report_does_not_verify_its_own_evidence(tmp_path):
     repo = _repo(tmp_path)
     out = repo / "build" / "sdetkit" / "change-verification"

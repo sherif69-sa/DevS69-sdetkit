@@ -673,7 +673,7 @@ _STEP_TOOLS = {
 }
 
 
-def _mark_missing_tools(steps: list[dict[str, Any]], next_command: str) -> None:
+def _mark_missing_tools(steps: list[dict[str, Any]], env: ProjectPython, next_command: str) -> None:
     """A tool that is not installed checked nothing: that is NOT_RUN, not a code failure."""
 
     for step in steps:
@@ -683,7 +683,7 @@ def _mark_missing_tools(steps: list[dict[str, Any]], next_command: str) -> None:
         output = f"{step.get('stdout', '')}\n{step.get('stderr', '')}"
         cmd = step.get("cmd") or [""]
         _mark_environment_problem(
-            step, missing_tool_problem(output, tool, str(cmd[0])), next_command
+            step, missing_tool_problem(output, tool, str(cmd[0]), env), next_command
         )
 
 
@@ -926,7 +926,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
             )
             steps.append(pytest_step)
 
-    _mark_missing_tools(steps, setup_then_rerun)
+    _mark_missing_tools(steps, env, setup_then_rerun)
     _mark_checkout_problem(steps, root, env, setup_then_rerun)
 
     unrunnable: list[dict[str, str]] = []
