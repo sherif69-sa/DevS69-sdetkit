@@ -414,7 +414,11 @@ def test_an_interpreter_without_coverage_is_not_measured(
 
     assert report["status"] == "VERIFIED", report["reasons"]
     assert report["changed_coverage"]["measured"] is False
-    assert "coverage.py is not installed" in report["changed_coverage"]["reason"]
+    # --python named the interpreter, so it is the project's environment, not SDETKit's own.
+    assert report["changed_coverage"]["reason"] == (
+        f"coverage.py is not installed in the project's environment ({sys.executable}), which "
+        "ran the tests; install coverage.py in the project's environment"
+    )
     assert off["changed_coverage"]["reason"] == "turned off with --no-coverage"
 
 

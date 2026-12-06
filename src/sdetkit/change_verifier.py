@@ -56,7 +56,7 @@ from sdetkit.changed_mutation import (
     mutation_line,
     survivor_items,
 )
-from sdetkit.gates.project_env import resolve_project_python
+from sdetkit.gates.project_env import ProjectPython, resolve_project_python
 from sdetkit.go_tests import _module_path as go_module_path
 from sdetkit.go_tests import (
     dependent_test_packages,
@@ -1623,6 +1623,26 @@ def broken_tests(
     return sorted([*comparison["regressions"], *comparison["new_failures"]])
 
 
+def _not_installed_reason(tool: str, env: ProjectPython | None) -> str:
+    """Why `tool` did not run: which interpreter ran the tests, why that one, what to do."""
+
+    if env is None:
+        return (
+            f"{tool} is not installed in the interpreter that ran the tests; install {tool} in "
+            "the project's environment"
+        )
+    if env.is_sdetkit:
+        return (
+            f"{tool} is not installed in SDETKit's own interpreter ({env.executable}), which ran "
+            "the tests because no environment of the project's own was found; create the "
+            f"project's environment and install {tool} in it"
+        )
+    return (
+        f"{tool} is not installed in the project's environment ({env.executable}), which ran the "
+        f"tests; install {tool} in the project's environment"
+    )
+
+
 def decide(
     *,
     head_run: Mapping[str, Any],
@@ -1630,8 +1650,10 @@ def decide(
     comparison: Mapping[str, Any],
     findings: Sequence[Mapping[str, Any]],
     not_imported: Sequence[str],
+    python_env: ProjectPython | None = None,
 ) -> tuple[str, list[str]]:
-    """The status and the reasons for it, most important first."""
+    """The status and the reasons for it, most important first. `python_env` is the
+    interpreter the Python tests ran with, so a missing pytest can name it."""
 
     runner = head_run.get("runner", "pytest")
     if head_run.get("runner_missing") or head_run["pytest_missing"]:
@@ -1641,7 +1663,7 @@ def decide(
             ]
         if runner != "pytest":
             return NOT_RUN, [head_run["output_tail"] or f"{runner} is not installed"]
-        return NOT_RUN, ["pytest is not installed in the interpreter that ran the tests"]
+        return NOT_RUN, [_not_installed_reason("pytest", python_env)]
     if head_run["timed_out"]:
         return NOT_RUN, ["the tests timed out on the change"]
     if not_imported:
@@ -2410,7 +2432,8 @@ def _verify_project(
         base_mode = "full"
     out_dir.mkdir(parents=True, exist_ok=True)
     has_venv = any((project_root / name).is_dir() for name in (".venv", "venv"))
-    interpreter = resolve_project_python(project_root if has_venv else repo_root, python).executable
+    python_env = resolve_project_python(project_root if has_venv else repo_root, python)
+    interpreter = python_env.executable
     with tempfile.TemporaryDirectory(prefix="sdetkit-change-") as temp_dir:
         clone = Path(temp_dir) / "clone"
         whole_change = build_change(
@@ -2450,7 +2473,7 @@ def _verify_project(
             measured_dirs = sorted({(workspace / path).parent.resolve() for path in changed})
             coverage_rcfile(coverage_rc, Path(temp_dir) / ".coverage", measured_dirs)
         elif changed:
-            why_not = "coverage.py is not installed in the interpreter that runs the tests"
+            why_not = _not_installed_reason("coverage.py", python_env)
         no_cov = coverage_rc is not None and _importable(interpreter, "pytest_cov")
         # Which test ran each changed line, so a mutant of it re-runs those tests only.
         plugin_dir = Path(temp_dir) / "plugins" if mutate else None
@@ -2795,6 +2818,7 @@ def _verify_project(
         comparison=comparison,
         findings=findings,
         not_imported=not_imported,
+        python_env=python_env,
     )
     # Why the broken tests fail, so whoever made the change can fix it without running them.
     runs = [run_result for run_result in (base_run, proof_run, head_run) if run_result]

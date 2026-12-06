@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Callable
 from importlib.util import find_spec
 from pathlib import Path
@@ -584,7 +585,12 @@ def test_a_tool_the_project_uses_that_cannot_run_fails_doctor_as_gate_fast_does(
     [ruff] = [run for run in payload["tool_runs"] if run["tool"] == "ruff"]
     card = payload["next_action"]
     assert (card["decision"], card["classification"]) == ("NOT_RUN", "environment")
-    assert card["first_failure"].startswith("ruff did not run: ruff is not installed in the")
+    # No .venv in the shop: SDETKit's own interpreter ran ruff, and the card says so.
+    assert card["first_failure"] == (
+        f"ruff did not run: ruff is not installed in SDETKit's own interpreter ({sys.executable}),"
+        " which ran it because no environment of the project's own was found; create the "
+        "project's environment and install ruff in it"
+    )
     assert card["next_command"] == ruff["next_command"] != ""
 
 

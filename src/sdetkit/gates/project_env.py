@@ -292,12 +292,32 @@ def own_import_names(root: Path) -> set[str]:
     return names
 
 
-def missing_tool_problem(output: str, tool: str, executable: str) -> str | None:
-    """`python -m <tool>` failing because that interpreter does not have the tool."""
+def missing_tool_problem(output: str, tool: str, executable: str, env: ProjectPython) -> str | None:
+    """`python -m <tool>` failing because that interpreter does not have the tool.
 
-    if re.search(rf"No module named '?{re.escape(tool)}'?\s*$", output, re.MULTILINE):
-        return f"{tool} is not installed in the interpreter that ran it ({executable})"
-    return None
+    The reason names the interpreter that ran the tool, why that one ran it, and what
+    installing the tool there would take.
+    """
+
+    if not re.search(rf"No module named '?{re.escape(tool)}'?\s*$", output, re.MULTILINE):
+        return None
+    if env.is_sdetkit:
+        return (
+            f"{tool} is not installed in SDETKit's own interpreter ({executable}), which ran it "
+            "because no environment of the project's own was found; create the project's "
+            f"environment and install {tool} in it"
+        )
+    if executable != env.executable:
+        # The project has an environment without this tool, so SDETKit's own copy ran instead.
+        return (
+            f"{tool} is not installed in the project's environment ({env.executable}) or in "
+            f"SDETKit's own interpreter ({executable}), which ran it instead; install {tool} in "
+            "the project's environment"
+        )
+    return (
+        f"{tool} is not installed in the project's environment ({executable}), which ran it; "
+        f"install {tool} in the project's environment"
+    )
 
 
 def pytest_environment_problem(output: str, root: Path, env: ProjectPython) -> str | None:
@@ -307,15 +327,24 @@ def pytest_environment_problem(output: str, root: Path, env: ProjectPython) -> s
     for name in _MISSING_MODULE.findall(output):
         top = name.split(".", 1)[0]
         if top in own:
+            if env.is_sdetkit:
+                return (
+                    f"pytest could not import this project's own package '{top}': the project "
+                    f"is not installed in SDETKit's own interpreter ({env.executable}), which "
+                    "ran the tests because no environment of the project's own was found; "
+                    "create the project's environment and install the project in it"
+                )
             return (
                 f"pytest could not import this project's own package '{top}': the project is "
-                f"not installed in the interpreter the tests ran with ({env.executable})"
+                f"not installed in the project's environment ({env.executable}), which ran the "
+                "tests; install the project in the project's environment (pip install -e .)"
             )
         if env.is_sdetkit and top not in TOOLS:
             return (
-                f"pytest could not import '{top}': no project environment was found, so the "
-                f"tests ran with SDETKit's own interpreter ({env.executable}), which does not "
-                "have the project's dependencies"
+                f"pytest could not import '{top}': no environment of the project's own was "
+                f"found, so the tests ran with SDETKit's own interpreter ({env.executable}), "
+                "which does not have the project's dependencies; create the project's "
+                "environment with its dependencies installed"
             )
     return None
 
@@ -431,8 +460,10 @@ def checkout_problem(root: Path, env: ProjectPython) -> CheckoutProblem | None:
         if not env.is_sdetkit:
             return None
         return CheckoutProblem(
-            f"{name} is not installed in the interpreter the checks ran with ({env.executable}) "
-            "and no project environment was found, so its dependencies are missing there",
+            f"{name} is not installed in SDETKit's own interpreter ({env.executable}), which "
+            "ran the checks because no environment of the project's own was found, so "
+            f"{name}'s dependencies are missing there; create the project's environment and "
+            f"install {name} in it",
             installed=False,
         )
     editable = str(probe.get("editable") or "")

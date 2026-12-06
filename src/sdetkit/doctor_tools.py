@@ -235,7 +235,13 @@ def _skipped(tool: str, reason: str) -> ToolRun:
 
 
 def _unrunnable(
-    tool: str, executable: str, shown: list[str], result: _Result, setup: str, timeout: int | None
+    tool: str,
+    executable: str,
+    env: ProjectPython,
+    shown: list[str],
+    result: _Result,
+    setup: str,
+    timeout: int | None,
 ) -> ToolRun | None:
     """The run that says why the tool did not check anything, or None when it did."""
 
@@ -243,7 +249,7 @@ def _unrunnable(
         return _not_run(tool, f"stopped after {timeout} seconds (--timeout)", shown)
     if result.error:
         return _not_run(tool, f"could not start: {result.error}", shown, setup)
-    problem = missing_tool_problem(result.output, tool.split()[0], executable)
+    problem = missing_tool_problem(result.output, tool.split()[0], executable, env)
     if problem:
         return _not_run(tool, problem, shown, setup)
     return None
@@ -288,7 +294,7 @@ class _Runner:
         shown = _display(cmd, self.root)
         self.start("ruff")
         result = self.run_command(cmd)
-        unrunnable = _unrunnable("ruff", cmd[0], shown, result, setup, self.timeout)
+        unrunnable = _unrunnable("ruff", cmd[0], env, shown, result, setup, self.timeout)
         if unrunnable:
             self.add(unrunnable)
             return
@@ -328,7 +334,7 @@ class _Runner:
             cmd = [*ruff, "format", "--check", *plan.args]
             result = self.run_command(cmd)
         shown = _display(cmd, self.root)
-        unrunnable = _unrunnable("ruff format", cmd[0], shown, result, setup, self.timeout)
+        unrunnable = _unrunnable("ruff format", cmd[0], env, shown, result, setup, self.timeout)
         if unrunnable:
             self.add(unrunnable)
             return
@@ -371,7 +377,7 @@ class _Runner:
             commands.append(shown)
             total_ms += result.duration_ms
             last = result
-            unrunnable = _unrunnable("mypy", cmd[0], shown, result, setup, self.timeout)
+            unrunnable = _unrunnable("mypy", cmd[0], env, shown, result, setup, self.timeout)
             if unrunnable is None and env.is_sdetkit:
                 problem = mypy_environment_problem(result.output, self.root)
                 if problem:
@@ -430,7 +436,9 @@ class _Runner:
             shown = _display([*python, "-m", "pytest", *plan.args], self.root)
             self.start("pytest")
             result = self.run_command(cmd)
-            unrunnable = _unrunnable("pytest", env.executable, shown, result, setup, self.timeout)
+            unrunnable = _unrunnable(
+                "pytest", env.executable, env, shown, result, setup, self.timeout
+            )
             if unrunnable:
                 self.add(unrunnable)
                 return

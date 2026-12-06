@@ -517,7 +517,11 @@ def test_gate_fast_reports_a_missing_pytest_as_not_run(monkeypatch, tmp_path: Pa
     payload = json.loads(capsys.readouterr().out)
     assert payload["failed_steps"] == ["pytest"]
     [step] = payload["steps"]
-    assert step["environment_problem"].startswith("pytest is not installed in the interpreter")
+    assert step["environment_problem"] == (
+        f"pytest is not installed in SDETKit's own interpreter ({sys.executable}), which ran it "
+        "because no environment of the project's own was found; create the project's "
+        "environment and install pytest in it"
+    )
     assert payload["verdict"]["decision"] == "NOT_RUN"
     assert payload["next_action"]["classification"] == "environment"
     assert payload["recommendations"] == ["python -m venv .venv && python -m sdetkit gate fast"]
