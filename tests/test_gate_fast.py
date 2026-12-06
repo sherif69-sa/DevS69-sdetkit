@@ -507,6 +507,10 @@ def test_gate_fast_reports_a_missing_pytest_as_not_run(monkeypatch, tmp_path: Pa
         }
 
     monkeypatch.setattr(gate, "_run", fake_run)
+    # No environment of the project's own and none active (CI runs inside one, pre-commit
+    # inside its own), so SDETKit's own interpreter is the one that ran pytest.
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv("PRE_COMMIT", raising=False)
     (tmp_path / "tests").mkdir()
     monkeypatch.chdir(tmp_path)
 

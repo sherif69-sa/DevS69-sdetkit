@@ -565,6 +565,10 @@ def test_a_tool_the_project_uses_that_cannot_run_fails_doctor_as_gate_fast_does(
     exited 2 and doctor exited 0, though neither checked the code with ruff."""
     root = _shop(tmp_path / "shop", cart=FIXED_CART)
     _without(monkeypatch, "ruff")
+    # No environment of the shop's own and none active (CI runs inside one, pre-commit inside
+    # its own), so SDETKit's own interpreter is the one that ran ruff.
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv("PRE_COMMIT", raising=False)
 
     rc, out, _ = run_doctor(root, "--format", "json")
 
