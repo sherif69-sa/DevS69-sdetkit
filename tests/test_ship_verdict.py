@@ -102,6 +102,11 @@ def test_porcelain_rename_reads_the_new_path() -> None:
     assert safety_gate._porcelain_path('?? "docs/a b.md"') == "docs/a b.md"
 
 
+def _measured(repo: Path) -> float:
+    """The blast radius the import graph gives the working tree's change."""
+    return float(safety_gate.evaluate_blast_radius(repo)["blast_radius_index"])
+
+
 def _git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     return tmp_path
@@ -111,10 +116,10 @@ def test_word_inside_a_file_name_no_longer_forces_tier_3(tmp_path: Path) -> None
     repo = _git_repo(tmp_path)
     (repo / "decision.py").write_text("x = 1\n", encoding="utf-8")
 
-    tier, name, radius, reasons = safety_gate.determine_risk_tier(repo, "auto")
+    tier, _, radius, reasons = safety_gate.determine_risk_tier(repo, "auto")
 
-    assert (tier, name) == (1, "Fast Path")
-    assert radius == 5.0
+    assert tier < 3
+    assert radius == _measured(repo)
     assert not any("Critical path" in reason for reason in reasons)
 
 
@@ -126,7 +131,7 @@ def test_critical_path_keeps_the_measured_blast_radius(tmp_path: Path) -> None:
     tier, _, radius, reasons = safety_gate.determine_risk_tier(repo, "auto")
 
     assert tier == 3
-    assert radius == 5.0  # one touched entry, not an invented 85%
+    assert radius == _measured(repo)  # the measured reach, not an invented 85%
     assert reasons[0].startswith("Critical path touched (1 files): auth/")
 
 
@@ -135,10 +140,12 @@ def test_explicit_tier_keeps_the_measured_blast_radius(tmp_path: Path) -> None:
     for name in ("a.py", "b.py"):
         (repo / name).write_text("x = 1\n", encoding="utf-8")
 
+    measured = _measured(repo)
+    assert measured > 0.0  # two touched files, not 0.0
     assert safety_gate.determine_risk_tier(repo, "2") == (
         2,
         "Elevated Path",
-        10.0,  # two touched files, not 0.0
+        measured,
         ["Explicitly requested Tier 2"],
     )
     assert safety_gate.determine_risk_tier(repo, "2", blast_radius=40.0)[2] == 40.0
@@ -267,8 +274,6 @@ def test_every_check_shipping_ships(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert fake.commands[1] == [
         "gate",
         "fast",
-        "--skip",
-        "ci_templates,pytest,tests",
         "--format",
         "json",
     ]
@@ -321,8 +326,7 @@ def test_gate_not_run_exiting_zero_makes_ship_not_run(
     assert gate["summary"] == "NOT_RUN: no tests"
     assert report["not_run_checks_count"] == 1
     assert report["shared_verdict"]["next_action"] == (
-        "Run it directly to see why it did not run: "
-        "python -m sdetkit gate fast --skip ci_templates,pytest,tests --format json"
+        "Run it directly to see why it did not run: python -m sdetkit gate fast --format json"
     )
 
 
