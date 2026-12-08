@@ -760,7 +760,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 0.2 release-room dossier | open | |
 | 0.3 ship | open | |
 | 0.4 boost | open | |
-| 0.5 polyglot | open | |
+| 0.5 polyglot | done | (this PR) |
 | 0.6 advise | open | |
 | 0.7 heal, auto-fix dry run | open | |
 | 0.8 SHIP sweep, first planted slice and contract test | open | |
