@@ -48,7 +48,7 @@ dev = [
   "twine==7.0.0"
 ]
 test = [
-  "hypothesis==6.170.27",
+  "hypothesis==6.170.28",
   "pre-commit==4.7.0",
   "PyYAML",
   "pytest",
