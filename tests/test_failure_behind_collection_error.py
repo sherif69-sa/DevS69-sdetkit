@@ -38,6 +38,8 @@ def _planted(root: Path, *, failing: bool = True) -> Path:
 def _gate_fast(root: Path) -> tuple[int, dict[str, object]]:
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     env.pop("SDETKIT_DOCTOR_NO_TOOLS", None)
+    # CI sets PYTEST_ADDOPTS="-n auto"; under xdist a collection error does not stop the run.
+    env.pop("PYTEST_ADDOPTS", None)
     completed = subprocess.run(
         [sys.executable, "-m", "sdetkit", "gate", "fast", "--only", "pytest", "--format", "json"],
         cwd=root,
@@ -77,7 +79,10 @@ def test_a_loading_error_alone_still_reads_not_run(tmp_path: Path) -> None:
     assert "2 passed" in step["stdout"]
 
 
-def test_doctor_reports_the_failing_test_and_the_loading_error(tmp_path: Path) -> None:
+def test_doctor_reports_the_failing_test_and_the_loading_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     report = run_tools(_planted(tmp_path / "planted"))
 
     [pytest_run] = [run for run in report.runs if run.tool == "pytest"]
