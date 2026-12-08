@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,6 +14,11 @@ from .risk_hygiene import classify_risks
 
 SCHEMA_VERSION = "sdetkit.boost.scan.v1"
 SCHEMA_VERSION_V2 = "sdetkit.boost.scan.v2"
+NOTE = (
+    "boost ranks risk signals; it is not a gate and runs no tests. "
+    "For a verdict, run `sdetkit gate fast`."
+)
+_SECURITY_SEVERITY = {"error": "major", "warn": "moderate"}
 TEXT_SUFFIXES = {".md", ".py", ".toml", ".yml", ".yaml", ".json", ".txt", ".ini", ".cfg"}
 IGNORED_DIRS = {
     ".git",
@@ -145,7 +152,47 @@ def _docs_surface(root: Path):
 
 
 def _security_surface(root: Path):
-    return [], [], [], {"security_marker_count": 0}
+    """New findings from the real `security check`, with the project's baseline and allowlist."""
+
+    from .gates import security_gate
+
+    argv = [
+        "check",
+        "--format",
+        "json",
+        "--root",
+        str(root),
+        "--allowlist",
+        str(root / security_gate.DEFAULT_ALLOWLIST_PATH),
+        "--baseline",
+        str(root / security_gate.DEFAULT_BASELINE_PATH),
+    ]
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            security_gate.main(argv)
+        found = json.loads(out.getvalue())["new_findings"]
+    except (Exception, SystemExit) as exc:
+        detail = (err.getvalue().strip().splitlines() or [f"{type(exc).__name__}: {exc}"])[-1]
+        risk = Risk("Security scan did not run", "moderate", "repo", detail[:120])
+        fix = Fix("Run the security scan", "It did not run inside boost.", "repo", 7)
+        return [risk], [fix], [], {"security_scan": "not_run"}
+    risks = [
+        Risk(
+            f"{item['rule_id']}: {item['message']}",
+            _SECURITY_SEVERITY.get(str(item.get("severity")), "minor"),
+            f"{item['path']}:{item['line']}",
+            str(item["rule_id"]),
+        )
+        for item in found
+    ]
+    fixes = (
+        [Fix("Resolve security findings", "`sdetkit security check` reports them.", "repo", 9)]
+        if risks
+        else []
+    )
+    files = _unique([str(item["path"]) for item in found])
+    return risks, fixes, files[:8], {"security_scan": "ran", "security_finding_count": len(found)}
 
 
 def _evidence_surface(root: Path):
@@ -177,12 +224,12 @@ def _score(risks: list[Risk]) -> int:
     )
 
 
-def _decision(score: int, risks: list[Risk]) -> str:
-    return (
-        "NO-SHIP"
-        if any(r.severity == "major" for r in risks)
-        else ("SHIP" if score >= 85 else "BOOST")
-    )
+def _risk_level(score: int, risks: list[Risk]) -> str:
+    """HIGH with any major signal, MEDIUM below 85, else LOW. A ranking, never a verdict."""
+
+    if any(r.severity == "major" for r in risks):
+        return "HIGH"
+    return "MEDIUM" if score < 85 else "LOW"
 
 
 def _next_prs(risks: list[Risk], fixes: list[Fix]) -> list[dict[str, object]]:
@@ -278,9 +325,9 @@ def build_scan(
         "schema_version": SCHEMA_VERSION_V2 if (deep or learn) else SCHEMA_VERSION,
         "tool": "sdetkit boost scan",
         "root": str(resolved),
-        "decision": _decision(_score(risks), risks),
+        "risk_level": _risk_level(_score(risks), risks),
         "score": _score(risks),
-        "confidence": round(_score(risks) / 100, 2),
+        "note": NOTE,
         "budget": {
             "minutes": int(minutes),
             "max_lines": int(max_lines),
@@ -345,10 +392,10 @@ def _render_section(lines: list[str], title: str, items: list[object], formatter
 def render_text(payload: dict[str, object], max_lines: int) -> str:
     lines = [
         "Boost Scan Engine Report",
-        f"decision: {payload['decision']}",
+        f"risk level: {payload['risk_level']}",
         f"score: {payload['score']}",
-        f"confidence: {payload.get('confidence', 'n/a')}",
         f"summary: {payload['summary']}",
+        f"note: {payload.get('note', NOTE)}",
     ]
     _render_section(
         lines,
