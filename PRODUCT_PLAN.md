@@ -759,7 +759,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 0.1 cockpit, radar, scan | open | |
 | 0.2 release-room dossier | open | |
 | 0.3 ship | done | #2608 |
-| 0.4 boost | open | |
+| 0.4 boost | done | #2609 |
 | 0.5 polyglot | done | #2610 |
 | 0.6 advise | open | |
 | 0.7 heal, auto-fix dry run | done | #2612 |
