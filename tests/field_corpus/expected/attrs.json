@@ -16,26 +16,26 @@
     "tool_runs": [
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m ruff check --output-format json --no-fix .",
+        "cmd": "python -m ruff check --output-format json --no-fix .",
         "status": "passed",
         "tool": "ruff"
       },
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m ruff format --check --output-format json .",
+        "cmd": "python -m ruff format --check --output-format json .",
         "status": "passed",
         "tool": "ruff format"
       },
       {
         "applies": true,
-        "cmd": "<sdetkit-python> -m mypy typing_tests --python-executable=<repo>/.venv/bin/python -O json",
+        "cmd": "python -m mypy typing_tests --python-executable=<repo>/.venv/bin/python -O json",
         "reason": "mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment",
         "status": "not_run",
         "tool": "mypy"
       },
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m pytest -q",
+        "cmd": "python -m pytest -q",
         "status": "failed",
         "tool": "pytest"
       }
