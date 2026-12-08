@@ -757,7 +757,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Item | State | PR |
 |---|---|---|
 | 0.1 cockpit, radar, scan | done | (this PR) |
-| 0.2 release-room dossier | open | |
+| 0.2 release-room dossier | done | (this PR) |
 | 0.3 ship | open | |
 | 0.4 boost | open | |
 | 0.5 polyglot | open | |
