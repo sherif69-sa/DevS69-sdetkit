@@ -46,6 +46,7 @@ from .gates.project_env import (
     pytest_environment_problem,
     resolve_project_python,
     setup_command,
+    tagless_clone_problem,
 )
 from .repo_model import RepoModel, build_repo_model
 from .suite_readers import read_suite_output, suite_environment_problem, suite_setup_problem
@@ -457,6 +458,10 @@ class _Runner:
             )
         if result.exit_code != 0:
             problem = self._pytest_environment(result, env, found)
+            tagless = None if problem else tagless_clone_problem(result.output, self.root, env)
+            if tagless:
+                # The tests failed on the version a clone without tags gave the project.
+                problem, setup = tagless[0], f"{tagless[1]} && {setup}"
             if problem:
                 unchecked = _not_run("pytest", problem, shown, setup)
                 unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
