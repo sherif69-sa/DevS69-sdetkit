@@ -89,7 +89,7 @@ About **10 of the 72 commands are real**: they run real checks and catch real pr
 | `prune`, `verify-mocks` | AST checks for tests that assert nothing, unused fixtures and broken mocks. |
 | `polyglot` | Runs the test tools of 4 ecosystems. It has a false PASS (Phase 0.5). |
 | `bisect` | Checks each commit in its own git worktree. It can blame the wrong commit (Phase 0.9). |
-| Field corpus | Every Monday, CI runs sdetkit on 8 real repositories at fixed commits and fails if a verdict changes (`docs/field-corpus.md`). The recorded verdicts: click, httpx, commander, semver and uuid read SHIP; attrs and typer read NO_SHIP (a failing pytest); requests reads NOT_RUN (ruff is not installed). |
+| Field corpus | Every Monday, CI runs sdetkit on 8 real repositories at fixed commits and fails if a verdict changes (`docs/field-corpus.md`). The recorded verdicts: click, httpx, commander, semver and uuid read SHIP; attrs and typer read NO_SHIP (a failing pytest; typer's is very likely false, item 1.12); requests reads NOT_RUN (ruff is not installed). The expected records come from the workflow's own run of 2026-12-07. |
 
 ### 2.2 Commands that print a false SHIP (Phase 0 fixes them first)
 
@@ -330,7 +330,7 @@ Each item gets its own branch and PR, titled `Phase 0.n: ...`, and a test that f
   - On main at 1c89631a, all four cases fail for the right reason: three print SHIP while `gate fast` reads NO_SHIP, and the panel reads `active`.
   - The planted project has no `[project]` table on purpose. With one, `gate fast` reads NOT_RUN ("planted is not installed"), and the test would fail for the wrong reason.
 - **Real repository:**
-  - Run `cockpit --format json` on attrs or typer at their corpus pins, before and after the fix. Both read NO_SHIP from a failing pytest in `tests/field_corpus/expected/`. Show both verdicts in the PR.
+  - Run `cockpit --format json` on attrs at its corpus pin, before and after the fix. It reads NO_SHIP from a failing pytest in `tests/field_corpus/expected/`. Show both verdicts in the PR. typer also reads NO_SHIP, but that verdict is very likely false (1.12).
   - Not requests: it reads NOT_RUN there.
 
 ```python
@@ -467,14 +467,20 @@ def test_cockpit_mutation_panel_is_not_fixed(planted_repo: Path) -> None:
 
 ### Phase 1: cut to what is true (now, about 1 to 2 weeks)
 
-**Part A: the open field findings from 2026-12-04.** They need no approval list, so agents can start here while Shiko reviews the Part B lists. Each one is its own branch. Reproduce it on current main first.
+**Part A: the open field findings** from the field tests of 2026-12-04 and the first CI run of the weekly corpus on 2026-12-07. They need no approval list, so agents can start here while Shiko reviews the Part B lists. Each one is its own branch. Reproduce it on current main first.
 
 - **1.1 (#6)** A failing test hidden behind a test-loading error was missed and mislabelled. It is the closest to a false pass, so it goes first.
 - **1.2 (the rest of #2)** Four false security findings on click. Inside `gate release`, the `gate fast` step fails where `gate fast` on its own passes.
 - **1.3 (#4)** Diagnosis stops at the symptom. On attrs it advised editing code when the cause was a shallow clone's version.
 - **1.4 (#7)** Shown commands contain this machine's absolute paths.
+  - On CI they also show the wrong interpreter. `_display` (`doctor_tools.py` ~179-200) follows the link of the venv's python. When the venv was made from the `python` on PATH, the shown command reads `python -m pytest -q`, which runs outside the project's environment. The corpus records of 2026-12-07 show it.
+  - The fix shows the project's interpreter relative to the project (`.venv/bin/python`) without following the link, and updates the corpus records.
 - **1.5 (#9)** The "not installed in the interpreter that ran it" message is confusing.
 - **1.6 (#8)** Stop writing into the customer's project. `.sdetkit/` and `build/` go to a user cache directory or to `--out`.
+- **1.12 (#19)** sdetkit runs a project's tests differently from the project's own test script, so tests that pass there fail here.
+  - typer's `scripts/test.sh` sets `TERMINAL_WIDTH=3000` and `_TYPER_FORCE_DISABLE_TERMINAL=1`; its comment says the second overrides `GITHUB_ACTIONS`.
+  - sdetkit runs a bare `pytest -q`. On CI it reports 171 failing tests in 59 files, against 2 on WSL, so typer's NO_SHIP is very likely false. Reproduce it first.
+  - The fix either runs the tests with the environment the project's own test script or CI sets, or names that difference in the finding. A failure that comes from sdetkit's way of running the tests is not a code failure.
 
 **Part B: the command surface.** Shiko approves each list before its PR.
 
@@ -512,7 +518,7 @@ def test_cockpit_mutation_panel_is_not_fixed(planted_repo: Path) -> None:
   - `replay` claims "deterministic".
 
 **Exit gate:**
-- findings 1.1 to 1.6 are closed, each with its test;
+- findings 1.1 to 1.6 and 1.12 are closed, each with its test;
 - `python -m sdetkit --help` matches the approved list;
 - every experimental command prints its stamp;
 - no command demands a file that only sdetkit has.
@@ -668,7 +674,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 |---|---|---|---|---|---|---|---|
 | 1 | Phase 0.1 to 0.9: the false SHIP and false blame fixes | 10 | 10 | 7 | 70.0 | Must | Now |
 | 2 | Phase 0.10: lane contract and conformance test (3.4, 3.5) | 9 | 9 | 7 | 56.7 | Must | Now |
-| 3 | Phase 1.1 to 1.6: the open field findings | 8 | 10 | 7 | 56.0 | Must | Now |
+| 3 | Phase 1.1 to 1.6 and 1.12: the open field findings | 8 | 10 | 7 | 56.0 | Must | Now |
 | 4 | Phase 1.7, 1.8 and 1.11: experimental namespace and help list | 7 | 9 | 8 | 50.4 | Must | Now |
 | 5 | Phase 1.9: unhook the sdetkit-only checks | 8 | 9 | 6 | 43.2 | Must | Now |
 | 6 | Phase 2: the front door | 10 | 8 | 5 | 40.0 | Must | Next |
@@ -766,6 +772,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.4 #7 no absolute paths in shown commands | open | |
 | 1.5 #9 clearer "not installed" message | done | #2599 |
 | 1.6 #8 no writes into the project | open | |
+| 1.12 #19 run the tests the way the project runs them | open | |
 | 1.7 experimental namespace | open | |
 | 1.8 move the shallow commands | open | |
 | 1.9 unhook sdetkit-only checks | open | |
