@@ -2880,7 +2880,7 @@ def advise_operational_remediation_tool(
     return {
         "text": summary,
         "structured": payload,
-        "error": not payload or bool(payload.get("verdict") == "NO_SHIP"),
+        "error": not payload or bool(payload.get("verdict") in ("NO_SHIP", "NOT_RUN")),
     }
 
 
