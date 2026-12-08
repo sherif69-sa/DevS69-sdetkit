@@ -89,7 +89,7 @@ def test_text_max_lines(tmp_path):
     assert proc.returncode == 0
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
     assert len(lines) <= 30
-    assert "decision:" in proc.stdout.lower()
+    assert "risk level:" in proc.stdout.lower()
     assert "score:" in proc.stdout.lower()
 
 
