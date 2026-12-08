@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import configparser
 import json
+import re
 import shlex
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -165,6 +167,22 @@ def _mypy_config(root: Path) -> tuple[bool, bool]:
         parser.read(path, encoding="utf-8")
         return True, parser.has_option(section, "files")
     return False, False
+
+
+CONTINUE_PAST_COLLECTION_ERRORS = "--continue-on-collection-errors"
+_COLLECTION_INTERRUPTED = re.compile(r"Interrupted: \d+ errors? during collection")
+
+
+def rerun_past_collection_errors(args: Sequence[str], output: str) -> list[str] | None:
+    """The pytest arguments to run again when a loading error stopped every test, else None.
+
+    pytest stops at a collection error before running any test, so a failing test in another
+    file is never run. The re-run collects past the error; it costs nothing when there is none.
+    """
+
+    if CONTINUE_PAST_COLLECTION_ERRORS in args or not _COLLECTION_INTERRUPTED.search(output):
+        return None
+    return [*args, CONTINUE_PAST_COLLECTION_ERRORS]
 
 
 def plan_pytest(
