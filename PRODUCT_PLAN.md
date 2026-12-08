@@ -762,7 +762,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 0.4 boost | open | |
 | 0.5 polyglot | open | |
 | 0.6 advise | open | |
-| 0.7 heal, auto-fix dry run | open | |
+| 0.7 heal, auto-fix dry run | done | (this PR) |
 | 0.8 SHIP sweep, first planted slice and contract test | open | |
 | 0.9 bisect blames the right commit | open | |
 | 0.10 lane contract and conformance test | open | |

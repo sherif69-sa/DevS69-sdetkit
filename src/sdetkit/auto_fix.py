@@ -7,8 +7,10 @@ import ast
 import difflib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -62,22 +64,26 @@ def _is_text_file(path: Path) -> bool:
 
 
 def _fix_trailing_whitespace(path: Path) -> bool:
+    """Strip trailing spaces and tabs; each line keeps its own ending (LF or CRLF)."""
+
     if not _is_text_file(path):
         return False
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_bytes().decode("utf-8")
     except (UnicodeDecodeError, OSError):
         # Skip binary or unreadable files.
         return False
 
-    lines = content.splitlines()
-    fixed_lines = [line.rstrip(" \t") for line in lines]
-    new_content = "\n".join(fixed_lines)
-    if fixed_lines:
-        new_content += "\n"
+    fixed: list[str] = []
+    for line in content.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        fixed.append(body.rstrip(" \t") + line[len(body) :])
+    if fixed and not fixed[-1].endswith(("\n", "\r")):
+        fixed[-1] += "\r\n" if "\r\n" in content else "\n"
+    new_content = "".join(fixed)
     if new_content != content:
         try:
-            path.write_text(new_content, encoding="utf-8")
+            path.write_bytes(new_content.encode("utf-8"))
             return True
         except OSError:
             # Cannot write file; skip.
@@ -96,38 +102,41 @@ def _verify_python_syntax(paths: Sequence[Path]) -> tuple[bool, str | None]:
     return True, None
 
 
-def _take_snapshots(paths: Sequence[Path]) -> dict[Path, str]:
-    snaps: dict[Path, str] = {}
+def _take_snapshots(paths: Sequence[Path]) -> dict[Path, bytes]:
+    """Each file's exact bytes, so a restore never changes a line ending or an encoding."""
+
+    snaps: dict[Path, bytes] = {}
     for p in paths:
         if p.is_file():
             try:
-                snaps[p] = p.read_text(encoding="utf-8", errors="replace")
+                snaps[p] = p.read_bytes()
             except OSError:
                 # Ignore unreadable files when capturing pre-fix snapshot.
                 pass
     return snaps
 
 
-def _restore_snapshots(snapshots: dict[Path, str]) -> None:
+def _restore_snapshots(snapshots: dict[Path, bytes]) -> None:
     for path, content in snapshots.items():
         try:
-            path.write_text(content, encoding="utf-8")
+            if not path.is_file() or path.read_bytes() != content:
+                path.write_bytes(content)
         except OSError:
             # Best-effort restoration on verification failure.
             pass
 
 
-def _compute_diff(snapshots: dict[Path, str], root: Path) -> str:
+def _compute_diff(snapshots: dict[Path, bytes], root: Path) -> str:
     diff_lines: list[str] = []
     for path in sorted(snapshots):
         if not path.is_file():
             continue
         try:
-            new_text = path.read_text(encoding="utf-8", errors="replace")
+            new_text = path.read_bytes().decode("utf-8", errors="replace")
         except OSError:
             # Ignore unreadable file during diff generation.
             continue
-        old_text = snapshots[path]
+        old_text = snapshots[path].decode("utf-8", errors="replace")
         if new_text != old_text:
             try:
                 rel = path.relative_to(root).as_posix()
@@ -398,6 +407,99 @@ def execute_safe_fix(
         }
 
     candidates = _resolve_candidate_files(plan, root)
+    if dry_run:
+        return _dry_run_in_copy(plan, root=root, candidates=candidates, timeout=timeout)
+    return _run_fix(
+        plan,
+        root=root,
+        candidates=candidates,
+        timeout=timeout,
+        dry_run=False,
+        include_diff=include_diff,
+    )
+
+
+def _dry_run_in_copy(
+    plan: JsonObject, *, root: Path, candidates: Sequence[Path], timeout: int
+) -> JsonObject:
+    """Run the fix in a throwaway copy of the tree; the real files are never opened for writing.
+
+    The copy is committed as found (uncommitted changes included), so git in the copy
+    names every file the fix changed, including files it created.
+    """
+
+    from sdetkit.isolated_proof_runner import _copy_ignore, _execution_environment
+
+    environment = _execution_environment()
+    with tempfile.TemporaryDirectory(prefix="sdetkit-auto-fix-") as temp_dir:
+        workspace = Path(temp_dir) / "workspace"
+        shutil.copytree(root.resolve(), workspace, symlinks=True, ignore=_copy_ignore)
+        for argv in (
+            ["git", "init", "--quiet"],
+            ["git", "config", "core.autocrlf", "false"],
+            ["git", "add", "-A"],
+            ["git", "-c", "user.name=SDETKit Auto-Fix", "-c", "user.email=auto-fix@invalid.local"]
+            + ["commit", "--quiet", "--no-verify", "--allow-empty", "-m", "dry-run baseline"],
+        ):
+            subprocess.run(
+                argv, cwd=workspace, env=environment, capture_output=True, timeout=60, check=False
+            )
+        mapped = [
+            workspace / path.relative_to(root.resolve())
+            for path in candidates
+            if path.is_relative_to(root.resolve())
+        ]
+        result = _run_fix(
+            plan,
+            root=workspace,
+            candidates=mapped,
+            timeout=timeout,
+            dry_run=True,
+            include_diff=True,
+        )
+        subprocess.run(
+            ["git", "add", "-A"],
+            cwd=workspace,
+            env=environment,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        changed = subprocess.run(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=workspace,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        ).stdout.split()
+        diff = subprocess.run(
+            ["git", "diff", "--cached", "--no-ext-diff"],
+            cwd=workspace,
+            env=environment,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        ).stdout
+    if result.get("dry_run"):
+        result["changed_files"] = changed
+        result["diff"] = diff
+    return result
+
+
+def _run_fix(
+    plan: JsonObject,
+    *,
+    root: Path,
+    candidates: Sequence[Path],
+    timeout: int,
+    dry_run: bool,
+    include_diff: bool,
+) -> JsonObject:
     snapshots = _take_snapshots(candidates)
 
     if plan.get("fix_whitespace"):
@@ -435,10 +537,10 @@ def execute_safe_fix(
 
     changed_from_status = _git_status_files(root)
     changed_paths_set = {(root / f).resolve() for f in changed_from_status if (root / f).is_file()}
-    for snap_path, old_text in snapshots.items():
+    for snap_path, old_bytes in snapshots.items():
         if snap_path.is_file():
             try:
-                if snap_path.read_text(encoding="utf-8", errors="replace") != old_text:
+                if snap_path.read_bytes() != old_bytes:
                     changed_paths_set.add(snap_path)
             except OSError:
                 # Ignore unreadable file during change detection.
@@ -490,7 +592,7 @@ def execute_safe_fix(
     diff_text = _compute_diff(snapshots, root) if (include_diff or dry_run) else ""
 
     if dry_run:
-        _restore_snapshots(snapshots)
+        # Only ever reached inside the throwaway copy: the caller reads its changes next.
         return {
             "ok": proof_passed,
             "applied": False,
