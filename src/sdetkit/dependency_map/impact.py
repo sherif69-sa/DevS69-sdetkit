@@ -147,7 +147,7 @@ def detect_changed_files(root: Path, base: str | None = None) -> list[str]:
     # Query uncommitted working tree changes
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--untracked-files=all"],
             cwd=root,
             capture_output=True,
             text=True,
