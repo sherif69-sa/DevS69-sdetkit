@@ -32,7 +32,8 @@ def test_boost_scan_operator_json_contract(tmp_path):
     payload = json.loads(proc.stdout)
     assert payload["schema_version"] == "sdetkit.boost.scan.v1"
     assert payload["tool"] == "sdetkit boost scan"
-    assert payload.get("decision") in {"SHIP", "BOOST", "NO-SHIP"}
+    assert payload.get("risk_level") in {"HIGH", "MEDIUM", "LOW"}
+    assert "decision" not in payload
     assert payload.get("score") is not None
     assert isinstance(payload["budget"], dict)
     assert isinstance(payload["summary"], str)
@@ -69,7 +70,7 @@ def test_boost_scan_text_max_lines(tmp_path):
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
     assert len(lines) <= 20
     text = proc.stdout.lower()
-    assert "decision:" in text
+    assert "risk level:" in text
     assert "score:" in text
     assert ("recommended fixes" in text) or ("next pr candidates" in text)
 
