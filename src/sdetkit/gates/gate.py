@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ from .gate_config import (
     plan_pytest,
     plan_ruff,
     plan_suite,
+    project_test_env,
 )
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
@@ -117,13 +119,14 @@ def _launchable(cmd: list[str]) -> list[str]:
     return [found, *cmd[1:]] if found else cmd
 
 
-def _run(cmd: list[str], cwd: Path) -> dict[str, Any]:
+def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
     started = time.time()
     try:
         # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
         proc = subprocess.run(
             _launchable(cmd),
             cwd=cwd,
+            env={**os.environ, **env} if env else None,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -919,7 +922,14 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 )
             )
         else:
-            pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root)}
+            test_env, test_env_from = project_test_env(root)
+            if test_env:
+                pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root, env=test_env)}
+            else:
+                pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root)}
+            if test_env:
+                # The project's own test script sets these before pytest; its tests need them.
+                pytest_step["env_from"], pytest_step["env"] = test_env_from, test_env
             pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun

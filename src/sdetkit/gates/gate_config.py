@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import configparser
 import json
+import re
 import shlex
 import shutil
 from dataclasses import dataclass, field
@@ -165,6 +166,46 @@ def _mypy_config(root: Path) -> tuple[bool, bool]:
         parser.read(path, encoding="utf-8")
         return True, parser.has_option(section, "files")
     return False, False
+
+
+# The project's own test script, where a repository keeps the environment its tests need.
+TEST_SCRIPTS = ("scripts/test.sh", "scripts/test", "scripts/tests.sh", "test.sh")
+_RUNS_PYTEST = re.compile(r"(?:^|[\s;&|(])pytest\b", re.MULTILINE)
+# A top-level `export NAME=value` (an indented one sits in a block that may not run) whose
+# value needs no shell to compute: no `$`, backtick or escape.
+_STATIC_EXPORT = re.compile(
+    r"""^export\s+(?P<name>[A-Z_][A-Z0-9_]*)="""
+    r"""(?:"(?P<double>[^"$`\\]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s"'$`\\#;&|()]*))"""
+    r"""\s*(?:#.*)?$"""
+)
+
+
+def project_test_env(root: Path) -> tuple[dict[str, str], str]:
+    """The environment the project's own test script exports before it runs pytest.
+
+    typer's `scripts/test.sh` sets `TERMINAL_WIDTH=3000` and `_TYPER_FORCE_DISABLE_TERMINAL=1`;
+    without them its tests fail on CI. Only upper-case names with a literal value are read: a
+    value the shell would compute (`$HOME/x`, a backtick) is left out, never guessed. Returns
+    the variables and the script they came from, or ``({}, "")``.
+    """
+
+    for relative in TEST_SCRIPTS:
+        path = root / relative
+        try:
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not _RUNS_PYTEST.search(text):
+            continue
+        env: dict[str, str] = {}
+        for line in text.splitlines():
+            match = _STATIC_EXPORT.match(line)
+            if match:
+                quoted = (match[group] for group in ("double", "single", "bare"))
+                env[match["name"]] = next((value for value in quoted if value is not None), "")
+        if env:
+            return env, relative
+    return {}, ""
 
 
 def plan_pytest(
