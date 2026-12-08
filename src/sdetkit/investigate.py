@@ -290,7 +290,7 @@ def _payload_for_repo(root: str) -> dict[str, Any]:
         "source_engines": ["boost", "index-style repo scan"],
         "recommended_next_command": "python -m sdetkit investigate surface --root . --surface <surface>",
         "boost_summary": {
-            "decision": scan.get("decision"),
+            "risk_level": scan.get("risk_level"),
             "score": scan.get("score"),
             "summary": scan.get("summary"),
             "high_signal_files": scan.get("high_signal_files", []),
