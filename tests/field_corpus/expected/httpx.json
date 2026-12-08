@@ -9,25 +9,25 @@
     "tool_runs": [
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m ruff check --output-format json --no-fix .",
+        "cmd": "python -m ruff check --output-format json --no-fix .",
         "status": "passed",
         "tool": "ruff"
       },
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m ruff format --check .",
+        "cmd": "python -m ruff format --check .",
         "status": "passed",
         "tool": "ruff format"
       },
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m mypy . -O json",
+        "cmd": "python -m mypy . -O json",
         "status": "passed",
         "tool": "mypy"
       },
       {
         "applies": true,
-        "cmd": "<repo>/.venv/bin/python -m pytest -q",
+        "cmd": "python -m pytest -q",
         "status": "passed",
         "tool": "pytest"
       }
