@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .verdict import NO_SHIP, NOT_RUN, SHIP, build_verdict
+
 REQUIRED_TEST_MODULES: tuple[str, ...] = ("httpx", "yaml", "hypothesis", "pre_commit")
 MIN_TEST_PYTHON: tuple[int, int] = (3, 11)
 TEST_BOOTSTRAP_REMEDIATION = "python -m pip install -r requirements-test.txt"
@@ -420,7 +422,7 @@ def run_polyglot_matrix(
             p_total = int(counts.get("total", 0))
 
             if run_res.get("runner_missing"):
-                status = "UNAVAILABLE"
+                status = "NOT_RUN"
             elif run_res.get("timed_out"):
                 status = "TIMED_OUT"
             elif run_res.get("exit_code") != 0:
@@ -443,6 +445,11 @@ def run_polyglot_matrix(
                 "total": p_total,
                 "output_tail": run_res.get("output_tail", ""),
             }
+            if status == "NOT_RUN":
+                tail = str(run_res.get("output_tail") or "").strip().splitlines()
+                matrix_item["not_run_reason"] = (
+                    tail[-1] if tail else f"the {runner} test tool is not installed"
+                )
             matrix.append(matrix_item)
 
             totals["projects"] += 1
@@ -457,21 +464,38 @@ def run_polyglot_matrix(
         if temp_dir and os.path.exists(temp_dir):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
-    has_failures = any(m["status"] in ("FAILED", "TIMED_OUT") for m in matrix)
+    failed = [m for m in matrix if m["status"] in ("FAILED", "TIMED_OUT")]
+    not_run = [m for m in matrix if m["status"] == "NOT_RUN"]
     has_passes = any(m["status"] == "PASSED" for m in matrix)
 
-    if has_failures:
+    # A language that did not run proves nothing: it never lets the matrix PASS.
+    if failed:
         verdict = "FAIL"
+    elif not_run:
+        verdict = "NOT_RUN"
     elif has_passes:
         verdict = "PASS"
     else:
         verdict = "NO_TESTS"
+    shared = build_verdict(
+        source="polyglot",
+        decision={"FAIL": NO_SHIP, "PASS": SHIP}.get(verdict, NOT_RUN),
+        reasons=[f"{m['folder']} ({m['language']}): {m['status']}" for m in failed]
+        + [f"{m['folder']} ({m['language']}): {m['not_run_reason']}" for m in not_run]
+        + ([] if matrix else ["no test project found"]),
+        next_action=(
+            f"Install the {not_run[0]['runner']} tool, then re-run"
+            if not_run and not failed
+            else ""
+        ),
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(UTC).isoformat(),
         "root": str(root),
         "verdict": verdict,
+        "shared_verdict": shared,
         "totals": totals,
         "matrix": matrix,
     }
@@ -508,9 +532,7 @@ def render_polyglot_markdown(report: Mapping[str, Any]) -> str:
             f"**{item.get('status')}** |"
         )
 
-    failures = [
-        item for item in matrix if item.get("status") in ("FAILED", "TIMED_OUT", "UNAVAILABLE")
-    ]
+    failures = [item for item in matrix if item.get("status") in ("FAILED", "TIMED_OUT", "NOT_RUN")]
     if failures:
         lines.extend(["", "### Project Diagnostics", ""])
         for item in failures:
