@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from .dependency_map.blast_radius import evaluate_blast_radius
 from .verdict import (
     NO_SHIP,
     NOT_RUN,
@@ -419,32 +420,68 @@ def _porcelain_path(line: str) -> str:
     return path.strip('"')
 
 
+_BASE_CANDIDATES: tuple[str, ...] = (
+    "origin/HEAD",
+    "origin/main",
+    "origin/master",
+    "main",
+    "master",
+)
+
+
+def _git_out(repo_root: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", *args], cwd=repo_root, capture_output=True, text=True, check=False, timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def default_base(repo_root: Path) -> str | None:
+    """Where the current branch left its base branch (a merge-base), or None outside git."""
+
+    for ref in _BASE_CANDIDATES:
+        if _git_out(repo_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
+            merge_base = _git_out(repo_root, "merge-base", "HEAD", ref)
+            if merge_base:
+                return merge_base
+    return None
+
+
+def _measure_change(repo_root: Path, base: str | None) -> tuple[float | None, list[str], list[str]]:
+    """The change's blast radius (import-graph reach), its files, and how it was measured."""
+
+    base_ref = base or default_base(repo_root)
+    against = f"against {base_ref[:12]}" if base_ref else "in the working tree"
+    try:
+        report = evaluate_blast_radius(repo_root, base=base_ref)
+    except Exception as exc:
+        return None, [], [f"could not measure the blast radius ({type(exc).__name__}: {exc})"]
+    changed = [str(path) for path in report.get("changed_files") or []]
+    if not changed:
+        return 0.0, [], [f"No change {against} (0% blast radius)"]
+    radius = float(report.get("blast_radius_index") or 0.0)
+    return radius, changed, [f"Blast radius {radius:.1f}% {against}: {report.get('summary', '')}"]
+
+
 def determine_risk_tier(
     repo_root: Path,
     explicit_tier: str = "auto",
     blast_radius: float | None = None,
-) -> tuple[int, str, float, list[str]]:
-    reasons: list[str] = []
-    touched_files: list[str] = []
-    try:
-        proc = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            for line in proc.stdout.splitlines():
-                if len(line) > 3:
-                    touched_files.append(_porcelain_path(line))
-    except Exception as exc:
-        reasons.append(
-            f"Unable to inspect git working tree; defaulting to fallback risk signals ({exc})"
-        )
+    base: str | None = None,
+) -> tuple[int, str, float | None, list[str]]:
+    """The tier from the change's reach through the import graph, not its file count.
+
+    The change is everything since `base` (by default where this branch left its base
+    branch) plus the working tree. A radius that cannot be measured picks Tier 2, never
+    the fast path.
+    """
+
+    measured, touched_files, reasons = _measure_change(repo_root, base)
 
     # An explicit tier or a critical path decides the tier; the radius stays the measured one.
-    measured = min(100.0, round(len(touched_files) * 5.0, 1))
     if explicit_tier in ("1", "2", "3"):
         tier_int = int(explicit_tier)
         tier_names = {1: "Fast Path", 2: "Elevated Path", 3: "Sovereign Release Path"}
@@ -457,8 +494,9 @@ def determine_risk_tier(
 
     critical_touched = [f for f in touched_files if critical_path_matches(f)]
     if critical_touched:
-        reasons.append(
-            f"Critical path touched ({len(critical_touched)} files): {', '.join(critical_touched[:3])}"
+        reasons.insert(
+            0,
+            f"Critical path touched ({len(critical_touched)} files): {', '.join(critical_touched[:3])}",
         )
         return (
             3,
@@ -467,16 +505,9 @@ def determine_risk_tier(
             reasons,
         )
 
-    br = blast_radius
+    br = blast_radius if blast_radius is not None else measured
     if br is None:
-        if not touched_files:
-            br = 0.0
-            reasons.append("Clean working tree (0% blast radius)")
-        else:
-            br = min(100.0, round(len(touched_files) * 5.0, 1))
-            reasons.append(
-                f"Computed blast radius: {br:.1f}% from {len(touched_files)} modified files"
-            )
+        return 2, "Elevated Path", None, [*reasons, "Tier 2 because the reach is unknown"]
 
     if br < 20.0:
         return 1, "Fast Path", br, reasons or ["Localized blast radius < 20%"]
@@ -521,8 +552,8 @@ def ship_checks(
         ),
         ShipCheck(
             "gate_fast",
-            ("gate", "fast", "--skip", "ci_templates,pytest,tests", "--format", "json"),
-            "Fast static gate",
+            ("gate", "fast", "--format", "json"),
+            "The project's own lint, types and tests",
             reads_verdict=True,
         ),
     ]
@@ -666,6 +697,7 @@ def evaluate_ship_gate(
     max_bloat: float | None = None,
     min_mock_purity: float | None = None,
     timeout: int = 600,
+    base: str | None = None,
 ) -> dict[str, Any]:
     guard = None
     if offline_strict:
@@ -677,6 +709,7 @@ def evaluate_ship_gate(
         repo_root=repo_root,
         explicit_tier=tier,
         blast_radius=blast_radius,
+        base=base,
     )
 
     ast_cache_info: dict[str, Any] = {"enabled": False}
@@ -811,12 +844,16 @@ def evaluate_ship_gate(
     }
 
 
+def _radius_text(value: object) -> str:
+    return f"{float(value):.1f}%" if isinstance(value, int | float) else "not measured"
+
+
 def render_ship_markdown(report: dict[str, Any]) -> str:
     verdict = report.get("verdict", "UNKNOWN")
     badge = f"[{verdict}]"
     tier_num = report.get("tier", 1)
     tier_name = report.get("tier_name", "Fast Path")
-    br = report.get("blast_radius_percent", 0.0)
+    br = _radius_text(report.get("blast_radius_percent"))
     dur = report.get("total_duration_seconds", 0.0)
     egress = report.get("network_egress", "NOT_AUDITED")
     checks = report.get("checks", [])
@@ -827,7 +864,7 @@ def render_ship_markdown(report: dict[str, Any]) -> str:
         "",
         f"- **Verdict**: **{verdict}**",
         f"- **Verification Tier**: **Tier {tier_num} ({tier_name})**",
-        f"- **Blast Radius**: `{br:.1f}%`",
+        f"- **Blast Radius**: `{br}`",
         f"- **Strict Air-Gap Mode**: `{str(report.get('offline_strict', False)).lower()}`",
         f"- **Network Egress**: `{egress}` (Air-Gap Certified: `{str(report.get('air_gap_certified', False)).lower()}`)",
         f"- **Total Duration**: `{dur:.2f}s`",
@@ -912,13 +949,13 @@ def render_ship_text(report: dict[str, Any]) -> str:
     verdict = report.get("verdict", "UNKNOWN")
     tier_num = report.get("tier", 1)
     tier_name = report.get("tier_name", "Fast Path")
-    br = report.get("blast_radius_percent", 0.0)
+    br = _radius_text(report.get("blast_radius_percent"))
     dur = report.get("total_duration_seconds", 0.0)
     egress = report.get("network_egress", "NOT_AUDITED")
 
     lines = [
         f"SDETKit Sovereign Release Gate: verdict={verdict}",
-        f"Tier: {tier_num} ({tier_name}) | Blast Radius: {br:.1f}% | Egress: {egress} | Duration: {dur:.2f}s",
+        f"Tier: {tier_num} ({tier_name}) | Blast Radius: {br} | Egress: {egress} | Duration: {dur:.2f}s",
     ]
     ast_cache = report.get("ast_cache", {})
     if ast_cache.get("enabled"):
@@ -948,6 +985,17 @@ def ship_main(argv: list[str] | None = None) -> int:
         "--tier", choices=["auto", "1", "2", "3"], default="auto", help="Verification tier"
     )
     parser.add_argument("--blast-radius", type=float, help="Manual blast radius score (0-100)")
+    parser.add_argument(
+        "--base",
+        default=None,
+        help="Measure the change against this ref (default: where the branch left main)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="Seconds for all checks together, shared evenly (default: 600)",
+    )
     parser.add_argument(
         "--cache",
         action="store_true",
@@ -987,6 +1035,8 @@ def ship_main(argv: list[str] | None = None) -> int:
         use_cache=ns.cache,
         max_bloat=ns.max_bloat,
         min_mock_purity=ns.min_mock_purity,
+        timeout=ns.timeout,
+        base=ns.base,
     )
 
     if ns.format == "json":
