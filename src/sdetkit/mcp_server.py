@@ -2188,7 +2188,7 @@ def run_polyglot_tests_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout:
     return {
         "text": summary,
         "structured": payload,
-        "error": not payload or bool(payload.get("verdict") == "FAIL"),
+        "error": not payload or bool(payload.get("verdict") in ("FAIL", "NOT_RUN")),
     }
 
 
