@@ -28,13 +28,18 @@ FABRICATED_MARKERS = (
 )
 
 
-def test_build_release_dossier_structure(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The real gate fast on this repository would run its whole test suite from inside it.
+@pytest.fixture(autouse=True)
+def gate_fast_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The real gate fast on this repository would run its whole test suite from inside it,
+    # and that suite runs these tests again.
     monkeypatch.setattr(
         cockpit,
         "_run_gate_fast",
         lambda _root: {"schema_version": "sdetkit.verdict.v1", "decision": "SHIP", "reasons": []},
     )
+
+
+def test_build_release_dossier_structure() -> None:
     dossier = release_room.build_release_dossier(REPO_ROOT, title="Enterprise Release Dossier")
     assert dossier["schema_version"] == "sdetkit.release_dossier.v1"
     assert dossier["title"] == "Enterprise Release Dossier"
