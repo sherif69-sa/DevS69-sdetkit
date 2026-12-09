@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`sdetkit attack`, the front door (plan 2.3).** It runs every registered lane that applies (`--lane` to pick some), merges their records by plan 3.3's rule into one `sdetkit.verdict.v1` verdict with `lanes`, `not_tested`, `surviving_mutants` and `not_applicable`, and writes one report (text, `--format md` or `--format json`):
+  1. the verdict;
+  2. the problems ranked blocker, major and minor, each with its evidence, fix and verify command;
+  3. what could not be tested, why, and its setup command;
+  4. the bugs the tests would not catch.
+
+  Exit codes are `verify change`'s: 0 SHIP, 1 REVIEW, 2 NO_SHIP or NOT_RUN. `attack` joins the main help, as plan 3.6 lists it. `run_lanes` takes `only=`.
 - **The `dependencies` lane (plan 2.2).** It runs the lockfile audit (`sdetkit experimental provenance`) and reads its violations. A look-alike package name or a disallowed license is a blocker, and an unpinned requirement is major, each at the line of the file that names the package. It applies only where a lockfile or requirements file the audit reads exists. Known vulnerabilities in pinned versions stay with `code_security`, because the security scan reads them.
 - **The `code_security` lane (plan 2.2).** It runs `sdetkit security scan` and reads its findings. An error is a blocker at its file and line, with the scan's suggestion as the fix; a committed credential's fix is to remove, rotate and load it from a secret store. A warning is major. Info-level findings, such as debug prints, become one minor finding per rule with a count, so hundreds of them do not bury the rest. The lane conformance test now plants each lane's own defect (plan 3.8); for `code_security` that is a committed key in a `.js` file.
 - **The `repo_health` lane (plan 2.2).** It runs `sdetkit doctor --checkup --ci --deps --clean-tree --release` and reads the report. Each failed check is a finding at doctor's own severity: high is a blocker, medium major, low minor. An uncommitted working tree is major at most, because the front door often runs mid-change. By plan 3.3 a blocker fails the lane and a major finding makes it `review`. `project_checks` and `repo_health` share `sdetkit.front_door.common`.
