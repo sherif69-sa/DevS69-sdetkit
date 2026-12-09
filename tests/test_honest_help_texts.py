@@ -1,0 +1,83 @@
+"""Help texts say only what the code does (PRODUCT_PLAN.md 1.11).
+
+Each claim below was checked against its command's code and is not true:
+- `mcp` served 30 tools, not 8;
+- `release room` writes HTML, JSON or Markdown, never PDF;
+- `dev` has `audit`, `fix` and `precommit`, and nothing for an IDE;
+- `prune` writes a report and deletes nothing;
+- `chaos` adds memory only with `--memory-mb`, which defaults to 0;
+- `ship` audits outbound traffic during the run, it does not isolate the run;
+- `shadow` reruns the tests under a few environment-variable profiles;
+- `provenance` audits lockfiles and licenses, and writes no SBOM;
+- `replay` reruns with the recorded seed, which cannot promise the same result.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import re
+
+import pytest
+
+from sdetkit import cli, mcp_server
+
+FALSE_CLAIMS = {
+    "mcp": ["8 native tools"],
+    "release room": ["PDF"],
+    "dev": ["IDE"],
+    "prune": ["and prune"],
+    "chaos": ["memory pressure"],
+    "ship": ["air-gap", "isolation"],
+    "shadow": ["Autonomous", "multi-environment"],
+    "provenance": ["SBOM"],
+    "replay": ["Deterministically", "deterministic"],
+}
+
+
+def _texts(name: str) -> list[str]:
+    """The command's line in the main help or its group's help, and its own description."""
+
+    texts = []
+    if name in cli.COMMANDS:
+        texts.append(cli.COMMANDS[name].help)
+    for group, table in cli.SUBCOMMANDS.items():
+        for sub, (_module, text) in table.items():
+            if f"{group} {sub}" == name or sub == name:
+                texts.append(text)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.suppress(SystemExit):
+            cli.main([*name.split(), "--help"])
+    # The description: the help's text between the usage block and the first option list.
+    blocks = out.getvalue().split("\n\n")
+    texts.extend(block for block in blocks[1:2] if not block.lstrip().startswith(("-", "usage")))
+    return texts
+
+
+@pytest.mark.parametrize(("name", "phrases"), sorted(FALSE_CLAIMS.items()))
+def test_a_help_text_makes_no_claim_the_code_does_not_keep(name: str, phrases: list[str]) -> None:
+    texts = _texts(name)
+
+    assert texts, name
+    for text in texts:
+        flat = " ".join(text.split())
+        for phrase in phrases:
+            assert phrase not in flat, (name, flat)
+
+
+def test_a_tool_count_in_mcp_s_help_is_the_real_one() -> None:
+    for text in _texts("mcp"):
+        for count in re.findall(r"\b(\d+)\s+(?:native\s+)?tools\b", text):
+            assert int(count) == len(mcp_server.TOOLS)
+
+
+def test_the_mcp_page_lists_every_tool_the_server_serves() -> None:
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "docs" / "mcp.md").read_text(encoding="utf-8")
+    intro = next(line for line in page.splitlines() if "It is a stdio server with" in line)
+    names = {tool["name"] if isinstance(tool, dict) else tool.name for tool in mcp_server.TOOLS}
+
+    assert set(re.findall(r"`([a-z_]+)`", intro)) == names
+    assert "thirty tools" in intro and len(names) == 30

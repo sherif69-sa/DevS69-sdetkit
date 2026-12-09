@@ -602,7 +602,7 @@ def prune_main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for sdetkit prune."""
     parser = argparse.ArgumentParser(
         prog="sdetkit prune",
-        description="Audit and prune test suite bloat, zero-assertion tests, and zombie fixtures.",
+        description="Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing).",
     )
     parser.add_argument("targets", nargs="*", default=None, help="Target test directories or files")
     parser.add_argument("--repo-root", default=".", help="Repository root directory")

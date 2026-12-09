@@ -147,7 +147,7 @@ def test_chaos_cli_dispatch(capsys: pytest.CaptureFixture[str]) -> None:
         cli.main(["chaos", "--help"])
     assert exc.value.code == 0
     captured = capsys.readouterr()
-    assert "Inject controlled chaos" in captured.out
+    assert "injected latency, thread switching or faults" in " ".join(captured.out.split())
 
 
 def test_chaos_verify_cli_dispatch(capsys: pytest.CaptureFixture[str]) -> None:
@@ -155,4 +155,4 @@ def test_chaos_verify_cli_dispatch(capsys: pytest.CaptureFixture[str]) -> None:
         cli.main(["verify", "chaos", "--help"])
     assert exc.value.code == 0
     captured = capsys.readouterr()
-    assert "Inject controlled chaos" in captured.out
+    assert "injected latency, thread switching or faults" in " ".join(captured.out.split())
