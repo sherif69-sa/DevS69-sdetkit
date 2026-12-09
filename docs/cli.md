@@ -160,6 +160,7 @@ points to, runs without that line.
 
 | Command | What it does |
 | --- | --- |
+| `attack` | Run every check that applies (`--lane` to pick) and write one verdict: SHIP, REVIEW, NOT_RUN or NO_SHIP |
 | `gate` | Run the fast or release quality gate (SHIP, REVIEW, NOT_RUN or NO_SHIP) |
 | `doctor` | Check repository and release readiness |
 | `release` | Release kit: release gate|doctor|security|evidence|repo |
