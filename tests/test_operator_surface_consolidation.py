@@ -29,14 +29,14 @@ def test_public_command_surface_declares_small_first_run_contract() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
 
     assert contract["contract_version"] == 2
-    assert contract["public_stable_front_door_commands"] == ["gate", "doctor", "release"]
+    assert contract["public_stable_front_door_commands"] == ["gate", "doctor"]
     assert len(contract["canonical_first_path"]) == 3
     assert contract["root_help_contract"] == {
         "detailed_family_inventory": False,
         "show_canonical_path": True,
         "show_policy_tiers": True,
         "show_compatibility_namespace": True,
-        "advanced_inventory_command": "python -m sdetkit kits list",
+        "advanced_inventory_command": "python -m sdetkit experimental --help",
         "experimental_inventory_location": "docs/command-surface.md",
     }
 

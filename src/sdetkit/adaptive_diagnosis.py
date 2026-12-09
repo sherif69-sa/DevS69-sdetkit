@@ -226,7 +226,7 @@ MATRIX_FAMILIES = (
         ("failed-steps", "error-prefix"),
         ("artifact", "dashboard", "json", "contract"),
         "Check local artifact contracts and regenerate deterministic dashboard evidence.",
-        "python -m sdetkit evidence validate <evidence-pack> --format json",
+        "python -m sdetkit experimental evidence validate <evidence-pack> --format json",
     ),
 )
 
@@ -1695,7 +1695,9 @@ def _append_mission(bundle: dict[str, Any], diagnoses: list[dict[str, Any]]) -> 
                 "Developers often inspect one failing command and miss the higher-level decision.",
                 evidence,
                 ["Start with the first failed Mission Control step."],
-                ["PYTHONPATH=src python -m sdetkit mission-control run --execute --doctor-cortex"],
+                [
+                    "PYTHONPATH=src python -m sdetkit experimental mission-control run --execute --doctor-cortex"
+                ],
                 "A no-ship decision can be bypassed if the team only checks local unit tests.",
                 "mission-control-no-ship",
             )
@@ -1711,7 +1713,7 @@ def _append_mission(bundle: dict[str, Any], diagnoses: list[dict[str, Any]]) -> 
                 "Reviewers need durable artifacts, not only an exit code.",
                 ["no findings or artifacts were present in the provided bundle"],
                 ["Write a JSON and Markdown evidence bundle for the run."],
-                ["PYTHONPATH=src python -m sdetkit mission-control run --execute"],
+                ["PYTHONPATH=src python -m sdetkit experimental mission-control run --execute"],
                 "Future reviewers lose context needed to diagnose repeated failures.",
                 "mission-evidence-gap",
             )
@@ -1744,7 +1746,7 @@ def _append_history(records: list[dict[str, Any]], diagnoses: list[dict[str, Any
                 "A single run cannot show whether the issue is new, repeated, or worsening.",
                 ["ledger_record_count=0"],
                 ["Enable Mission Control ledger writes for future runs."],
-                ["PYTHONPATH=src python -m sdetkit mission-control run --execute"],
+                ["PYTHONPATH=src python -m sdetkit experimental mission-control run --execute"],
                 "The kit cannot separate one-time noise from repeated release friction.",
                 "mission-history-missing",
             )
@@ -1772,7 +1774,7 @@ def _repeated_history(
         "Developers usually inspect the latest run; repeated patterns need ledger comparison.",
         [f"ledger_record_count={len(records)}", f"no_ship_count={no_ship}"],
         ["Treat the repeated failing gate as a stabilization task."],
-        ["PYTHONPATH=src python -m sdetkit mission-control history"],
+        ["PYTHONPATH=src python -m sdetkit experimental mission-control history"],
         "The same release blocker is likely to return.",
         "repeated-release-friction",
         repeat_count=max(no_ship, failed_runs),
@@ -1824,7 +1826,9 @@ def _append_adaptive(history: dict[str, Any], diagnoses: list[dict[str, Any]]) -
                     "Use the seeded scenario database to classify the first failing signal before adding project-specific memory.",
                     "Populate adaptive memory after meaningful runs so local patterns can outrank generic candidates.",
                 ],
-                ["PYTHONPATH=src python -m sdetkit adaptive history --format operator-json"],
+                [
+                    "PYTHONPATH=src python -m sdetkit experimental adaptive history --format operator-json"
+                ],
                 "Recommendations remain weaker without prior context.",
                 "adaptive-memory-empty",
             )
@@ -1840,7 +1844,9 @@ def _append_adaptive(history: dict[str, Any], diagnoses: list[dict[str, Any]]) -
                 "Developers rarely remember every prior hotspot after many small PRs.",
                 [f"adaptive_run_count={runs}"],
                 ["Compare current changed files with adaptive history."],
-                ["PYTHONPATH=src python -m sdetkit adaptive history --format operator-json"],
+                [
+                    "PYTHONPATH=src python -m sdetkit experimental adaptive history --format operator-json"
+                ],
                 "Prior context may be ignored and investigation work repeated.",
                 "adaptive-context",
                 repeat_count=runs,

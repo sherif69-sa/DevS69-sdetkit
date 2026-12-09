@@ -8,7 +8,7 @@ import io
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from importlib import import_module
@@ -519,8 +519,63 @@ COMMANDS: dict[str, Command] = {
 
 # Commands that have not earned the main help (PRODUCT_PLAN.md 3.6): `sdetkit experimental
 # <name>` runs them, the main help leaves them out, and every run prints EXPERIMENTAL_STAMP on
-# stderr, under either name. Which commands belong here is Shiko's list (plan item 1.8).
-EXPERIMENTAL: frozenset[str] = frozenset()
+# stderr, under either name. The list is Shiko's (plan item 1.8, approved 2026-12-09): the shallow
+# commands of 2.4, and their copies under commands that stay (`verify ship`), so no name runs one
+# unstamped.
+EXPERIMENTAL: frozenset[str] = frozenset(
+    {
+        # Re-read other commands' output, or check that files exist.
+        "kv",
+        "trend",
+        "slo",
+        "shadow",
+        "serve",
+        "inspect-compare",
+        "inspect-project",
+        "readiness",
+        "adaptive",
+        "ci",
+        "review",
+        "index",
+        "kits",
+        # Kits and helpers.
+        "intelligence",
+        "integration",
+        "forensics",
+        "contract",
+        "example",
+        "notify",
+        # Evidence and report chains.
+        "release",
+        "evidence",
+        "report",
+        "mission-control",
+        # Adoption.
+        "adoption-proof-recommendations",
+        "adoption-repo-topology",
+        "fit",
+        "adoption",
+        "dev",
+        # Phase 0 verdict commands, until they earn their place back.
+        "cockpit",
+        "radar",
+        "scan",
+        "ship",
+        "boost",
+        "advise",
+        "release-room",
+        # Their copies under commands that stay.
+        "verify trend",
+        "verify slo",
+        "verify shadow",
+        "verify ship",
+        "verify advise",
+        "diagnose advise",
+    }
+)
+# Subcommands of an experimental command that stay proven, and run unstamped:
+# `doctor --upgrade-audit` points to `intelligence upgrade-audit` for the full report.
+EXPERIMENTAL_PROVEN: frozenset[str] = frozenset({"intelligence upgrade-audit"})
 EXPERIMENTAL_ENV = "SDETKIT_EXPERIMENTAL"
 EXPERIMENTAL_STAMP = (
     "experimental: `sdetkit {name}` is not yet proven against planted defects; "
@@ -731,6 +786,8 @@ def _run_subcommand(name: str, args: list[str]) -> int:
     if args and args[0] in {"-h", "--help"}:
         print(f"usage: sdetkit {name} <subcommand> [options]\n\nsubcommands:")
         for sub, (_, text) in table.items():
+            if f"{name} {sub}" in EXPERIMENTAL:
+                continue  # listed by `sdetkit experimental --help` instead
             print(f"  {sub:<12} {text}")
         print(f"\nRun `sdetkit {name} <subcommand> --help` for its options.")
         return 0
@@ -742,12 +799,22 @@ def _run_subcommand(name: str, args: list[str]) -> int:
     previous_subcommand = os.environ.get("SDETKIT_SUBCOMMAND")
     os.environ["SDETKIT_SUBCOMMAND"] = sub
     try:
+        key = f"{name} {sub}"
+        if key in EXPERIMENTAL:
+            return _stamped(key, lambda: _run_module_main(table[sub][0], args[1:]))
         return _run_module_main(table[sub][0], args[1:])
     finally:
         if previous_subcommand is None:
             os.environ.pop("SDETKIT_SUBCOMMAND", None)
         else:
             os.environ["SDETKIT_SUBCOMMAND"] = previous_subcommand
+
+
+def _experimental_help(name: str) -> str:
+    if " " in name:
+        group, sub = name.split(" ", 1)
+        return SUBCOMMANDS[group][sub][1]
+    return COMMANDS[name].help
 
 
 def _run_experimental(args: list[str]) -> int:
@@ -763,13 +830,19 @@ def _run_experimental(args: list[str]) -> int:
             return 0
         print("commands:")
         for name in names:
-            print(f"  {name:<14} {COMMANDS[name].help}")
+            print(f"  {name:<30} {_experimental_help(name)}")
+        if EXPERIMENTAL_PROVEN:
+            proven = ", ".join(f"`sdetkit {name}`" for name in sorted(EXPERIMENTAL_PROVEN))
+            print(f"\nProven, and not stamped: {proven}.")
         print("\nRun `sdetkit experimental <command> --help` for its options.")
         return 0
     if not args:
         sys.stderr.write(f"experimental error: expected a command ({'|'.join(names)})\n")
         return 2
     name = args[0]
+    if name not in EXPERIMENTAL and len(args) > 1 and f"{name} {args[1]}" in EXPERIMENTAL:
+        # A copy under a command that stays: `sdetkit experimental verify ship`.
+        return _run_subcommand(name, args[1:])
     if name not in EXPERIMENTAL:
         if name in COMMANDS:
             sys.stderr.write(
@@ -782,14 +855,21 @@ def _run_experimental(args: list[str]) -> int:
 
 
 def _dispatch(name: str, args: list[str]) -> int:
-    if name not in EXPERIMENTAL:
+    proven = bool(args) and f"{name} {args[0]}" in EXPERIMENTAL_PROVEN
+    if name not in EXPERIMENTAL or proven:
         return _run_command(name, args)
+    return _stamped(name, lambda: _run_command(name, args))
+
+
+def _stamped(name: str, run: Callable[[], int]) -> int:
+    """Run an experimental command: its stamp on stderr, and its name in SDETKIT_EXPERIMENTAL."""
+
     sys.stderr.write(EXPERIMENTAL_STAMP.format(name=name))
     previous = os.environ.get(EXPERIMENTAL_ENV)
     # So a command can mark its own report experimental too.
     os.environ[EXPERIMENTAL_ENV] = name
     try:
-        return _run_command(name, args)
+        return run()
     finally:
         if previous is None:
             os.environ.pop(EXPERIMENTAL_ENV, None)

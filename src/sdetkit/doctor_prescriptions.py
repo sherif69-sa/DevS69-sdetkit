@@ -36,7 +36,7 @@ _CHECK_GUIDANCE = {
         "why": "Adaptive failure bundle signals are diagnostic handoff evidence, not permission to auto-fix.",
         "category": "adaptive_failure_bundle",
         "verification_commands": [
-            "python -m sdetkit mission-control summarize --bundle build/mission-control/mission-control.json",
+            "python -m sdetkit experimental mission-control summarize --bundle build/mission-control/mission-control.json",
         ],
     },
     "ascii": {
@@ -125,7 +125,7 @@ _CHECK_GUIDANCE = {
         "summary": "Address the repository readiness gap reported by doctor.",
         "why": "Readiness checks protect the basic repository controls expected by operators.",
         "verification_commands": [
-            "python -m sdetkit readiness",
+            "python -m sdetkit experimental readiness",
             "python -m sdetkit gate fast",
         ],
     },

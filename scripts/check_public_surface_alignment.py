@@ -79,9 +79,9 @@ def main() -> int:
     )
     errors.extend(f"{README}: missing '{entry}'" for entry in readme_missing)
     errors.extend(f"{DOCS_INDEX}: missing '{entry}'" for entry in docs_home_missing)
-    if contract.get("advanced_supported_next_step") != "python -m sdetkit kits list":
+    if contract.get("advanced_supported_next_step") != "python -m sdetkit experimental --help":
         errors.append(
-            "public command contract: advanced_supported_next_step must be 'python -m sdetkit kits list'"
+            "public command contract: advanced_supported_next_step must be 'python -m sdetkit experimental --help'"
         )
     stability_text = DOCS_STABILITY.read_text(encoding="utf-8")
     for tier in required_tiers:
