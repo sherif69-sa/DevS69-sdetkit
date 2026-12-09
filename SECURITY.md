@@ -6,9 +6,9 @@ Thank you for helping keep SDETKit and the people who use it safe. This document
 
 | Version | Supported |
 | --- | --- |
-| 1.2.x (latest release on PyPI) | ✅ Security fixes |
-| `main` (2.0.0 release candidate) | ✅ Fixed before release |
-| < 1.2 | ❌ Please upgrade |
+| 2.0.x (latest release on PyPI) | ✅ Security fixes |
+| `main` | ✅ Fixed before the next release |
+| < 2.0 | ❌ Please upgrade |
 
 Security fixes ship in a new patch release of the latest version. If you report an issue against an older version, we may ask you to confirm it on the latest release.
 
