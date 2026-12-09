@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...repo_model import SDETKIT_INTERNAL, is_sdetkit_source
 from ..types import CheckAction, CheckResult, MaintenanceContext
 
 CHECK_NAME = "github_automation_check"
@@ -255,6 +256,9 @@ def _config_presence(repo_root: Path) -> list[dict[str, Any]]:
 
 
 def run(ctx: MaintenanceContext) -> CheckResult:
+    if not is_sdetkit_source(ctx.repo_root):
+        # The inventory is sdetkit's own workflows (GHAS bots, radar bots and the like).
+        return CheckResult(ok=False, summary=f"not run: {SDETKIT_INTERNAL}", not_run=True)
     workflow_groups = _workflow_presence(ctx.repo_root)
     config_items = _config_presence(ctx.repo_root)
 

@@ -55,8 +55,14 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _status_label(check: dict[str, Any], passed: str) -> str:
+    if check["ok"] is None:
+        return "NOT RUN"
+    return passed if check["ok"] else "FAIL"
+
+
 def _render_text(report: dict[str, Any]) -> str:
-    failing = [name for name, item in report["checks"].items() if not item["ok"]]
+    failing = [name for name, item in report["checks"].items() if item["ok"] is False]
     lines = [
         f"maintenance score: {report['score']}",
         f"overall: {'PASS' if report['ok'] else 'FAIL'}",
@@ -64,7 +70,7 @@ def _render_text(report: dict[str, Any]) -> str:
     ]
     for name in sorted(report["checks"]):
         check = report["checks"][name]
-        lines.append(f"- {'OK' if check['ok'] else 'FAIL'} {name}: {check['summary']}")
+        lines.append(f"- {_status_label(check, 'OK')} {name}: {check['summary']}")
         details = check.get("details", {})
         quality = details.get("quality", {}) if isinstance(details, dict) else {}
         if isinstance(quality, dict) and quality:
@@ -107,7 +113,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
     for name in sorted(report["checks"]):
         check = report["checks"][name]
         lines.append(
-            f"| {_md_escape_cell(name)} | {'PASS' if check['ok'] else 'FAIL'} | {_md_escape_cell(check['summary'])} |"
+            f"| {_md_escape_cell(name)} | {_status_label(check, 'PASS')} | {_md_escape_cell(check['summary'])} |"
         )
     lines.append("")
     lines.append("### Recommendations")
@@ -209,7 +215,7 @@ def _run_check(name: str, runner: Any, ctx: MaintenanceContext) -> tuple[str, Ch
 
 
 def _build_recommendations(checks: dict[str, dict[str, Any]]) -> list[str]:
-    failing = sorted(name for name, item in checks.items() if not item["ok"])
+    failing = sorted(name for name, item in checks.items() if item["ok"] is False)
     if not failing:
         return ["All maintenance checks passed."]
 
@@ -271,11 +277,12 @@ def _build_report(
 
     checks = dict(sorted(checks.items()))
     passed = sum(1 for item in checks.values() if item["ok"])
-    total = len(checks)
+    # A check that did not run counts neither way.
+    total = sum(1 for item in checks.values() if item["ok"] is not None)
     score = 100 if total == 0 else round((passed / total) * 100)
     recommendations = _build_recommendations(checks)
     report = {
-        "ok": all(item["ok"] for item in checks.values()),
+        "ok": all(item["ok"] is not False for item in checks.values()),
         "score": score,
         "checks": checks,
         "recommendations": recommendations,
@@ -300,7 +307,7 @@ def _build_report(
 
 
 def _print_summary(report: dict[str, Any]) -> None:
-    failing = [name for name, item in report["checks"].items() if not item["ok"]]
+    failing = [name for name, item in report["checks"].items() if item["ok"] is False]
     if failing:
         sys.stdout.write(f"Score: {report['score']} | Failing: {', '.join(sorted(failing))}\n")
     else:

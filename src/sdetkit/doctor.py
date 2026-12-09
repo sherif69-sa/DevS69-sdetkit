@@ -79,9 +79,15 @@ from .doctor_policy import (
 )
 from .doctor_tools import run_tools, tools_disabled
 from .doctor_upgrade_audit import _check_upgrade_audit
+from .gates.project_env import (
+    SDETKIT_SOURCE,
+    own_import_names,
+    resolve_project_python,
+    setup_command,
+)
 from .import_hazards import find_stdlib_shadowing
 from .intelligence.judgment import build_judgment, load_latest_previous_payload
-from .repo_model import build_repo_model
+from .repo_model import SDETKIT_INTERNAL, build_repo_model, is_sdetkit_source
 from .security import SecurityError
 from .state_dir import project_state_dir
 from .utils.bools import coerce_bool
@@ -463,6 +469,8 @@ def _check_ci_workflows(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """Require CI that tests, lints and scans, on whichever CI system the repo uses."""
 
     model = build_repo_model(root)
+    # A quality or security group is met by what a CI file runs, not by its name: a
+    # `security.yml` that only echoes a line scans nothing.
     groups: dict[str, tuple[list[str], list[str], str]] = {
         "ci": (
             [
@@ -474,12 +482,12 @@ def _check_ci_workflows(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
             "a CI system (GitHub Actions, GitLab CI, Jenkins, CircleCI or Azure Pipelines)",
         ),
         "quality": (
-            [".github/workflows/quality.yml", ".github/workflows/quality.yaml"],
+            [],
             list(model.ci_quality_tools()),
             "a CI file that runs a linter or formatter",
         ),
         "security": (
-            [".github/workflows/security.yml", ".github/workflows/security.yaml"],
+            [],
             list(model.ci_security_tools()),
             "a CI file that runs a security scanner",
         ),
@@ -494,7 +502,7 @@ def _check_ci_workflows(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
             {
                 "type": "missing_group",
                 "message": f"missing required workflow group: {group} (needs {wanted})",
-                "path": ", ".join(options),
+                "path": ", ".join(options) or "CI files",
             }
         )
     return evidence, missing_groups
@@ -516,7 +524,7 @@ def _check_security_files(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
                 {
                     "type": "missing_file",
                     "message": f"missing required security/governance file: {group}",
-                    "path": ", ".join(options),
+                    "path": ", ".join(options) or "CI files",
                 }
             )
     return evidence, missing
@@ -532,14 +540,63 @@ def _check_pre_commit(root: Path) -> bool:
     return rc2 == 0
 
 
-def _check_deps(root: Path) -> bool:
-    cmd = [sys.executable, "-m", "pip", "check"]
+def _check_deps(root: Path, python: str = sys.executable) -> bool:
+    """`pip check` in `python`: True when its installed packages agree with each other."""
+
+    cmd = [python, "-m", "pip", "check"]
     uv = shutil.which("uv")
-    if importlib.util.find_spec("pip") is None and uv:
+    if python == sys.executable and importlib.util.find_spec("pip") is None and uv:
         # uv-created environments ship without pip; "No module named pip" is not a conflict.
-        cmd = [uv, "pip", "check", "--python", sys.executable]
-    rc, _o, _e = _run(cmd, cwd=root)
+        cmd = [uv, "pip", "check", "--python", python]
+    rc, out, err = _run(cmd, cwd=root)
+    if rc != 0 and uv and "No module named pip" in out + err:
+        rc, _o, _e = _run([uv, "pip", "check", "--python", python], cwd=root)
     return rc == 0
+
+
+def _project_interpreter(root: Path) -> str | None:
+    """The interpreter the project's dependencies are installed in, or None when none is.
+
+    SDETKit's own interpreter counts when the project is installed in it too.
+    """
+
+    env = resolve_project_python(root, None)
+    if env.source != SDETKIT_SOURCE:
+        return env.executable
+    names = own_import_names(root)
+    if any(importlib.util.find_spec(name) is not None for name in sorted(names)):
+        return sys.executable
+    return None
+
+
+def _deps_check(root: Path) -> dict[str, Any]:
+    """`pip check` in the project's environment; not run when the project has none."""
+
+    python = _project_interpreter(root)
+    if python is None:
+        return _make_check(
+            ok=False,
+            severity="high",
+            summary=(
+                "not run: no environment of the project's own was found to run pip check in; "
+                f"create it with `{setup_command(root)}`"
+            ),
+            skipped=True,
+        )
+    deps_ok = _check_deps(root, python)
+    return _make_check(
+        ok=deps_ok,
+        severity="high",
+        summary="pip dependency graph is consistent"
+        if deps_ok
+        else "pip dependency issues detected",
+        evidence=[]
+        if deps_ok
+        else [{"type": "dependency", "message": f"pip check in {python} reported conflicts"}],
+        fix=[] if deps_ok else [f"Run `{python} -m pip check` and resolve the conflicts."],
+        skipped=False,
+        meta={"python": python},
+    )
 
 
 def _check_clean_tree(root: Path) -> bool:
@@ -1123,21 +1180,11 @@ def _run_selected_checks(
         score_items.append(pc_ok)
 
     if ns.deps and _is_selected("deps"):
-        deps_ok = _check_deps(root)
-        data["deps_ok"] = deps_ok
-        data["checks"]["deps"] = _make_check(
-            ok=deps_ok,
-            severity="high",
-            summary="pip dependency graph is consistent"
-            if deps_ok
-            else "pip dependency issues detected",
-            evidence=[]
-            if deps_ok
-            else [{"type": "dependency", "message": "pip check reported dependency conflicts"}],
-            fix=[] if deps_ok else ["Run pip check locally and resolve dependency conflicts."],
-            skipped=False,
-        )
-        score_items.append(deps_ok)
+        deps_check = _deps_check(root)
+        data["checks"]["deps"] = deps_check
+        if deps_check["status"] != "not_run":
+            data["deps_ok"] = bool(deps_check["ok"])
+            score_items.append(bool(deps_check["ok"]))
 
     if ns.clean_tree and _is_selected("clean_tree"):
         ct_ok = _check_clean_tree(root)
@@ -1154,7 +1201,12 @@ def _run_selected_checks(
         )
         score_items.append(ct_ok)
 
-    if ns.repo_readiness and _is_selected("repo_readiness"):
+    if ns.repo_readiness and _is_selected("repo_readiness") and not is_sdetkit_source(root):
+        # bootstrap.sh, ci.sh, quality.sh, security.sh and check_repo_layout.py are sdetkit's own.
+        data["checks"]["repo_readiness"] = _make_check(
+            ok=False, severity="high", summary=f"not run: {SDETKIT_INTERNAL}", skipped=True
+        )
+    elif ns.repo_readiness and _is_selected("repo_readiness"):
         rr_evidence, rr_missing = _check_repo_readiness(root)
         data["repo_readiness_missing"] = rr_missing
         rr_ok = not bool(rr_missing)

@@ -29,6 +29,8 @@ def test_doctor_accepts_format_markdown_alias(tmp_path: Path) -> None:
 
 def test_doctor_repo_readiness_missing_scripts_fails(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
+    # These are sdetkit's own scripts (plan 1.9): the check runs on sdetkit's repository.
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "sdetkit"\n', encoding="utf-8")
     proc = _run_doctor(repo_root, tmp_path, "--repo", "--format", "json")
     assert proc.returncode == 2, proc.stderr
     data = json.loads(proc.stdout)
@@ -41,6 +43,8 @@ def test_doctor_repo_readiness_missing_scripts_fails(tmp_path: Path) -> None:
 
 def test_doctor_repo_readiness_passes_with_minimal_files(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
+    # These are sdetkit's own scripts (plan 1.9): the check runs on sdetkit's repository.
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "sdetkit"\n', encoding="utf-8")
 
     (tmp_path / "scripts").mkdir()
     (tmp_path / "templates" / "ci" / "gitlab").mkdir(parents=True)

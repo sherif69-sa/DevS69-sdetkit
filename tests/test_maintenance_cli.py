@@ -828,6 +828,8 @@ def test_security_check_summary_includes_repeated_fingerprint_hint(
 
 
 def test_github_automation_check_reports_new_ghas_workflows(tmp_path: Path) -> None:
+    # The workflow inventory is sdetkit's own (plan 1.9): it runs on sdetkit's repository.
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "sdetkit"\n', encoding="utf-8")
     workflow_dir = tmp_path / ".github" / "workflows"
     workflow_dir.mkdir(parents=True)
     for rel_path in [
@@ -897,6 +899,8 @@ def test_github_automation_check_reports_new_ghas_workflows(tmp_path: Path) -> N
 
 
 def test_github_automation_check_flags_missing_workflows(tmp_path: Path) -> None:
+    # The workflow inventory is sdetkit's own (plan 1.9): it runs on sdetkit's repository.
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "sdetkit"\n', encoding="utf-8")
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
     (tmp_path / ".github" / "workflows" / "security.yml").write_text("ok\n", encoding="utf-8")
 
