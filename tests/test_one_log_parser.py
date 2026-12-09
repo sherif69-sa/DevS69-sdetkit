@@ -139,3 +139,15 @@ def test_the_main_help_leaves_out_triage_ci() -> None:
     }
     assert "triage-ci" not in names
     assert "investigate" in names
+
+
+def test_a_long_run_of_path_characters_parses_in_linear_time() -> None:
+    # `[\w./-]+\.go` restarted at every character of a long token and rescanned it: a CI log
+    # line of 20,000 dots took ten seconds in the Go, Java, JS, Rust, .NET and C++ patterns.
+    import time
+
+    line = "tests/" + "." * 100_000 + ".py::t FAILED"
+    started = time.perf_counter()
+    extract_ecosystem_failure_vector(line, check="ci", environment="local_saved_evidence")
+    ci_failure_triage.build_triage_report(line + "\n" + line)
+    assert time.perf_counter() - started < 2
