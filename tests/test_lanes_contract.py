@@ -26,6 +26,15 @@ from sdetkit.verdict import NO_SHIP, NOT_RUN, SHIP, build_verdict
 
 CLEAN = {"tests/test_math.py": "def test_add():\n    assert 1 + 1 == 2\n"}
 PLANTED = {"tests/test_math.py": "def test_add():\n    assert 2 + 2 == 5\n"}
+# The defect each lane must catch (plan 3.8), when it is not a failing test. Credentials are
+# assembled at run time, so this file holds none.
+PLANTED_FOR = {
+    "dependencies": {**CLEAN, "requirements.txt": "idna==3.10\nreqeusts==2.0.0\n"},
+    "code_security": {
+        **CLEAN,
+        "web/config.js": "const k = '" + "AKIA" + "Q7XK2MPL" + "4ZRW9TBN';\n",
+    },
+}
 
 
 def _project(root: Path, files: Mapping[str, str]) -> Path:
@@ -119,7 +128,8 @@ FIXTURES = ("clean", "planted_failure", "tool_missing")
 def _run_on_fixture(
     runner: lane.Lane, fixture: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Mapping[str, Any], Path]:
-    root = _project(tmp_path / "project", PLANTED if fixture == "planted_failure" else CLEAN)
+    planted = PLANTED_FOR.get(runner.id, PLANTED)
+    root = _project(tmp_path / "project", planted if fixture == "planted_failure" else CLEAN)
     if fixture == "tool_missing":
         monkeypatch.setattr(lane, "find_tool", lambda _name: None)
     evidence = tmp_path / "evidence"
