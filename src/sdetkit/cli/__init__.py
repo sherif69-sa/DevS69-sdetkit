@@ -522,7 +522,7 @@ COMMANDS: dict[str, Command] = {
 
 # Commands that have not earned the main help (PRODUCT_PLAN.md 3.6): `sdetkit experimental
 # <name>` runs them, the main help leaves them out, and every run prints EXPERIMENTAL_STAMP on
-# stderr, under either name. The list is Shiko's (plan item 1.8, approved 2026-12-09): the shallow
+# stderr, under either name. The list is Shiko's (plan items 1.8 and 1.11, approved 2026-12-09): the shallow
 # commands of 2.4, and their copies under commands that stay (`verify ship`), so no name runs one
 # unstamped.
 EXPERIMENTAL: frozenset[str] = frozenset(
@@ -574,6 +574,46 @@ EXPERIMENTAL: frozenset[str] = frozenset(
         "verify ship",
         "verify advise",
         "diagnose advise",
+        # Plan item 1.11 (Shiko, 2026-12-09): the main help keeps only the list of plan 3.6,
+        # so every other command moves here.
+        "chaos",
+        "diagnose",
+        "auto-fix",
+        "adoption-surface",
+        "repo",
+        "init",
+        "maintenance",
+        "apiget",
+        "cassette-get",
+        "quarantine",
+        "test-impact",
+        "blast-radius",
+        "shard",
+        "genome",
+        "polyglot",
+        "perf",
+        "provenance",
+        "context",
+        "bisect",
+        "cluster",
+        "replay",
+        "prune",
+        "verify-mocks",
+        "mocks",
+        "patch",
+        "inspect",
+        "policy",
+        "ops",
+        "workflow-governance-report",
+        # `verify`'s own subcommands other than `change`.
+        "verify patch",
+        "verify score",
+        "verify benchmark",
+        "verify merge",
+        "verify isolated",
+        "verify network",
+        "verify inventory",
+        "verify mutation",
     }
 )
 # Subcommands of an experimental command that stay proven, and run unstamped:

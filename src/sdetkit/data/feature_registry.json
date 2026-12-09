@@ -71,10 +71,10 @@
   },
   {
     "command": "repo",
-    "tier": "A",
-    "status": "stable",
+    "tier": "C",
+    "status": "experimental",
     "problem_solved": "Performs repo policy and automation audits.",
-    "example": "python -m sdetkit repo --help",
+    "example": "python -m sdetkit experimental repo --help",
     "expected_output": "Shows repository automation command surface.",
     "test_file": "tests/test_repo_check_cli.py",
     "docs_page": "docs/repo-audit.md"

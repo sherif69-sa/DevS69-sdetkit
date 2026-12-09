@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from sdetkit import inspect_data
+from tests.experimental_stamp import without_stamp
 
 
 def test_inspect_single_csv_reports_findings(tmp_path: Path) -> None:
@@ -227,7 +228,7 @@ def test_inspect_rules_template_outputs_canonical_shape() -> None:
         capture_output=True,
     )
     assert run.returncode == 0
-    assert run.stderr == ""
+    assert without_stamp(run.stderr) == ""
     payload = json.loads(run.stdout)
     assert sorted(payload) == ["cross_file_rules", "files"]
     assert "orders.csv" in payload["files"]
@@ -257,7 +258,7 @@ def test_inspect_rules_lint_valid_rules(tmp_path: Path) -> None:
     )
     assert run.returncode == 0
     assert run.stdout == "inspect: rules lint OK\n"
-    assert run.stderr == ""
+    assert without_stamp(run.stderr) == ""
 
 
 def test_inspect_rules_lint_invalid_rules(tmp_path: Path) -> None:
@@ -274,7 +275,7 @@ def test_inspect_rules_lint_invalid_rules(tmp_path: Path) -> None:
     assert run.returncode == 2
     assert run.stdout == ""
     assert (
-        run.stderr
+        without_stamp(run.stderr)
         == "inspect: rules lint FAILED: inspect: invalid cross_file_rules[0].mode: 'sideways'; "
         "supported values: exact_match, left_subset\n"
     )
@@ -303,7 +304,7 @@ def test_inspect_requires_path_in_normal_mode() -> None:
     )
     assert run.returncode == 2
     assert run.stdout == ""
-    assert run.stderr == "inspect: missing input path (or use --rules-template)\n"
+    assert without_stamp(run.stderr) == "inspect: missing input path (or use --rules-template)\n"
 
 
 def test_inspect_directory_scan_excludes_local_tool_caches(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sdetkit import cli
+from tests.experimental_stamp import without_stamp
 
 
 @dataclass
@@ -37,7 +38,7 @@ def test_repo_check_json_is_canonical_and_reports_trailing_ws(tmp_path: Path) ->
         ["repo", "check", str(tmp_path), "--allow-absolute-path", "--format", "json"]
     )
     assert result.exit_code == 1
-    assert result.stderr == ""
+    assert without_stamp(result.stderr) == ""
 
     payload = json.loads(result.stdout)
     assert list(payload.keys()) == ["findings", "metadata", "root", "summary"]
@@ -62,7 +63,7 @@ def test_repo_check_md_includes_trailing_ws_line(tmp_path: Path) -> None:
         ["repo", "check", str(tmp_path), "--allow-absolute-path", "--format", "md"]
     )
     assert result.exit_code == 1
-    assert result.stderr == ""
+    assert without_stamp(result.stderr) == ""
     assert result.stdout.startswith("# sdetkit repo check report\n")
     assert "- `warn` `trailing_whitespace` `bad.txt:1:4` - trailing whitespace\n" in result.stdout
 
@@ -75,7 +76,7 @@ def test_repo_check_sarif_has_required_fields_and_location(tmp_path: Path) -> No
         ["repo", "check", str(tmp_path), "--allow-absolute-path", "--format", "sarif"]
     )
     assert result.exit_code == 1
-    assert result.stderr == ""
+    assert without_stamp(result.stderr) == ""
 
     sarif = json.loads(result.stdout)
     assert sarif["version"] == "2.1.0"
@@ -109,7 +110,7 @@ def test_repo_check_out_writes_file_and_matches_stdout(tmp_path: Path) -> None:
         ]
     )
     assert result.exit_code == 1
-    assert result.stderr == ""
+    assert without_stamp(result.stderr) == ""
     assert out.read_text(encoding="utf-8") == result.stdout
 
 
@@ -131,6 +132,6 @@ def test_repo_check_avoids_false_positives_for_workflow_names_and_author_symbols
     )
 
     assert result.exit_code == 0
-    assert result.stderr == ""
+    assert without_stamp(result.stderr) == ""
     payload = json.loads(result.stdout)
     assert payload["summary"]["findings"] == 0

@@ -142,6 +142,10 @@ and `python -m sdetkit experimental --help` lists them. The main help leaves the
 include `release`, `kits`, `intelligence`, `integration`, `forensics`, `review`, `evidence`,
 `report`, `mission-control`, `cockpit`, `radar`, `ship`, `boost`, `advise` and `release-room`,
 and their copies under commands that stay, such as `verify ship` and `diagnose advise`.
+Since plan item 1.11 the main help lists only `gate`, `doctor`, `verify change`, `investigate`,
+`flake-hunter`, `security`, `mcp` and `experimental`: `repo`, `init`, `diagnose`, `auto-fix`,
+`chaos`, `quarantine`, `replay`, `polyglot`, `patch`, `policy` and the other commands are
+experimental too, and so are `verify`'s subcommands other than `change`.
 
 Each still runs under its old name, so scripts and workflows keep working, but every run
 prints a line on stderr that starts with `experimental:`. Read its output as a hint, not a

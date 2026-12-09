@@ -256,7 +256,7 @@ def hunt_flakes(
                 prng_seed=failing_seed,
             )
             replay_cap_rel = str(cap_p.relative_to(resolved_root)).replace("\\", "/")
-            replay_cmd = f"sdetkit replay {replay_cap_rel}"
+            replay_cmd = f"sdetkit experimental replay {replay_cap_rel}"
         except Exception as exc:
             # Fallback if capsule generation fails; record none and continue reporting flake metrics
             replay_cap_rel = None
@@ -380,7 +380,7 @@ def create_replay_capsule(
         "prng_seed": prng_seed,
         "chaos_profile": dict(chaos_profile or {}),
         "env_overrides": default_env,
-        "replay_cmd": f"sdetkit replay {rel_path}",
+        "replay_cmd": f"sdetkit experimental replay {rel_path}",
     }
     capsule_file.write_text(
         json.dumps(capsule_data, indent=2, sort_keys=True) + "\n", encoding="utf-8"

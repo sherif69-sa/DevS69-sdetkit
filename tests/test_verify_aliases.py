@@ -81,7 +81,8 @@ def test_an_alias_does_what_its_command_does_and_says_which_command_that_is(
 
     assert (rc, usage_free(out)) == (top_rc, usage_free(top_out))
     new = cli.DEPRECATED_ALIASES[f"verify {sub}"]
-    shown = f"sdetkit experimental {new}" if new in cli.EXPERIMENTAL else f"sdetkit {new}"
+    experimental = new.split()[0] in cli.EXPERIMENTAL
+    shown = f"sdetkit experimental {new}" if experimental else f"sdetkit {new}"
     assert err.splitlines()[0] == (
         f"deprecated: `sdetkit verify {sub}` is `{shown}`; the old name goes in the next release."
     )
@@ -91,7 +92,8 @@ def test_verify_help_lists_only_its_own_subcommands() -> None:
     _rc, out, _err = _run(["verify", "--help"])
 
     listed = {line.split()[0] for line in out.splitlines()[3:] if line.startswith("  ")}
-    assert listed == OWN
+    # Since plan item 1.11 verify's own subcommands other than `change` are experimental.
+    assert listed == {sub for sub in OWN if f"verify {sub}" not in cli.EXPERIMENTAL} == {"change"}
 
 
 def test_verify_s_own_subcommands_print_no_deprecation(monkeypatch: pytest.MonkeyPatch) -> None:
