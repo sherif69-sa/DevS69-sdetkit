@@ -576,6 +576,34 @@ EXPERIMENTAL: frozenset[str] = frozenset(
 # Subcommands of an experimental command that stay proven, and run unstamped:
 # `doctor --upgrade-audit` points to `intelligence upgrade-audit` for the full report.
 EXPERIMENTAL_PROVEN: frozenset[str] = frozenset({"intelligence upgrade-audit"})
+# Old names that run another command, kept for one release (plan item 1.10): each run prints
+# DEPRECATION_LINE, and the group's help leaves it out. `verify chaos` was `sdetkit chaos`.
+DEPRECATED_ALIASES: dict[str, str] = {
+    "verify advise": "advise",
+    "verify bisect": "bisect",
+    "verify blast-radius": "blast-radius",
+    "verify chaos": "chaos",
+    "verify cluster": "cluster",
+    "verify flake": "flake-hunter",
+    "verify genome": "genome",
+    "verify heal": "heal",
+    "verify impact": "test-impact",
+    "verify mocks": "mocks",
+    "verify perf": "perf",
+    "verify polyglot": "polyglot",
+    "verify provenance": "provenance",
+    "verify prune": "prune",
+    "verify quarantine": "quarantine",
+    "verify replay": "replay",
+    "verify shadow": "shadow",
+    "verify shard": "shard",
+    "verify ship": "ship",
+    "verify slo": "slo",
+    "verify trend": "trend",
+}
+DEPRECATION_LINE = (
+    "deprecated: `sdetkit {old}` is `{new}`; the old name goes in the next release.\n"
+)
 EXPERIMENTAL_ENV = "SDETKIT_EXPERIMENTAL"
 EXPERIMENTAL_STAMP = (
     "experimental: `sdetkit {name}` is not yet proven against planted defects; "
@@ -786,8 +814,8 @@ def _run_subcommand(name: str, args: list[str]) -> int:
     if args and args[0] in {"-h", "--help"}:
         print(f"usage: sdetkit {name} <subcommand> [options]\n\nsubcommands:")
         for sub, (_, text) in table.items():
-            if f"{name} {sub}" in EXPERIMENTAL:
-                continue  # listed by `sdetkit experimental --help` instead
+            if f"{name} {sub}" in EXPERIMENTAL or f"{name} {sub}" in DEPRECATED_ALIASES:
+                continue  # listed by `sdetkit experimental --help`, or an old name
             print(f"  {sub:<12} {text}")
         print(f"\nRun `sdetkit {name} <subcommand> --help` for its options.")
         return 0
@@ -800,6 +828,10 @@ def _run_subcommand(name: str, args: list[str]) -> int:
     os.environ["SDETKIT_SUBCOMMAND"] = sub
     try:
         key = f"{name} {sub}"
+        if key in DEPRECATED_ALIASES:
+            new = DEPRECATED_ALIASES[key]
+            shown = f"experimental {new}" if new in EXPERIMENTAL else new
+            sys.stderr.write(DEPRECATION_LINE.format(old=key, new=f"sdetkit {shown}"))
         if key in EXPERIMENTAL:
             return _stamped(key, lambda: _run_module_main(table[sub][0], args[1:]))
         return _run_module_main(table[sub][0], args[1:])

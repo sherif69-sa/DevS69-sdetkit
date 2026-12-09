@@ -81,7 +81,8 @@ def test_a_group_s_help_leaves_out_its_experimental_copies(
     }
     hidden = {name.split()[1] for name in COPIES if name.startswith(group + " ")}
     assert listed & hidden == set()
-    assert listed == set(cli.SUBCOMMANDS[group]) - hidden
+    old_names = {name.split()[1] for name in cli.DEPRECATED_ALIASES if name.startswith(group + " ")}
+    assert listed == set(cli.SUBCOMMANDS[group]) - hidden - old_names
 
 
 @pytest.mark.parametrize("name", sorted(APPROVED))

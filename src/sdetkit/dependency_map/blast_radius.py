@@ -231,7 +231,7 @@ def evaluate_blast_radius(
         risk_tier = "HIGH"
         strategy = "RELEASE_GATE"
         recommended_cmd = (
-            "python -m sdetkit gate release && python -m sdetkit verify quarantine audit"
+            "python -m sdetkit gate release && python -m sdetkit quarantine audit"
         )
         recommendation = (
             "High architectural reach. Require release gate and quarantine audit before merge."

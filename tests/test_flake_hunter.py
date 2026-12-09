@@ -1,4 +1,4 @@
-"""Tests for `sdetkit.flake_hunter` and `sdetkit verify flake` CLI."""
+"""Tests for `sdetkit.flake_hunter` and `sdetkit flake-hunter` CLI."""
 
 from __future__ import annotations
 

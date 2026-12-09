@@ -17,9 +17,9 @@ thirty tools:
   gaps in test assertions, returning mutation score, surviving mutants, and prescriptive test hints.
 - ``auto_fix`` runs ``sdetkit auto-fix``: plans and optionally executes verified safe mechanical fixes
   (formatting drift, ruff fixable lint) with automated proof verification.
-- ``hunt_flakes`` runs ``sdetkit verify flake``: stress-tests target tests over multiple iterations
+- ``hunt_flakes`` runs ``sdetkit flake-hunter``: stress-tests target tests over multiple iterations
   to detect non-determinism, measure execution duration variance, and isolate timing races.
-- ``select_impacted_tests`` runs ``sdetkit verify impact``: selects and optionally executes the
+- ``select_impacted_tests`` runs ``sdetkit test-impact``: selects and optionally executes the
   minimal subset of directly and transitively impacted tests using AST dependency graph traversal.
 - ``manage_test_quarantine`` runs ``sdetkit quarantine``: isolates flaky tests into TTL-governed
   quarantine, audits manifest integrity, emits pytest exclusion filters, and graduates stable tests.
