@@ -148,7 +148,7 @@ python -m sdetkit attack --format md
 
 The workflow runs `sdetkit attack --format json`, writes the Markdown report to the run summary,
 keeps `build/attack/attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN (exit code 2).
-REVIEW passes: its findings are in the summary.
+REVIEW passes: its findings are in the summary. The required job skips `test_strength`; a second job, `sdetkit attack: test strength`, runs it on pull requests (60 minutes, not required) and writes the changed lines no test checks to its summary.
 
 ## `.github/workflows/fuzz.yml`
 

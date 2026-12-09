@@ -124,3 +124,38 @@ def test_the_markdown_says_the_lane_is_not_built_yet(
     text = out.read_text(encoding="utf-8")
     assert "# SDETKit attack: NOT_RUN" in text
     assert "**flakiness**" in text and "not built yet" in text
+
+
+def test_a_skipped_lane_is_listed_and_the_default_verdict_stands(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, _passing("project_checks"), _passing("test_strength"))
+
+    rc, verdict = _attack(project, "--skip-lane", "test_strength")
+
+    assert (rc, verdict["decision"]) == (0, "SHIP")
+    assert verdict["skipped"] == ["test_strength"]
+    assert [record["lane"] for record in verdict["lanes"]] == ["project_checks"]
+
+
+def test_release_reads_a_skipped_lane_it_needs_as_not_tested(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, *(_passing(lane_id) for lane_id in attack.RELEASE_LANES))
+
+    rc, verdict = _attack(project, "--profile", "release", "--skip-lane", "test_strength")
+
+    assert (rc, verdict["decision"]) == (2, "NOT_RUN")
+    assert [(item["lane"], item["setup_command"]) for item in verdict["not_tested"]] == [
+        ("test_strength", "sdetkit attack --lane test_strength")
+    ]
+    assert "--skip-lane left it out" in verdict["not_tested"][0]["reason"]
+
+
+def test_an_unknown_skipped_lane_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _registry(monkeypatch, _passing("project_checks"))
+
+    assert attack.main(["--root", str(project), "--skip-lane", "speed"]) == 2
+    assert "unknown lane(s) speed" in capsys.readouterr().err

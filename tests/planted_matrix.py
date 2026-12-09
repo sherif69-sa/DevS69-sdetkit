@@ -35,6 +35,14 @@ _CI = (
     "    steps:\n      - uses: actions/checkout@v4\n      - run: python -m pytest -q\n"
     "      - run: ruff check .\n      - run: pip-audit\n"
 )
+_DISCOUNT = (
+    "\n\ndef discount(price: int, percent: int) -> int:\n"
+    "    return price - price * percent // 100\n"
+)
+_DISCOUNT_TEST = (
+    "from planted import discount\n\n\n"
+    "def test_no_discount() -> None:\n    assert discount(100, 0) == 100\n"
+)
 _AWS_KEY = "".join(("AKIA", "Z7Q2Z7Q2", "Z7Q2Z7Q2"))
 _LOOK_ALIKE = "".join(("col", "orma"))
 
@@ -166,13 +174,20 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "src/app/settings.py", f'ACCESS_KEY = "{_AWS_KEY}"\n'),
         rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True,
     ),
+    Defect(
+        # A new function whose one test checks the 0% case only: `-` to `+` still passes.
+        "surviving_mutant", "test strength", "test_strength",
+        lambda r: (
+            _write(r, "src/planted/__init__.py", _SOURCE + _DISCOUNT),
+            _write(r, "tests/test_discount.py", _DISCOUNT_TEST),
+        )[-1],
+        caught_as=("review",), rule_prefix="test_strength.surviving_mutant", uncommitted=True,
+    ),
     # Not caught today: each names the lane or gap that will catch it.
     Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
            why_not="no flakiness lane yet"),
     Defect("broken_fresh_install", "install", "install", None, covered=False,
            why_not="no install lane yet"),
-    Defect("surviving_mutant", "test strength", "test_strength", None, covered=False,
-           why_not="no test_strength lane yet"),
 )  # fmt: skip
 
 
