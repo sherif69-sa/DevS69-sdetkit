@@ -4,7 +4,9 @@
 name: Front door
 
 # sdetkit checks itself with its own front door (PRODUCT_PLAN.md 3.9, rule 8): every pull request
-# and every push to main gets the attack verdict and its report in the run summary.
+# and every push to main gets the attack verdict and its report in the run summary. The job,
+# `sdetkit attack`, is a required check on main: keep its name, and add no path filters, or a
+# pull request it skips can never merge.
 on:
   push:
     branches: [main]
