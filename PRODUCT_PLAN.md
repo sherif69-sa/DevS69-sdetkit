@@ -774,7 +774,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.5 #9 clearer "not installed" message | done | #2599 |
 | 1.6 #8 no writes into the project | open | |
 | 1.12 #19 run the tests the way the project runs them | done | #2617 |
-| 1.7 experimental namespace | open | |
+| 1.7 experimental namespace | done | (this PR) |
 | 1.8 move the shallow commands | open | |
 | 1.9 unhook sdetkit-only checks | open | |
 | 1.10 collapse duplicates | open | |
