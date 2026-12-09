@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 
 from sdetkit import apiget, cli
+from tests.experimental_stamp import without_stamp
 
 
 def _client_factory(handler):
@@ -48,7 +49,7 @@ def test_apiget_method_header_json(monkeypatch, capsys):
 
     out = capsys.readouterr()
     assert rc == 0
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert json.loads(out.out) == {"ok": True}
 
 
@@ -66,7 +67,7 @@ def test_apiget_data_body(monkeypatch, capsys):
 
     out = capsys.readouterr()
     assert rc == 0
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert json.loads(out.out) == {"ok": True}
 
 
@@ -84,5 +85,5 @@ def test_apiget_out_writes_file(monkeypatch, capsys, tmp_path: Path):
     captured = capsys.readouterr()
     assert rc == 0
     assert captured.out.strip() == ""
-    assert captured.err.strip() == ""
+    assert without_stamp(captured.err).strip() == ""
     assert json.loads(out_path.read_text(encoding="utf-8")) == {"ok": True}

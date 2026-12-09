@@ -6,6 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.experimental_stamp import without_stamp
+
 _REAL_HTTPX_CLIENT = httpx.Client
 
 
@@ -34,7 +36,7 @@ def test_apiget_data_at_file(monkeypatch, capsys, tmp_path: Path):
     rc = cli.main(["apiget", url, "--method", "POST", "--data", "@body.txt", "--expect", "dict"])
     out = capsys.readouterr()
     assert rc == 0
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert json.loads(out.out) == {"ok": True}
 
 
@@ -56,7 +58,7 @@ def test_apiget_json_at_file(monkeypatch, capsys, tmp_path: Path):
     rc = cli.main(["apiget", url, "--method", "POST", "--json", "@body.json", "--expect", "dict"])
     out = capsys.readouterr()
     assert rc == 0
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert json.loads(out.out) == {"ok": True}
 
 

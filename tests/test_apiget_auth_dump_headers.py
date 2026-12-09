@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from sdetkit import apiget, cli
+from tests.experimental_stamp import without_stamp
 
 _REAL_HTTPX_CLIENT = httpx.Client
 
@@ -41,7 +42,7 @@ def test_apiget_auth_bearer_sets_authorization_header(monkeypatch, capsys):
     assert rc == 0
     out = capsys.readouterr()
     assert json.loads(out.out) == {"ok": True}
-    assert out.err == ""
+    assert without_stamp(out.err) == ""
 
 
 def test_apiget_auth_does_not_override_explicit_authorization_header(monkeypatch, capsys):
@@ -67,7 +68,7 @@ def test_apiget_auth_does_not_override_explicit_authorization_header(monkeypatch
     assert rc == 0
     out = capsys.readouterr()
     assert json.loads(out.out) == {"ok": True}
-    assert out.err == ""
+    assert without_stamp(out.err) == ""
 
 
 def test_apiget_auth_basic_sets_authorization_header(monkeypatch, capsys):
@@ -95,7 +96,7 @@ def test_apiget_auth_basic_sets_authorization_header(monkeypatch, capsys):
     assert rc == 0
     out = capsys.readouterr()
     assert json.loads(out.out) == {"ok": True}
-    assert out.err == ""
+    assert without_stamp(out.err) == ""
 
 
 def test_apiget_dump_headers_writes_to_stderr(monkeypatch, capsys):
@@ -244,5 +245,5 @@ def test_apiget_paginate_with_header_still_paginates(monkeypatch, capsys):
     assert rc == 0
     out = capsys.readouterr()
     assert json.loads(out.out) == [1, 2]
-    assert out.err == ""
+    assert without_stamp(out.err) == ""
     assert calls == ["/page1", "/page2"]

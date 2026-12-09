@@ -6,6 +6,8 @@ from pathlib import Path
 
 import httpx
 
+from tests.experimental_stamp import without_stamp
+
 _REAL_HTTPX_CLIENT = httpx.Client
 
 
@@ -33,7 +35,7 @@ def test_apiget_query_appends_to_url(monkeypatch, capsys):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
 
 
 def test_apiget_header_at_file(monkeypatch, capsys, tmp_path: Path):
@@ -58,7 +60,7 @@ def test_apiget_header_at_file(monkeypatch, capsys, tmp_path: Path):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
 
 
 def test_apiget_data_stdin_at_dash(monkeypatch, capsys):
@@ -78,7 +80,7 @@ def test_apiget_data_stdin_at_dash(monkeypatch, capsys):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
 
 
 def test_apiget_json_stdin_at_dash(monkeypatch, capsys):
@@ -98,4 +100,4 @@ def test_apiget_json_stdin_at_dash(monkeypatch, capsys):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""

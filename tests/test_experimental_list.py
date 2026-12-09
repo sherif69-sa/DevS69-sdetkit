@@ -31,6 +31,18 @@ APPROVED = {
 }  # fmt: skip
 COPIES = {"verify trend", "verify slo", "verify shadow", "verify ship", "verify advise",
           "diagnose advise"}  # fmt: skip
+# Plan item 1.11: everything outside plan 3.6's main help list, and verify's own subcommands
+# other than `change` (tests/test_main_help_list.py checks the list itself).
+MOVED_IN_1_11 = {
+    "chaos", "diagnose", "auto-fix", "adoption-surface", "repo", "init", "maintenance", "apiget",
+    "cassette-get", "quarantine", "test-impact", "blast-radius", "shard", "genome", "polyglot",
+    "perf", "provenance", "context", "bisect", "cluster", "replay", "prune", "verify-mocks",
+    "mocks", "patch", "inspect", "policy", "ops", "workflow-governance-report",
+}  # fmt: skip
+VERIFY_OWN = {f"verify {sub}" for sub in
+              ("patch", "score", "benchmark", "merge", "isolated", "network", "inventory",
+               "mutation")}  # fmt: skip
+TOP_LEVEL = APPROVED | MOVED_IN_1_11
 SRC = Path(cli.__file__).resolve().parents[1]
 
 
@@ -47,19 +59,21 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 
 
 def test_the_list_is_the_approved_one() -> None:
-    assert set(cli.EXPERIMENTAL) == APPROVED | COPIES
+    assert set(cli.EXPERIMENTAL) == APPROVED | COPIES | MOVED_IN_1_11 | VERIFY_OWN
     assert set(cli.EXPERIMENTAL_PROVEN) == {"intelligence upgrade-audit"}
 
 
 def test_every_copy_of_a_moved_command_is_on_the_list() -> None:
+    # Under a command that stays, a copy of a moved command is experimental or an old name.
     copies = {
         f"{group} {sub}"
         for group, table in cli.SUBCOMMANDS.items()
-        if group not in APPROVED
+        if group not in TOP_LEVEL
         for sub in table
-        if sub in APPROVED
+        if sub in TOP_LEVEL
     }
-    assert copies == COPIES
+    assert copies <= set(cli.EXPERIMENTAL) | set(cli.DEPRECATED_ALIASES)
+    assert COPIES <= set(cli.EXPERIMENTAL)
 
 
 def test_the_main_help_lists_only_what_stays() -> None:
@@ -67,7 +81,7 @@ def test_the_main_help_lists_only_what_stays() -> None:
 
     # A command's line starts with four spaces; a wrapped help line starts with more.
     listed = {m[1] for line in text.splitlines() if (m := re.match(r"^    (\S+)", line))}
-    assert listed == set(cli.COMMANDS) - APPROVED - set(cli.DEPRECATED_ALIASES)
+    assert listed == set(cli.COMMANDS) - TOP_LEVEL - set(cli.DEPRECATED_ALIASES)
 
 
 @pytest.mark.parametrize("group", ["verify", "diagnose"])
@@ -79,7 +93,7 @@ def test_a_group_s_help_leaves_out_its_experimental_copies(
     listed = {
         line.split()[0] for line in capsys.readouterr().out.splitlines()[3:] if line[:2] == "  "
     }
-    hidden = {name.split()[1] for name in COPIES if name.startswith(group + " ")}
+    hidden = {name.split()[1] for name in cli.EXPERIMENTAL if name.startswith(group + " ")}
     assert listed & hidden == set()
     old_names = {name.split()[1] for name in cli.DEPRECATED_ALIASES if name.startswith(group + " ")}
     assert listed == set(cli.SUBCOMMANDS[group]) - hidden - old_names
@@ -145,13 +159,17 @@ _STAYING_SOURCES = (
     "doctor_diagnosis.py",
     "doctor_upgrade_audit.py",
     "adaptive_diagnosis.py",
+    "investigate.py",
+    "change_verifier.py",
+    "flake_hunter/hunt.py",
+    "gates/security_gate.py",
 )
 
 
 @pytest.mark.parametrize("relative", _STAYING_SOURCES)
 def test_a_staying_command_suggests_a_moved_one_by_its_experimental_name(relative: str) -> None:
     text = (SRC / relative).read_text(encoding="utf-8")
-    names = "|".join(re.escape(name) for name in sorted(APPROVED, key=len, reverse=True))
+    names = "|".join(re.escape(name) for name in sorted(TOP_LEVEL, key=len, reverse=True))
 
     found = re.findall(rf"python -m sdetkit ({names})(?![\w-])( [\w-]+)?", text)
     old = [f"{name}{sub}" for name, sub in found if f"{name}{sub}" not in cli.EXPERIMENTAL_PROVEN]
@@ -176,15 +194,15 @@ def test_the_public_surface_marks_exactly_the_moved_commands_experimental() -> N
         if family.stability_tier != "Experimental / incubator"
         for command in family.top_level_commands
     }
-    assert experimental == APPROVED
-    assert others & APPROVED == set()
+    assert experimental == TOP_LEVEL
+    assert others & TOP_LEVEL == set()
 
     surface = json.loads((SRC / "public_command_surface.json").read_text(encoding="utf-8"))
-    assert set(surface["experimental_commands"]) == APPROVED
+    assert set(surface["experimental_commands"]) == TOP_LEVEL
     for key in (
         "public_stable_front_door_commands",
         "tier_a_contract_commands",
         "tier_b_contract_commands",
         "best_effort_compatibility_commands",
     ):
-        assert set(surface[key]) & APPROVED == set(), key
+        assert set(surface[key]) & TOP_LEVEL == set(), key

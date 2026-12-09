@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 
 from sdetkit import cli
+from tests.experimental_stamp import without_stamp
 
 _REAL_HTTPX_CLIENT = httpx.Client
 
@@ -119,7 +120,7 @@ def test_data_at_file_binary_safe(monkeypatch, capsys, tmp_path: Path):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert seen["content"] == payload
 
 
@@ -160,7 +161,7 @@ def test_data_stdin_binary_safe(monkeypatch, capsys):
     out = capsys.readouterr()
     assert rc == 0
     assert json.loads(out.out) == {"ok": True}
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""
     assert seen["content"] == payload
 
 
@@ -187,4 +188,4 @@ def test_expect_any_with_headers_makes_single_request(monkeypatch, capsys):
     assert rc == 0
     assert json.loads(out.out) == [1, 2, 3]
     assert calls["n"] == 1
-    assert out.err.strip() == ""
+    assert without_stamp(out.err).strip() == ""

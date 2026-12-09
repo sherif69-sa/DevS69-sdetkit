@@ -17,10 +17,12 @@ import pytest
 
 from sdetkit import auto_fix, cli
 
+# `auto-fix` is experimental since plan item 1.11, so the line names its experimental form.
 HEAL_LINE = (
-    "deprecated: `sdetkit {old}` is `sdetkit auto-fix --verify`; the old name goes in the next "
-    "release."
+    "deprecated: `sdetkit {old}` is `sdetkit experimental auto-fix --verify`; the old name goes "
+    "in the next release."
 )
+STAMP = "experimental: `sdetkit auto-fix`"
 
 
 def _run(args: list[str]) -> tuple[object, str, str]:
@@ -55,7 +57,7 @@ def test_auto_fix_verify_runs_heal_s_steps(
     assert heal_calls[0]["verify"] is True
     assert heal_calls[0]["target_test"] is None
     assert heal_calls[0]["apply"] is False
-    assert err == ""
+    assert err.startswith(STAMP) and len(err.splitlines()) == 1
 
 
 def test_auto_fix_flaky_test_hunts_that_test(
@@ -88,7 +90,7 @@ def test_heal_still_runs_and_names_auto_fix_verify(
     assert rc == 0
     assert json.loads(out)["schema_version"] == auto_fix.HEAL_SCHEMA_VERSION
     assert heal_calls[0]["verify"] is True
-    assert err.splitlines() == [HEAL_LINE.format(old=" ".join(args))]
+    assert err.splitlines()[0] == HEAL_LINE.format(old=" ".join(args))
 
 
 def test_an_argument_spelled_heal_does_not_switch_auto_fix_to_heal(
@@ -102,13 +104,14 @@ def test_an_argument_spelled_heal_does_not_switch_auto_fix_to_heal(
     assert json.loads(out).get("schema_version") != auto_fix.HEAL_SCHEMA_VERSION
 
 
-def test_the_main_help_lists_auto_fix_and_not_heal() -> None:
+def test_the_main_help_lists_neither_auto_fix_nor_heal() -> None:
+    # `auto-fix` moved under `sdetkit experimental` in plan item 1.11; `heal` is its old name.
     text = cli._build_root_parser().format_help()
 
     names = {
         line.split()[0] for line in text.splitlines() if line.startswith("    ") and line[4] != " "
     }
-    assert "auto-fix" in names
+    assert "auto-fix" not in names and "auto-fix" in cli.EXPERIMENTAL
     assert "heal" not in names
 
 
