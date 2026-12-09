@@ -247,6 +247,8 @@ module = [
   "sdetkit.evidence.evidence",
   "sdetkit.failure_context",
   "sdetkit.findings",
+  "sdetkit.front_door",
+  "sdetkit.front_door.project_checks",
   "sdetkit.gates.gate",
   "sdetkit.gates.gate_config",
   "sdetkit.gates.security_gate",
