@@ -184,6 +184,13 @@ def _python_on_path() -> str:
     return shutil.which("python") or ""
 
 
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return Path(os.path.abspath(path))
+
+
 def _display(cmd: Sequence[str], root: Path) -> list[str]:
     """The command as a person would type it in the project: an interpreter inside the project
     is shown relative to it, and the `python` on PATH as `python`."""
@@ -192,8 +199,16 @@ def _display(cmd: Sequence[str], root: Path) -> list[str]:
     if not shown or not Path(shown[0]).is_absolute():
         return shown
     exe = Path(shown[0])
+    # A venv's python is a link to the interpreter that made it: never follow it, or the
+    # command names that interpreter (or `python`) and runs outside the project's environment.
+    for base in dict.fromkeys((Path(os.path.abspath(root)), _resolved(root))):
+        try:
+            shown[0] = Path(os.path.abspath(exe)).relative_to(base).as_posix()
+            return shown
+        except ValueError:
+            continue
     try:
-        shown[0] = exe.resolve().relative_to(root.resolve()).as_posix()
+        shown[0] = exe.resolve().relative_to(_resolved(root)).as_posix()
         return shown
     except (OSError, ValueError):
         # Not inside the project (or not resolvable): try the PATH python next.
