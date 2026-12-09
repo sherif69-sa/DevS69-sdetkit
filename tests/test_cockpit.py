@@ -8,8 +8,22 @@ from pathlib import Path
 import pytest
 
 from sdetkit import cli, cockpit
+from sdetkit.verdict import build_verdict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_REAL_RUN_GATE_FAST = cockpit._run_gate_fast
+
+
+@pytest.fixture(autouse=True)
+def gate_fast_stub(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Stand in for gate fast, whose verdict each test can set.
+
+    The real gate on this repository would run its whole test suite from inside it.
+    tests/test_cockpit_verdict_truth.py runs the real gate on a planted project instead.
+    """
+    state: dict[str, object] = {"verdict": build_verdict(source="gate fast", decision="SHIP")}
+    monkeypatch.setattr(cockpit, "_run_gate_fast", lambda _root: state["verdict"])
+    return state
 
 
 def test_gather_workspace_intel() -> None:
@@ -55,7 +69,12 @@ def test_run_radar_checks() -> None:
     assert "advise_operational_remediation" in res["mcp"]["active_tools"]
     assert "replay_test_capsule" in res["mcp"]["active_tools"]
     assert "trend" in res
-    assert res["mutation"]["status"] == "active"
+    assert res["mutation"] == {
+        "status": "not_run",
+        "not_run_reason": cockpit.MUTATION_NOT_RUN_REASON,
+    }
+    assert res["verdict_record"]["schema_version"] == "sdetkit.verdict.v1"
+    assert res["verdict_record"]["decision"] == res["verdict"]
     assert "verdict" in res
     assert "recommendation" in res
 
@@ -284,6 +303,109 @@ def test_without_scan_security_is_not_scanned_rather_than_clean(tmp_path: Path, 
     assert "zero unapproved secret leaks" not in view
     assert "Not scanned" in cockpit.render_cockpit_markdown(res)
     assert "Not scanned" in cockpit.render_cockpit_html(res)
+
+
+def test_a_failing_gate_fast_blocks_whatever_the_other_checks_say(
+    tmp_path: Path, fast_radar, gate_fast_stub
+) -> None:
+    gate_fast_stub["verdict"] = build_verdict(
+        source="gate fast",
+        decision="NO_SHIP",
+        reasons=["step failed: pytest"],
+        next_action="python -m pytest -q",
+    )
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["doctor"]["status"] == "pass"
+    assert res["verdict"] == "NO_SHIP"
+    assert res["verdict_record"]["decision"] == "NO_SHIP"
+    assert "gate fast: step failed: pytest" in res["verdict_record"]["reasons"]
+    assert res["gate_fast"] == {
+        "decision": "NO_SHIP",
+        "reasons": ["step failed: pytest"],
+        "next_action": "python -m pytest -q",
+    }
+    assert "gate fast read NO_SHIP (step failed: pytest)" in res["recommendation"]
+    assert "python -m pytest -q" in res["recommendation"]
+    assert res["score_value"] <= 50
+    for rendered in (
+        cockpit.render_cockpit_view(res),
+        cockpit.render_cockpit_markdown(res),
+        cockpit.render_cockpit_html(res),
+    ):
+        assert "Project Checks" in rendered
+        assert "NO_SHIP" in rendered
+
+
+def test_a_gate_fast_that_could_not_run_reads_not_run(
+    tmp_path: Path, fast_radar, gate_fast_stub
+) -> None:
+    gate_fast_stub["verdict"] = build_verdict(
+        source="gate fast", decision="NOT_RUN", reasons=["pytest is not installed"]
+    )
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "NOT_RUN"
+    assert "pytest is not installed" in res["recommendation"]
+    assert res["score_value"] < 100
+
+
+def test_a_review_from_gate_fast_is_not_lost_behind_a_clean_cockpit(
+    tmp_path: Path, fast_radar, gate_fast_stub
+) -> None:
+    gate_fast_stub["verdict"] = build_verdict(
+        source="gate fast", decision="REVIEW", reasons=["no tests found"]
+    )
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["verdict"] == "REVIEW"
+    assert res["score_value"] < 100
+
+
+def test_the_mutation_panel_says_it_did_not_run(tmp_path: Path, fast_radar) -> None:
+    res = cockpit.run_radar_checks(tmp_path, scan=True)
+    assert res["mutation"]["status"] == "not_run"
+    assert "verify change --mutate" in res["mutation"]["not_run_reason"]
+    for rendered in (
+        cockpit.render_cockpit_view(res),
+        cockpit.render_cockpit_markdown(res),
+        cockpit.render_cockpit_html(res),
+    ):
+        assert "Not run (mutation runs inside" in rendered
+        assert "Active" not in rendered.split("Assertion Mutation", 1)[1][:120]
+
+
+def test_gate_fast_records_a_crash_as_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.gates import gate
+
+    def _boom(_argv: list[str]) -> int:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(gate, "main", _boom)
+    verdict = _REAL_RUN_GATE_FAST(tmp_path)
+    assert verdict["decision"] == "NOT_RUN"
+    assert verdict["reasons"] == ["gate fast did not run: RuntimeError: boom"]
+    assert verdict["next_action"] == f"sdetkit gate fast --root {tmp_path}"
+
+
+def test_gate_fast_that_exits_or_prints_no_verdict_reads_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.gates import gate
+
+    def _exits(_argv: list[str]) -> int:
+        raise SystemExit(2)
+
+    monkeypatch.setattr(gate, "main", _exits)
+    assert _REAL_RUN_GATE_FAST(tmp_path)["decision"] == "NOT_RUN"
+
+    def _silent(_argv: list[str]) -> int:
+        print("not json")
+        return 0
+
+    monkeypatch.setattr(gate, "main", _silent)
+    verdict = _REAL_RUN_GATE_FAST(tmp_path)
+    assert verdict["decision"] == "NOT_RUN"
+    assert verdict["reasons"] == ["gate fast printed no verdict"]
 
 
 def test_doctor_payload_records_a_crash_as_not_run(
