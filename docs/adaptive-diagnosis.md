@@ -23,7 +23,7 @@ Use the module directly when you have one or more evidence files:
 ```bash
 PYTHONPATH=src python -m sdetkit.adaptive_diagnosis \
   --log build/quality.log \
-  --ledger .sdetkit/runs/mission-control-runs.jsonl \
+  --ledger build/mission-control-runs.jsonl \
   --mission-control build/mission-control/mission-control.json \
   --adaptive-history build/adaptive/history.json \
   --format md \
