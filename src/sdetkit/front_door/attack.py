@@ -40,6 +40,7 @@ RELEASE_LANES = (
     "repo_health",
 )
 _NOT_BUILT = "the release profile needs this lane, and it is not built yet"
+_SKIPPED = "the release profile needs this lane, and --skip-lane left it out"
 _UPGRADE = "python -m pip install --upgrade sdetkit"
 _SEVERITY_ORDER = ("blocker", "major", "minor")
 
@@ -58,6 +59,16 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help=f"Run only this lane (repeatable): {', '.join(lanes.LANE_IDS)}.",
+    )
+    parser.add_argument(
+        "--skip-lane",
+        action="append",
+        default=[],
+        help=(
+            "Leave this lane out (repeatable), for example test_strength on a suite too slow to "
+            "mutate on every change. The report lists it as skipped; the release profile reads "
+            "a skipped lane it needs as not tested."
+        ),
     )
     parser.add_argument(
         "--profile",
@@ -82,14 +93,15 @@ def _register_builtin_lanes() -> None:
     import sdetkit.front_door  # noqa: F401  (importing the package registers the lanes)
 
 
-def _not_built(lane_id: str, evidence_dir: Path) -> dict[str, Any]:
+def _not_built(lane_id: str, evidence_dir: Path, reason: str = _NOT_BUILT) -> dict[str, Any]:
+    setup = _UPGRADE if reason == _NOT_BUILT else f"sdetkit attack --lane {lane_id}"
     return lanes.build_lane(
         lane=lane_id,
         status=lanes.LANE_NOT_RUN,
         engine={"name": "sdetkit", "version": None, "installed": True, "install_command": _UPGRADE},
         evidence_dir=evidence_dir,
-        not_run_reason=_NOT_BUILT,
-        setup_command=_UPGRADE,
+        not_run_reason=reason,
+        setup_command=setup,
     )
 
 
@@ -97,6 +109,7 @@ def build_report(
     root: Path,
     *,
     only: Sequence[str] = (),
+    skip: Sequence[str] = (),
     evidence_dir: Path | None = None,
     profile: str = "default",
 ) -> dict[str, Any]:
@@ -106,22 +119,29 @@ def build_report(
     so the verdict cannot read SHIP (plan 3.9, rule 2).
     """
 
+    from . import strength
+
     _register_builtin_lanes()
-    result = lanes.run_lanes(root, evidence_root=evidence_dir, only=only or None)
+    skipped = [lane_id for lane_id in lanes.LANES if lane_id in set(skip)]
+    chosen = [lane_id for lane_id in (only or lanes.LANES) if lane_id not in set(skip)]
+    result = lanes.run_lanes(root, evidence_root=evidence_dir, only=chosen)
     records = list(result.records)
     if profile == "release":
         from ..state_dir import project_state_dir
 
         base_dir = evidence_dir or project_state_dir(root.resolve()) / "lanes"
         wanted = set(only) if only else set(RELEASE_LANES)
-        records += [
-            _not_built(lane_id, base_dir / lane_id)
-            for lane_id in RELEASE_LANES
-            if lane_id in wanted and lane_id not in lanes.LANES
-        ]
+        for lane_id in RELEASE_LANES:
+            if lane_id not in wanted:
+                continue
+            if lane_id not in lanes.LANES:
+                records.append(_not_built(lane_id, base_dir / lane_id))
+            elif lane_id in skipped:
+                records.append(_not_built(lane_id, base_dir / lane_id, _SKIPPED))
     base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
-    verdict = lanes.extend_verdict(base, records)
+    verdict = lanes.extend_verdict(base, records, strength.surviving_mutants(records))
     verdict["not_applicable"] = list(result.not_applicable)
+    verdict["skipped"] = skipped
     verdict["profile"] = profile
     verdict["root"] = str(root.resolve())
     return verdict
@@ -179,20 +199,31 @@ def render_markdown(verdict: Mapping[str, Any]) -> str:
         lines.append("Every lane that applies ran.")
     if verdict.get("not_applicable"):
         lines.append(f"- did not apply here: {', '.join(verdict['not_applicable'])}")
+    if verdict.get("skipped"):
+        lines.append(f"- skipped with --skip-lane: {', '.join(verdict['skipped'])}")
     lines.extend(["", "## Bugs your tests would not catch", ""])
     mutants = verdict.get("surviving_mutants") or []
     for mutant in mutants:
         lines.append(
             f"- {mutant.get('file')}:{mutant.get('line')}: {mutant.get('description', '')}"
         )
-    if not mutants:
+    strength_ran = any(
+        lane.get("lane") == "test_strength"
+        and lane.get("status") in (lanes.PASSED, lanes.LANE_REVIEW)
+        for lane in verdict.get("lanes") or []
+    )
+    if not mutants and strength_ran:
+        lines.append("The tests failed on every mutant of the change.")
+    elif not mutants:
         lines.append("No surviving mutant was reported (the test-strength lane did not run).")
     return "\n".join(lines).rstrip() + "\n"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    unknown = [lane_id for lane_id in args.lane if lane_id not in lanes.LANE_IDS]
+    unknown = [
+        lane_id for lane_id in [*args.lane, *args.skip_lane] if lane_id not in lanes.LANE_IDS
+    ]
     if unknown:
         sys.stderr.write(
             f"attack: unknown lane(s) {', '.join(unknown)}; choose from {', '.join(lanes.LANE_IDS)}\n"
@@ -205,6 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     verdict = build_report(
         root,
         only=args.lane,
+        skip=args.skip_lane,
         evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
         profile=args.profile,
     )
