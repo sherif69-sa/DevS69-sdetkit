@@ -220,9 +220,49 @@ OFFLINE_VULN_RULES: dict[str, dict[str, str]] = {
     },
 }
 
+
+@dataclass(frozen=True)
+class CredentialShape:
+    """A credential with a fixed shape: `label` names it in `repo check`, `message` here."""
+
+    label: str
+    message: str
+    pattern: re.Pattern[str]
+
+
+# The one catalogue of fixed-shape credentials: this gate and `repo check` both read it, in
+# every text file. Matching one is a key, not a guess.
+CREDENTIAL_SHAPES: tuple[CredentialShape, ...] = (
+    CredentialShape(
+        "aws_access_key", "Potential AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")
+    ),
+    CredentialShape(
+        "aws_secret_key",
+        "Potential AWS secret key",
+        re.compile(r"(?i)aws(.{0,20})?(?:secret|access).{0,5}[=:].{0,5}[A-Za-z0-9/+=]{40}"),
+    ),
+    CredentialShape(
+        "github_pat",
+        "Potential GitHub token",
+        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,})"),
+    ),
+    CredentialShape(
+        "private_key_header",
+        "Potential PEM private key",
+        # RSA, EC, DSA, OpenSSH, encrypted PKCS#8 and plain PKCS#8 keys.
+        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
+    ),
+)
+
+
+def credential_label(message: str) -> str:
+    """The `repo check` label of the credential this gate reports as `message`."""
+
+    return next(shape.label for shape in CREDENTIAL_SHAPES if shape.message == message)
+
+
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
-    ("SEC_SECRET_PATTERN", re.compile(r"AKIA[0-9A-Z]{16}"), "Potential AWS access key"),
-    ("SEC_SECRET_PATTERN", re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"), "Potential GitHub token"),
+    *(("SEC_SECRET_PATTERN", shape.pattern, shape.message) for shape in CREDENTIAL_SHAPES),
     (
         "SEC_SECRET_PATTERN",
         re.compile(r"(?i)api[_-]?key\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"),
@@ -233,20 +273,13 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         re.compile(r"(?i)(token|secret|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"),
         "Potential hardcoded credential",
     ),
-    (
-        "SEC_SECRET_PATTERN",
-        re.compile(r"-----BEGIN (?:RSA|EC|OPENSSH|DSA|PRIVATE) KEY-----"),
-        "Potential PEM private key",
-    ),
 ]
 
 
 # Credentials with a fixed shape: matching one is a key, not a guess. The secrets-only scan
 # (run by `gate fast`, `doctor` and `polyglot`, where a finding fails the run) reads these
 # alone; the name-based patterns above (`password = ...`) match ordinary code and docs.
-EXACT_SECRET_MESSAGES = frozenset(
-    {"Potential AWS access key", "Potential GitHub token", "Potential PEM private key"}
-)
+EXACT_SECRET_MESSAGES = frozenset(shape.message for shape in CREDENTIAL_SHAPES)
 
 
 def exact_secrets(rel_path: str, text: str) -> list[Finding]:
@@ -652,8 +685,6 @@ def _iter_files(root: Path) -> list[Path]:
         rel = p.relative_to(root).as_posix()
         if any(rel.startswith(prefix) for prefix in SKIP_PATH_PREFIXES):
             continue
-        if not _should_scan_file(p):
-            continue
         try:
             if p.stat().st_size > 1_000_000:
                 continue
@@ -894,8 +925,10 @@ def scan_repo(
         rel = file_path.relative_to(root).as_posix()
         try:
             text = file_path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
+        except (UnicodeDecodeError, OSError):
+            continue  # not text
+        if "\x00" in text:
+            continue  # a binary file that happens to decode
         lines = text.splitlines()
         file_findings: list[Finding] = []
         if file_path.suffix == ".py" and not secrets_only:
@@ -907,7 +940,9 @@ def scan_repo(
                 visitor = _RuleVisitor(rel, lines)
                 visitor.visit(tree)
                 file_findings.extend(visitor.findings)
-        if secrets_only:
+        # Fixed-shape credentials are read in every text file; the name-based guesses and
+        # the quoted-token heuristic only in the file types they were written for.
+        if secrets_only or not _should_scan_file(file_path):
             file_findings.extend(_exact_secrets(rel, text))
         else:
             file_findings.extend(_scan_text_patterns(rel, text))

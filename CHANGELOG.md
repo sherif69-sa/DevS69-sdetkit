@@ -53,6 +53,7 @@
 
 ### Fixed
 
+- **One secret scanner, in every text file (plan 1.10 and 2.5).** The security gate and `repo check` kept two pattern lists for the same credentials, and the gate read only 11 file extensions, so an AWS key in a `.js`, `.ts`, `.go`, `.java`, `.rs`, `.cs`, `.tf` or `Dockerfile` was not found. The gate's private key pattern (`BEGIN RSA KEY`) never matched a real RSA, EC or OpenSSH key. `security_gate.CREDENTIAL_SHAPES` is now the one catalogue both read: AWS access and secret keys, GitHub tokens including fine-grained `github_pat_` ones, and every PEM private key header. The gate reads them in every text file it walks. The name-based guesses (`password = ...`) stay on the file types they were written for. The secrets-only scan of this repository went from 1.2 to 1.6 seconds.
 - **Checks written for sdetkit's own repository judge a customer's project fairly (plan 1.9).**
   - `doctor --repo` checks `ci.sh`, `quality.sh`, `security.sh`, `scripts/bootstrap.sh` and `scripts/check_repo_layout.py` only in sdetkit's repository. Anywhere else it is not run: "sdetkit-internal check, not applicable".
   - `maintenance`'s workflow inventory (27 sdetkit workflows) is not run on other projects either. A maintenance check can now be `not_run`, which counts neither way.

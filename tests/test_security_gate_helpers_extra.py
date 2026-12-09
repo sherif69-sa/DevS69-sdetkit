@@ -54,7 +54,8 @@ def test_security_gate_leaves_out_other_checkouts_inside_the_repository(tmp_path
 
     rels = [f.relative_to(tmp_path).as_posix() for f in sg._iter_files(tmp_path)]
 
-    assert rels == ["a.py", "lib/b.py"]
+    # Every text file is read for credentials (plan item 1.10), `.gitmodules` included.
+    assert rels == [".gitmodules", "a.py", "lib/b.py"]
 
 
 def test_security_gate_helper_paths_and_rendering(tmp_path: Path) -> None:

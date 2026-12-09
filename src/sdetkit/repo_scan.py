@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .gates.security_gate import CREDENTIAL_SHAPES
 from .lockfiles import python_lockfiles
 from .repo_base import Finding
 from .repo_inventory import _iter_files
@@ -44,16 +45,8 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?i)\\b(?:authorization|x-api-key|api[_-]?key|token|password|cookie|set-cookie)\\b\\s*[:=]\\s*[^\\s]{4,}"
         ),
     ),
-    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    (
-        "aws_secret_key",
-        re.compile(r"(?i)aws(.{0,20})?(?:secret|access).{0,5}[=:].{0,5}[A-Za-z0-9/+=]{40}"),
-    ),
-    (
-        "private_key_header",
-        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    ),
-    ("github_pat", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
+    # The fixed-shape credentials, from the one catalogue the security gate reads too.
+    *((shape.label, shape.pattern) for shape in CREDENTIAL_SHAPES),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\b")),
 )
 
