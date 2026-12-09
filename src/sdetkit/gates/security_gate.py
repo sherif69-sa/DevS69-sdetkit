@@ -183,6 +183,12 @@ RULES: dict[str, RuleMeta] = {
         "Secret-like pattern",
         "Potential credential or private key material detected.",
     ),
+    "SEC_SECRET_IN_HISTORY": RuleMeta(
+        "SEC_SECRET_IN_HISTORY",
+        "error",
+        "Secret in git history",
+        "A credential was committed and is still in the history every clone has.",
+    ),
     "SEC_HIGH_ENTROPY_STRING": RuleMeta(
         "SEC_HIGH_ENTROPY_STRING",
         "warn",
@@ -843,6 +849,80 @@ def _looks_like_path(token: str) -> bool:
     if not parts:
         return False
     return all(re.fullmatch(r"[A-Za-z0-9._-]+", part) is not None for part in parts)
+
+
+HISTORY_FIX = (
+    "Rotate this credential now: every clone of the repository has it. Then remove it from "
+    "history (for example with git filter-repo) or, once it is rotated, allowlist the finding."
+)
+# A line can hold a fixed-shape credential only if it holds one of these; the rest of the
+# history is skipped without a regex.
+_HISTORY_PREFILTER = re.compile(r"AKIA|gh[pousr]_|github_pat_|PRIVATE KEY|(?i:aws)")
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[Finding]:
+    """Fixed-shape credentials that a commit added and the working tree no longer holds.
+
+    Deleting a committed key does not remove it: every clone keeps the commit. Each credential
+    is reported once, at the commit that added it, by path and line in that commit; the secret
+    itself is never printed. A credential still in the file is left to the file scan. Without
+    git, or outside a repository, there is no history to read and nothing is reported.
+    """
+
+    git = shutil.which("git")
+    if git is None or not (root / ".git").exists():
+        return []
+    command = [git, "-c", "core.quotepath=off", "log", "--all", "--no-color", "--no-ext-diff",
+               "--no-renames", "--unified=0", "-p", "--format=commit:%H"]  # fmt: skip
+    found: dict[tuple[str, str, str], tuple[str, int]] = {}
+    commit, path, line_no = "", "", 0
+    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as proc:  # fmt: skip
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if text.startswith("commit:"):
+                commit, path = text[7:], ""
+            elif text.startswith("+++ "):
+                path = text[6:] if text.startswith("+++ b/") else ""
+            elif text.startswith("@@"):
+                match = _HUNK.match(text)
+                line_no = int(match.group(1)) if match else 0
+            elif text.startswith("+") and path:
+                added = text[1:]
+                if _HISTORY_PREFILTER.search(added):
+                    for finding in _exact_secrets(path, added):
+                        # Newest first: the last commit seen is the one that added the line.
+                        found[(path, added.strip(), finding.message)] = (commit, line_no)
+                line_no += 1
+    allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
+    findings: list[Finding] = []
+    for (rel, added, message), (sha, line) in sorted(found.items()):
+        current = root / rel
+        try:
+            still_there = added in {x.strip() for x in current.read_text(
+                encoding="utf-8", errors="replace").splitlines()}  # fmt: skip
+        except OSError:
+            still_there = False
+        if still_there:
+            continue  # the file scan reports it where it is now
+        digest = hashlib.sha256(added.encode("utf-8")).hexdigest()
+        finding = Finding(
+            rule_id="SEC_SECRET_IN_HISTORY",
+            severity=RULES["SEC_SECRET_IN_HISTORY"].severity,
+            path=rel,
+            line=line,
+            column=0,
+            message=f"{message} in git history: added in commit {sha[:12]}, deleted since",
+            suggestion=HISTORY_FIX,
+            fingerprint=hashlib.sha256(
+                f"SEC_SECRET_IN_HISTORY\n{rel}\n{sha}\n{digest}".encode()
+            ).hexdigest()[:24],
+        )
+        if not _repo_allowed(allow_entries, finding):
+            findings.append(finding)
+    return findings
 
 
 def _is_test_fixture_secret(rel_path: str, line: str) -> bool:
@@ -1534,6 +1614,12 @@ def main(argv: list[str] | None = None) -> int:
         "keys): no code rules, no name-based guesses, no dependency checks.",
     )
     scan.add_argument(
+        "--history",
+        action="store_true",
+        help="Also read the git history for fixed-shape credentials that a commit added and "
+        "the files no longer hold: a deleted key is still in every clone.",
+    )
+    scan.add_argument(
         "--include-info",
         action="store_true",
         help="Include info-level findings when rendering SARIF output.",
@@ -1682,6 +1768,8 @@ def main(argv: list[str] | None = None) -> int:
                 online=bool(getattr(ns, "online", False)),
                 sbom_output=sbom_output,
             )
+        if getattr(ns, "history", False):
+            findings = [*findings, *scan_git_history(root, allowlist_path=allowlist)]
 
         if ns.cmd == "check":
             baseline_path = Path(ns.baseline)

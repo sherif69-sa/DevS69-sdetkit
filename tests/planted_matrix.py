@@ -76,6 +76,9 @@ class Defect:
     why_not: str = ""
     # Planted as an uncommitted change on top of the clean commit (the change under review).
     uncommitted: bool = False
+    # Planted in a commit on top of the clean one, then reverted: gone from the files, still in
+    # the history every clone has.
+    in_history: bool = False
 
 
 def _remove(name: str) -> Callable[[Path], None]:
@@ -158,11 +161,14 @@ DEFECTS: tuple[Defect, ...] = (
         caught_as=("review", "failed"), rule_prefix="verify_change.coverage_threshold_lowered",
         uncommitted=True,
     ),
+    Defect(
+        "secret_in_git_history", "code security", "code_security",
+        lambda r: _write(r, "src/app/settings.py", f'ACCESS_KEY = "{_AWS_KEY}"\n'),
+        rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True,
+    ),
     # Not caught today: each names the lane or gap that will catch it.
     Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
            why_not="no flakiness lane yet"),
-    Defect("secret_in_git_history", "code security", "code_security", None, covered=False,
-           why_not="the scan reads files, not git history"),
     Defect("broken_fresh_install", "install", "install", None, covered=False,
            why_not="no install lane yet"),
     Defect("surviving_mutant", "test strength", "test_strength", None, covered=False,
@@ -177,7 +183,7 @@ def build(root: Path, defect: Defect | None) -> Path:
     _base(root)
     if defect is not None and defect.plant is None:
         raise ValueError(f"{defect.id} is not planted yet: {defect.why_not}")
-    if defect is not None and not defect.uncommitted:
+    if defect is not None and not (defect.uncommitted or defect.in_history):
         assert defect.plant is not None
         defect.plant(root)
     subprocess.run([*_GIT, "init", "-q", "-b", "main"], cwd=root, check=True)
@@ -186,4 +192,11 @@ def build(root: Path, defect: Defect | None) -> Path:
     if defect is not None and defect.uncommitted:
         assert defect.plant is not None
         defect.plant(root)
+    if defect is not None and defect.in_history:
+        assert defect.plant is not None
+        defect.plant(root)
+        subprocess.run([*_GIT, "add", "-A"], cwd=root, check=True)
+        subprocess.run([*_GIT, "commit", "-qm", "settings"], cwd=root, check=True)
+        subprocess.run([*_GIT, "revert", "--no-edit", "HEAD"], cwd=root, check=True,
+                       capture_output=True)  # fmt: skip
     return root.resolve()
