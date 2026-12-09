@@ -169,7 +169,7 @@ def test_the_gitlab_job_runs_the_gate(tmp_path: Path, passing: bool, verdict: st
     # only in the job's python: SDETKit's own environment would read NOT_RUN.
     assert _verdict(project) == verdict
     report = json.loads((project / "build/sdetkit/gate.json").read_text(encoding="utf-8"))
-    assert [step["id"] for step in report["steps"]] == ["doctor", "pytest"]
+    assert [step["id"] for step in report["steps"]] == ["doctor", "secrets", "pytest"]
     assert f"SDETKit gate fast: {verdict}" in after.stdout
 
 
