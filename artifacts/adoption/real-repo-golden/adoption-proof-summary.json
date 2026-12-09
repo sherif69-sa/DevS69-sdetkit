@@ -88,7 +88,7 @@
               "--format",
               "sarif",
               "--output",
-              "build/code-scanning.sarif",
+              "<sdetkit-cache>/code-scanning.sarif",
               "--fail-on",
               "high"
             ],
