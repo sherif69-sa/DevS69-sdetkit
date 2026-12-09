@@ -16,8 +16,9 @@ from ..repo_model import RepoModel
 from . import common
 
 LANE_ID = "code_security"
-SCAN = ["security", "scan", "--fail-on", "none"]
-VERIFY = "python -m sdetkit security scan --fail-on high"
+# `--history`: a key deleted from the files is still in every clone (plan 3.8).
+SCAN = ["security", "scan", "--history", "--fail-on", "none"]
+VERIFY = "python -m sdetkit security scan --history --fail-on high"
 _SEVERITY = {"error": "blocker", "critical": "blocker", "high": "blocker", "warn": "major",
              "medium": "major"}  # fmt: skip
 _SECRET_FIX = "Remove the credential from the file, rotate it, and load it from a secret store."
