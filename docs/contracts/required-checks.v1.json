@@ -12,6 +12,7 @@
     "rename_requires_bridge": true
   },
   "contexts": [
+    "Record qualification verdict",
     "ci",
     "maintenance-autopilot"
   ],
