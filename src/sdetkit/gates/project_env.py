@@ -321,9 +321,28 @@ def missing_tool_problem(output: str, tool: str, executable: str, env: ProjectPy
     )
 
 
+_FAILED_TEST = re.compile(r"^FAILED (\S+::\S+)(?: - (.*))?$", re.MULTILINE)
+_IMPORT_FAILURE = re.compile(r"^(ModuleNotFoundError|ImportError)\b")
+
+
+def code_failures(output: str) -> list[str]:
+    """Tests pytest ran that failed for a reason other than a missing import.
+
+    These count against the code even when another file could not load for want of a module.
+    """
+
+    return [
+        match[1]
+        for match in _FAILED_TEST.finditer(output)
+        if not _IMPORT_FAILURE.match(match[2] or "")
+    ]
+
+
 def pytest_environment_problem(output: str, root: Path, env: ProjectPython) -> str | None:
     """Why pytest failing here says nothing about the code, or None when it might."""
 
+    if code_failures(output):
+        return None
     own = own_import_names(root)
     for name in _MISSING_MODULE.findall(output):
         top = name.split(".", 1)[0]
