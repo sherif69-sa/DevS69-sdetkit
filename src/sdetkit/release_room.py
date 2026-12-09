@@ -7,6 +7,7 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from .intelligence.review import run_review
 from .repo import _report_payload, run_checks
 from .risk_hygiene import classify_risks
 from .security import safe_path
-from .verdict import build_verdict
+from .verdict import NOT_RUN, build_verdict, combine_verdicts, normalize_decision
 
 SCHEMA_VERSION = "sdetkit.release_room.plan.v1"
 
@@ -280,6 +281,51 @@ def _quarantine_summary(root: Path) -> dict[str, Any]:
     }
 
 
+def _project_checks(radar: Mapping[str, Any]) -> dict[str, Any]:
+    """The project's own checks (`gate fast`) as the radar ran them; NOT_RUN when it did not."""
+
+    gate = radar.get("gate_fast")
+    if not isinstance(gate, Mapping):
+        return {
+            "decision": NOT_RUN,
+            "reasons": ["the radar did not run the project's own checks"],
+            "next_action": "sdetkit gate fast",
+        }
+    return {
+        "decision": str(gate.get("decision") or NOT_RUN),
+        "reasons": [str(reason) for reason in gate.get("reasons") or []],
+        "next_action": str(gate.get("next_action") or ""),
+    }
+
+
+def _dossier_verdict(radar: Mapping[str, Any], checks: Mapping[str, Any]) -> dict[str, Any]:
+    """The radar's verdict record, never milder than the project's own checks."""
+
+    record = radar.get("verdict_record")
+    if not isinstance(record, Mapping):
+        record = build_verdict(source="cockpit", decision=radar.get("verdict", NOT_RUN))
+    gate = build_verdict(source="gate fast", decision=checks["decision"])
+    worst = combine_verdicts("release-room", [record, gate])["decision"]
+    if worst == normalize_decision(record.get("decision")):
+        return {**record, "source": "release-room"}
+    return build_verdict(
+        source="release-room",
+        decision=worst,
+        reasons=[
+            *record.get("reasons", []),
+            f"gate fast: {checks['decision']}",
+            *checks["reasons"],
+        ],
+        next_action=checks["next_action"] or str(record.get("next_action") or ""),
+        evidence={"gate_fast": str(checks["decision"])},
+    )
+
+
+def _checks_line(checks: Mapping[str, Any]) -> str:
+    reasons = "; ".join(str(reason) for reason in checks.get("reasons") or [])
+    return reasons or "lint, types and tests (`sdetkit gate fast`)"
+
+
 def build_release_dossier(
     root: Path, *, title: str = "SDETKit Executive Release Dossier"
 ) -> dict[str, Any]:
@@ -299,6 +345,8 @@ def build_release_dossier(
 
     tree_digest = str(prov.get("dependency_tree_digest") or "")
     mutation_score = mut.get("score")
+    checks = _project_checks(radar)
+    verdict_record = _dossier_verdict(radar, checks)
 
     return {
         "schema_version": DOSSIER_SCHEMA_VERSION,
@@ -307,10 +355,15 @@ def build_release_dossier(
         "repository": ws.get("repo_name", resolved_root.name),
         "branch": ws.get("branch", ""),
         "commit": ws.get("commit", "")[:8],
-        "verdict": radar.get("verdict", "NOT_RUN"),
+        "verdict": verdict_record["decision"],
+        "verdict_record": verdict_record,
         "readiness_score": radar.get("score", "N/A"),
         "score_value": radar.get("score_value"),
-        "recommendation": radar.get("recommendation", ""),
+        "recommendation": (
+            radar.get("recommendation", "")
+            if verdict_record["decision"] == normalize_decision(radar.get("verdict"))
+            else verdict_record["next_action"]
+        ),
         "compliance": {
             "standard": None,
             "status": "NOT_ASSESSED",
@@ -318,6 +371,7 @@ def build_release_dossier(
             "note": COMPLIANCE_NOTE,
         },
         "dimensions": {
+            "project_checks": checks,
             "doctor": {
                 "score": doc.get("score"),
                 "status": doc.get("status", "not_run"),
@@ -416,6 +470,7 @@ def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
     quarantine = dims.get("quarantine", {})
     blast = dims.get("blast_radius", {})
     sharding = dims.get("sharding", {})
+    checks = dims.get("project_checks", {})
     sec_metric, sec_status = _security_cells(sec)
 
     lines = [
@@ -432,6 +487,7 @@ def render_release_dossier_markdown(dossier: Mapping[str, Any]) -> str:
         "",
         "| Subsystem | Metric | Status | Evaluation |",
         "|:---|:---:|:---:|:---|",
+        f"| **Project Checks** | gate fast | `{checks.get('decision', NOT_RUN)}` | {_checks_line(checks).replace('|', '/')} |",
         f"| **Doctor Health** | {_shown(doc.get('score'))} | `{doc.get('status', 'not_run')}` | Repository and environment health (`sdetkit doctor`) |",
         f"| **Security Gate** | {sec_metric} | `{sec_status}` | Secret scan & execution boundaries |",
         f"| **Working Tree & Fix** | {remed.get('classification', 'unknown')} | `{'clean' if remed.get('clean_tree') else 'drift'}` | Remediation & mechanical drift |",
@@ -469,6 +525,7 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
     quarantine = dims.get("quarantine", {})
     blast = dims.get("blast_radius", {})
     sharding = dims.get("sharding", {})
+    checks = dims.get("project_checks", {})
     sec_metric, sec_status = _security_cells(sec)
     mutants = mut.get("mutants_tested")
     mutation_sub = (
@@ -651,6 +708,12 @@ def render_release_dossier_html(dossier: Mapping[str, Any]) -> str:
         </tr>
       </thead>
       <tbody>
+        <tr>
+          <td><strong>Project Checks</strong></td>
+          <td>gate fast</td>
+          <td><span class="code">{escape(str(checks.get("decision", NOT_RUN)))}</span></td>
+          <td>{escape(_checks_line(checks))}</td>
+        </tr>
         <tr>
           <td><strong>Doctor Health</strong></td>
           <td>{_shown(doc.get("score"))}</td>

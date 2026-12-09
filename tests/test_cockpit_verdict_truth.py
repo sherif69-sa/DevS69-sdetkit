@@ -1,4 +1,6 @@
-"""cockpit, radar and scan never print SHIP when the project's own checks fail (Phase 0.1).
+"""cockpit, radar, scan and release-room never print SHIP when the project's own checks fail.
+
+Phase 0.1 (cockpit, radar, scan) and 0.2 (release-room).
 
 They run the real `gate fast` on a planted project with one failing test, so the verdict
 they print is the verdict of checks that ran, not of an environment checkup alone.
@@ -47,7 +49,7 @@ def planted_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("command", [["cockpit"], ["radar"], ["scan"]])
+@pytest.mark.parametrize("command", [["cockpit"], ["radar"], ["scan"], ["release-room"]])
 def test_no_ship_when_gate_fast_fails(planted_repo: Path, command: list[str]) -> None:
     gate_verdict = _decision(_sdetkit(["gate", "fast", "--format", "json"], planted_repo).stdout)
     assert gate_verdict == "NO_SHIP"
