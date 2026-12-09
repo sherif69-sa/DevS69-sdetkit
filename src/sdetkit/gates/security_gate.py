@@ -250,6 +250,21 @@ class _RuleVisitor(ast.NodeVisitor):
         self.rel_path = rel_path
         self.lines = lines
         self.findings: list[Finding] = []
+        # Per scope, the names assigned from outside values (_outside_names).
+        self._outside: list[set[str]] = [set()]
+
+    def visit_Module(self, node: ast.Module) -> Any:
+        self._outside = [_outside_names(node)]
+        self.generic_visit(node)
+
+    def _visit_scope(self, node: ast.AST) -> Any:
+        self._outside.append(_outside_names(node))
+        self.generic_visit(node)
+        self._outside.pop()
+
+    visit_FunctionDef = _visit_scope
+    visit_AsyncFunctionDef = _visit_scope
+    visit_Lambda = _visit_scope
 
     def _add(self, rule_id: str, node: ast.AST, message: str, suggestion: str = "") -> None:
         self.findings.append(
@@ -296,7 +311,9 @@ class _RuleVisitor(ast.NodeVisitor):
                 "subprocess call uses shell=True.",
                 suggestion="Set shell=False and pass command as a list.",
             )
-        if name in {"pickle.load", "pickle.loads"} or name.startswith("dill"):
+        if (name in {"pickle.load", "pickle.loads"} or name.startswith("dill")) and not (
+            _is_round_trip(node)
+        ):
             self._add(
                 "SEC_INSECURE_DESERIALIZATION",
                 node,
@@ -353,7 +370,7 @@ class _RuleVisitor(ast.NodeVisitor):
                     "Path join with potentially user-controlled segment.",
                     suggestion="Validate with safe_path before filesystem access.",
                 )
-        if _is_uncontrolled_path_read(node):
+        if _is_uncontrolled_path_read(node, self._outside[-1]):
             self._add(
                 "SEC_UNCONTROLLED_PATH_EXPRESSION",
                 node,
@@ -471,19 +488,90 @@ def _is_safe_yaml_loader(node: ast.Call) -> bool:
     return False
 
 
-def _is_uncontrolled_path_read(node: ast.Call) -> bool:
-    call_name = _call_name(node)
-    if call_name not in {"Path", "pathlib.Path", "open"}:
-        return False
-    if not node.args:
+def _dotted(expr: ast.AST) -> str:
+    """`sys.argv`, `request.args.get`: the dotted name an expression spells, or ""."""
+
+    parts: list[str] = []
+    while isinstance(expr, ast.Attribute):
+        parts.append(expr.attr)
+        expr = expr.value
+    if isinstance(expr, ast.Name):
+        parts.append(expr.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def _from_request(name: str) -> bool:
+    return name == "request" or name.startswith(("request.", "flask.request."))
+
+
+def _is_outside_value(expr: ast.AST) -> bool:
+    """A value a web request supplies: someone other than the person running the program.
+
+    A command line, `input()` and the environment belong to that person, and a variable's
+    name (`filename`) says nothing about where its value came from.
+    """
+
+    if isinstance(expr, ast.Call):
+        return _from_request(_call_name(expr))
+    if isinstance(expr, ast.Subscript):
+        return _from_request(_dotted(expr.value))
+    return _from_request(_dotted(expr))
+
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
+
+def _outside_names(scope: ast.AST) -> set[str]:
+    """Names this scope assigns from an outside value, not counting nested scopes."""
+
+    names: set[str] = set()
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _SCOPES):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            if _is_outside_value(node.value):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                names.update(t.id for t in targets if isinstance(t, ast.Name))
+        pending.extend(ast.iter_child_nodes(node))
+    return names
+
+
+def _is_uncontrolled_path_read(node: ast.Call, outside: set[str]) -> bool:
+    """`open()` or `Path()` on a value a web request supplies, directly or through a name
+    this scope assigned from one.
+
+    A path a function's caller passes in is not one: a library opening the file it is
+    given does what it is for.
+    """
+
+    if _call_name(node) not in {"Path", "pathlib.Path", "open"} or not node.args:
         return False
     arg = node.args[0]
-    if isinstance(arg, ast.Name) and arg.id.lower() in SUSPICIOUS_INPUT_NAMES:
+    while isinstance(arg, ast.Call) and _call_name(arg) in {
+        "str",
+        "Path",
+        "pathlib.Path",
+        "os.fspath",
+    }:
+        if not arg.args:
+            return False
+        arg = arg.args[0]
+    if isinstance(arg, ast.Name) and arg.id in outside:
         return True
-    if isinstance(arg, ast.Call) and _call_name(arg) in {"str", "Path", "pathlib.Path"}:
-        if arg.args and isinstance(arg.args[0], ast.Name):
-            return arg.args[0].id.lower() in SUSPICIOUS_INPUT_NAMES
-    return False
+    return _is_outside_value(arg)
+
+
+def _is_round_trip(node: ast.Call) -> bool:
+    """`pickle.loads(pickle.dumps(x))`: the program's own object, never outside data."""
+
+    return (
+        bool(node.args)
+        and isinstance(node.args[0], ast.Call)
+        and (_call_name(node.args[0]) in {"pickle.dumps", "dumps"})
+    )
 
 
 def _should_scan_file(path: Path) -> bool:
