@@ -246,7 +246,7 @@ These hold every lane together. Phase 0.10 adds them, and Phase 2 runs them on e
 
 ### 3.5 The conformance test
 
-One test module, `tests/test_lane_contract.py`, loads every registered lane and runs it on three fixture projects: a clean one, one with a planted failure, and one with a tool missing. It asserts:
+One test module, `tests/test_lanes_contract.py`, loads every registered lane and runs it on three fixture projects: a clean one, one with a planted failure, and one with a tool missing. It asserts:
 - exactly one of the four statuses;
 - a `not_run` lane has a setup command;
 - every finding has a location and evidence;

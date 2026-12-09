@@ -251,7 +251,7 @@ module = [
   "sdetkit.gates.gate_config",
   "sdetkit.gates.security_gate",
   "sdetkit.investigate",
-  "sdetkit.lane",
+  "sdetkit.lanes",
   "sdetkit.mission_control",
   "sdetkit.repo",
   "sdetkit.repo_args",

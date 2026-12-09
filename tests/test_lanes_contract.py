@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from sdetkit import lane
+from sdetkit import lanes as lane
 from sdetkit.verdict import NO_SHIP, NOT_RUN, SHIP, build_verdict
 
 CLEAN = {"tests/test_math.py": "def test_add():\n    assert 1 + 1 == 2\n"}

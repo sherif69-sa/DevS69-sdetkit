@@ -114,7 +114,7 @@
       "sdetkit.investigate",
       "sdetkit.java_tests",
       "sdetkit.js_tests",
-      "sdetkit.lane",
+      "sdetkit.lanes",
       "sdetkit.local_http",
       "sdetkit.lockfiles",
       "sdetkit.mcp_server",

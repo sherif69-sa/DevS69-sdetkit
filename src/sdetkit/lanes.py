@@ -4,7 +4,7 @@ A lane is one direction sdetkit checks a project from (its own checks, test stre
 dependencies, ...). Every lane returns a `sdetkit.lane.v1` record holding its status, the
 tools it ran and the `sdetkit.finding.v1` findings they produced. `validate_lane` lists every
 way a record breaks the contract; a lane enters `LANES` only through `register_lane`, and
-`tests/test_lane_contract.py` runs every registered lane on a clean project, one with a
+`tests/test_lanes_contract.py` runs every registered lane on a clean project, one with a
 planted failure and one with its tool missing.
 
 Lanes resolve their tools through `find_tool`, so the conformance test can take a tool away.
@@ -67,7 +67,7 @@ def find_tool(name: str) -> str | None:
 
 
 def register_lane(lane_id: str, runner: LaneRunner) -> None:
-    """Add a lane to the front door. It must pass `tests/test_lane_contract.py` first."""
+    """Add a lane to the front door. It must pass `tests/test_lanes_contract.py` first."""
 
     if lane_id not in LANE_IDS:
         raise ValueError(f"unknown lane id {lane_id!r}; choose from: {', '.join(LANE_IDS)}")
