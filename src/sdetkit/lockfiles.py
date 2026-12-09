@@ -131,6 +131,13 @@ _KNOWN_PACKAGE_LICENSES: dict[str, str] = {
     "typescript": "apache-2.0",
     "vitest": "mit",
     "jest": "mit",
+    # Strong copyleft (GPL): linking them into proprietary code is restricted. LGPL packages
+    # (psycopg2, paramiko, chardet) are not listed: the policy counts LGPL as restricted, and
+    # listing them would block ordinary projects that only import them.
+    "pyqt5": "gpl-3.0",
+    "pyqt6": "gpl-3.0",
+    "mysql-connector-python": "gpl-2.0",
+    "gnureadline": "gpl-3.0",
 }
 
 
