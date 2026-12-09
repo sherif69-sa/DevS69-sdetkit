@@ -12,13 +12,13 @@
     "tool_runs": [
       {
         "applies": true,
-        "cmd": "python -m ruff check --output-format json --no-fix .",
+        "cmd": ".venv/bin/python -m ruff check --output-format json --no-fix .",
         "status": "passed",
         "tool": "ruff"
       },
       {
         "applies": true,
-        "cmd": "python -m ruff format --check --output-format json .",
+        "cmd": ".venv/bin/python -m ruff format --check --output-format json .",
         "status": "passed",
         "tool": "ruff format"
       },
@@ -31,7 +31,7 @@
       },
       {
         "applies": true,
-        "cmd": "python -m pytest -q",
+        "cmd": ".venv/bin/python -m pytest -q",
         "reason": "the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
         "status": "not_run",
         "tool": "pytest"
