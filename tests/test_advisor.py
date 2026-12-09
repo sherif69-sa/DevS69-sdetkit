@@ -8,52 +8,67 @@ import pytest
 from sdetkit import investigate
 
 
-def test_classify_log_issue_categories() -> None:
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "Deadlock detected in worker thread", log_file="ci.log"
+def _failure(exception: str, message: str = "", frame: str = "") -> dict[str, str]:
+    return {
+        "test": "tests/test_x.py::test_y",
+        "exception": exception,
+        "message": message,
+        "frame": frame,
+    }
+
+
+def test_classify_failure_categories_come_from_the_exception() -> None:
+    cat, _, _, _, cmd = investigate._classify_failure(
+        _failure("ConnectionRefusedError", "[Errno 111]"), log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_CONCURRENCY_RACE
-    assert sev == "BLOCKER"
     assert "chaos" in cmd
 
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "AssertionError: expected time.sleep(1.0)", log_file="ci.log"
-    )
-    assert cat == investigate.CATEGORY_UNMOCKED_CLOCK_FLAKE
-    assert sev == "BLOCKER"
-    # No auto-fix rule freezes a clock; injected latency shows the timing dependence.
-    assert cmd == "sdetkit chaos --profile latency"
-
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "no such column: user_id in sql migration", log_file="ci.log"
+    cat, _, _, _, _ = investigate._classify_failure(
+        _failure("sqlite3.OperationalError", "no such column: user_id"), log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_DESTRUCTIVE_MIGRATION
-    assert sev == "BLOCKER"
 
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "KeyError: 'DATABASE_URL' missing environment", log_file="ci.log"
+    cat, _, _, _, _ = investigate._classify_failure(
+        _failure("KeyError", "'DATABASE_URL'", 'url = os.environ["DATABASE_URL"]'),
+        log_file="ci.log",
     )
     assert cat == investigate.CATEGORY_CONFIG_PARITY_GAP
-    assert sev == "BLOCKER"
 
-    cat, sev, conf, _, _, cmd = investigate._classify_log_issue(
-        "AssertionError: assert 1 == 2", log_file="ci.log"
+    cat, _, _, _, cmd = investigate._classify_failure(
+        _failure("AssertionError", "assert 1 == 2"), log_file="ci.log"
     )
     assert cat == investigate.CATEGORY_ASSERTION_BLIND_SPOT
-    assert sev == "HIGH"
+    assert cmd == "sdetkit verify mutation"
 
 
 def test_advisor_clean_workspace(tmp_path: Path) -> None:
     report = investigate.run_operational_advisor(root=tmp_path)
     assert report["schema_version"] == "1.0"
-    assert report["verdict"] == "SHIP"
+    # No log and nothing found proves nothing: not SHIP.
+    assert report["verdict"] == "NOT_RUN"
     assert report["total_suggestions"] == 0
     assert report["mode"] == "OFFLINE_DETERMINISTIC"
 
 
+CONNECTION_TRACEBACK = """\
+Traceback (most recent call last):
+  File "client.py", line 3, in fetch
+    sock.connect(("127.0.0.1", 9))
+ConnectionRefusedError: [Errno 111] Connection refused
+"""
+
+ENV_KEYERROR_LOG = """\
+>       key = os.environ["SECRET_KEY"]
+E       KeyError: 'SECRET_KEY'
+FAILED tests/test_settings.py::test_key - KeyError: 'SECRET_KEY'
+1 failed in 0.02s
+"""
+
+
 def test_advisor_with_log_and_ranking(tmp_path: Path) -> None:
     log_file = tmp_path / "ci.log"
-    log_file.write_text("socket.timeout: connection refused to 127.0.0.1", encoding="utf-8")
+    log_file.write_text(CONNECTION_TRACEBACK, encoding="utf-8")
 
     report = investigate.run_operational_advisor(
         root=tmp_path,
@@ -125,7 +140,7 @@ def test_advisor_cli_formats_and_outputs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     log_file = tmp_path / "failure.log"
-    log_file.write_text("KeyError: 'SECRET_KEY' missing from environ", encoding="utf-8")
+    log_file.write_text(ENV_KEYERROR_LOG, encoding="utf-8")
     out_json = tmp_path / "report.json"
     summary_md = tmp_path / "summary.md"
 
@@ -177,6 +192,6 @@ def test_advisor_cli_formats_and_outputs(
             "md",
         ]
     )
-    assert rc_md == 0
+    assert rc_md == 1
     captured_md = capsys.readouterr()
-    assert "# [ADVISE: SHIP] SDETKit Deterministic Operational Advisor" in captured_md.out
+    assert "# [ADVISE: NOT_RUN] SDETKit Deterministic Operational Advisor" in captured_md.out
