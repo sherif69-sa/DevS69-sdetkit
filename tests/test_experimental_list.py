@@ -67,7 +67,7 @@ def test_the_main_help_lists_only_what_stays() -> None:
 
     # A command's line starts with four spaces; a wrapped help line starts with more.
     listed = {m[1] for line in text.splitlines() if (m := re.match(r"^    (\S+)", line))}
-    assert listed == set(cli.COMMANDS) - APPROVED
+    assert listed == set(cli.COMMANDS) - APPROVED - set(cli.DEPRECATED_ALIASES)
 
 
 @pytest.mark.parametrize("group", ["verify", "diagnose"])
