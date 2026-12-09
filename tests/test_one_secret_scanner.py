@@ -108,11 +108,15 @@ def test_the_two_scanners_read_one_catalogue() -> None:
 
 def test_a_name_based_guess_stays_out_of_other_languages(tmp_path: Path) -> None:
     # `password = "..."` is a guess: it is read where it was before, not in every language.
-    (tmp_path / "app.js").write_text('const password = "hunter2hunter2";\n', encoding="utf-8")
+    guess = _join("const pass", "word = ", '"hunter2', 'hunter2";\n')
+    (tmp_path / "app.js").write_text(guess, encoding="utf-8")
+    # The same line in a Python file is still read as a guess.
+    (tmp_path / "app.py").write_text(guess.replace("const ", ""), encoding="utf-8")
 
     findings = security_gate.scan_repo(tmp_path)
 
     assert [f for f in findings if f.path == "app.js"] == []
+    assert [f.message for f in findings if f.path == "app.py"] == ["Potential hardcoded credential"]
 
 
 def test_a_binary_file_is_skipped(tmp_path: Path) -> None:
