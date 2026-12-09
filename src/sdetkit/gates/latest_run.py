@@ -1,7 +1,8 @@
 """The most recent gate run, kept so `diagnose run` can pick up where a failing gate left off.
 
 `gate fast` and `gate release` save their full result (each step's stdout and stderr
-included) to `.sdetkit/runs/gate-latest.json` under the repository root. `diagnose run`
+included) to `runs/gate-latest.json` in the project's state folder (`sdetkit.state_dir`, in the
+user's cache, never in the checkout). `diagnose run`
 with no `--log` reads it and turns every failed step into a log file, so "the gate failed"
 leads straight to "here is why and what would fix it" without saving logs by hand.
 """
@@ -13,14 +14,29 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-LATEST_RUN_PATH = Path(".sdetkit/runs/gate-latest.json")
+from sdetkit.state_dir import project_state_dir, shown
+
+# Within the project's state folder.
+LATEST_RUN_PATH = Path("runs/gate-latest.json")
 SCHEMA_VERSION = "sdetkit.gate_run.v1"
+
+
+def latest_run_path(root: Path) -> Path:
+    """Where the latest gate run of the project at `root` is kept."""
+
+    return project_state_dir(root) / LATEST_RUN_PATH
+
+
+def shown_latest_run_path(root: Path) -> str:
+    """The latest run's path as a message shows it (`<sdetkit-cache>/runs/gate-latest.json`)."""
+
+    return shown(latest_run_path(root), root)
 
 
 def record_latest_run(root: Path, payload: Mapping[str, Any]) -> Path | None:
     """Save a gate result as the latest run. Never fails the gate itself."""
 
-    path = root / LATEST_RUN_PATH
+    path = latest_run_path(root)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"schema_version": SCHEMA_VERSION, **payload}
@@ -33,7 +49,7 @@ def record_latest_run(root: Path, payload: Mapping[str, Any]) -> Path | None:
 
 
 def load_latest_run(root: Path) -> dict[str, Any] | None:
-    path = root / LATEST_RUN_PATH
+    path = latest_run_path(root)
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

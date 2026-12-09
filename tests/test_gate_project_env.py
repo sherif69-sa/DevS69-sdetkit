@@ -22,6 +22,7 @@ import pytest
 
 from sdetkit import gate
 from sdetkit.gates import project_env
+from sdetkit.gates.latest_run import latest_run_path
 from sdetkit.gates.project_env import (
     SDETKIT_SOURCE,
     ProjectPython,
@@ -127,7 +128,7 @@ def test_a_venv_without_pytest_is_not_run(tmp_path: Path) -> None:
 
     rc = gate.main(["fast", "--root", str(root), "--format", "json", "--only", "pytest"])
 
-    payload = json.loads((root / ".sdetkit/runs/gate-latest.json").read_text())
+    payload = json.loads(latest_run_path(root).read_text())
     assert rc == 2
     [step] = payload["steps"]
     assert step["rc"] is None

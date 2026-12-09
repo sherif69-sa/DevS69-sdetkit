@@ -83,6 +83,7 @@ from .import_hazards import find_stdlib_shadowing
 from .intelligence.judgment import build_judgment, load_latest_previous_payload
 from .repo_model import build_repo_model
 from .security import SecurityError
+from .state_dir import project_state_dir
 from .utils.bools import coerce_bool
 from .worktree import uncommitted_changes
 
@@ -1456,6 +1457,9 @@ def main(argv: list[str] | None = None) -> int:
     if ns.format == "json":
         ns.json = True
     root = Path.cwd()
+    if not ns.workspace_root:
+        # Doctor's run history is kept in the user's cache, not in the project (finding #8).
+        ns.workspace_root = str(project_state_dir(root) / "workspace")
     if ns.list_checks:
         sys.stdout.write("\n".join(CHECK_ORDER) + "\n")
         return 0

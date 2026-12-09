@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +46,13 @@ def _reset_fixture_workspace() -> None:
 
 def _run_command(cmd: list[str], expected_output: Path, rc_output: Path) -> None:
     _reset_fixture_workspace()
-    proc = subprocess.run(cmd, cwd=FIXTURE_ROOT, text=True, capture_output=True, check=False)
+    # What SDETKit keeps about a project lives in the user's cache: each command starts from an
+    # empty one, as it starts from a fixture without `.sdetkit/`, so no earlier run is "previous".
+    with tempfile.TemporaryDirectory(prefix="sdetkit-golden-cache-") as cache:
+        env = {**os.environ, "SDETKIT_CACHE_DIR": cache}
+        proc = subprocess.run(
+            cmd, cwd=FIXTURE_ROOT, text=True, capture_output=True, check=False, env=env
+        )
     rc_output.write_text(f"{proc.returncode}\n", encoding="utf-8")
 
     if not expected_output.is_file():

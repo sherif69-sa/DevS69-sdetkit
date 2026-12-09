@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from sdetkit import cli, mission_control
+from sdetkit.state_dir import project_state_dir
 from sdetkit.verdict import build_verdict
 
 
@@ -30,11 +31,12 @@ def test_mission_control_run_writes_json_markdown_and_ledger(tmp_path):
 
     bundle_path = out_dir / "mission-control.json"
     brief_path = out_dir / "mission-control.md"
-    ledger_path = repo / ".sdetkit" / "runs" / "mission-control-runs.jsonl"
+    ledger_path = project_state_dir(repo) / "runs" / "mission-control-runs.jsonl"
 
     assert bundle_path.exists()
     assert brief_path.exists()
     assert ledger_path.exists()
+    assert not (repo / ".sdetkit").exists()
 
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
     records = _jsonl_records(ledger_path)

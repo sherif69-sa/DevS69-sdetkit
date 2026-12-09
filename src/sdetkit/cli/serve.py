@@ -15,6 +15,7 @@ from typing import Any
 from ..intelligence import review
 from ..local_http import TOKEN_ENV, GuardedHTTPServer, check_bind, server_token, startup_message
 from ..security import SecurityError, safe_path
+from ..state_dir import project_state_dir
 
 SERVE_CONTRACT_VERSION = "sdetkit.serve.contract.v1"
 _MAX_BODY_BYTES = 1_048_576
@@ -28,7 +29,7 @@ class RequestValidationError(ValueError):
 
 
 def _default_out_dir(target: Path) -> Path:
-    return Path(".sdetkit") / "review" / review._safe_slug(target.resolve().name)
+    return review.default_review_dir(target)
 
 
 def _build_error(
@@ -79,8 +80,11 @@ def _parse_review_request(body: bytes) -> dict[str, Any]:
     if not isinstance(no_workspace, bool):
         raise RequestValidationError("Field 'no_workspace' must be a boolean.")
 
-    workspace_root = raw.get("workspace_root", ".sdetkit/workspace")
-    if not isinstance(workspace_root, str) or not workspace_root.strip():
+    # None: the target project's folder in the user's cache (finding #8).
+    workspace_root = raw.get("workspace_root")
+    if workspace_root is not None and (
+        not isinstance(workspace_root, str) or not workspace_root.strip()
+    ):
         raise RequestValidationError("Field 'workspace_root' must be a non-empty string.")
 
     out_dir = raw.get("out_dir")
@@ -125,7 +129,11 @@ def _parse_review_request(body: bytes) -> dict[str, Any]:
 def _run_review_request(req: dict[str, Any]) -> dict[str, Any]:
     try:
         target = safe_path(Path.cwd(), str(req["path"]), allow_absolute=True).resolve()
-        workspace_root = safe_path(Path.cwd(), str(req["workspace_root"]), allow_absolute=True)
+        workspace_root = safe_path(
+            Path.cwd(),
+            str(req["workspace_root"] or project_state_dir(target) / "workspace"),
+            allow_absolute=True,
+        )
         if req["out_dir"]:
             out_dir = safe_path(Path.cwd(), str(req["out_dir"]), allow_absolute=True)
         else:

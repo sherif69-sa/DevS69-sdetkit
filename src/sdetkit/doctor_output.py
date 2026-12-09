@@ -24,6 +24,7 @@ from .doctor_base import (
 from .doctor_evidence import _write_evidence
 from .evidence.evidence_workspace import record_workspace_run
 from .security import SecurityError, safe_path
+from .state_dir import shown
 
 
 def _evidence_identity(item: dict[str, Any]) -> tuple[str, str, str]:
@@ -484,6 +485,8 @@ def _write_outputs(
             artifacts=workspace_artifacts,
             recommendations=list(data.get("recommendations", [])),
         )
+        # The user's cache path is this machine's: the report shows `<sdetkit-cache>/...`.
+        workspace_entry["workspace_manifest"] = shown(workspace_entry["workspace_manifest"], root)
         data["workspace"] = workspace_entry
         if is_json:
             output = _stable_json(data)

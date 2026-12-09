@@ -383,8 +383,11 @@ def _build_doctor_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--workspace-root",
-        default=".sdetkit/workspace",
-        help="Shared evidence workspace root for inspect/doctor run records.",
+        default=None,
+        help=(
+            "Shared evidence workspace root for inspect/doctor run records "
+            "(default: the project's folder in the user's cache; see SDETKIT_CACHE_DIR)."
+        ),
     )
     parser.add_argument(
         "--no-workspace",

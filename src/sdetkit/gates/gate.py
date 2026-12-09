@@ -14,6 +14,7 @@ from typing import Any
 
 from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import build_repo_model
+from ..state_dir import project_state_dir, shown
 from ..suite_readers import suite_environment_problem
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
@@ -1137,6 +1138,11 @@ def _normalize_release_cmd(cmd: list[str], root: Path) -> list[str]:
             out.append("python")
             continue
         tok_posix = tok.replace("\\", "/")
+        in_cache = shown(tok, root)
+        if in_cache != tok_posix:
+            # The project's state folder reads the same on every machine.
+            out.append(in_cache)
+            continue
         if tok in (root_str, root_posix) or tok_posix.startswith(root_posix + "/"):
             out.append(tok_posix.replace(root_posix, "<repo>", 1))
             continue
@@ -1187,8 +1193,16 @@ def _normalize_release_steps(steps: list[dict[str, Any]], root: Path) -> list[di
     return normalized
 
 
+def _code_scan_out(ns: argparse.Namespace, root: Path) -> Path:
+    """Where gate release writes the code-scanning SARIF: `--code-scan-out`, else the
+    project's state folder in the user's cache, never the project (finding #8)."""
+
+    chosen = getattr(ns, "code_scan_out", None)
+    return Path(chosen) if chosen else project_state_dir(root) / "code-scanning.sarif"
+
+
 def _release_commands(ns: argparse.Namespace, root: Path) -> list[tuple[str, list[str]]]:
-    code_scan_out = Path(getattr(ns, "code_scan_out", "build/code-scanning.sarif")).as_posix()
+    code_scan_out = _code_scan_out(ns, root).as_posix()
     gate_profile = str(getattr(ns, "profile", "strict") or "strict")
     doctor_cmd = [
         sys.executable,
@@ -1403,7 +1417,7 @@ def _run_release(ns: argparse.Namespace) -> int:
             "recommended_review_command": (
                 "python -m sdetkit experimental review . --format operator-json "
                 f"--work-id {request_context['work_id'] or '<work-id>'} "
-                f"--code-scan-json {Path(getattr(ns, 'code_scan_out', 'build/code-scanning.sarif')).as_posix()}"
+                f"--code-scan-json {shown(_code_scan_out(ns, root), root)}"
             ),
             "adoption_focus": "doctor + gate + review adaptive alignment for every PR",
         },
@@ -1596,7 +1610,14 @@ def main(argv: list[str] | None = None) -> int:
     release.add_argument("--release-full", action="store_true")
     release.add_argument("--work-id", default="")
     release.add_argument("--work-context", action="append", default=[])
-    release.add_argument("--code-scan-out", default="build/code-scanning.sarif")
+    release.add_argument(
+        "--code-scan-out",
+        default=None,
+        help=(
+            "Where the code-scanning SARIF is written "
+            "(default: the project's folder in the user's cache; see SDETKIT_CACHE_DIR)"
+        ),
+    )
     release.add_argument("--code-scan-include-info", action="store_true")
     release.add_argument(
         "--reuse-fast",
