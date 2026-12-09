@@ -24,6 +24,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .._toml import loads as _toml_loads
 from ..lockfiles import python_lockfiles
@@ -391,6 +392,98 @@ def mypy_environment_problem(output: str, root: Path) -> str | None:
         f"mypy reported errors only in installed packages, not in this repository ({files}): "
         "it is reading an environment that is not the project's"
     )
+
+
+# What hatch-vcs, setuptools-scm and PDM call a checkout with no tag to count from.
+_FALLBACK_VERSION = re.compile(r"^0(?:\.0|\.1)?(?:\.0)?(?:\.(?P<dev>dev\d+))?(?:\+.*)?$")
+_ERROR_LINE = re.compile(r"^E\s+(?P<exc>[A-Za-z_][\w.]*(?:Error|Exception))\b.*$", re.MULTILINE)
+_FAILED_REASON = re.compile(r"^FAILED \S+ - (?P<reason>.*)$", re.MULTILINE)
+
+
+def version_from_git(root: Path) -> bool:
+    """Whether the project's version comes from its git tags (hatch-vcs, setuptools-scm, PDM)."""
+
+    try:
+        data = _toml_loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+
+    def table(parent: object, key: str) -> dict[str, Any]:
+        value = parent.get(key) if isinstance(parent, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    tool = table(data, "tool")
+    return (
+        "setuptools_scm" in tool
+        or table(table(tool, "hatch"), "version").get("source") == "vcs"
+        or table(table(tool, "pdm"), "version").get("source") == "scm"
+    )
+
+
+def _git_text(root: Path, *args: str) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 else None
+
+
+def installed_version(executable: str, name: str) -> str | None:
+    """The version of ``name`` installed in the interpreter at ``executable``."""
+
+    code = "import importlib.metadata as m, sys; print(m.version(sys.argv[1]))"
+    try:
+        completed = subprocess.run(
+            [executable, "-c", code, name], capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.strip() or None
+
+
+def vcs_version_problem(output: str, root: Path, version: str | None) -> tuple[str, str] | None:
+    """A test run failing on the version a clone without tags gives the project.
+
+    The project takes its version from git tags; this clone has none (a shallow clone fetches
+    no tags), so the build tool fell back to ``0.1.devN``, and the failing output quotes that
+    version. Returns the reason and the command that fetches the tags and reinstalls, or None.
+    Every failing test must fail the same way, so a real failure beside it still counts.
+    """
+
+    match = _FALLBACK_VERSION.match(version or "")
+    if match is None or not version_from_git(root):
+        return None
+    quoted = [marker for marker in (version, match["dev"]) if marker and marker in output]
+    if not quoted:
+        return None
+    if _git_text(root, "describe", "--tags", "--abbrev=0") is not None:
+        return None  # the clone has a tag to count from: the version is not the fallback's
+    errors = {m["exc"] for m in _ERROR_LINE.finditer(output) if any(q in m[0] for q in quoted)}
+    reasons = [m["reason"] for m in _FAILED_REASON.finditer(output)]
+    if reasons and not (errors and all(reason.startswith(tuple(errors)) for reason in reasons)):
+        return None
+    shallow = _git_text(root, "rev-parse", "--is-shallow-repository") == "true"
+    fetch = "git fetch --tags --unshallow" if shallow else "git fetch --tags"
+    clone = "this shallow clone has no tags" if shallow else "this clone has no tags"
+    reason = (
+        f"the project's version comes from its git tags and {clone}, so it was installed as "
+        f"{version}, and the tests failed on that version ({quoted[-1]!r} in their output); "
+        "fetch the tags and reinstall the project"
+    )
+    return reason, fetch
+
+
+def tagless_clone_problem(output: str, root: Path, env: ProjectPython) -> tuple[str, str] | None:
+    """`vcs_version_problem` for the project as installed in ``env``'s interpreter."""
+
+    identity = project_identity(root)
+    if identity is None or identity[1] is not None or not version_from_git(root):
+        return None
+    return vcs_version_problem(output, root, installed_version(env.executable, identity[0]))
 
 
 def project_identity(root: Path) -> tuple[str, str | None] | None:
