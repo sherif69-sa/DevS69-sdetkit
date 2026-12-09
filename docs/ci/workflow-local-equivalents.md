@@ -148,7 +148,8 @@ python -m sdetkit attack --format md
 
 The workflow runs `sdetkit attack --format json`, writes the Markdown report to the run summary,
 keeps `build/attack/attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN (exit code 2).
-REVIEW passes: its findings are in the summary.
+REVIEW passes: its findings are in the summary. Its job, `sdetkit attack`, is a required check on
+`main` (`enforce-branch-protection.yml`, `docs/contracts/required-checks.v1.json`).
 
 ## `.github/workflows/fuzz.yml`
 

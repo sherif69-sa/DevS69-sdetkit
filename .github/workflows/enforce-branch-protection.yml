@@ -49,6 +49,7 @@ jobs:
             --required-check "ci" \
             --required-check "maintenance-autopilot" \
             --required-check "Record qualification verdict" \
+            --required-check "sdetkit attack" \
             --required-approving-review-count 0 \
             --enforce-admins \
             --disable-pr-reviews
