@@ -4,6 +4,7 @@
 
 ### Added
 
+- **The `repo_health` lane (plan 2.2).** It runs `sdetkit doctor --checkup --ci --deps --clean-tree --release` and reads the report. Each failed check is a finding at doctor's own severity: high is a blocker, medium major, low minor. An uncommitted working tree is major at most, because the front door often runs mid-change. By plan 3.3 a blocker fails the lane and a major finding makes it `review`. `project_checks` and `repo_health` share `sdetkit.front_door.common`.
 - **The first real lane: `project_checks` (plan 2.2).** It runs `sdetkit gate fast` on the project, the way a person would, and reads the report. SHIP reads `passed`. NO_SHIP reads `failed`, with one finding per failed step: its output as evidence, and gate fast's own repro command or the step's command to verify. REVIEW reads `review`. NOT_RUN, or no report at all, reads `not_run` with the reason. Importing `sdetkit.front_door` registers it, and the lane conformance test runs it on a clean project, a planted failing test and a missing interpreter.
 - **The lane registry (plan 2.1).**
   - **A lane** is a `sdetkit.lanes.Lane`: an id, `applies(repo_model)`, and `run(repo_model, ctx)` returning its `sdetkit.lane.v1` record. `ctx` is a `LaneContext` with the project root and an evidence folder outside the project.

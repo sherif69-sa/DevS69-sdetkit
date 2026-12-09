@@ -780,4 +780,4 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.10 collapse duplicates | part: verify's 21 copies (#2629), heal into auto-fix (#2630), one log parser (#2631), one secret scanner (#2632); front door left | |
 | 1.11 honest help texts and main help list | done | #2635 |
 | 2.1 the lane registry | done | #2636 |
-| 2.2 wrap the engines as lanes | part: project_checks (#2637) | |
+| 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (PR-2.2b) | |

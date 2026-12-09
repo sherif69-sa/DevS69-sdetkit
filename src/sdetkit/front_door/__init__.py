@@ -7,9 +7,9 @@ the conformance test (`tests/test_lanes_contract.py`) find them.
 from __future__ import annotations
 
 from .. import lanes
-from . import project_checks
+from . import project_checks, repo_health
 
-for _lane in (project_checks.LANE,):
+for _lane in (project_checks.LANE, repo_health.LANE):
     lanes.register_lane(_lane)
 
-__all__ = ["project_checks"]
+__all__ = ["project_checks", "repo_health"]

@@ -7,18 +7,14 @@ failed step, REVIEW `review`, and NOT_RUN, or no report at all, `not_run` with t
 
 from __future__ import annotations
 
-import json
-import sys
 from collections.abc import Mapping
-from importlib import metadata
-from pathlib import Path
 from typing import Any
 
 from .. import lanes
 from ..repo_model import RepoModel
+from . import common
 
 LANE_ID = "project_checks"
-_INSTALL = "python -m pip install sdetkit"
 # How much of a failed step's output a finding keeps as evidence (the rest is in the report).
 _EVIDENCE_CHARS = 2000
 _STATUS_FOR_DECISION = {
@@ -26,19 +22,6 @@ _STATUS_FOR_DECISION = {
     "NO_SHIP": lanes.FAILED,
     "REVIEW": lanes.LANE_REVIEW,
 }
-
-
-def _engine() -> dict[str, Any]:
-    try:
-        version: str | None = metadata.version("sdetkit")
-    except metadata.PackageNotFoundError:
-        version = None
-    return {
-        "name": "sdetkit gate fast",
-        "version": version,
-        "installed": True,
-        "install_command": _INSTALL,
-    }
 
 
 def applies(model: RepoModel) -> bool:
@@ -109,47 +92,22 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
-    engine = _engine()
+    engine = common.engine("sdetkit gate fast")
 
     def not_run(
-        reason: str, setup: str = _INSTALL, runs: list[dict[str, Any]] | None = None
+        reason: str, setup: str = common.INSTALL, runs: list[dict[str, Any]] | None = None
     ) -> dict[str, Any]:
-        return lanes.build_lane(
-            lane=LANE_ID,
-            status=lanes.LANE_NOT_RUN,
-            engine=engine,
-            evidence_dir=ctx.evidence_dir,
-            tool_runs=runs or [],
-            not_run_reason=reason,
-            setup_command=setup,
-        )
+        return common.not_run(LANE_ID, ctx, engine, reason, setup=setup, runs=runs or [])
 
-    python = lanes.find_tool(sys.executable)
-    if python is None:
+    tool_run, command, loaded = common.run_report(ctx, ["gate", "fast"], name="gate-fast")
+    if tool_run is None:
         return not_run("No Python interpreter to run sdetkit gate fast with.")
-    report_path = ctx.evidence_dir / "gate-fast.json"
-    command = [
-        python,
-        "-m",
-        "sdetkit",
-        "gate",
-        "fast",
-        "--format",
-        "json",
-        "--out",
-        str(report_path),
-    ]
-    tool_run = lanes.run_tool(
-        command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="gate-fast", interpreter=python
-    )
-    try:
-        loaded = json.loads(Path(report_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    if loaded is None:
         return not_run(
             f"sdetkit gate fast wrote no report (exit code {tool_run['rc']}); see its output.",
             runs=[tool_run],
         )
-    report: Mapping[str, Any] = loaded if isinstance(loaded, Mapping) else {}
+    report: Mapping[str, Any] = loaded
     verdict = _verdict(report)
     decision = str(verdict.get("decision") or "")
     status = _STATUS_FOR_DECISION.get(decision)
@@ -157,7 +115,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         reasons = "; ".join(str(r) for r in verdict.get("reasons") or []) or "no reason given"
         return not_run(
             f"sdetkit gate fast read {decision or 'no verdict'}: {reasons}",
-            setup=str(verdict.get("next_action") or _INSTALL),
+            setup=str(verdict.get("next_action") or common.INSTALL),
             runs=[tool_run],
         )
     findings = _findings(report) if status != lanes.PASSED else []
