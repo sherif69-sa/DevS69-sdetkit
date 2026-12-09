@@ -397,6 +397,12 @@
         "cmd": ".venv/bin/python -m pytest -q",
         "status": "failed",
         "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "status": "passed",
+        "tool": "secrets scan"
       }
     ]
   },
@@ -417,6 +423,11 @@
       {
         "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
         "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "id": "secrets",
         "status": "passed"
       },
       {

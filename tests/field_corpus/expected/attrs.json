@@ -35,6 +35,12 @@
         "reason": "the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
         "status": "not_run",
         "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "status": "passed",
+        "tool": "secrets scan"
       }
     ]
   },
@@ -59,6 +65,11 @@
       {
         "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
         "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "id": "secrets",
         "status": "passed"
       },
       {
