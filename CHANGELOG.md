@@ -74,6 +74,7 @@
 
 ### Fixed
 
+- **The Security tab.** `SECURITY.md` named 1.2.x as the latest release and `main` as the 2.0.0 release candidate, although 2.0.0 is released and on PyPI; it now names 2.0.x, by its own rule that fixes ship for the latest version. `tools/enforce_branch_protection.py` reads the live rule and writes only a change: it rewrote the rule on every push to main, and each write fired `branch_protection_rule`, so Scorecard ran twice against the same commit and one of the two uploads failed on GitHub with "Unknown Error".
 - **A relative `SDETKIT_CACHE_DIR` is made absolute.** With `SDETKIT_CACHE_DIR=../cache`, doctor rejected its own workspace ("unsafe path rejected: traversal is not allowed") and `gate fast` read NO_SHIP on a clean project. Found by the planted-defect matrix.
 - **CI wastes fewer minutes and cannot hang.**
   - Seven pull-request workflows had no concurrency group: adoption replay, dependency audit, dependency review, OSV, security, versioning and maintenance autopilot. Every push ran them again beside the run before. They now cancel the older run, as CI, quality and repo audit already did.
