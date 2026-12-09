@@ -23,6 +23,7 @@ from .gate_config import (
     plan_pytest,
     plan_ruff,
     plan_suite,
+    rerun_past_collection_errors,
 )
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
@@ -922,6 +923,14 @@ def _run_fast(ns: argparse.Namespace) -> int:
         else:
             pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root)}
             pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
+            rerun = rerun_past_collection_errors(pytest_plan.args, pytest_output)
+            if rerun is not None:
+                # A loading error stopped every test: run the rest, so a failure is not hidden.
+                pytest_step = {
+                    "id": "pytest",
+                    **_run([env.executable, "-m", "pytest", *rerun], cwd=root),
+                }
+                pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun
             )
