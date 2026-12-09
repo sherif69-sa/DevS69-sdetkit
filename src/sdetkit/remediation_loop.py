@@ -32,7 +32,11 @@ from sdetkit import check_intelligence, ci_failure_extractor
 from sdetkit.decision_card import write_decision_card
 from sdetkit.diagnostic_vector_engine import build_diagnostic_vector
 from sdetkit.failure_vector_adapters import build_ecosystem_failure_vector_bundle
-from sdetkit.gates.latest_run import LATEST_RUN_PATH, load_latest_run, write_failed_step_logs
+from sdetkit.gates.latest_run import (
+    load_latest_run,
+    shown_latest_run_path,
+    write_failed_step_logs,
+)
 from sdetkit.isolated_proof_runner import (
     PROOF_PROFILES,
     _execution_environment,
@@ -586,7 +590,7 @@ def logs_from_latest_gate_run(repo_root: Path, out_dir: Path) -> list[Path] | No
     run = load_latest_run(repo_root)
     if run is None:
         raise ValueError(
-            f"no --log given and no gate run recorded at {LATEST_RUN_PATH.as_posix()}; "
+            f"no --log given and no gate run recorded at {shown_latest_run_path(repo_root)}; "
             "run `python -m sdetkit gate fast` first, or pass --log FILE"
         )
     provenance = run.get("provenance")
@@ -602,7 +606,7 @@ def logs_from_latest_gate_run(repo_root: Path, out_dir: Path) -> list[Path] | No
     logs = write_failed_step_logs(run, out_dir / "gate-logs")
     if not logs:
         raise ValueError(
-            f"the gate run in {LATEST_RUN_PATH.as_posix()} failed but recorded no step output; "
+            f"the gate run in {shown_latest_run_path(repo_root)} failed but recorded no step output; "
             "pass --log FILE"
         )
     return logs
@@ -658,7 +662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     print(
                         json.dumps(
                             {
-                                "gate_run": LATEST_RUN_PATH.as_posix(),
+                                "gate_run": shown_latest_run_path(repo_root),
                                 "ok": True,
                                 "message": message,
                             },

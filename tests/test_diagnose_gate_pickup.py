@@ -12,8 +12,8 @@ import pytest
 
 from sdetkit import gate, remediation_loop
 from sdetkit.gates.latest_run import (
-    LATEST_RUN_PATH,
     failed_step_outputs,
+    latest_run_path,
     load_latest_run,
     record_latest_run,
 )
@@ -188,7 +188,8 @@ def test_failed_steps_become_the_loops_logs(
     assert Path(log) == tmp_path / "o/gate-logs/pytest/output.log"
     assert Path(log).read_text(encoding="utf-8") == PYTEST_FAILURE
     assert seen["rerun_args"] == ""
-    assert (tmp_path / LATEST_RUN_PATH).is_file()
+    assert latest_run_path(tmp_path).is_file()
+    assert not (tmp_path / ".sdetkit").exists()
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

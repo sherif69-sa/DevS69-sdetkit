@@ -63,11 +63,7 @@ When an executed step fails, the bundle records the failing return code, keeps t
 
 ## Run ledger
 
-Each run appends a compact JSONL record to the local Mission Control ledger:
-
-```text
-.sdetkit/runs/mission-control-runs.jsonl
-```
+Each run appends a compact JSONL record to the local Mission Control ledger, `runs/mission-control-runs.jsonl` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)). A run without `--out-dir` writes its bundle to `mission-control/` in the same folder, and prints where it wrote. Nothing is written into the repository unless an option names a path there.
 
 The ledger keeps the run id, timestamp, repository, branch, commit, mode, decision, risk band, step counts, and artifact directory. Use it to track release-confidence history without needing a remote service.
 
@@ -88,7 +84,7 @@ python -m sdetkit mission-control run --execute --no-ledger
 Use `history` to summarize a Mission Control JSONL run ledger without starting a server or database.
 
 ```bash
-python -m sdetkit mission-control history --ledger .sdetkit/runs/mission-control-runs.jsonl
+python -m sdetkit mission-control history
 ```
 
 The text summary reports run counts, decision counts, the latest decision and risk band, failed-run rate, and the most common failed step when matching bundle artifacts are still available.
@@ -96,7 +92,7 @@ The text summary reports run counts, decision counts, the latest decision and ri
 Use JSON output for automation:
 
 ```bash
-python -m sdetkit mission-control history --ledger .sdetkit/runs/mission-control-runs.jsonl --format json
+python -m sdetkit mission-control history --format json
 ```
 
 ## Report brief
@@ -110,7 +106,7 @@ python -m sdetkit mission-control report   --bundle build/mission-control/missio
 Add `--history` to include ledger trend context in the same brief:
 
 ```bash
-python -m sdetkit mission-control report   --bundle build/mission-control/mission-control.json   --history .sdetkit/runs/mission-control-runs.jsonl   --out build/mission-control/report.md
+python -m sdetkit mission-control report   --bundle build/mission-control/mission-control.json   --history build/mission-control-runs.jsonl   --out build/mission-control/report.md
 ```
 
 The report includes the executive decision, risk band, execution counts, step outcomes, findings, history summary, next actions, and artifact paths.

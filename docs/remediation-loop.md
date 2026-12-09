@@ -12,7 +12,7 @@ python -m sdetkit diagnose run --log build/ci-logs/lint/ci_log.txt --prove
 
 ### Straight from a failing gate
 
-`gate fast` and `gate release` save their latest result, with each step's output, to `.sdetkit/runs/gate-latest.json`. With no `--log`, `diagnose run` reads it and turns every failed step into a log under `<out-dir>/gate-logs/<step>/output.log`. For `gate release`, the failed steps of its nested `gate fast` are used (`gate_fast.pytest`, `gate_fast.ruff`, ...).
+`gate fast` and `gate release` save their latest result, with each step's output, to `runs/gate-latest.json` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)). With no `--log`, `diagnose run` reads it and turns every failed step into a log under `<out-dir>/gate-logs/<step>/output.log`. For `gate release`, the failed steps of its nested `gate fast` are used (`gate_fast.pytest`, `gate_fast.ruff`, ...).
 
 ```bash
 python -m sdetkit gate fast            # fails

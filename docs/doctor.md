@@ -231,6 +231,34 @@ pass rate, highest failure severity, failing check IDs, and hint/fix/evidence co
 - `judgment.confidence` grows with the share of the selected checks that ran. It is `0` when
   none ran.
 
+## Where SDETKit keeps its files
+
+Doctor, `gate fast`, `gate release`, `review`, `cockpit`, `radar`, `release-room`, `ship` and
+`mission-control` leave the repository as they found it. What they keep about a project goes
+to one folder per project in your user cache:
+
+- `$SDETKIT_CACHE_DIR`, when it is set (on CI, point it at a folder the job keeps);
+- otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS,
+  and `$XDG_CACHE_HOME/sdetkit` (by default `~/.cache/sdetkit`) elsewhere.
+
+Inside it, `projects/<folder name>-<12 hex digits>/` is the project's. The digits come from the
+project's full path, so two checkouts with the same name keep apart. It holds:
+
+| File | Written by | Read by |
+| --- | --- | --- |
+| `runs/gate-latest.json` | `gate fast`, `gate release` | `diagnose run` with no `--log` |
+| `workspace/` | doctor and `review` (`--workspace-root` moves it) | doctor's history and reruns, `review` |
+| `trends.jsonl` | `cockpit`, `radar`, `release-room` | the same commands |
+| `review/` | `review` (`--out-dir` moves it) | `serve` |
+| `code-scanning.sarif` | `gate release` (`--code-scan-out` moves it) | `review --code-scan-json` |
+| `mission-control/`, `runs/mission-control-runs.jsonl` | `mission-control run` (`--out-dir`, `--ledger-path`) | `mission-control history` |
+
+A report you ask for with `--out` still goes where you say. In shown commands and stable JSON
+the folder reads `<sdetkit-cache>`, so no machine's path is printed. The project's own tools
+may still leave their caches (`.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `__pycache__`), as
+they do when you run them yourself. A `.sdetkit/workspace` that an older SDETKit left in the
+project is still read by `review` until the new folder has one.
+
 ## Determinism
 
 - Baseline snapshots are emitted with stable key ordering.

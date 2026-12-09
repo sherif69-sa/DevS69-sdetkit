@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from sdetkit.cli import serve
+from sdetkit.state_dir import project_state_dir
 
 
 def test_parse_review_request_normalizes_work_context_and_codescan() -> None:
@@ -112,7 +113,7 @@ def test_run_review_request_operator_summary_omits_payload_and_uses_default_out_
     assert "payload" not in result
     assert result["workspace"]["run_hash"] == "abc"
     assert result["artifacts"]["extra"] == "artifact"
-    assert Path(called["out_dir"]).as_posix().endswith(".sdetkit/review/repo")
+    assert Path(called["out_dir"]) == project_state_dir(target) / "review"
     assert Path(called["code_scan_json"]).name == "scan.json"
 
 

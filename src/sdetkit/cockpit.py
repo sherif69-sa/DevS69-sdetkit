@@ -18,6 +18,7 @@ from typing import Any
 
 from sdetkit import auto_fix, doctor, mcp_server
 from sdetkit.gates.project_env import resolve_project_python
+from sdetkit.state_dir import project_state_dir
 from sdetkit.verdict import (
     NO_SHIP,
     NOT_RUN,
@@ -31,7 +32,8 @@ from sdetkit.verdict import (
 
 SCHEMA_VERSION = "sdetkit.cockpit.v1"
 TREND_SCHEMA_VERSION = "sdetkit.trend.v1"
-DEFAULT_TRENDS_STORE = Path(".sdetkit") / "trends.jsonl"
+# Within the project's state folder in the user's cache (sdetkit.state_dir), not the project.
+DEFAULT_TRENDS_STORE = Path("trends.jsonl")
 JsonObject = dict[str, Any]
 
 AGENT_TEMPLATE_CLAUDE = """# SDETKit Agent Instructions for Claude Code
@@ -328,7 +330,9 @@ def capture_telemetry_snapshot(
     if custom_metrics:
         snapshot.update(custom_metrics)
 
-    target_store = store_path if store_path else (resolved_root / DEFAULT_TRENDS_STORE)
+    target_store = (
+        store_path if store_path else (project_state_dir(resolved_root) / DEFAULT_TRENDS_STORE)
+    )
     target_store.parent.mkdir(parents=True, exist_ok=True)
     with target_store.open("a", encoding="utf-8") as f:
         f.write(json.dumps(snapshot, separators=(",", ":")) + "\n")
@@ -516,7 +520,9 @@ def compute_trend_report(
 ) -> JsonObject:
     """Compute reliability velocity indices, drift trajectories, and telemetry trends."""
     resolved_root = root.resolve()
-    target_store = store_path if store_path else (resolved_root / DEFAULT_TRENDS_STORE)
+    target_store = (
+        store_path if store_path else (project_state_dir(resolved_root) / DEFAULT_TRENDS_STORE)
+    )
 
     snapshots: list[JsonObject] = []
     if target_store.is_file():

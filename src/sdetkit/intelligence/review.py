@@ -17,6 +17,7 @@ from ..evidence_workspace import load_workspace_manifest, record_workspace_run
 from ..inspect_compare import run_compare
 from ..inspect_data import _discover_supported_files, run_inspect
 from ..security import SecurityError, safe_path
+from ..state_dir import project_state_dir, shown
 from ..utils.atomicio import atomic_write_text
 from .judgment import build_judgment, load_latest_previous_payload
 from .review_engine import (
@@ -372,6 +373,21 @@ def _summarize_code_scanning(path: Path) -> dict[str, Any]:
     }
 
 
+def default_review_dir(target: Path) -> Path:
+    """Where review writes when no --out-dir is given: the target project's state folder."""
+
+    return project_state_dir(target if target.is_dir() else target.parent) / "review"
+
+
+def _workspace_of(target: Path) -> Path:
+    """The shared workspace of the project at `target`: its state folder's, or the
+    `.sdetkit/workspace` an older SDETKit left in the folder."""
+
+    current = project_state_dir(target) / "workspace"
+    legacy = target / ".sdetkit" / "workspace"
+    return legacy if not (current / "manifest.json").exists() and legacy.is_dir() else current
+
+
 def _probe_memory_path(*, workspace_root: Path, scope: str) -> Path:
     return workspace_root / "probe-memory" / "review" / f"{_safe_slug(scope)}.json"
 
@@ -448,7 +464,7 @@ def _detect_mode(target: Path) -> dict[str, bool]:
     # such as the `build/sdetkit-index/` an earlier `--deep` review left in the folder. Counting
     # those files sent the second review of a repository into an inspect that found nothing.
     data_like = bool((target.is_file() or is_dir) and _discover_supported_files(target)[0])
-    workspace_like = is_dir and ((target / ".sdetkit" / "workspace" / "manifest.json").exists())
+    workspace_like = is_dir and (_workspace_of(target) / "manifest.json").exists()
     return {
         "repo_like": repo_like,
         "policy_project": policy_project,
@@ -991,7 +1007,7 @@ def run_review(
                     row["result"] = "findings" if compare_rc != 0 else "ok"
 
     if "workspace-history" in deepen_checks and escalation.needed and detection["workspace_like"]:
-        manifest = load_workspace_manifest(target / ".sdetkit" / "workspace")
+        manifest = load_workspace_manifest(_workspace_of(target))
         supporting.append({"kind": "workspace_runs", "value": len(manifest.get("runs", []))})
         source_workflows.append({"workflow": "workspace-history", "status": "ok"})
         deepen_stage["checks_run"].append({"check": "workspace-history", "status": "ok"})
@@ -2066,6 +2082,7 @@ def run_review(
                 if isinstance(item, dict)
             ],
         )
+        workspace_entry["workspace_manifest"] = shown(workspace_entry["workspace_manifest"], target)
         payload["workspace"] = workspace_entry
         atomic_write_text(json_path, json.dumps(payload, sort_keys=True, indent=2) + "\n")
 
@@ -2806,9 +2823,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         description="Front-door SDETKit review workflow that orchestrates doctor/inspect/compare/project/history.",
     )
     p.add_argument("path", help="Repo/data/project/workspace path to review")
-    p.add_argument("--workspace-root", default=".sdetkit/workspace", help="Shared workspace root")
     p.add_argument(
-        "--out-dir", default=None, help="Output directory (default: .sdetkit/review/<path-slug>)"
+        "--workspace-root",
+        default=None,
+        help="Shared workspace root (default: the project's folder in the user's cache)",
+    )
+    p.add_argument(
+        "--out-dir",
+        default=None,
+        help="Output directory (default: review/ in the project's folder in the user's cache)",
     )
     p.add_argument(
         "--profile",
@@ -2879,12 +2902,17 @@ def main(argv: list[str] | None = None) -> int:
     ns = _build_arg_parser().parse_args(argv)
     try:
         target = safe_path(Path.cwd(), ns.path, allow_absolute=True)
+        # What review keeps goes to the project's folder in the user's cache (finding #8).
         out_dir = (
             safe_path(Path.cwd(), ns.out_dir, allow_absolute=True)
             if ns.out_dir
-            else Path(".sdetkit") / "review" / _safe_slug(target.resolve().name)
+            else default_review_dir(target)
         )
-        workspace_root = safe_path(Path.cwd(), ns.workspace_root, allow_absolute=True)
+        workspace_root = safe_path(
+            Path.cwd(),
+            ns.workspace_root or str(project_state_dir(target) / "workspace"),
+            allow_absolute=True,
+        )
     except SecurityError as exc:
         sys.stderr.write(f"review: path rejected: {exc}\n")
         return EXIT_FINDINGS

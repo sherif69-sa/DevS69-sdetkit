@@ -17,7 +17,7 @@ Execution tracker: `plans/enterprise-reliability-execution-tracker.json`.
 ### 1.1 Establish hard baseline
 - Freeze current quality baseline (`doctor`, `gate`, `security`, `repo` outputs).
 - Capture golden snapshots for enterprise-mode JSON and markdown outputs.
-- Record baseline scorecards in `.sdetkit/workspace` and docs.
+- Record baseline scorecards in the shared evidence workspace and docs.
 
 ### 1.2 Harden policy defaults
 - Promote a default enterprise policy template (`sdetkit.policy.toml`) with fail-on thresholds by environment (`dev`, `ci`, `release`).
