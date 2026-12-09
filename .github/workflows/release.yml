@@ -24,6 +24,7 @@ jobs:
   build:
     name: Build release distributions
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -111,6 +112,7 @@ jobs:
     name: Qualify exact wheel (py${{ matrix.python-version }})
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
@@ -162,6 +164,7 @@ jobs:
   attest-github:
     needs: [build, qualify-wheel]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -190,6 +193,7 @@ jobs:
   publish-pypi:
     needs: [build, qualify-wheel, attest-github]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/p/sdetkit
@@ -209,6 +213,7 @@ jobs:
   verify-pypi:
     needs: [build, publish-pypi]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -237,6 +242,7 @@ jobs:
   github-release:
     needs: [build, verify-pypi]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

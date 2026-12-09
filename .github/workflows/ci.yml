@@ -67,6 +67,7 @@ jobs:
   repo-audit:
     name: Repo audit report
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         id: checkout_merge
@@ -102,6 +103,7 @@ jobs:
   fast-ci:
     name: Fast CI lane (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -199,6 +201,7 @@ jobs:
   ci-example-60s:
     name: 60-second CI example artifact
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -391,6 +394,7 @@ jobs:
   package-validate:
     name: Build + twine check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -440,6 +444,7 @@ jobs:
   smoke-install:
     name: Smoke install from built wheel (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: package-validate
     strategy:
       fail-fast: false
@@ -480,6 +485,7 @@ jobs:
   full-ci:
     name: Full CI lane
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: [fast-ci, smoke-install, repo-audit]
     env:
       PYTEST_ADDOPTS: "-n auto"

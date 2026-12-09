@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: osv-scanner-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   scan:
     name: OSV scheduled/repo scan
