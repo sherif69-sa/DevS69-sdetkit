@@ -1,6 +1,6 @@
 """The main help lists the commands of PRODUCT_PLAN.md 3.6, and nothing else (plan item 1.11).
 
-Shiko approved the list on 2026-12-09: the front door (`attack`, once Phase 2 builds it),
+Shiko approved the list on 2026-12-09: the front door (`attack`, since plan item 2.3),
 `gate fast` and `gate release`, `doctor`, `verify change`, `investigate`, `flake-hunter`,
 `security`, `mcp` and `experimental`. Every other command moved under `sdetkit experimental`:
 it still runs under its old name, with the experimental stamp on stderr.
@@ -18,7 +18,7 @@ import pytest
 
 from sdetkit import cli
 
-MAIN_HELP = ["gate", "doctor", "verify", "investigate", "flake-hunter", "security", "mcp",
+MAIN_HELP = ["attack", "gate", "doctor", "verify", "investigate", "flake-hunter", "security", "mcp",
              "experimental"]  # fmt: skip
 MOVED_IN_1_11 = {
     "chaos", "diagnose", "auto-fix", "adoption-surface", "repo", "init", "maintenance", "apiget",

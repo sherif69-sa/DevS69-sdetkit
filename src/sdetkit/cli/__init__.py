@@ -242,6 +242,11 @@ _TOOLS = "SDET utilities"
 _ADVANCED = "Advanced"
 
 COMMANDS: dict[str, Command] = {
+    "attack": Command(
+        "sdetkit.front_door.attack",
+        "Run every check that applies and write one verdict (the front door)",
+        _CORE,
+    ),
     "gate": Command(
         "sdetkit.gate",
         "Run the fast or release quality gate (SHIP, REVIEW, NOT_RUN or NO_SHIP)",

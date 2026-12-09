@@ -1,0 +1,189 @@
+"""The planted-defect matrix (PRODUCT_PLAN.md 3.8): proof that the front door catches everything.
+
+One small Python project per defect, each built from the same clean base with exactly one
+problem planted, and the clean base itself, which every lane must pass. Each entry names the
+lane that must catch it, the statuses that count as caught, and the `rule_id` its finding has.
+
+Entries whose lane does not exist yet, or which no lane can catch today, are listed with
+`covered=False` and the reason, so the result reads "caught X of Y" honestly. Credentials and
+look-alike names are assembled at run time, so this file holds none that sdetkit's own scans
+would report.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+_GIT = ["git", "-c", "user.email=planted@example.com", "-c", "user.name=planted"]
+# No [project] table: the project needs no install, so `gate fast` runs its tests directly.
+_PYPROJECT = (
+    '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n\n'
+    '[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\nfiles = ["src"]\n\n'
+    "[tool.coverage.report]\nfail_under = 90\n"
+)
+_SOURCE = "def add(a: int, b: int) -> int:\n    return a + b\n"
+_CONFTEST = (
+    "import sys\nfrom pathlib import Path\n\n"
+    'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))\n'
+)
+_TEST = "from planted import add\n\n\ndef test_add() -> None:\n    assert add(2, 2) == 4\n"
+_CI = (
+    "name: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+    "    steps:\n      - uses: actions/checkout@v4\n      - run: python -m pytest -q\n"
+    "      - run: ruff check .\n      - run: pip-audit\n"
+)
+_AWS_KEY = "".join(("AKIA", "Z7Q2Z7Q2", "Z7Q2Z7Q2"))
+_LOOK_ALIKE = "".join(("col", "orma"))
+
+
+def _base(root: Path) -> None:
+    files = {
+        "pyproject.toml": _PYPROJECT,
+        "src/planted/__init__.py": _SOURCE,
+        "tests/conftest.py": _CONFTEST,
+        "tests/test_add.py": _TEST,
+        "requirements.txt": "idna==3.10\n",
+        ".github/workflows/ci.yml": _CI,
+        ".gitignore": ".venv/\n.sdetkit/\nbuild/\n__pycache__/\n.pytest_cache/\n.ruff_cache/\n"
+        ".mypy_cache/\n",
+    }
+    files.update({name: f"# {name}\n" for name in
+                  ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE")})  # fmt: skip
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _write(root: Path, name: str, text: str) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class Defect:
+    id: str
+    category: str
+    lane: str
+    plant: Callable[[Path], None] | None
+    caught_as: tuple[str, ...] = ("failed",)
+    rule_prefix: str = ""
+    covered: bool = True
+    why_not: str = ""
+    # Planted as an uncommitted change on top of the clean commit (the change under review).
+    uncommitted: bool = False
+
+
+def _remove(name: str) -> Callable[[Path], None]:
+    return lambda root: (root / name).unlink()
+
+
+DEFECTS: tuple[Defect, ...] = (
+    Defect(
+        "failing_test", "project checks", "project_checks",
+        lambda r: _write(r, "tests/test_add.py", _TEST.replace("== 4", "== 5")),
+        rule_prefix="gate_fast.pytest",
+    ),
+    Defect(
+        "test_loading_error", "project checks", "project_checks",
+        lambda r: _write(r, "tests/test_add.py", "import planted.missing_module\n\n" + _TEST),
+        rule_prefix="gate_fast.pytest",
+    ),
+    Defect(
+        "lint_error", "project checks", "project_checks",
+        lambda r: _write(r, "src/planted/__init__.py", "import os\n\n\n" + _SOURCE),
+        rule_prefix="gate_fast.ruff",
+    ),
+    Defect(
+        "type_error", "project checks", "project_checks",
+        lambda r: _write(r, "src/planted/__init__.py", _SOURCE + "\n\nVALUE: int = add(1, 2) + 'x'\n"),
+        rule_prefix="gate_fast.mypy",
+    ),
+    Defect(
+        "secret_in_a_file", "code security", "code_security",
+        lambda r: _write(r, "web/config.js", f"export const key = '{_AWS_KEY}';\n"),
+        rule_prefix="security.SEC_SECRET_PATTERN",
+    ),
+    Defect(
+        "dangerous_call", "code security", "code_security",
+        lambda r: _write(r, "src/planted/run.py",
+                         "import subprocess\n\n\ndef run(cmd: str) -> None:\n"
+                         "    subprocess.call(cmd, shell=True)\n"),  # fmt: skip
+        rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE",
+    ),
+    Defect(
+        "vulnerable_pin", "dependencies", "code_security",
+        lambda r: _write(r, "requirements.txt", "idna==3.10\npyyaml==5.4\n"),
+        rule_prefix="security.SEC_DEP_VULN",
+    ),
+    Defect(
+        "look_alike_package", "dependencies", "dependencies",
+        lambda r: _write(r, "requirements.txt", f"idna==3.10\n{_LOOK_ALIKE}==0.1.0\n"),
+        rule_prefix="provenance.SUSPICIOUS_NAME",
+    ),
+    Defect(
+        "unpinned_requirement", "dependencies", "dependencies",
+        lambda r: _write(r, "requirements.txt", "idna>=3\n"),
+        caught_as=("review", "failed"),
+        rule_prefix="provenance.UNPINNED",
+    ),
+    Defect(
+        "disallowed_license", "dependencies", "dependencies",
+        lambda r: _write(r, "requirements.txt", "idna==3.10\nPyQt5==5.15.10\n"),
+        rule_prefix="provenance.LICENSE_RISK",
+    ),
+    Defect(
+        "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
+        rule_prefix="doctor.ci_workflows",
+    ),
+    Defect(
+        "weakened_assertion", "test integrity", "test_integrity",
+        lambda r: _write(r, "tests/test_add.py", _TEST.replace("assert add(2, 2) == 4", "assert add(2, 2)")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened", uncommitted=True,
+    ),
+    Defect(
+        "skipped_test", "test integrity", "test_integrity",
+        lambda r: _write(r, "tests/test_add.py", "import pytest\n\n" + _TEST.replace(
+            "def test_add", "@pytest.mark.skip(reason='later')\ndef test_add")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.skip_added", uncommitted=True,
+    ),
+    Defect(
+        "lowered_threshold", "test integrity", "test_integrity",
+        lambda r: _write(r, "pyproject.toml", (r / "pyproject.toml").read_text(encoding="utf-8")
+                         .replace("fail_under = 90", "fail_under = 10")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.coverage_threshold_lowered",
+        uncommitted=True,
+    ),
+    # Not caught today: each names the lane or gap that will catch it.
+    Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
+           why_not="no flakiness lane yet"),
+    Defect("secret_in_git_history", "code security", "code_security", None, covered=False,
+           why_not="the scan reads files, not git history"),
+    Defect("broken_fresh_install", "install", "install", None, covered=False,
+           why_not="no install lane yet"),
+    Defect("surviving_mutant", "test strength", "test_strength", None, covered=False,
+           why_not="no test_strength lane yet"),
+)  # fmt: skip
+
+
+def build(root: Path, defect: Defect | None) -> Path:
+    """The clean base at ``root``, with ``defect`` planted (None: the clean project), committed."""
+
+    root.mkdir(parents=True)
+    _base(root)
+    if defect is not None and defect.plant is None:
+        raise ValueError(f"{defect.id} is not planted yet: {defect.why_not}")
+    if defect is not None and not defect.uncommitted:
+        assert defect.plant is not None
+        defect.plant(root)
+    subprocess.run([*_GIT, "init", "-q", "-b", "main"], cwd=root, check=True)
+    subprocess.run([*_GIT, "add", "-A"], cwd=root, check=True)
+    subprocess.run([*_GIT, "commit", "-qm", "planted"], cwd=root, check=True)
+    if defect is not None and defect.uncommitted:
+        assert defect.plant is not None
+        defect.plant(root)
+    return root.resolve()
