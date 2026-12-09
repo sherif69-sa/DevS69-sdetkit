@@ -201,11 +201,14 @@ def test_security_scan_detects_empty_except_and_uncontrolled_path_read(
     src.mkdir()
     (src / "app.py").write_text(
         """
-def read_user(user_path):
+from flask import request
+
+def read_user():
+    user_path = request.args['path']
     return Path(user_path).read_text(encoding='utf-8')
 
 try:
-    read_user(input_path)
+    read_user()
 except Exception:
     pass
 """.strip()
