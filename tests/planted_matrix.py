@@ -129,6 +129,11 @@ DEFECTS: tuple[Defect, ...] = (
         rule_prefix="provenance.UNPINNED",
     ),
     Defect(
+        "disallowed_license", "dependencies", "dependencies",
+        lambda r: _write(r, "requirements.txt", "idna==3.10\nPyQt5==5.15.10\n"),
+        rule_prefix="provenance.LICENSE_RISK",
+    ),
+    Defect(
         "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
         rule_prefix="doctor.ci_workflows",
     ),
@@ -143,8 +148,6 @@ DEFECTS: tuple[Defect, ...] = (
            why_not="no flakiness lane yet"),
     Defect("secret_in_git_history", "code security", "code_security", None, covered=False,
            why_not="the scan reads files, not git history"),
-    Defect("disallowed_license", "dependencies", "dependencies", None, covered=False,
-           why_not="the license table holds no copyleft package"),
     Defect("broken_fresh_install", "install", "install", None, covered=False,
            why_not="no install lane yet"),
     Defect("surviving_mutant", "test strength", "test_strength", None, covered=False,
