@@ -4,6 +4,7 @@
 
 ### Added
 
+- **`sdetkit attack --profile release`: no SHIP unless every lane a release needs ran (plan 3.9, rule 2).** A release needs project checks, test strength, test integrity, flakiness, code security, dependencies, install and repository health. A lane that is not built yet reads as not tested, "the release profile needs this lane, and it is not built yet", so the verdict is NOT_RUN. A built lane that does not apply here, such as test integrity on a clean tree, is not missing. The default profile is unchanged. The verdict carries `profile`.
 - **`sdetkit attack`, the front door (plan 2.3).** It runs every registered lane that applies (`--lane` to pick some), merges their records by plan 3.3's rule into one `sdetkit.verdict.v1` verdict with `lanes`, `not_tested`, `surviving_mutants` and `not_applicable`, and writes one report (text, `--format md` or `--format json`):
   1. the verdict;
   2. the problems ranked blocker, major and minor, each with its evidence, fix and verify command;

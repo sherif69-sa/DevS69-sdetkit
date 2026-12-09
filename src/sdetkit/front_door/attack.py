@@ -26,6 +26,21 @@ from .. import lanes
 from ..verdict import NO_SHIP, NOT_RUN, REVIEW, SHIP, build_verdict
 
 EXIT_CODES = {SHIP: 0, REVIEW: 1, NO_SHIP: 2, NOT_RUN: 2}
+PROFILES = ("default", "release")
+# The lanes a release needs (plan 3.9, rule 2): every repository-level lane. `ci_failure` needs a
+# log, and `running_app` and `database` are built when a customer asks (plan 3.1).
+RELEASE_LANES = (
+    "project_checks",
+    "test_strength",
+    "test_integrity",
+    "flakiness",
+    "code_security",
+    "dependencies",
+    "install",
+    "repo_health",
+)
+_NOT_BUILT = "the release profile needs this lane, and it is not built yet"
+_UPGRADE = "python -m pip install --upgrade sdetkit"
 _SEVERITY_ORDER = ("blocker", "major", "minor")
 
 
@@ -44,6 +59,15 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         help=f"Run only this lane (repeatable): {', '.join(lanes.LANE_IDS)}.",
     )
+    parser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="default",
+        help=(
+            "release: no SHIP unless every lane a release needs ran; a lane that is not built "
+            "yet reads as not tested (default: what the built lanes found)."
+        ),
+    )
     parser.add_argument("--format", choices=["text", "md", "json"], default="text")
     parser.add_argument("--out", default="", help="Write the report to this file.")
     parser.add_argument(
@@ -54,17 +78,51 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_report(
-    root: Path, *, only: Sequence[str] = (), evidence_dir: Path | None = None
-) -> dict[str, Any]:
-    """The front door's verdict for the project at ``root``."""
-
+def _register_builtin_lanes() -> None:
     import sdetkit.front_door  # noqa: F401  (importing the package registers the lanes)
 
+
+def _not_built(lane_id: str, evidence_dir: Path) -> dict[str, Any]:
+    return lanes.build_lane(
+        lane=lane_id,
+        status=lanes.LANE_NOT_RUN,
+        engine={"name": "sdetkit", "version": None, "installed": True, "install_command": _UPGRADE},
+        evidence_dir=evidence_dir,
+        not_run_reason=_NOT_BUILT,
+        setup_command=_UPGRADE,
+    )
+
+
+def build_report(
+    root: Path,
+    *,
+    only: Sequence[str] = (),
+    evidence_dir: Path | None = None,
+    profile: str = "default",
+) -> dict[str, Any]:
+    """The front door's verdict for the project at ``root``.
+
+    With ``profile="release"``, each lane a release needs that is not built yet is not tested,
+    so the verdict cannot read SHIP (plan 3.9, rule 2).
+    """
+
+    _register_builtin_lanes()
     result = lanes.run_lanes(root, evidence_root=evidence_dir, only=only or None)
+    records = list(result.records)
+    if profile == "release":
+        from ..state_dir import project_state_dir
+
+        base_dir = evidence_dir or project_state_dir(root.resolve()) / "lanes"
+        wanted = set(only) if only else set(RELEASE_LANES)
+        records += [
+            _not_built(lane_id, base_dir / lane_id)
+            for lane_id in RELEASE_LANES
+            if lane_id in wanted and lane_id not in lanes.LANES
+        ]
     base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
-    verdict = lanes.extend_verdict(base, result.records)
+    verdict = lanes.extend_verdict(base, records)
     verdict["not_applicable"] = list(result.not_applicable)
+    verdict["profile"] = profile
     verdict["root"] = str(root.resolve())
     return verdict
 
@@ -145,7 +203,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"attack: no such folder: {root}\n")
         return 2
     verdict = build_report(
-        root, only=args.lane, evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None
+        root,
+        only=args.lane,
+        evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
+        profile=args.profile,
     )
     if args.format == "json":
         rendered = json.dumps(verdict, indent=2, sort_keys=True) + "\n"
