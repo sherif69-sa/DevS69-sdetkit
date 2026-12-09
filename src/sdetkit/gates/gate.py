@@ -35,6 +35,7 @@ from .project_env import (
     pytest_environment_problem,
     resolve_project_python,
     setup_command,
+    tagless_clone_problem,
 )
 from .project_env import mypy_command as _mypy_command
 
@@ -934,6 +935,14 @@ def _run_fast(ns: argparse.Namespace) -> int:
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun
             )
+            tagless = (
+                None if pytest_step.get("ok") else tagless_clone_problem(pytest_output, root, env)
+            )
+            if tagless and not pytest_step.get("environment_problem"):
+                # The tests failed on the version a clone without tags gave the project.
+                _mark_environment_problem(
+                    pytest_step, tagless[0], f"{tagless[1]} && {setup_then_rerun}"
+                )
             steps.append(pytest_step)
 
     _mark_missing_tools(steps, env, setup_then_rerun)
