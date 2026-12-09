@@ -18,6 +18,16 @@ from typing import Any
 
 from sdetkit import auto_fix, doctor, mcp_server
 from sdetkit.gates.project_env import resolve_project_python
+from sdetkit.verdict import (
+    NO_SHIP,
+    NOT_RUN,
+    REVIEW,
+    SHIP,
+    build_verdict,
+    combine_verdicts,
+    normalize_decision,
+    verdict_from_output,
+)
 
 SCHEMA_VERSION = "sdetkit.cockpit.v1"
 TREND_SCHEMA_VERSION = "sdetkit.trend.v1"
@@ -220,6 +230,50 @@ def _run_security_check(root: Path) -> tuple[bool | None, int | None]:
         # The scan crashed or printed something other than JSON: it did not run, so it
         # proves nothing about the repository either way.
         return (None, None)
+
+
+MUTATION_NOT_RUN_REASON = (
+    "mutation runs inside verify change --mutate; run it against a base to fill this panel"
+)
+
+
+def _run_gate_fast(root: Path) -> JsonObject:
+    """The shared verdict of `gate fast` on root: the project's own lint, format, types and tests.
+
+    A gate that cannot run, or prints no verdict, reads NOT_RUN: it proves nothing.
+    """
+    rerun = f"sdetkit gate fast --root {root}"
+    buf = io.StringIO()
+    err_buf = io.StringIO()
+    try:
+        from sdetkit.gates import gate
+
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err_buf):
+            gate.main(["fast", "--root", str(root), "--format", "json"])
+    except (Exception, SystemExit) as exc:
+        # The gate crashed or exited before writing its report: record why it did not run.
+        return build_verdict(
+            source="gate fast",
+            decision=NOT_RUN,
+            reasons=[f"gate fast did not run: {type(exc).__name__}: {exc}"],
+            next_action=rerun,
+        )
+    verdict = verdict_from_output(buf.getvalue())
+    if verdict is None:
+        return build_verdict(
+            source="gate fast",
+            decision=NOT_RUN,
+            reasons=["gate fast printed no verdict"],
+            next_action=rerun,
+        )
+    return verdict
+
+
+def _gate_fast_recommendation(gate_verdict: JsonObject) -> str:
+    decision = normalize_decision(gate_verdict.get("decision"))
+    reasons = "; ".join(str(r) for r in gate_verdict.get("reasons") or []) or "no reason given"
+    action = str(gate_verdict.get("next_action") or "").strip() or "sdetkit gate fast"
+    return f"gate fast read {decision} ({reasons}). Next: {action}"
 
 
 def capture_telemetry_snapshot(
@@ -754,6 +808,11 @@ def run_radar_checks(
     doc_status, doc_score_value = _doctor_summary(doc_payload)
     doc_score = None if doc_score_value is None else f"{round(doc_score_value)}%"
 
+    # 1b. The project's own checks: gate fast runs its lint, format, types and tests. The
+    # verdict can never be looser than this one.
+    gate_verdict = _run_gate_fast(root)
+    gate_decision = normalize_decision(gate_verdict.get("decision"))
+
     # 2. Auto-fix working tree diagnostics
     fix_evidence = auto_fix.diagnose_evidence(root=root, timeout=timeout)
     safe_to_fix = bool(fix_evidence.get("safe_to_auto_fix", False))
@@ -763,19 +822,8 @@ def run_radar_checks(
     # 3. Native MCP Server readiness
     mcp_tools = [t["name"] for t in mcp_server.TOOLS]
 
-    # 4. Mutation engine capabilities
-    mutation_info: JsonObject = {
-        "status": "active",
-        "supported_languages": ["Python", "C", "C++", "Go"],
-        "operators": [
-            "comparison_inversion",
-            "condition_negation",
-            "logical_connector_swap",
-            "arithmetic_operator_swap",
-            "constant_boundary_shift",
-            "call_replacement",
-        ],
-    }
+    # 4. Mutation testing does not run here: say so rather than show an engine as active.
+    mutation_info: JsonObject = {"status": "not_run", "not_run_reason": MUTATION_NOT_RUN_REASON}
 
     # 5. Security & secrets scan: only with --scan. Without it, security is reported as
     # not scanned (clean=None), never as clean.
@@ -816,9 +864,38 @@ def run_radar_checks(
         if not scan:
             recommendation += " Security was not scanned: run with --scan."
 
+    # The verdict is the most severe of gate fast's and the checks above.
+    own_verdict = overall_verdict
+    own_recommendation = recommendation
+    combined = combine_verdicts(
+        "cockpit",
+        [gate_verdict, build_verdict(source="cockpit", decision=own_verdict)],
+    )
+    overall_verdict = str(combined["decision"])
+    if overall_verdict != own_verdict:
+        recommendation = _gate_fast_recommendation(gate_verdict)
+    elif gate_decision == own_verdict and gate_decision != SHIP:
+        recommendation = f"{own_recommendation} Also: {_gate_fast_recommendation(gate_verdict)}"
+    reasons = [f"gate fast: {reason}" for reason in gate_verdict.get("reasons") or []]
+    if not reasons:
+        reasons.append(f"gate fast: {gate_decision}")
+    if own_verdict != SHIP:
+        reasons.append(f"cockpit: {own_recommendation}")
+    verdict_record = build_verdict(
+        source="cockpit",
+        decision=overall_verdict,
+        reasons=reasons,
+        next_action=recommendation,
+        evidence={"gate_fast": gate_decision},
+    )
+
     # Health score calculation (out of 100). A check that could not run costs the same
-    # as one that failed.
+    # as one that failed, so the score never reads 100 next to a verdict other than SHIP.
     score_val = 100
+    if gate_decision in (NO_SHIP, NOT_RUN):
+        score_val -= 50
+    elif gate_decision == REVIEW:
+        score_val -= 15
     if not clean_tree:
         score_val -= 10
     if doc_status != "pass":
@@ -842,6 +919,11 @@ def run_radar_checks(
         "score_value": score_val,
         "workspace": intel,
         "doctor": doctor_info,
+        "gate_fast": {
+            "decision": gate_decision,
+            "reasons": [str(reason) for reason in gate_verdict.get("reasons") or []],
+            "next_action": str(gate_verdict.get("next_action") or ""),
+        },
         "remediation": {
             "clean_tree": clean_tree,
             "safe_to_auto_fix": safe_to_fix,
@@ -864,8 +946,24 @@ def run_radar_checks(
             "snapshots_count": int(trend_data.get("snapshots_evaluated", 1)),
         },
         "verdict": overall_verdict,
+        "verdict_record": verdict_record,
         "recommendation": recommendation,
     }
+
+
+def _gate_fast_line(data: JsonObject) -> tuple[bool, str]:
+    """(passed, text) for the project-checks row of every view."""
+    gate = data.get("gate_fast") or {}
+    decision = str(gate.get("decision") or NOT_RUN)
+    reasons = [str(reason) for reason in gate.get("reasons") or []]
+    text = decision if not reasons else f"{decision} ({reasons[0]})"
+    return decision == SHIP, text
+
+
+def _mutation_text(mut: JsonObject) -> str:
+    if mut.get("status") == "not_run":
+        return "Not run (mutation runs inside `sdetkit verify change --mutate`)"
+    return str(mut.get("status") or "not run")
 
 
 def _security_state(sec: JsonObject) -> str:
@@ -904,6 +1002,9 @@ def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
     skip = "[-]" if use_ascii else "\u23f8\ufe0f"
     doc_mark = check if doc.get("status") == "pass" else warn
     doc_text = doc.get("score") or "not run"
+    gate_passed, gate_text = _gate_fast_line(data)
+    gate_mark = check if gate_passed else warn
+    mut_mark = check if mut.get("status") == "passed" else skip
     sec_state = _security_state(sec)
     rvi_value = data.get("trend", {}).get("rvi_score")
     rvi_text = "n/a" if rvi_value is None else rvi_value
@@ -919,10 +1020,11 @@ def render_cockpit_view(data: JsonObject, *, use_ascii: bool = True) -> str:
         f" HEALTH    : {score} [ {verdict} ]",
         "=" * 78,
         " [ RADAR DIMENSIONS & QUALITY HEALTH ]",
+        f"   {gate_mark} Project Checks (gate)  : {gate_text}",
         f"   {doc_mark} Doctor Health Score    : {doc_text} ({doc.get('status', 'not_run')})",
         f"   {check} Reliability Velocity   : RVI {rvi_text}/100 ({data.get('trend', {}).get('direction', 'STABLE')})",
         f"   {check} Native MCP Server      : {mcp.get('tool_count', 6)} tools registered on stdio",
-        f"   {check} Assertion Mutation     : Active ({len(mut.get('operators', []))} AST mutation operators)",
+        f"   {mut_mark} Assertion Mutation     : {_mutation_text(mut)}",
     ]
 
     if sec_state == "not_scanned":
@@ -984,6 +1086,7 @@ def render_cockpit_markdown(data: JsonObject) -> str:
         "REVIEW": "[REVIEW] ATTENTION",
         "NO_SHIP": "[NO_SHIP] BLOCKED",
     }.get(verdict, verdict)
+    gate_passed, gate_text = _gate_fast_line(data)
 
     lines = [
         "# SDETKit 2.0 Quality Radar & Release Confidence",
@@ -1000,9 +1103,10 @@ def render_cockpit_markdown(data: JsonObject) -> str:
         "",
         "| Dimension | Status | Value | Details |",
         "| :--- | :---: | :--- | :--- |",
+        f"| **Project Checks** | {'[OK]' if gate_passed else '[!]'} | `{gate_text}` | `sdetkit gate fast`: the project's own lint, format, types and tests |",
         f"| **Doctor Readiness** | {'[OK]' if doc.get('status') == 'pass' else '[!]'} | `{doc.get('score') or 'not run'}` | `sdetkit doctor`: {doc.get('status', 'not_run')} |",
         f"| **Native MCP Server** | [OK] | `{mcp.get('tool_count', 6)} tools` | `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix` |",
-        f"| **Assertion Mutation** | [OK] | `Active` | {len(mut.get('operators', []))} AST mutation operators active |",
+        f"| **Assertion Mutation** | {'[OK]' if mut.get('status') == 'passed' else '[-]'} | `{mut.get('status', 'not_run')}` | {_mutation_text(mut)} |",
     ]
 
     sec_state = _security_state(sec)
@@ -1068,6 +1172,10 @@ def render_cockpit_html(data: JsonObject) -> str:
     verdict = data.get("verdict", "NOT_RUN")
     score_val = int(data.get("score_value", 0))
     rec = data.get("recommendation", "")
+    gate_passed, _gate_text = _gate_fast_line(data)
+    gate_info = data.get("gate_fast") or {}
+    gate_decision = str(gate_info.get("decision") or NOT_RUN)
+    gate_note = "; ".join(str(r) for r in gate_info.get("reasons") or []) or "all checks passed"
 
     repo = html.escape(str(ws.get("repo_name", "workspace")))
     branch = html.escape(str(ws.get("branch", "main")))
@@ -1392,6 +1500,15 @@ body {{
   <div class="grid">
     <div class="stat-card">
       <div class="stat-header">
+        <span class="stat-title">Project Checks</span>
+        <span class="stat-icon">{"&#10003;" if gate_passed else "!"}</span>
+      </div>
+      <div class="stat-metric">{html.escape(gate_decision)}</div>
+      <div class="stat-note">sdetkit gate fast: {html.escape(gate_note)}</div>
+    </div>
+
+    <div class="stat-card">
+      <div class="stat-header">
         <span class="stat-title">Doctor Readiness</span>
         <span class="stat-icon">&#10003;</span>
       </div>
@@ -1411,10 +1528,10 @@ body {{
     <div class="stat-card">
       <div class="stat-header">
         <span class="stat-title">Assertion Mutation</span>
-        <span class="stat-icon">&#10003;</span>
+        <span class="stat-icon">{"&#10003;" if mut.get("status") == "passed" else "-"}</span>
       </div>
-      <div class="stat-metric">Active</div>
-      <div class="stat-note">{len(mut.get("operators", []))} AST mutation operators testing assertion rigor</div>
+      <div class="stat-metric">{html.escape(str(mut.get("status", "not_run")))}</div>
+      <div class="stat-note">{html.escape(_mutation_text(mut))}</div>
     </div>
 
     <div class="stat-card">
