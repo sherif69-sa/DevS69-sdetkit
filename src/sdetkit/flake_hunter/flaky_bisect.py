@@ -15,6 +15,8 @@ from typing import Any
 from .hunt import DEFAULT_PER_RUN_TIMEOUT, hunt_flakes
 
 BISECT_SCHEMA_VERSION = "sdetkit.bisect.v1"
+NOT_RUN = "not_run"
+_BAD_VERDICTS = ("flaky", "broken", "fail")
 
 
 def _git_cmd(root: Path, args: Sequence[str]) -> str:
@@ -100,63 +102,98 @@ def bisect_flaky_test(
             "recommendation": "Add to quarantine if flakiness persists: `sdetkit quarantine add`",
         }
 
-    low = 0
-    high = len(commits) - 1
+    target_path = target.split("::")[0].replace("\\", "/")
     eval_history: list[dict[str, Any]] = []
     cache: dict[str, dict[str, Any]] = {}
+
+    def _not_run(sha: str, reason: str) -> dict[str, Any]:
+        return {
+            "commit": sha[:8],
+            "verdict": NOT_RUN,
+            "reason": reason,
+            "flake_rate": 0.0,
+            "passed_count": 0,
+            "failed_count": 0,
+        }
 
     def _test_commit(sha: str) -> dict[str, Any]:
         if sha in cache:
             return cache[sha]
         with tempfile.TemporaryDirectory(prefix="sdetkit-bisect-") as temp_dir:
             temp_path = Path(temp_dir) / "wt"
-            _git_cmd(
-                resolved_root,
-                ["worktree", "add", "--detach", str(temp_path), sha],
-            )
-            if temp_path.exists():
-                try:
-                    res = hunt_flakes(temp_path, target=target, runs=runs, timeout=timeout)
-                finally:
-                    _git_cmd(
-                        resolved_root,
-                        ["worktree", "remove", "--force", str(temp_path)],
-                    )
+            _git_cmd(resolved_root, ["worktree", "add", "--detach", str(temp_path), sha])
+            if not temp_path.exists():
+                # Never test the current files in place of a commit we could not check out.
+                outcome = _not_run(sha, "the commit could not be checked out")
             else:
-                res = hunt_flakes(resolved_root, target=target, runs=runs, timeout=timeout)
+                try:
+                    if not (temp_path / target_path).exists():
+                        outcome = _not_run(sha, f"{target_path} is not present at this commit")
+                    else:
+                        res = hunt_flakes(temp_path, target=target, runs=runs, timeout=timeout)
+                        outcome = {
+                            "commit": sha[:8],
+                            "verdict": res.get("verdict", "clean"),
+                            "flake_rate": res.get("flake_rate", 0.0),
+                            "passed_count": res.get("passed_count", 0),
+                            "failed_count": res.get("failed_count", 0),
+                        }
+                finally:
+                    _git_cmd(resolved_root, ["worktree", "remove", "--force", str(temp_path)])
+        cache[sha] = outcome
+        eval_history.append(outcome)
+        return outcome
 
-            outcome = {
-                "commit": sha[:8],
-                "verdict": res.get("verdict", "clean"),
-                "flake_rate": res.get("flake_rate", 0.0),
-                "passed_count": res.get("passed_count", 0),
-                "failed_count": res.get("failed_count", 0),
-            }
-            cache[sha] = outcome
-            eval_history.append(outcome)
-            return outcome
+    def _testable_near(mid: int, low: int, high: int) -> int | None:
+        """The nearest commit in [low, high] that can be tested (git bisect's skip)."""
+        for offset in range(1, high - low + 1):
+            for candidate in (mid + offset, mid - offset):
+                if (
+                    low <= candidate <= high
+                    and _test_commit(commits[candidate])["verdict"] != NOT_RUN
+                ):
+                    return candidate
+        return None
 
-    culprit_sha = commits[high]
+    low, high = 0, len(commits) - 1
+    culprit_sha: str | None = None
     while low <= high:
         mid = (low + high) // 2
-        res = _test_commit(commits[mid])
-        if res.get("verdict") in ("flaky", "broken", "fail"):
+        if _test_commit(commits[mid])["verdict"] == NOT_RUN:
+            nearest = _testable_near(mid, low, high)
+            if nearest is None:
+                break
+            mid = nearest
+        if cache[commits[mid]]["verdict"] in _BAD_VERDICTS:
             culprit_sha = commits[mid]
             high = mid - 1
         else:
             low = mid + 1
 
-    info = _git_commit_info(resolved_root, culprit_sha)
-    target_clean = target.split("::")[0].replace("\\", "/")
-    is_direct = any(target_clean in f.replace("\\", "/") for f in info.get("changed_files", []))
-    info["is_direct_test_edit"] = is_direct
+    tested = [item for item in eval_history if item["verdict"] != NOT_RUN]
+    if culprit_sha is None:
+        verdict = "NOT_RUN" if not tested else "NOT_REPRODUCED"
+        return {
+            "schema_version": BISECT_SCHEMA_VERSION,
+            "target": target,
+            "good_ref": good_ref or commits[0][:8],
+            "bad_ref": bad_ref,
+            "total_commits_scanned": len(commits),
+            "commits_evaluated_count": len(eval_history),
+            "verdict": verdict,
+            "attribution_type": "NONE",
+            "culprit_commit": None,
+            "history": eval_history,
+            "recommendation": (
+                "No commit in the range could be tested: check the refs and that the test exists."
+                if verdict == "NOT_RUN"
+                else f"`{target}` did not fail at any tested commit in the range."
+            ),
+        }
 
-    last_eval = cache.get(culprit_sha, {})
-    verdict = (
-        "ATTRIBUTED"
-        if last_eval.get("verdict") in ("flaky", "broken", "fail")
-        else "NOT_REPRODUCED"
-    )
+    info = _git_commit_info(resolved_root, culprit_sha)
+    is_direct = any(target_path in f.replace("\\", "/") for f in info.get("changed_files", []))
+    info["is_direct_test_edit"] = is_direct
     attr_type = "DIRECT_TEST_MODIFICATION" if is_direct else "TRANSITIVE_DEPENDENCY_DRIFT"
 
     return {
@@ -166,7 +203,7 @@ def bisect_flaky_test(
         "bad_ref": bad_ref,
         "total_commits_scanned": len(commits),
         "commits_evaluated_count": len(eval_history),
-        "verdict": verdict,
+        "verdict": "ATTRIBUTED",
         "attribution_type": attr_type,
         "culprit_commit": info,
         "history": eval_history,
@@ -178,7 +215,7 @@ def bisect_flaky_test(
 
 
 def render_bisect_markdown(report: Mapping[str, Any]) -> str:
-    culprit = report.get("culprit_commit", {})
+    culprit = report.get("culprit_commit") or {}
     history = report.get("history", [])
     lines = [
         "# SDETKit Flake Bisection & Git Blame Attribution",
@@ -209,6 +246,7 @@ def render_bisect_markdown(report: Mapping[str, Any]) -> str:
         lines.append(
             f"| {idx} | `{item.get('commit')}` | `{item.get('verdict')}` | "
             f"{item.get('flake_rate', 0.0)}% | {item.get('passed_count', 0)}/{item.get('passed_count', 0) + item.get('failed_count', 0)} |"
+            + (f" {item['reason']}" if item.get("reason") else "")
         )
     return "\n".join(lines).strip() + "\n"
 
@@ -282,7 +320,7 @@ def bisect_main(argv: Sequence[str] | None = None) -> int:
     if args.format == "json":
         sys.stdout.write(json.dumps(report, indent=2) + "\n")
     elif args.format == "text":
-        culprit = report.get("culprit_commit", {})
+        culprit = report.get("culprit_commit") or {}
         sys.stdout.write(
             f"verdict={report.get('verdict')} culprit={culprit.get('commit')} "
             f"author={culprit.get('author')} type={report.get('attribution_type')}\n"
