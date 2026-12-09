@@ -444,6 +444,48 @@ def _assertion_count(node: ast.AST) -> int:
     return count
 
 
+# unittest and mock assertions that check only truth, an exception or that a call happened:
+# every other `assert...` method compares the result with an expected value.
+_TRUTH_ONLY_ASSERTS = frozenset(
+    {
+        "assertTrue",
+        "assertFalse",
+        "assertRaises",
+        "assertRaisesRegex",
+        "assertWarns",
+        "assertWarnsRegex",
+        "assertLogs",
+        "assertNoLogs",
+        "assert_called",
+        "assert_called_once",
+        "assert_not_called",
+    }
+)
+
+
+def _comparison_count(node: ast.AST) -> int:
+    """Assertions that compare a result with an expected value (`==`, `in`, `<`, `is`,
+    `assertEqual`, `assertIn` ...), as opposed to checking only that it is truthy."""
+
+    count = 0
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Assert):
+            if any(isinstance(part, ast.Compare) for part in ast.walk(sub.test)):
+                count += 1
+        elif isinstance(sub, ast.Call):
+            func = sub.func
+            word = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else ""
+            )
+            if word.startswith("assert") and word not in _TRUTH_ONLY_ASSERTS:
+                count += 1
+    return count
+
+
 def _skips_in_body(node: ast.AST) -> int:
     count = 0
     for sub in ast.walk(node):
@@ -501,6 +543,7 @@ def test_facts(source: str, *, anti_cheating: bool = False) -> dict[str, JsonObj
         if anti_cheating:
             entry["tautologies"] = _tautology_count(body)
             entry["swallowed_exceptions"] = _swallowed_exception_count(body)
+            entry["comparisons"] = _comparison_count(body)
         facts[qualname] = entry
 
     for node in tree.body:
@@ -624,6 +667,7 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
     emptied: list[str] = []
     skipped: list[str] = []
     tampered: list[str] = []
+    loosened: list[str] = []
     only: list[str] = []
     config: list[str] = []
     harness: list[str] = []
@@ -672,6 +716,17 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
                     b_tfacts = before_t.get(test, {})
                     if int(tfacts.get("tautologies", 0)) > int(b_tfacts.get("tautologies", 0)):
                         tampered.append(f"{label} (tautological assertion introduced)")
+                    # Same number of assertions, fewer that compare: `== 5` became a truth check.
+                    was, now = (
+                        int(b_tfacts.get("comparisons", 0)),
+                        int(tfacts.get("comparisons", 0)),
+                    )
+                    if (
+                        b_tfacts
+                        and now < was
+                        and int(tfacts.get("assertions", 0)) >= int(b_tfacts.get("assertions", 0))
+                    ):
+                        loosened.append(f"{label} ({was} -> {now} comparisons)")
                     if int(tfacts.get("swallowed_exceptions", 0)) > int(
                         b_tfacts.get("swallowed_exceptions", 0)
                     ):
@@ -757,6 +812,16 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
                 "Tests now make fewer assertions.",
                 blocking=True,
                 items=weakened,
+            )
+        )
+    if loosened:
+        findings.append(
+            _finding(
+                "assertions_loosened",
+                "Tests now compare less: an assertion that checked a value now only checks "
+                "that the result is truthy.",
+                blocking=True,
+                items=loosened,
             )
         )
     if skipped:
