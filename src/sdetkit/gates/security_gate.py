@@ -249,6 +249,13 @@ EXACT_SECRET_MESSAGES = frozenset(
 )
 
 
+def exact_secrets(rel_path: str, text: str) -> list[Finding]:
+    """The credentials with a fixed shape (AWS keys, GitHub tokens, private keys) in one file's
+    text, as `security scan --secrets-only` reads them."""
+
+    return _exact_secrets(rel_path, text)
+
+
 def _exact_secrets(rel_path: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
     for i, line in enumerate(text.splitlines(), start=1):
