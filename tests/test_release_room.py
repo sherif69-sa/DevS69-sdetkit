@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from sdetkit import cockpit, lockfiles, release_room
+from sdetkit.verdict import build_verdict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,8 +90,8 @@ def test_render_release_dossier_html() -> None:
     assert 'class="card"' in html
 
 
-def _stub_radar(verdict: str = "SHIP") -> dict[str, Any]:
-    return {
+def _stub_radar(verdict: str = "SHIP", gate: str | None = "SHIP") -> dict[str, Any]:
+    radar: dict[str, Any] = {
         "verdict": verdict,
         "score": "100/100",
         "score_value": 100,
@@ -102,6 +103,19 @@ def _stub_radar(verdict: str = "SHIP") -> dict[str, Any]:
         "mutation": {"status": "active", "operators": ["comparison_inversion"]},
         "trend": {"rvi_score": 77.5, "direction": "IMPROVING", "snapshots_count": 3},
     }
+    if gate is not None:
+        radar["gate_fast"] = {
+            "decision": gate,
+            "reasons": [] if gate == "SHIP" else ["pytest failed"],
+            "next_action": "" if gate == "SHIP" else "fix the failing test",
+        }
+        radar["verdict_record"] = build_verdict(
+            source="cockpit",
+            decision=verdict,
+            reasons=[f"gate fast: {gate}"],
+            next_action=radar["recommendation"],
+        )
+    return radar
 
 
 @pytest.fixture
@@ -236,3 +250,54 @@ def test_release_room_dispatch_plan_and_dossier(
         release_room.main(["--help"])
     help_out = capsys.readouterr().out
     assert "{plan,dossier}" in help_out
+
+
+def _stub_inputs(monkeypatch: pytest.MonkeyPatch, radar: dict[str, Any]) -> None:
+    monkeypatch.setattr(cockpit, "run_radar_checks", lambda *_a, **_k: radar)
+    monkeypatch.setattr(
+        lockfiles,
+        "audit_provenance",
+        lambda *_a, **_k: {"verdict": "PASS", "total_packages": 2, "dependency_tree_digest": ""},
+    )
+
+
+def test_the_dossier_reads_the_radar_verdict_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub_inputs(monkeypatch, _stub_radar("NO_SHIP", gate="NO_SHIP"))
+    dossier = release_room.build_release_dossier(tmp_path)
+
+    assert dossier["verdict"] == "NO_SHIP"
+    assert dossier["verdict_record"]["decision"] == "NO_SHIP"
+    assert dossier["verdict_record"]["schema_version"] == "sdetkit.verdict.v1"
+    assert dossier["dimensions"]["project_checks"]["decision"] == "NO_SHIP"
+    md = release_room.render_release_dossier_markdown(dossier)
+    html = release_room.render_release_dossier_html(dossier)
+    assert "| **Project Checks** | gate fast | `NO_SHIP` | pytest failed |" in md
+    assert "<td><strong>Project Checks</strong></td>" in html
+    assert "pytest failed" in html
+
+    assert release_room.dossier_main([str(tmp_path), "--format", "json"]) == 1
+    assert json.loads(capsys.readouterr().out)["verdict"] == "NO_SHIP"
+
+
+def test_a_failing_gate_wins_over_a_milder_radar_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_inputs(monkeypatch, _stub_radar("SHIP", gate="NO_SHIP"))
+    dossier = release_room.build_release_dossier(tmp_path)
+
+    assert dossier["verdict"] == "NO_SHIP"
+    assert "gate fast: NO_SHIP" in dossier["verdict_record"]["reasons"]
+    assert dossier["recommendation"] == "fix the failing test"
+
+
+def test_a_radar_without_project_checks_never_reads_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_inputs(monkeypatch, _stub_radar("SHIP", gate=None))
+    dossier = release_room.build_release_dossier(tmp_path)
+
+    assert dossier["verdict"] == "NOT_RUN"
+    assert dossier["dimensions"]["project_checks"]["decision"] == "NOT_RUN"
+    assert dossier["recommendation"] == "sdetkit gate fast"
