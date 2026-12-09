@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from sdetkit import lanes as lane
+from sdetkit.repo_model import build_repo_model
 from sdetkit.verdict import NO_SHIP, NOT_RUN, SHIP, build_verdict
 
 CLEAN = {"tests/test_math.py": "def test_add():\n    assert 1 + 1 == 2\n"}
@@ -100,28 +101,38 @@ def _reference_lane(root: Path, evidence_dir: Path) -> dict[str, Any]:
     )
 
 
-def _lanes() -> list[tuple[str, lane.LaneRunner]]:
-    return [("reference", _reference_lane), *sorted(lane.LANES.items())]
+REFERENCE = lane.Lane(
+    id="project_checks",
+    applies=lambda _model: True,
+    run=lambda _model, ctx: _reference_lane(ctx.root, ctx.evidence_dir),
+)
+
+
+def _lanes() -> list[tuple[str, lane.Lane]]:
+    return [("reference", REFERENCE), *sorted(lane.LANES.items())]
 
 
 FIXTURES = ("clean", "planted_failure", "tool_missing")
 
 
 def _run_on_fixture(
-    runner: lane.LaneRunner, fixture: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runner: lane.Lane, fixture: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Mapping[str, Any], Path]:
     root = _project(tmp_path / "project", PLANTED if fixture == "planted_failure" else CLEAN)
     if fixture == "tool_missing":
         monkeypatch.setattr(lane, "find_tool", lambda _name: None)
     evidence = tmp_path / "evidence"
-    return runner(root, evidence), root
+    evidence.mkdir()
+    model = build_repo_model(root.resolve())
+    context = lane.LaneContext(root=root.resolve(), evidence_dir=evidence)
+    return runner.run(model, context), root
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
 @pytest.mark.parametrize(("name", "runner"), _lanes(), ids=[name for name, _ in _lanes()])
 def test_every_lane_keeps_the_contract(
     name: str,
-    runner: lane.LaneRunner,
+    runner: lane.Lane,
     fixture: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -141,7 +152,7 @@ def test_every_lane_keeps_the_contract(
 
 @pytest.mark.parametrize(("name", "runner"), _lanes(), ids=[name for name, _ in _lanes()])
 def test_no_lane_passes_a_planted_failure_or_a_missing_tool(
-    name: str, runner: lane.LaneRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    name: str, runner: lane.Lane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     planted, _ = _run_on_fixture(runner, "planted_failure", tmp_path / "planted", monkeypatch)
     missing, _ = _run_on_fixture(runner, "tool_missing", tmp_path / "missing", monkeypatch)
@@ -153,8 +164,8 @@ def test_no_lane_passes_a_planted_failure_or_a_missing_tool(
 def test_the_reference_lane_reads_each_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    clean, _ = _run_on_fixture(_reference_lane, "clean", tmp_path / "c", monkeypatch)
-    planted, _ = _run_on_fixture(_reference_lane, "planted_failure", tmp_path / "p", monkeypatch)
+    clean, _ = _run_on_fixture(REFERENCE, "clean", tmp_path / "c", monkeypatch)
+    planted, _ = _run_on_fixture(REFERENCE, "planted_failure", tmp_path / "p", monkeypatch)
 
     assert clean["status"] == lane.PASSED
     assert planted["status"] == lane.FAILED
@@ -295,10 +306,10 @@ def test_only_a_lane_id_can_be_registered(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(lane, "LANES", {})
 
     with pytest.raises(ValueError, match="unknown lane id 'fix'"):
-        lane.register_lane("fix", _reference_lane)
-    lane.register_lane("project_checks", _reference_lane)
+        lane.register_lane(lane.Lane(id="fix", applies=REFERENCE.applies, run=REFERENCE.run))
+    lane.register_lane(REFERENCE)
 
-    assert lane.LANES == {"project_checks": _reference_lane}
+    assert lane.LANES == {"project_checks": REFERENCE}
 
 
 # --- the verdict carries the lanes ------------------------------------------------------------
