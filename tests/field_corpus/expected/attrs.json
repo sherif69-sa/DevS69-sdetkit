@@ -1,18 +1,14 @@
 {
   "commit": "cfc9a33b8f8624b8d02075b18a1984fa2f367377",
   "doctor": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "failed_checks": [],
-    "findings": [
-      {
-        "count": 3,
-        "file": "tests/test_packaging.py",
-        "kind": "test",
-        "tool": "pytest"
-      }
+    "findings": [],
+    "not_run_reasons": [
+      "mypy did not run: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment",
+      "pytest did not run: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project"
     ],
-    "not_run_reasons": [],
     "tool_runs": [
       {
         "applies": true,
@@ -36,19 +32,23 @@
       {
         "applies": true,
         "cmd": "python -m pytest -q",
-        "status": "failed",
+        "reason": "the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
+        "status": "not_run",
         "tool": "pytest"
       }
     ]
   },
   "gate_fast": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "failed_steps": [
       "mypy",
       "pytest"
     ],
-    "not_run_reasons": [],
+    "not_run_reasons": [
+      "mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment",
+      "pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project"
+    ],
     "skipped_steps": [
       {
         "id": "ci_templates",
@@ -79,7 +79,7 @@
       {
         "cmd": "python -m pytest -q",
         "id": "pytest",
-        "status": "failed"
+        "status": "not_run"
       }
     ]
   },
