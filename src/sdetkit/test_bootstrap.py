@@ -491,11 +491,11 @@ def run_polyglot_matrix(
     failed = [m for m in matrix if m["status"] in ("FAILED", "TIMED_OUT")]
     not_run = [m for m in matrix if m["status"] == "NOT_RUN"]
     has_passes = any(m["status"] == "PASSED" for m in matrix)
-    secrets = _committed_secrets(root)
+    key_scan = _key_scan_findings(root)
 
     # A language that did not run proves nothing: it never lets the matrix PASS.
     # A credential committed to the repository fails it whatever the tests say.
-    if failed or secrets:
+    if failed or key_scan:
         verdict = "FAIL"
     elif not_run:
         verdict = "NOT_RUN"
@@ -508,11 +508,11 @@ def run_polyglot_matrix(
         decision={"FAIL": NO_SHIP, "PASS": SHIP}.get(verdict, NOT_RUN),
         reasons=[f"{m['folder']} ({m['language']}): {m['status']}" for m in failed]
         + [f"{m['folder']} ({m['language']}): {m['not_run_reason']}" for m in not_run]
-        + [f"{item['path']}:{item['line']}: {item['message']} committed" for item in secrets]
+        + [f"{item['path']}:{item['line']}: {item['message']} committed" for item in key_scan]
         + ([] if matrix else ["no test project found"]),
         next_action=(
             "Remove the credential from the repository and rotate it"
-            if secrets
+            if key_scan
             else f"Install the {not_run[0]['runner']} tool, then re-run"
             if not_run and not failed
             else ""
@@ -527,11 +527,11 @@ def run_polyglot_matrix(
         "shared_verdict": shared,
         "totals": totals,
         "matrix": matrix,
-        "secrets": secrets,
+        "key_scan_findings": key_scan,
     }
 
 
-def _committed_secrets(root: Path) -> list[dict[str, Any]]:
+def _key_scan_findings(root: Path) -> list[dict[str, Any]]:
     from sdetkit.gates.security_gate import scan_repo
 
     return [
