@@ -769,7 +769,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.1 #6 failing test behind a loading error | open | |
 | 1.2 the rest of #2 (click security findings, nested gate fast) | done | #2618 |
 | 1.3 #4 diagnosis past the symptom | open | |
-| 1.4 #7 no absolute paths in shown commands | open | |
+| 1.4 #7 no absolute paths in shown commands | done | #2616 |
 | 1.5 #9 clearer "not installed" message | done | #2599 |
 | 1.6 #8 no writes into the project | open | |
 | 1.12 #19 run the tests the way the project runs them | open | |

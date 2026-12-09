@@ -32,7 +32,7 @@
       },
       {
         "applies": true,
-        "cmd": "python -m pytest -q",
+        "cmd": ".venv/bin/python -m pytest -q",
         "status": "passed",
         "tool": "pytest"
       }
