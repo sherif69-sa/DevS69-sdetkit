@@ -22,7 +22,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 
 
 @pytest.mark.parametrize(
-    "name", sorted(set(cli.COMMANDS) - set(cli.SUBCOMMANDS) - {"apiget", "cassette-get"})
+    "name",
+    sorted(set(cli.COMMANDS) - set(cli.SUBCOMMANDS) - {"apiget", "cassette-get", "experimental"}),
 )
 def test_every_command_dispatches_to_its_module(
     name: str, calls: list[tuple[str, list[str]]]

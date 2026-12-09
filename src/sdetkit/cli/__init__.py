@@ -510,7 +510,22 @@ COMMANDS: dict[str, Command] = {
         "Report on GitHub Actions workflow permissions (read-only)",
         _ADVANCED,
     ),
+    "experimental": Command(
+        "",
+        "Commands not yet proven against planted defects; their output may change",
+        _ADVANCED,
+    ),
 }
+
+# Commands that have not earned the main help (PRODUCT_PLAN.md 3.6): `sdetkit experimental
+# <name>` runs them, the main help leaves them out, and every run prints EXPERIMENTAL_STAMP on
+# stderr, under either name. Which commands belong here is Shiko's list (plan item 1.8).
+EXPERIMENTAL: frozenset[str] = frozenset()
+EXPERIMENTAL_ENV = "SDETKIT_EXPERIMENTAL"
+EXPERIMENTAL_STAMP = (
+    "experimental: `sdetkit {name}` is not yet proven against planted defects; "
+    "its output and options may change, so do not read it as a verdict.\n"
+)
 
 # Commands that take a subcommand: {command: {subcommand: (module, help)}}.
 SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
@@ -700,6 +715,8 @@ def _build_root_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True, metavar="command")
     for group in (_CORE, _DIAGNOSE, _TOOLS, _ADVANCED):
         for name, command in groups.get(group, []):
+            if name in EXPERIMENTAL:
+                continue  # listed by `sdetkit experimental --help` instead
             sub.add_parser(name, help=f"[{group}] {command.help}", add_help=False)
     return parser
 
@@ -731,6 +748,64 @@ def _run_subcommand(name: str, args: list[str]) -> int:
             os.environ.pop("SDETKIT_SUBCOMMAND", None)
         else:
             os.environ["SDETKIT_SUBCOMMAND"] = previous_subcommand
+
+
+def _run_experimental(args: list[str]) -> int:
+    """`sdetkit experimental <command> [options]`: run an experimental command."""
+
+    names = sorted(EXPERIMENTAL)
+    if args and args[0] in {"-h", "--help"}:
+        print("usage: sdetkit experimental <command> [options]\n")
+        print("Commands not yet proven against planted defects. Each run prints a stamp on")
+        print("stderr; their output and options may change.\n")
+        if not names:
+            print("No command is experimental.")
+            return 0
+        print("commands:")
+        for name in names:
+            print(f"  {name:<14} {COMMANDS[name].help}")
+        print("\nRun `sdetkit experimental <command> --help` for its options.")
+        return 0
+    if not args:
+        sys.stderr.write(f"experimental error: expected a command ({'|'.join(names)})\n")
+        return 2
+    name = args[0]
+    if name not in EXPERIMENTAL:
+        if name in COMMANDS:
+            sys.stderr.write(
+                f"experimental error: `sdetkit {name}` is not experimental: run `sdetkit {name}`\n"
+            )
+        else:
+            sys.stderr.write(f"experimental error: unknown experimental command: {name}\n")
+        return 2
+    return _dispatch(name, args[1:])
+
+
+def _dispatch(name: str, args: list[str]) -> int:
+    if name not in EXPERIMENTAL:
+        return _run_command(name, args)
+    sys.stderr.write(EXPERIMENTAL_STAMP.format(name=name))
+    previous = os.environ.get(EXPERIMENTAL_ENV)
+    # So a command can mark its own report experimental too.
+    os.environ[EXPERIMENTAL_ENV] = name
+    try:
+        return _run_command(name, args)
+    finally:
+        if previous is None:
+            os.environ.pop(EXPERIMENTAL_ENV, None)
+        else:
+            os.environ[EXPERIMENTAL_ENV] = previous
+
+
+def _run_command(name: str, args: list[str]) -> int:
+    if name in SUBCOMMANDS:
+        return _run_subcommand(name, args)
+    if name == "apiget":
+        return _run_apiget(args)
+    if name == "cassette-get":
+        return _run_cassette_get(args)
+    command = COMMANDS[name]
+    return _run_module_main(command.module, [*command.prefix, *args])
 
 
 def _split_cassette_args(args: list[str]) -> tuple[str | None, str, list[str]]:
@@ -797,11 +872,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _build_root_parser().parse_args(argv)
         return 2
     name, args = argv[0], argv[1:]
-    if name in SUBCOMMANDS:
-        return _run_subcommand(name, args)
-    if name == "apiget":
-        return _run_apiget(args)
-    if name == "cassette-get":
-        return _run_cassette_get(args)
-    command = COMMANDS[name]
-    return _run_module_main(command.module, [*command.prefix, *args])
+    if name == "experimental":
+        return _run_experimental(args)
+    return _dispatch(name, args)
