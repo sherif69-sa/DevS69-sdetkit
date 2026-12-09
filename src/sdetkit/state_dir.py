@@ -32,7 +32,9 @@ def cache_home() -> Path:
 
     override = os.environ.get(CACHE_DIR_ENV, "").strip()
     if override:
-        return Path(override).expanduser()
+        # Absolute: a relative folder would depend on where each command runs, and doctor
+        # rejects a workspace path that climbs out with `..`.
+        return Path(override).expanduser().resolve()
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA", "").strip()
         return (Path(local) if local else Path.home() / "AppData" / "Local") / "sdetkit" / "Cache"
