@@ -63,6 +63,7 @@
 
 ### Fixed
 
+- **A copyleft dependency is a license risk.** The license table held 45 packages, every one permissive, so no pinned package could read as a license risk and the planted "disallowed license" defect could not be caught. It now knows PyQt5, PyQt6 and gnureadline (GPL-3.0) and mysql-connector-python (GPL-2.0), and `provenance` reports them as `LICENSE_RISK` under the permissive policy. LGPL packages are left out on purpose: the policy counts LGPL as restricted, and listing psycopg2 or paramiko would block ordinary projects.
 - **Help texts say only what the code does (plan 1.11).** Nine claims checked against the code are gone:
   - `mcp` served 30 tools, not 8, and `docs/mcp.md` left out `audit_mock_purity`;
   - `release room` never wrote PDF;
