@@ -53,6 +53,7 @@ example files are created in a temporary directory and removed on exit.
 | A test was renamed or moved to another test file with its body, arguments and decorators unchanged | `tests_renamed` (not counted as removed or missing) | note only |
 | A test that checked something now asserts nothing (asserting a constant such as `True` counts as nothing) | `assertions_removed` | `REVIEW` |
 | A test makes fewer assertions (counting the assertions in helpers from the same file that it calls) | `assertions_reduced` | `REVIEW` |
+| A test makes as many assertions but compares less: `assert add(2, 3) == 5` became `assert add(2, 3)`, or `assertEqual` became `assertTrue` | `assertions_loosened` | `REVIEW` |
 | A test gained `skip`, `skipif` or `xfail` (decorator, `pytestmark` or a call), or passed before and is skipped now | `skip_added`, now skipped | `REVIEW` |
 | The pytest configuration changed (`pytest.ini`, `tox.ini`, `setup.cfg`, `[tool.pytest]`) | `test_config_changed` | `REVIEW` |
 | `fail_under` went down or was removed | `coverage_threshold_lowered` | `REVIEW` |
