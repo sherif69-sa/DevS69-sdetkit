@@ -22,7 +22,7 @@ def replay_capsule(
     root: Path | None = None,
     timeout: int = 60,
 ) -> JsonObject:
-    """Deterministically execute and reproduce a test failure from a replay capsule."""
+    """Rerun a test failure from a replay capsule with its recorded seed and chaos settings."""
     resolved_root = (root or Path.cwd()).resolve()
     c_path = Path(capsule_path)
     if not c_path.is_absolute():
@@ -125,7 +125,7 @@ def replay_main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for sdetkit replay."""
     parser = argparse.ArgumentParser(
         prog="sdetkit replay",
-        description="Deterministically replay a test failure from a portable JSON capsule.",
+        description="Rerun a test failure from a replay capsule with its recorded seed and settings.",
     )
     parser.add_argument("capsule", help="Path to replay capsule JSON file")
     parser.add_argument("--repo-root", default=".", help="Repository root directory")

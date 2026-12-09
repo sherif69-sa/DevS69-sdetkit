@@ -388,7 +388,7 @@ def render_chaos_markdown(report: JsonObject) -> str:
 def chaos_main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sdetkit chaos",
-        description="Inject controlled chaos (latency, thread races, memory pressure) to stress-test resilience.",
+        description="Rerun tests with injected latency, thread switching or faults (memory with --memory-mb) to expose flaky behaviour.",
     )
     parser.add_argument(
         "--repo-root", default=".", help="Root directory of the repository (default: current dir)"

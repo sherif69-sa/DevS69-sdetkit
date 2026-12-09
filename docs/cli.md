@@ -180,7 +180,7 @@ points to, runs without that line.
 | `adoption` | Plan follow-up actions from fit and gate results |
 | `repo` | Check, fix and audit repository hygiene |
 | `init` | Scaffold SDETKit config in a repository |
-| `dev` | Developer setup: pre-commit and IDE integration |
+| `dev` | Developer setup: pre-commit hooks, and a repository audit and fix |
 | `maintenance` | Run repository maintenance checks |
 
 ### SDET utilities

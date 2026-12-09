@@ -978,7 +978,7 @@ def render_ship_text(report: dict[str, Any]) -> str:
 def ship_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sdetkit ship",
-        description="Adaptive risk-tiered release gate with strict air-gap isolation",
+        description="Risk-tiered release gate that audits outbound network traffic during the run",
     )
     parser.add_argument("--repo-root", default=".", help="Repository root directory")
     parser.add_argument(

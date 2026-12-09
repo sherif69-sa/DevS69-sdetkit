@@ -266,7 +266,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "chaos": Command(
         "sdetkit.flake_hunter",
-        "Inject controlled chaos (latency, thread races, memory pressure) to stress-test resilience",
+        "Rerun tests with injected latency, thread switching or faults (memory with --memory-mb) to expose flaky behaviour",
         _CORE,
         ("chaos",),
     ),
@@ -290,7 +290,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "mcp": Command(
         "sdetkit.mcp_server",
-        "Serve 8 native tools to coding agents over MCP stdio",
+        "Serve SDETKit's checks as tools to coding agents over MCP stdio",
         _DIAGNOSE,
     ),
     "investigate": Command(
@@ -329,7 +329,10 @@ COMMANDS: dict[str, Command] = {
         "sdetkit.repo", "Scaffold SDETKit config in a repository", _DIAGNOSE, ("init",)
     ),
     "dev": Command(
-        "sdetkit.repo", "Developer setup: pre-commit and IDE integration", _DIAGNOSE, ("dev",)
+        "sdetkit.repo",
+        "Developer setup: pre-commit hooks, and a repository audit and fix",
+        _DIAGNOSE,
+        ("dev",),
     ),
     "maintenance": Command("sdetkit.maintenance", "Run repository maintenance checks", _DIAGNOSE),
     "apiget": Command(
@@ -394,7 +397,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "provenance": Command(
         "sdetkit.lockfiles",
-        "Supply-chain dependency lockfile audit, license provenance, and SBOM radar",
+        "Audit dependency lockfiles: unpinned versions and license policy",
         _TOOLS,
         ("provenance",),
     ),
@@ -424,13 +427,13 @@ COMMANDS: dict[str, Command] = {
     ),
     "shadow": Command(
         "sdetkit.integration",
-        "Autonomous multi-environment shadow qualification harness",
+        "Rerun the tests under several environment-variable profiles and report where results diverge",
         _TOOLS,
         ("shadow",),
     ),
     "ship": Command(
         "sdetkit.safety_gate",
-        "Adaptive risk-tiered release gate with strict air-gap isolation",
+        "Risk-tiered release gate that audits outbound network traffic during the run",
         _CORE,
         ("ship",),
     ),
@@ -442,13 +445,13 @@ COMMANDS: dict[str, Command] = {
     ),
     "replay": Command(
         "sdetkit.flake_hunter",
-        "Deterministically replay a test failure from a portable capsule",
+        "Rerun a test failure from a replay capsule with its recorded seed and settings",
         _CORE,
         ("replay",),
     ),
     "prune": Command(
         "sdetkit.dependency_map",
-        "Audit and prune test suite bloat, zero-assertion tests, and zombie fixtures",
+        "Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing)",
         _CORE,
         ("prune",),
     ),
@@ -622,7 +625,7 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         "repo": ("sdetkit.repo", "Run repository checks"),
         "room": (
             "sdetkit.release_room",
-            "Compile executive release room audit dossier (HTML/PDF/JSON)",
+            "Compile a release evidence dossier (HTML, JSON or Markdown)",
         ),
     },
     "diagnose": {
@@ -662,11 +665,11 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "replay": (
             "sdetkit.flake_hunter",
-            "Deterministically replay a test failure from a portable capsule",
+            "Rerun a test failure from a replay capsule with its recorded seed and settings",
         ),
         "prune": (
             "sdetkit.dependency_map",
-            "Audit and prune test suite bloat, zero-assertion tests, and zombie fixtures",
+            "Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing)",
         ),
         "mocks": (
             "sdetkit.flake_hunter",
@@ -711,7 +714,7 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "chaos": (
             "sdetkit.flake_hunter",
-            "Inject controlled chaos (latency, thread races, memory pressure) to stress-test resilience",
+            "Rerun tests with injected latency, thread switching or faults (memory with --memory-mb) to expose flaky behaviour",
         ),
         "shard": (
             "sdetkit.dependency_map",
@@ -735,7 +738,7 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "provenance": (
             "sdetkit.lockfiles",
-            "Supply-chain dependency lockfile audit, license provenance, and SBOM radar",
+            "Audit dependency lockfiles: unpinned versions and license policy",
         ),
         "bisect": (
             "sdetkit.flake_hunter",
@@ -751,11 +754,11 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "shadow": (
             "sdetkit.integration",
-            "Autonomous multi-environment shadow qualification harness",
+            "Rerun the tests under several environment-variable profiles and report where results diverge",
         ),
         "ship": (
             "sdetkit.safety_gate",
-            "Adaptive risk-tiered release gate with strict air-gap isolation",
+            "Risk-tiered release gate that audits outbound network traffic during the run",
         ),
         "advise": (
             "sdetkit.investigate",
@@ -763,11 +766,11 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "replay": (
             "sdetkit.flake_hunter",
-            "Deterministically replay a test failure from a portable capsule",
+            "Rerun a test failure from a replay capsule with its recorded seed and settings",
         ),
         "prune": (
             "sdetkit.dependency_map",
-            "Audit and prune test suite bloat, zero-assertion tests, and zombie fixtures",
+            "Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing)",
         ),
         "mocks": (
             "sdetkit.flake_hunter",

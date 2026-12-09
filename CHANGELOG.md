@@ -53,6 +53,18 @@
 
 ### Fixed
 
+- **Help texts say only what the code does (plan 1.11).** Nine claims checked against the code are gone:
+  - `mcp` served 30 tools, not 8, and `docs/mcp.md` left out `audit_mock_purity`;
+  - `release room` never wrote PDF;
+  - `dev` has no IDE integration;
+  - `prune` deletes nothing;
+  - `chaos` adds memory only with `--memory-mb`, which defaults to 0;
+  - `ship` audits outbound traffic, it does not isolate the run;
+  - `shadow` reruns the tests under a few environment-variable profiles, it is not "autonomous multi-environment";
+  - `provenance` writes no SBOM;
+  - `replay` reruns with the recorded seed and cannot promise a deterministic result.
+
+  `tests/test_honest_help_texts.py` keeps each one out of the main help, the group help and the command's own help.
 - **A failed gate names its failed steps on stderr** (`gate: problems found: secrets, mypy`), so a CI log that keeps only stderr, while the report goes to `--out`, still says where to look.
 - **One secret scanner, in every text file (plan 1.10 and 2.5).** The security gate and `repo check` kept two pattern lists for the same credentials, and the gate read only 11 file extensions, so an AWS key in a `.js`, `.ts`, `.go`, `.java`, `.rs`, `.cs`, `.tf` or `Dockerfile` was not found. The gate's private key pattern (`BEGIN RSA KEY`) never matched a real RSA, EC or OpenSSH key. `security_gate.CREDENTIAL_SHAPES` is now the one catalogue both read: AWS access and secret keys, GitHub tokens including fine-grained `github_pat_` ones, and every PEM private key header. The gate reads them in every text file it walks. The name-based guesses (`password = ...`) stay on the file types they were written for. The secrets-only scan of this repository went from 1.2 to 1.6 seconds.
 - **One log parser and one entry point for a saved failure log (plan 1.10).** `triage-ci` read only Python: on 13 of the 16 non-Python CI logs in `tests/fixtures/ci_failures` (Rust, Go, Java, .NET, C++, JS/TS) it reported the runner's last line, such as "Process completed with exit code 101", as a `ci_failure_real_flake`. On the other three (Gradle, Jest, Vitest), it called a failing test assertion a `product_bug` and named no file. It now takes a non-Python log's first failure from the ecosystem parser that `investigate failure` and `diagnose ci-log` use. That gives the failing line, the owner file and the exact command that reproduces it, classified as `test_failure`, `lint_failure`, `formatting_drift` or `type_check_failure`. `investigate failure` carries the same triage in a `triage` block, and in its Markdown. `triage-ci` still runs for one release with a `deprecated:` line naming `sdetkit investigate failure`, and the main help leaves it out. The ecosystem parser's Go, Java, JS/TS, Rust, .NET and C++ path patterns no longer backtrack quadratically on a long run of path characters: a 20,000-dot CI log line took over ten seconds in them, and 100,000 dots now take a tenth of a second.

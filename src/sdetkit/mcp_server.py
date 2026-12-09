@@ -57,7 +57,7 @@ thirty tools:
 - ``run_shadow_qualification`` runs ``sdetkit shadow``: executes tests across simulated environment
   profiles (baseline, prod-strict, ci-isolated) to identify shadow divergences and deployment drifts.
 - ``evaluate_release_ship_gate`` runs ``sdetkit ship``: evaluates adaptive risk-tiered release gates
-  (Tier 1 Fast Path, Tier 2 Elevated, Tier 3 Sovereign Release) and enforces strict air-gap isolation.
+  (Tier 1 Fast Path, Tier 2 Elevated, Tier 3 Sovereign Release) and audits outbound network traffic.
 - ``query_ci_cache_and_finops`` runs ``sdetkit trend --finops`` or ``sdetkit shard --cache``: queries
   content-addressable AST test cache status, fixture integrity, smell bypasses, and FinOps CI savings ledger.
 - ``advise_operational_remediation`` runs ``sdetkit advise``: maps failure logs, AST smells,
@@ -1093,7 +1093,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "replay_test_capsule",
-        "title": "Deterministically replay a test failure from a portable capsule",
+        "title": "Rerun a test failure from a replay capsule with its recorded seed and settings",
         "description": (
             "Deterministically replay a test failure from a portable JSON replay capsule "
             "(.sdetkit/capsules/<id>.json), restoring frozen environment overrides, seed, "
@@ -1123,7 +1123,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "audit_test_suite_bloat",
-        "title": "Audit and prune test suite bloat, zero-assertion tests, and zombie fixtures",
+        "title": "Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing)",
         "description": (
             "Audit test suite for dead code, zero-assertion tests, unused zombie fixtures, "
             "and sloth tests with low assertion density, generating deterministic bloat scores "

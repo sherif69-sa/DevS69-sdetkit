@@ -889,7 +889,7 @@ def render_shadow_text(report: dict[str, Any]) -> str:
 def shadow_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sdetkit shadow",
-        description="Autonomous multi-environment shadow qualification harness",
+        description="Rerun the tests under several environment-variable profiles and report where results diverge",
     )
     parser.add_argument("target", nargs="?", default="", help="Target test or selector")
     parser.add_argument("--repo-root", default=".", help="Repository root directory")
@@ -988,7 +988,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     cassette_validate.add_argument("--cassette", required=True)
     shadow = sub.add_parser(
-        "shadow", help="Autonomous multi-environment shadow qualification harness"
+        "shadow",
+        help="Rerun the tests under several environment-variable profiles and report where results diverge",
     )
     shadow.add_argument("target", nargs="?", default="", help="Target test or selector")
     shadow.add_argument("--repo-root", default=".", help="Repository root directory")
