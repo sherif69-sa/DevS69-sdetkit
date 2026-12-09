@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.repo_model import build_repo_model
 from sdetkit.verdict import NO_SHIP, NOT_RUN, SHIP, build_verdict
