@@ -10,8 +10,9 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
     return run_cli(*args)
 
 
-def test_root_help_lists_new_umbrella_kits_commands() -> None:
-    result = _run("--help")
+def test_the_experimental_help_lists_the_umbrella_kits_commands() -> None:
+    # The kits moved under `sdetkit experimental` (plan item 1.8).
+    result = _run("experimental", "--help")
     assert result.returncode == 0
     assert "kits" in result.stdout
     assert "release" in result.stdout
