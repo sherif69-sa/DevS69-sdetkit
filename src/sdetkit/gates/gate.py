@@ -759,6 +759,18 @@ def _mark_checkout_problem(
             _mark_environment_problem(step, problem.reason, next_command)
 
 
+def _problems_found(steps: object) -> str:
+    """The stderr line of a failed gate, naming the steps that failed, so a CI log that keeps
+    only stderr (the report went to --out) still says where to look."""
+
+    failed = [
+        str(step.get("id"))
+        for step in (steps if isinstance(steps, list) else [])
+        if isinstance(step, dict) and step.get("ok") is False and step.get("id")
+    ]
+    return f"gate: problems found: {', '.join(failed)}\n" if failed else "gate: problems found\n"
+
+
 def _run_fast(ns: argparse.Namespace) -> int:
     root = Path(ns.root).resolve()
     only = _parse_step_filter(ns.only)
@@ -1125,7 +1137,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
 
     if gate_payload["ok"]:
         return 0
-    sys.stderr.write("gate: problems found\n")
+    sys.stderr.write(_problems_found(gate_payload.get("steps")))
     return 2
 
 
@@ -1446,7 +1458,7 @@ def _run_release(ns: argparse.Namespace) -> int:
 
     if payload["ok"]:
         return 0
-    sys.stderr.write("gate: problems found\n")
+    sys.stderr.write(_problems_found(payload.get("steps")))
     return 2
 
 

@@ -142,3 +142,21 @@ def test_baseline_relative_path_write_then_check(
     assert rc_check == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["snapshot_diff_ok"] is True
+
+
+def test_run_fast_failure_names_the_steps_that_failed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A CI log that keeps only stderr still says which step to look at.
+    def fake_run(cmd: list[str], cwd: Path) -> dict[str, object]:
+        is_mypy = cmd[1:3] == ["-m", "mypy"]
+        return {"cmd": cmd, "rc": int(is_mypy), "ok": not is_mypy, "duration_ms": 1,
+                "stdout": "", "stderr": "bad"}  # fmt: skip
+
+    monkeypatch.setattr(gate, "_run", fake_run)
+    rc = gate._run_fast(
+        _ns(no_doctor=True, no_ci_templates=True, no_ruff=True, no_pytest=True, format="json")
+    )
+
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "gate: problems found: mypy"
