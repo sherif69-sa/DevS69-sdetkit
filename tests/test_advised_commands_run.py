@@ -59,12 +59,16 @@ def _advised_commands(tmp_path: Path) -> dict[str, str]:
 
     logs = tmp_path / "logs root"
     (logs / "ci logs").mkdir(parents=True)
+    summary = "FAILED tests/test_a.py::test_a - "
     log_texts = {
-        "race": "Deadlock detected in worker thread",
-        "clock": "AssertionError: expected time.sleep(1.0) to return",
-        "migration": "no such column: user_id",
-        "config": "KeyError: 'DATABASE_URL' missing environment",
-        "assertion": "AssertionError: assert 1 == 2",
+        "race": summary + "ConnectionRefusedError: [Errno 111]\n",
+        "migration": summary + "OperationalError: no such column: user_id\n",
+        "config": (
+            '>       url = os.environ["DATABASE_URL"]\n'
+            "E       KeyError: 'DATABASE_URL'\n" + summary + "KeyError: 'DATABASE_URL'\n"
+        ),
+        "assertion": summary + "AssertionError: assert 1 == 2\n",
+        "failure": summary + "ValueError: bad input\n",
         "unknown": "the job failed",
     }
     for name, text in log_texts.items():
@@ -105,8 +109,8 @@ def test_the_advisor_reaches_every_suggestion(tmp_path: Path) -> None:
 
     assert sorted(commands) == [
         "log:assertion",
-        "log:clock",
         "log:config",
+        "log:failure",
         "log:migration",
         "log:race",
         "log:unknown",
