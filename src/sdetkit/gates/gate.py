@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ from .gate_config import (
     plan_pytest,
     plan_ruff,
     plan_suite,
+    project_test_env,
     rerun_past_collection_errors,
 )
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
@@ -43,6 +45,7 @@ AVAILABLE_STEPS = [
     "ruff_format_apply",
     "doctor",
     "ci_templates",
+    "secrets",
     "ruff",
     "ruff_format",
     "mypy",
@@ -119,13 +122,49 @@ def _launchable(cmd: list[str]) -> list[str]:
     return [found, *cmd[1:]] if found else cmd
 
 
-def _run(cmd: list[str], cwd: Path) -> dict[str, Any]:
+SECRETS_COMMAND = ["python", "-m", "sdetkit", "security", "scan", "--secrets-only"]
+
+
+def _secrets_step(root: Path) -> dict[str, Any]:
+    """The secrets scan as a step: credentials committed to the repository fail it.
+
+    It runs in this process (the scan reads files only); its command is the one that shows
+    the same findings.
+    """
+
+    from .security_gate import SecurityScanError, scan_repo
+
+    started = time.time()
+    try:
+        hits = scan_repo(root, secrets_only=True)
+    except (OSError, SecurityScanError) as exc:
+        return {
+            "cmd": SECRETS_COMMAND,
+            "rc": 2,
+            "ok": False,
+            "duration_ms": int((time.time() - started) * 1000),
+            "stdout": "",
+            "stderr": f"the secrets scan could not read the repository: {exc}\n",
+        }
+    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in hits]
+    return {
+        "cmd": SECRETS_COMMAND,
+        "rc": 1 if hits else 0,
+        "ok": not hits,
+        "duration_ms": int((time.time() - started) * 1000),
+        "stdout": "".join(f"{line}\n" for line in lines),
+        "stderr": "",
+    }
+
+
+def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
     started = time.time()
     try:
         # A suite or tool printing non-UTF-8 bytes must not crash the gate with UnicodeDecodeError.
         proc = subprocess.run(
             _launchable(cmd),
             cwd=cwd,
+            env={**os.environ, **env} if env else None,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -596,7 +635,8 @@ def _format_md(payload: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-_NON_CODE_STEPS = SETUP_STEPS
+# The secrets scan can fail a release; its pass says nothing about the code.
+_NON_CODE_STEPS = SETUP_STEPS | {"secrets"}
 _INSTALL_AND_RERUN = "Install the missing tools and re-run: python -m sdetkit gate fast"
 
 _NOTHING_TO_CHECK = (
@@ -631,6 +671,12 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
         if step_id == "doctor":
             recommendations.append(
                 "Inspect doctor evidence first: python -m sdetkit doctor --format json --out build/doctor.json."
+            )
+            continue
+        if step_id == "secrets":
+            recommendations.append(
+                "Remove the credential from the repository and rotate it; to see where it is: "
+                "python -m sdetkit security scan --secrets-only"
             )
             continue
         if step_id == "ci_templates":
@@ -809,6 +855,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
         )
         if ns.fix_only:
             ns.no_doctor = True
+            ns.no_secrets = True
             ns.no_ci_templates = True
             ns.no_ruff = True
             ns.no_mypy = True
@@ -868,6 +915,10 @@ def _run_fast(ns: argparse.Namespace) -> int:
             }
         )
 
+    if not getattr(ns, "no_secrets", False) and should_run("secrets"):
+        # A credential committed to the repository fails the gate whatever the tests say.
+        steps.append({"id": "secrets", **_secrets_step(root)})
+
     for ruff_step, ruff_cmd in (("ruff", ["check"]), ("ruff_format", ["format", "--check"])):
         if ns.no_ruff or not should_run(ruff_step):
             continue
@@ -921,15 +972,22 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 )
             )
         else:
-            pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root)}
+            test_env, test_env_from = project_test_env(root)
+
+            def run_pytest(cmd: list[str]) -> dict[str, Any]:
+                if not test_env:
+                    return {"id": "pytest", **_run(cmd, cwd=root)}
+                step = {"id": "pytest", **_run(cmd, cwd=root, env=test_env)}
+                # The project's own test script sets these before pytest; its tests need them.
+                step["env_from"], step["env"] = test_env_from, test_env
+                return step
+
+            pytest_step = run_pytest(pytest_cmd)
             pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             rerun = rerun_past_collection_errors(pytest_plan.args, pytest_output)
             if rerun is not None:
                 # A loading error stopped every test: run the rest, so a failure is not hidden.
-                pytest_step = {
-                    "id": "pytest",
-                    **_run([env.executable, "-m", "pytest", *rerun], cwd=root),
-                }
+                pytest_step = run_pytest([env.executable, "-m", "pytest", *rerun])
                 pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun
@@ -1503,6 +1561,9 @@ def main(argv: list[str] | None = None) -> int:
     fast.add_argument("--fix-only", dest="fix_only", action="store_true")
 
     fast.add_argument("--no-doctor", action="store_true")
+    fast.add_argument(
+        "--no-secrets", action="store_true", help="Do not look for committed credentials."
+    )
     fast.add_argument("--no-ci-templates", action="store_true")
     fast.add_argument("--no-ruff", action="store_true")
     fast.add_argument("--no-mypy", action="store_true")

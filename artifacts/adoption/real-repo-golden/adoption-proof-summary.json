@@ -32,6 +32,17 @@
               "-q"
             ],
             "id": "pytest"
+          },
+          {
+            "cmd": [
+              "python",
+              "-m",
+              "sdetkit",
+              "security",
+              "scan",
+              "--secrets-only"
+            ],
+            "id": "secrets"
           }
         ]
       },

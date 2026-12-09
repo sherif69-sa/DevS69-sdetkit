@@ -98,7 +98,7 @@ def test_an_empty_repository_reads_not_run_with_what_to_add(
 
     assert rc == 0
     assert payload["failed_steps"] == []  # doctor no longer fails on the missing pyproject
-    assert [step["id"] for step in payload["steps"]] == ["doctor"]
+    assert [step["id"] for step in payload["steps"]] == ["doctor", "secrets"]
     verdict = payload["verdict"]
     assert verdict["decision"] == "NOT_RUN"
     assert verdict["reasons"] == [

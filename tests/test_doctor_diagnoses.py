@@ -152,6 +152,7 @@ def test_doctor_reports_each_problem_with_its_place_and_the_tools_words(
         ("ruff format", "passed"),
         ("mypy", "failed"),
         ("pytest", "failed"),
+        ("secrets scan", "passed"),
     ]
     assert payload["tool_runs"][3]["summary"] == "1 failed, 1 passed"
     assert payload["verdict"]["decision"] == "NO_SHIP"
@@ -294,7 +295,7 @@ def test_quick_skips_the_tests_and_does_not_call_the_project_healthy(
     payload = json.loads(out)
     assert rc == 0
     assert payload["findings"] == []
-    assert payload["tool_runs"][-1] == {
+    assert payload["tool_runs"][-2] == {
         "tool": "pytest",
         "status": "not_run",
         "command": [],
@@ -538,8 +539,10 @@ def test_a_project_doctor_cannot_check_is_not_called_healthy(
 
     payload = json.loads(out)
     assert rc == 0
+    # The secrets scan reads every project; finding no credential checks nothing about the code.
+    assert [run["tool"] for run in payload["tool_runs"]][-1] == "secrets scan"
     assert all(
-        run["status"] == "not_run" and run["applies"] is False for run in payload["tool_runs"]
+        run["status"] == "not_run" and run["applies"] is False for run in payload["tool_runs"][:-1]
     )
     assert payload["verdict"]["decision"] == "NOT_RUN"
     assert "no tool checked this project" in payload["verdict"]["reasons"][-1]
@@ -580,6 +583,7 @@ def test_a_tool_the_project_uses_that_cannot_run_fails_doctor_as_gate_fast_does(
         "ruff format": "not_run",
         "mypy": "passed",
         "pytest": "passed",
+        "secrets scan": "passed",
     }
     assert payload["verdict"]["decision"] == "NOT_RUN"
     assert [reason.split(":")[0] for reason in payload["verdict"]["reasons"]] == [

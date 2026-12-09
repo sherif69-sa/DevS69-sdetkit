@@ -53,7 +53,8 @@ def build_doctor_verdict(
     over = at_or_above(report.findings, threshold)
     failed_checks = [str(item) for item in data.get("failed_checks") or []]
     unchecked = [run for run in report.runs if run.status == NOT_RUN and run.applies]
-    ran = [run for run in report.runs if run.status in (PASSED, FAILED)]
+    # A guard (the secrets scan) can fail the project; its pass proves nothing about the code.
+    ran = [run for run in report.runs if run.status in (PASSED, FAILED) and not run.guard]
     first = report.findings[0] if report.findings else None
     next_action = f"{first.fix}; then run: {first.verify_text()}" if first else ""
     below = [f"{_count(len(report.findings), 'problem')} below {threshold} severity"]
@@ -73,7 +74,7 @@ def build_doctor_verdict(
         reasons = [f"{run.tool} did not run: {run.reason}" for run in unchecked]
         if report.findings:
             reasons += below
-        if not any(run.applies for run in report.runs):
+        if not any(run.applies and not run.guard for run in report.runs):
             reasons.append(
                 "no tool checked this project: no tests, and no ruff or mypy configuration"
             )
@@ -140,7 +141,7 @@ def _join(names: Sequence[str]) -> str:
 
 def _headline(project: str, report: ToolReport) -> str:
     total_ms = sum(run.duration_ms for run in report.runs)
-    ran = [run.tool for run in report.runs if run.status in (PASSED, FAILED)]
+    ran = [run.tool for run in report.runs if run.status in (PASSED, FAILED) and not run.guard]
     if report.findings:
         found_by = _join([item.tool for item in report.findings])
         return (
