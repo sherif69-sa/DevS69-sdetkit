@@ -7,6 +7,11 @@ way a record breaks the contract; a lane enters `LANES` only through `register_l
 `tests/test_lanes_contract.py` runs every registered lane on a clean project, one with a
 planted failure and one with its tool missing.
 
+A lane says whether it applies to a project (`applies(repo_model)`) and runs from that model
+(`run(repo_model, ctx)`, plan 2.1). `run_lanes` builds the model once, runs every registered
+lane that applies, in the order of `LANE_IDS`, and lists the ones that do not apply. A lane that
+crashes, or returns a record that breaks the contract, reads `not_run` with the reason.
+
 Lanes resolve their tools through `find_tool`, so the conformance test can take a tool away.
 """
 
@@ -17,10 +22,14 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .verdict import NO_SHIP, NOT_RUN, REVIEW, SHIP, build_verdict, combine_verdicts
+
+if TYPE_CHECKING:
+    from .repo_model import RepoModel
 
 LANE_SCHEMA = "sdetkit.lane.v1"
 FINDING_SCHEMA = "sdetkit.finding.v1"
@@ -54,10 +63,37 @@ _LOCATION_SHAPES = (("file", "line"), ("package", "version"), ("command",))
 _TOOL_RUN_FIELDS = ("command", "cwd", "rc", "duration", "stdout", "stderr", "interpreter")
 _ENGINE_FIELDS = ("name", "version", "installed", "install_command")
 
-LaneRunner = Callable[[Path, Path], Mapping[str, Any]]
-"""A lane: called with the project root and an evidence directory outside it."""
 
-LANES: dict[str, LaneRunner] = {}
+@dataclass(frozen=True)
+class LaneContext:
+    """What a lane runs with besides the repository model."""
+
+    root: Path
+    """The project root (resolved)."""
+    evidence_dir: Path
+    """Where the lane keeps its tools' output: outside the project."""
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One lane of the front door (plan 2.1)."""
+
+    id: str
+    applies: Callable[[RepoModel], bool]
+    """Whether the lane has anything to check in this project."""
+    run: Callable[[RepoModel, LaneContext], Mapping[str, Any]]
+    """Run the lane and return its `sdetkit.lane.v1` record."""
+
+
+@dataclass
+class LaneRun:
+    """The records of the lanes that applied, and the ids of those that did not."""
+
+    records: list[dict[str, Any]] = field(default_factory=list)
+    not_applicable: list[str] = field(default_factory=list)
+
+
+LANES: dict[str, Lane] = {}
 
 
 def find_tool(name: str) -> str | None:
@@ -66,12 +102,79 @@ def find_tool(name: str) -> str | None:
     return shutil.which(name)
 
 
-def register_lane(lane_id: str, runner: LaneRunner) -> None:
+def register_lane(lane: Lane) -> None:
     """Add a lane to the front door. It must pass `tests/test_lanes_contract.py` first."""
 
-    if lane_id not in LANE_IDS:
-        raise ValueError(f"unknown lane id {lane_id!r}; choose from: {', '.join(LANE_IDS)}")
-    LANES[lane_id] = runner
+    if lane.id not in LANE_IDS:
+        raise ValueError(f"unknown lane id {lane.id!r}; choose from: {', '.join(LANE_IDS)}")
+    LANES[lane.id] = lane
+
+
+# The engine a lane that could not run names: sdetkit itself.
+_SDETKIT_ENGINE = {
+    "name": "sdetkit",
+    "version": None,
+    "installed": True,
+    "install_command": "python -m pip install --upgrade sdetkit",
+}
+
+
+def _not_run(lane_id: str, evidence_dir: Path, reason: str) -> dict[str, Any]:
+    return build_lane(
+        lane=lane_id,
+        status=LANE_NOT_RUN,
+        engine=_SDETKIT_ENGINE,
+        evidence_dir=evidence_dir,
+        not_run_reason=reason,
+        # The lane's own fault, not the project's: a newer sdetkit may hold the fix.
+        setup_command=str(_SDETKIT_ENGINE["install_command"]),
+    )
+
+
+def run_lanes(root: Path, *, evidence_root: Path | None = None) -> LaneRun:
+    """Run every registered lane that applies to the project at ``root``.
+
+    Evidence goes to ``evidence_root/<lane>``, by default the project's folder in the user's
+    cache (`sdetkit.state_dir`), never into the checkout.
+    """
+
+    from .repo_model import build_repo_model
+    from .state_dir import project_state_dir
+
+    resolved = root.resolve()
+    base = evidence_root if evidence_root is not None else project_state_dir(resolved) / "lanes"
+    model = build_repo_model(resolved)
+    result = LaneRun()
+    for lane_id in LANE_IDS:
+        lane = LANES.get(lane_id)
+        if lane is None:
+            continue
+        evidence_dir = base / lane_id
+        try:
+            applies = bool(lane.applies(model))
+        except Exception as exc:  # a broken lane must not stop the others, or read as passed
+            result.records.append(
+                _not_run(lane_id, evidence_dir, f"the lane could not tell if it applies: {exc!r}")
+            )
+            continue
+        if not applies:
+            result.not_applicable.append(lane_id)
+            continue
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            record = dict(lane.run(model, LaneContext(root=resolved, evidence_dir=evidence_dir)))
+        except Exception as exc:
+            result.records.append(_not_run(lane_id, evidence_dir, f"the lane crashed: {exc!r}"))
+            continue
+        problems = validate_lane(record, project_root=resolved)
+        if record.get("lane") != lane_id:
+            problems.append(f"the record names lane {record.get('lane')!r}, not {lane_id!r}")
+        if problems:
+            reason = "the lane's record broke the contract: " + "; ".join(problems)
+            result.records.append(_not_run(lane_id, evidence_dir, reason))
+            continue
+        result.records.append(record)
+    return result
 
 
 def build_finding(

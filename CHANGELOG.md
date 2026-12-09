@@ -4,6 +4,11 @@
 
 ### Added
 
+- **The lane registry (plan 2.1).**
+  - **A lane** is a `sdetkit.lanes.Lane`: an id, `applies(repo_model)`, and `run(repo_model, ctx)` returning its `sdetkit.lane.v1` record. `ctx` is a `LaneContext` with the project root and an evidence folder outside the project.
+  - **`run_lanes(root)`** builds the repository model once and runs every registered lane that applies, in the plan's order. It returns their records and the ids of the lanes that do not apply. Evidence goes to the project's folder in the user's cache.
+  - **A broken lane never passes.** A lane that crashes, cannot tell whether it applies, or returns a record that breaks the contract or names another lane reads `not_run` with the reason.
+  - **`register_lane`** takes a `Lane`. The conformance test runs each lane through `run(model, ctx)`.
 - **The main help lists the commands of plan 3.6, and nothing else (plan 1.11).** `sdetkit --help` now lists `gate`, `doctor`, `verify`, `investigate`, `flake-hunter`, `security`, `mcp` and `experimental`. The front door `attack` joins it in Phase 2. The other 29 commands move under `sdetkit experimental` and still run under their old names with the experimental stamp. They include `repo`, `init`, `diagnose`, `auto-fix`, `chaos`, `quarantine`, `replay`, `polyglot`, `patch`, `policy`, `inspect`, `apiget` and `maintenance`. So do `verify`'s subcommands other than `change`. `flake-hunter` suggests `sdetkit experimental replay`.
 - **The 35 shallow commands move under `sdetkit experimental` (plan 1.8).** `release`, `kits`, `intelligence`, `review`, `evidence`, `cockpit`, `ship`, `advise` and the rest of plan 2.4's list, with their copies (`verify ship`, `diagnose advise`), leave the main help and print an `experimental:` line on stderr. They still run under their old names. Doctor, gate and diagnosis suggest them as `sdetkit experimental <name>`. `intelligence upgrade-audit` stays unstamped.
 - **`sdetkit experimental <command>`.** A command that has not earned the main help (PRODUCT_PLAN.md 3.6) runs here: the main help leaves it out, `sdetkit experimental --help` lists it, and every run of it, under either name, prints a stamp on stderr saying it is not yet proven against planted defects and is not a verdict (`SDETKIT_EXPERIMENTAL` names it while it runs).
