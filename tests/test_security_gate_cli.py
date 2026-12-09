@@ -247,6 +247,36 @@ def test_security_scan_ignores_uuid_and_hex_digests(tmp_path: Path, capsys) -> N
     assert not any(f.get("rule_id") == "SEC_HIGH_ENTROPY_STRING" for f in findings)
 
 
+def test_security_scan_ignores_upper_snake_constant_names_but_detects_token(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    # A quoted constant name, as in a lazy-import table, is a name, not a secret. sdetkit's own
+    # front door flagged `"ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION"` in src/sdetkit/doctor.py.
+    token = "".join(("AbCdEfGh", "IjKlMnOp", "QrStUvWx", "Yz012345"))
+    mixed = "_".join(("Adaptive", "FAILURE", "bundle", "SCHEMA", "version"))
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text(
+        "MOVED = {\n"
+        '    "ADAPTIVE_FAILURE_BUNDLE_SCHEMA_VERSION": "doctor_base",\n'
+        '    "ENTERPRISE_RERUN_FAILED_COMMAND": "doctor_base",\n'
+        "}\n"
+        f'KEY = "{token}"\n'
+        f'MIXED = "{mixed}"\n',
+        encoding="utf-8",
+    )
+
+    assert _run(["scan", "--root", str(tmp_path), "--format", "json", "--fail-on", "none"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    lines = sorted(
+        item["line"] for item in payload["findings"] if item["rule_id"] == "SEC_HIGH_ENTROPY_STRING"
+    )
+
+    # The token is caught; a name in one case is not; a name in mixed case still reads as a token.
+    assert lines == [5, 6]
+
+
 def test_security_scan_ignores_structured_snake_case_identifier_but_detects_token(
     tmp_path: Path,
     capsys,
