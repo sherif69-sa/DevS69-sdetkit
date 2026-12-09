@@ -127,8 +127,11 @@ def test_the_main_help_lists_the_namespace_but_not_its_commands(
     assert "doctor" in listed
 
 
-def test_every_experimental_name_is_a_real_command() -> None:
-    assert set(cli.EXPERIMENTAL) <= set(cli.COMMANDS) - {"experimental"}
+def test_every_experimental_name_is_a_real_command_or_subcommand() -> None:
+    for name in cli.EXPERIMENTAL:
+        group, _, sub = name.partition(" ")
+        assert group in set(cli.COMMANDS) - {"experimental"}, name
+        assert not sub or sub in cli.SUBCOMMANDS[group], name
 
 
 def test_the_installed_entry_point_runs_the_namespace() -> None:

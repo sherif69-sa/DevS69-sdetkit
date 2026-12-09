@@ -135,9 +135,22 @@ Expected enterprise outputs include:
 - follow-up command hint (`next_pass_command`) for the recommended focused rerun step
 - remediation bundle items for rapid operator follow-up
 
+## Experimental commands
+
+Commands not yet proven against planted defects live under `python -m sdetkit experimental`,
+and `python -m sdetkit experimental --help` lists them. The main help leaves them out. They
+include `release`, `kits`, `intelligence`, `integration`, `forensics`, `review`, `evidence`,
+`report`, `mission-control`, `cockpit`, `radar`, `ship`, `boost`, `advise` and `release-room`,
+and their copies under commands that stay, such as `verify ship` and `diagnose advise`.
+
+Each still runs under its old name, so scripts and workflows keep working, but every run
+prints a line on stderr that starts with `experimental:`. Read its output as a hint, not a
+verdict. `python -m sdetkit intelligence upgrade-audit`, which `doctor --upgrade-audit`
+points to, runs without that line.
+
 ## Command reference
 
-`python -m sdetkit --help` lists every command. Run `python -m sdetkit <command> --help` for its options.
+`python -m sdetkit --help` lists every command that is not experimental. Run `python -m sdetkit <command> --help` for its options.
 
 ### Release confidence
 
@@ -284,7 +297,7 @@ Public kit commands are contract-oriented:
 - stable exit-code lanes (`0` success, `1` policy/contract failure, `2` invalid input/usage)
 
 
-## Boost Scan Engine (advanced but supported)
+## Boost Scan Engine (experimental)
 
 `boost scan` is a deterministic local-only repo intelligence surface that ranks important local signals into one concise operator report.
 

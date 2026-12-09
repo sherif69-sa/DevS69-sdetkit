@@ -17,9 +17,10 @@ This table is sourced from `src/sdetkit/public_surface_contract.py`.
 | Command family | Purpose | Stability tier | First-time adopter default? | Transition-era / legacy-oriented? |
 |---|---|---|---|---|
 | `release-confidence-canonical-path` | Primary first-time product surface for deterministic shipping readiness; one primary outcome (know if a change is ready to ship) and one canonical command path. | Public / stable | Yes | No |
-| `umbrella-kits` | Umbrella kits are fully supported expansion surfaces for release, intelligence, integration, and forensics workflows after the canonical first-time path. | Advanced but supported | No | No |
+| `umbrella-kits` | Kits for release, intelligence, integration, and forensics workflows; moved under `sdetkit experimental` (they still run under their old names, with a stamp on stderr). | Experimental / incubator | No | No |
 | `compatibility-aliases` | Backward-compatible direct lanes preserved for existing automation and muscle memory; visible but secondary for first-time discovery. | Public / stable | No | No |
 | `supporting-utilities-and-automation` | Supporting utilities and automation lanes; useful but intentionally secondary to the canonical public/stable first-time path. | Advanced but supported | No | No |
+| `experimental-namespace` | Commands not yet proven against planted defects: `sdetkit experimental --help` lists them; they still run under their old names, with a stamp on stderr. | Experimental / incubator | No | No |
 | `experimental-transition-lanes` | Transition-era and legacy-oriented lanes retained for compatibility and historical continuity. | Experimental / incubator | No | Yes |
 
 <!-- END:PUBLIC_SURFACE_CONTRACT_TABLE -->

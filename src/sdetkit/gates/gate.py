@@ -1415,7 +1415,7 @@ def _run_release(ns: argparse.Namespace) -> int:
         "steps": steps,
         "ai_assistance": {
             "recommended_review_command": (
-                "python -m sdetkit review . --format operator-json "
+                "python -m sdetkit experimental review . --format operator-json "
                 f"--work-id {request_context['work_id'] or '<work-id>'} "
                 f"--code-scan-json {shown(_code_scan_out(ns, root), root)}"
             ),

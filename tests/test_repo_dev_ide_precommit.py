@@ -45,7 +45,11 @@ def test_precommit_install_dry_run_does_not_write(tmp_path: Path) -> None:
         ["dev", "precommit", "install", str(tmp_path), "--dry-run", "--allow-absolute-path"]
     )
     assert code == 0
-    assert err == ""
+    # `dev` is experimental (plan item 1.8): its stamp is the only line on stderr.
+    assert err.splitlines() == [
+        line for line in err.splitlines() if line.startswith("experimental:")
+    ]
+    assert len(err.splitlines()) == 1
     assert "dry-run" in out
     assert not (tmp_path / ".pre-commit-config.yaml").exists()
 

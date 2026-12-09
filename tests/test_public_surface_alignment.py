@@ -42,10 +42,10 @@ def test_public_command_surface_contract_is_machine_readable_and_stable() -> Non
         "python -m sdetkit gate release",
         "python -m sdetkit doctor",
     ]
-    assert contract["public_stable_front_door_commands"] == ["gate", "doctor", "release"]
-    assert contract["advanced_supported_next_step"] == "python -m sdetkit kits list"
-    assert contract["tier_a_contract_commands"] == ["gate", "doctor", "release"]
-    assert "kits" in contract["tier_b_contract_commands"]
+    assert contract["public_stable_front_door_commands"] == ["gate", "doctor"]
+    assert contract["advanced_supported_next_step"] == "python -m sdetkit experimental --help"
+    assert contract["tier_a_contract_commands"] == ["gate", "doctor"]
+    assert "kits" in contract["experimental_commands"]
     assert "legacy" in contract["best_effort_compatibility_commands"]
     assert contract["root_help_contract"]["detailed_family_inventory"] is False
     assert len(contract["primary_documentation_journeys"]) == 4
@@ -57,7 +57,7 @@ def test_root_help_groups_include_machine_readable_contract_commands() -> None:
     for command in contract["public_stable_front_door_commands"]:
         assert command in help_groups
     assert "gate fast -> gate release -> doctor" in help_groups
-    assert "Tier A (public/stable): gate, doctor, release" in help_groups
+    assert "Tier A (public/stable): gate, doctor" in help_groups
     assert "Compatibility namespace:" in help_groups
     assert "Existing aliases remain available" in help_groups
     assert contract["advanced_supported_next_step"] in help_groups

@@ -25,12 +25,12 @@ PUBLIC_SURFACE_CONTRACT: tuple[CommandFamilyContract, ...] = (
         stability_tier="Public / stable",
         first_time_recommended=True,
         transition_legacy_oriented=False,
-        top_level_commands=("gate", "doctor", "release"),
+        top_level_commands=("gate", "doctor"),
     ),
     CommandFamilyContract(
         name="umbrella-kits",
-        role="Umbrella kits are fully supported expansion surfaces for release, intelligence, integration, and forensics workflows after the canonical first-time path.",
-        stability_tier="Advanced but supported",
+        role="Kits for release, intelligence, integration, and forensics workflows; moved under `sdetkit experimental` (they still run under their old names, with a stamp on stderr).",
+        stability_tier="Experimental / incubator",
         first_time_recommended=False,
         transition_legacy_oriented=False,
         top_level_commands=("kits", "release", "intelligence", "integration", "forensics"),
@@ -41,7 +41,7 @@ PUBLIC_SURFACE_CONTRACT: tuple[CommandFamilyContract, ...] = (
         stability_tier="Public / stable",
         first_time_recommended=False,
         transition_legacy_oriented=False,
-        top_level_commands=("gate", "doctor", "security", "repo", "evidence", "report", "policy"),
+        top_level_commands=("gate", "doctor", "security", "repo", "policy"),
     ),
     CommandFamilyContract(
         name="supporting-utilities-and-automation",
@@ -51,19 +51,52 @@ PUBLIC_SURFACE_CONTRACT: tuple[CommandFamilyContract, ...] = (
         transition_legacy_oriented=False,
         top_level_commands=(
             "repo",
-            "dev",
             "maintenance",
-            "ci",
             "triage-ci",
-            "kv",
             "inspect",
-            "review",
             "apiget",
             "cassette-get",
             "patch",
             "ops",
-            "notify",
+        ),
+    ),
+    CommandFamilyContract(
+        name="experimental-namespace",
+        role="Commands not yet proven against planted defects: `sdetkit experimental --help` lists them; they still run under their old names, with a stamp on stderr.",
+        stability_tier="Experimental / incubator",
+        first_time_recommended=False,
+        transition_legacy_oriented=False,
+        top_level_commands=(
+            "adaptive",
+            "adoption",
+            "adoption-proof-recommendations",
+            "adoption-repo-topology",
+            "advise",
             "boost",
+            "ci",
+            "cockpit",
+            "contract",
+            "dev",
+            "evidence",
+            "example",
+            "fit",
+            "index",
+            "inspect-compare",
+            "inspect-project",
+            "kv",
+            "mission-control",
+            "notify",
+            "radar",
+            "readiness",
+            "release-room",
+            "report",
+            "review",
+            "scan",
+            "serve",
+            "shadow",
+            "ship",
+            "slo",
+            "trend",
         ),
     ),
     CommandFamilyContract(
@@ -101,7 +134,9 @@ def render_root_help_groups() -> str:
 
     contract = load_public_command_surface_contract()
     canonical = _string_list(contract.get("canonical_first_path"))
-    next_step = str(contract.get("advanced_supported_next_step", "python -m sdetkit kits list"))
+    next_step = str(
+        contract.get("advanced_supported_next_step", "python -m sdetkit experimental --help")
+    )
     tier_a = _string_list(contract.get("tier_a_contract_commands"))
     tier_b = _string_list(contract.get("tier_b_contract_commands"))
     compatibility = _string_list(contract.get("best_effort_compatibility_commands"))

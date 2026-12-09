@@ -870,7 +870,8 @@ def test_cli_review_repo_skips_empty_json_file(tmp_path: Path) -> None:
     )
 
     assert run.returncode in {0, 2}
-    assert run.stderr == ""
+    # `review` is experimental (plan item 1.8): its stamp is the only line on stderr.
+    assert [line[:13] for line in run.stderr.splitlines()] == ["experimental:"]
     payload = json.loads(run.stdout)
     assert payload["workflow"] == "review"
     assert payload["path"].endswith("repo")

@@ -304,7 +304,7 @@ def _diagnosis_from_adaptive_failure_bundle(
             f"safe_to_auto_fix={str(safe_to_auto_fix).lower()}",
         ],
         "proof_commands": [
-            "python -m sdetkit mission-control summarize --bundle build/mission-control/mission-control.json",
+            "python -m sdetkit experimental mission-control summarize --bundle build/mission-control/mission-control.json",
         ],
         "prescriptions": [
             {
@@ -316,7 +316,7 @@ def _diagnosis_from_adaptive_failure_bundle(
                 "severity": severity,
                 "priority": 92 if severity == "high" else 70,
                 "verification_commands": [
-                    "python -m sdetkit mission-control summarize --bundle build/mission-control/mission-control.json",
+                    "python -m sdetkit experimental mission-control summarize --bundle build/mission-control/mission-control.json",
                 ],
             }
         ],
