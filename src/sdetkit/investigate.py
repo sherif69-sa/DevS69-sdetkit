@@ -4,6 +4,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import shlex
 import sys
 from collections import defaultdict
@@ -20,6 +21,7 @@ from sdetkit.failure_vector_adapters import (
 )
 from sdetkit.index import IGNORED_DIRS
 from sdetkit.investigation_evidence import build_investigation_evidence
+from sdetkit.verdict import build_verdict
 
 FAILURE_SCHEMA_VERSION = "sdetkit.investigate.failure.v1"
 REPO_SCHEMA_VERSION = "sdetkit.investigate.repo.v1"
@@ -655,110 +657,167 @@ def _command(*parts: str) -> str:
     return shlex.join(parts)
 
 
-def _classify_log_issue(log_text: str, *, log_file: str) -> tuple[str, str, float, str, str, str]:
-    """Deterministically map a failure log into an operational category.
+_SHORT_SUMMARY = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$")
+_EXCEPTION_LINE = re.compile(
+    r"^(?:E\s+)?((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|timeout|Timeout))"
+    r"(?::\s?(.*))?$"
+)
+_RESULT_LINE = re.compile(r"\b(\d+) (passed|failed|errors?)\b")
+_RESULT_TIMING = re.compile(r"\bin \d+(?:\.\d+)?s\b")
+_FRAME_LINE = re.compile(r"^(?:>\s+|\s{4,})(\S.*)$")
 
-    The command is one `sdetkit` accepts. A fix that no command applies (freezing a
-    clock, a schema migration) is the recommended action, for a person to make.
+_RACE_EXCEPTIONS = frozenset(
+    {
+        "TimeoutError",
+        "timeout",
+        "ConnectionError",
+        "ConnectionRefusedError",
+        "ConnectionResetError",
+        "BrokenPipeError",
+        "ReadTimeout",
+        "ConnectTimeout",
+    }
+)
+_DATABASE_EXCEPTIONS = frozenset({"OperationalError", "ProgrammingError", "IntegrityError"})
+
+
+def parse_test_log(log_text: str) -> dict[str, Any]:
+    """The test result a log states: its failures, and whether it shows a passing run.
+
+    Read from structure only: pytest's short summary (`FAILED path::test - Exc: msg`),
+    its `E   Exc: msg` lines, plain tracebacks, and the final result counts. A word
+    elsewhere in the log (a captured warning that mentions KeyError) is not a failure.
     """
-    lower = log_text.lower()
-    investigate_log = _command("sdetkit", "investigate", "failure", "--log", log_file)
 
-    if any(
-        k in lower
-        for k in (
-            "deadlock",
-            "thread",
-            "concurrency",
-            "socket.timeout",
-            "connection refused",
-            "econnreset",
-        )
-    ):
+    lines = log_text.splitlines()
+    failures: list[dict[str, str]] = []
+    exceptions: list[tuple[str, str, str]] = []
+    frame = ""
+    in_traceback = False
+    for raw in lines:
+        line = raw.rstrip()
+        if line.startswith("Traceback (most recent call last):"):
+            in_traceback = True
+            continue
+        frame_match = _FRAME_LINE.match(line)
+        if frame_match and not line.lstrip().startswith("File "):
+            frame = frame_match.group(1)
+        is_pytest_e = line.startswith("E ")
+        if in_traceback or is_pytest_e:
+            exc = _EXCEPTION_LINE.match(line)
+            if exc and (is_pytest_e or not line.startswith(" ")):
+                exceptions.append((exc.group(1), (exc.group(2) or "").strip(), frame))
+                in_traceback = False
+                frame = ""
+        summary = _SHORT_SUMMARY.match(line)
+        if summary:
+            detail = (summary.group(2) or "").strip()
+            exc = _EXCEPTION_LINE.match(detail)
+            failures.append(
+                {
+                    "test": summary.group(1),
+                    "exception": exc.group(1) if exc else "",
+                    "message": (exc.group(2) or "").strip() if exc else detail,
+                    "frame": "",
+                }
+            )
+
+    # Frames come from the traceback blocks, in the same order as the summary lines.
+    for index, failure in enumerate(failures):
+        for exc_type, message, exc_frame in exceptions[index:]:
+            if not failure["exception"] or exc_type == failure["exception"]:
+                failure["exception"] = failure["exception"] or exc_type
+                failure["message"] = failure["message"] or message
+                failure["frame"] = exc_frame
+                break
+    if not failures:
+        failures = [
+            {"test": "", "exception": exc_type, "message": message, "frame": exc_frame}
+            for exc_type, message, exc_frame in exceptions
+        ]
+
+    counts = {"passed": 0, "failed": 0, "errors": 0}
+    saw_result = False
+    for line in lines:
+        if not _RESULT_TIMING.search(line):
+            continue
+        found = _RESULT_LINE.findall(line)
+        if not found:
+            continue
+        saw_result = True
+        for number, word in found:
+            key = "errors" if word.startswith("error") else word
+            counts[key] = int(number)
+    if not failures and (counts["failed"] or counts["errors"]):
+        failures = [
+            {
+                "test": "",
+                "exception": "",
+                "message": f"{counts['failed']} failed, {counts['errors']} errors",
+                "frame": "",
+            }
+        ]
+    passed_run = saw_result and not failures and counts["passed"] > 0
+    return {
+        "failures": failures,
+        "counts": counts,
+        "passed_run": passed_run,
+        "readable": bool(failures) or passed_run,
+    }
+
+
+def _classify_failure(
+    failure: dict[str, str], *, log_file: str
+) -> tuple[str, float, str, str, str]:
+    """(category, confidence, evidence, action, command) from a parsed failure's exception."""
+
+    investigate_log = _command("sdetkit", "investigate", "failure", "--log", log_file)
+    exc_type = failure.get("exception", "")
+    short = exc_type.rsplit(".", 1)[-1]
+    message = failure.get("message", "")
+    frame = failure.get("frame", "")
+    evidence = f"{exc_type}: {message}".strip(": ") if exc_type else message
+    if frame:
+        evidence = f"{evidence} (at `{frame}`)"
+    evidence = evidence or "A test failed"
+
+    if short in _RACE_EXCEPTIONS:
         return (
             CATEGORY_CONCURRENCY_RACE,
-            "BLOCKER",
-            0.94,
-            "Thread deadlock, unmanaged socket collision, or race condition detected in execution log",
-            "Wrap shared state in synchronization primitives or bind sockets to ephemeral port 0.",
+            0.9,
+            evidence,
+            "Bind sockets to ephemeral port 0, or mock the network the test reaches.",
             _command("sdetkit", "chaos", "--profile", "race"),
         )
-
-    if any(
-        k in lower
-        for k in (
-            "datetime.now",
-            "time.sleep",
-            "timestamp",
-            "clock",
-            "freeze_time",
-            "sleepy",
-        )
-    ):
-        return (
-            CATEGORY_UNMOCKED_CLOCK_FLAKE,
-            "BLOCKER",
-            0.96,
-            "Unmocked wall-clock query or arbitrary sleep causing timing drift and assertion race",
-            "Inject frozen clock fixture or pass explicit timestamp parameter.",
-            # Injected latency shows a test that depends on timing; freezing the clock is by hand.
-            _command("sdetkit", "chaos", "--profile", "latency"),
-        )
-
-    if any(
-        k in lower
-        for k in (
-            "no such column",
-            "table already exists",
-            "destructive migration",
-            "syntax error in sql",
-        )
-    ):
+    if short in _DATABASE_EXCEPTIONS:
         return (
             CATEGORY_DESTRUCTIVE_MIGRATION,
-            "BLOCKER",
-            0.97,
-            "Destructive SQL migration or breaking schema modification detected",
+            0.9,
+            evidence,
             "Apply expand-contract migration pattern; deprecate columns before dropping.",
             investigate_log,
         )
-
-    if any(
-        k in lower
-        for k in (
-            "keyerror",
-            "missing environment",
-            "environ",
-            "getenv",
-            "secret",
-        )
-    ):
+    if short == "KeyError" and ("environ" in frame or "getenv" in frame):
         return (
             CATEGORY_CONFIG_PARITY_GAP,
-            "BLOCKER",
             0.93,
-            "Missing environment variable or configuration parity gap between code and deploy templates",
-            "Add missing environment variable key to .env.example or deployment manifests.",
-            # doctor has no check for environment variables; the log names the missing key.
+            evidence,
+            "Add the missing environment variable to .env.example or the deployment manifests.",
             investigate_log,
         )
-
-    if any(k in lower for k in ("assertionerror", "mutant", "unasserted")):
+    if short == "AssertionError":
         return (
             CATEGORY_ASSERTION_BLIND_SPOT,
-            "HIGH",
             0.89,
-            "Assertion failure or untested branch condition",
-            "Strengthen test assertions to verify return state and side effects.",
+            evidence,
+            "Read the assertion's expected and actual values, then fix the code or the test.",
             "sdetkit verify mutation",
         )
-
     return (
         CATEGORY_ASSERTION_BLIND_SPOT,
-        "HIGH",
         0.85,
-        "Test failure occurred without matching known anti-pattern signature",
-        "Inspect test traceback and assert expected invariants.",
+        evidence,
+        "Inspect the test traceback and assert the expected invariants.",
         investigate_log,
     )
 
@@ -775,32 +834,51 @@ def run_operational_advisor(
     raw_suggestions: list[dict[str, Any]] = []
 
     # 1. Inspect log_path if provided
+    reasons: list[str] = []
+    log_result: dict[str, Any] | None = None
     if log_path:
         lp = Path(log_path)
         if not lp.is_absolute():
             lp = resolved_root / lp
-        if lp.is_file():
-            try:
-                log_content = lp.read_text(encoding="utf-8", errors="replace")
-                inside_root = lp.is_relative_to(resolved_root)
-                # The command needs a path that opens the log, not just its name.
-                log_file = lp.relative_to(resolved_root).as_posix() if inside_root else str(lp)
-                cat, sev, conf, ev, act, cmd = _classify_log_issue(log_content, log_file=log_file)
-                rel_loc = str(lp.relative_to(resolved_root) if inside_root else lp.name)
+        try:
+            log_content = lp.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            reasons.append(f"the log {lp.name} could not be read ({type(exc).__name__})")
+        else:
+            inside_root = lp.is_relative_to(resolved_root)
+            # The command needs a path that opens the log, not just its name.
+            log_file = lp.relative_to(resolved_root).as_posix() if inside_root else str(lp)
+            rel_loc = str(lp.relative_to(resolved_root) if inside_root else lp.name)
+            log_result = parse_test_log(log_content)
+            for failure in log_result["failures"][:10]:
+                cat, conf, ev, act, cmd = _classify_failure(failure, log_file=log_file)
                 raw_suggestions.append(
                     {
                         "category": cat,
-                        "severity": sev,
+                        # A failing test blocks a release, whatever its exception.
+                        "severity": "BLOCKER",
                         "confidence": conf,
-                        "location": rel_loc,
+                        "location": failure.get("test") or rel_loc,
                         "evidence": ev,
                         "recommended_action": act,
                         "exact_command": cmd,
                     }
                 )
-            except OSError:
-                # Log file unreadable or deleted; continue with other signal inspections.
-                pass
+            if not log_result["readable"]:
+                reasons.append(f"the log {lp.name} holds no test result advise can read")
+                raw_suggestions.append(
+                    {
+                        "category": CATEGORY_ASSERTION_BLIND_SPOT,
+                        "severity": "LOW",
+                        "confidence": 0.5,
+                        "location": rel_loc,
+                        "evidence": "No test summary, FAILED line or traceback in the log",
+                        "recommended_action": "Save the test runner's full output, then advise again.",
+                        "exact_command": _command(
+                            "sdetkit", "investigate", "failure", "--log", log_file
+                        ),
+                    }
+                )
 
     # 2. Inspect target or tests for AST smells
     tests_to_check: list[Path] = []
@@ -955,16 +1033,33 @@ def run_operational_advisor(
         s["rank"] = i
 
     highest_sev = ranked_suggestions[0]["severity"] if ranked_suggestions else "LOW"
-    if any(s["severity"] == "BLOCKER" for s in ranked_suggestions):
+    blockers = [s for s in ranked_suggestions if s["severity"] == "BLOCKER"]
+    if blockers:
         verdict = "NO_SHIP"
+        reasons[:0] = [f"{s['location']}: {s['evidence']}" for s in blockers]
+    elif log_path and (log_result is None or not log_result["readable"]):
+        # A log was named and it shows no test result: nothing was proved either way.
+        verdict = "NOT_RUN"
     elif ranked_suggestions:
         verdict = "REVIEW"
-    else:
+        reasons.append(f"{len(ranked_suggestions)} finding(s) to review")
+    elif log_result is not None and log_result["passed_run"]:
         verdict = "SHIP"
+        reasons.append(f"the log shows a passing run ({log_result['counts']['passed']} passed)")
+    else:
+        verdict = "NOT_RUN"
+        reasons.append("no failure log or other evidence; pass --log with a test run's output")
+    next_action = str(ranked_suggestions[0]["exact_command"]) if ranked_suggestions else ""
+    if verdict == "NOT_RUN" and not log_path:
+        next_action = "sdetkit advise --log <test output>"
 
     return {
         "schema_version": ADVISE_SCHEMA_VERSION,
         "verdict": verdict,
+        "reasons": reasons,
+        "shared_verdict": build_verdict(
+            source="advise", decision=verdict, reasons=reasons, next_action=next_action
+        ),
         "mode": "OFFLINE_DETERMINISTIC",
         "total_suggestions": len(ranked_suggestions),
         "highest_severity": highest_sev,
@@ -974,7 +1069,7 @@ def run_operational_advisor(
 
 def render_advisor_markdown(report: dict[str, Any]) -> str:
     """Render structured Markdown action cards from advisor report."""
-    verdict = report.get("verdict", "SHIP")
+    verdict = report.get("verdict", "NOT_RUN")
     total = report.get("total_suggestions", 0)
     sev = report.get("highest_severity", "LOW")
     suggestions = report.get("suggestions", [])
@@ -988,11 +1083,12 @@ def render_advisor_markdown(report: dict[str, Any]) -> str:
         "",
     ]
 
+    for reason in report.get("reasons", []):
+        lines.append(f"- {reason}")
+    if report.get("reasons"):
+        lines.append("")
     if not suggestions:
-        lines.append(
-            "No operational defects or quality regressions detected. Repository is release ready.\n"
-        )
-        return "\n".join(lines)
+        return "\n".join(lines).strip() + "\n"
 
     lines.append("### Prescriptive Action Cards\n")
     for s in suggestions:
@@ -1024,7 +1120,7 @@ def render_advisor_markdown(report: dict[str, Any]) -> str:
 
 def render_advisor_text(report: dict[str, Any]) -> str:
     """Render concise plain-text summary of advisor findings."""
-    verdict = report.get("verdict", "SHIP")
+    verdict = report.get("verdict", "NOT_RUN")
     total = report.get("total_suggestions", 0)
     sev = report.get("highest_severity", "LOW")
     suggestions = report.get("suggestions", [])
@@ -1036,6 +1132,8 @@ def render_advisor_text(report: dict[str, Any]) -> str:
         lines.append(
             f"  #{s.get('rank')}: [{s.get('severity')}] {s.get('category')} at {s.get('location')} -> {s.get('exact_command')}"
         )
+    if not suggestions:
+        lines.extend(f"  {reason}" for reason in report.get("reasons", []))
     return "\n".join(lines) + "\n"
 
 
