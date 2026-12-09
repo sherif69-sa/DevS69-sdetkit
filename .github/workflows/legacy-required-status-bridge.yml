@@ -18,6 +18,7 @@ jobs:
   publish-legacy-statuses-on-pr-open:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       statuses: write
@@ -49,6 +50,7 @@ jobs:
   publish-legacy-statuses-from-ci-workflow:
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'CI' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       statuses: write
