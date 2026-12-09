@@ -18,16 +18,21 @@ from sdetkit import repo_scan
 from sdetkit.gates import security_gate
 
 AWS_KEY = "AKIA" + "Q7XK2MPL4ZRW9TBN"
+
+
+def _join(*pieces: str) -> str:
+    # Pieces short enough that no line here reads as a high-entropy token to `repo check`.
+    return "".join(pieces)
+
+
 SAMPLES = {
     "Potential AWS access key": f'aws_key = "{AWS_KEY}"',
     "Potential AWS secret key": "aws_secret_access_key = "
-    + "wJalrXUtnFEMIK7MDENGbPxRfiCY"
-    + "9k3QzT1vB2nX",
-    "Potential GitHub token": "token: " + "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+    + _join("wJalrXUtnF", "EMIK7MDENG", "bPxRfiCY9k", "3QzT1vB2nX"),
+    "Potential GitHub token": "token: "
+    + _join("ghp_", "a1B2c3D4e5", "F6g7H8i9J0", "k1L2m3N4o5", "P6q7R8"),
     "Potential GitHub fine-grained token": "GH="
-    + "github_pat_"
-    + "11ABCDEFG0aBcDeFgHiJkL_"
-    + "mNoPqRsTuVwXyZ0123456789abcdefghij",
+    + _join("github_pat_", "11ABCDEFG0", "aBcDeFgHiJ", "kL_mNoPqRs", "TuVwXyZ012", "3456789abc"),
     "Potential PEM private key (RSA)": "-----BEGIN " + "RSA PRIVATE KEY-----",
     "Potential PEM private key (EC)": "-----BEGIN " + "EC PRIVATE KEY-----",
     "Potential PEM private key (OpenSSH)": "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
