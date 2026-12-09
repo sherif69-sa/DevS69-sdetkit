@@ -29,6 +29,7 @@ PLANTED = {"tests/test_math.py": "def test_add():\n    assert 2 + 2 == 5\n"}
 # The defect each lane must catch (plan 3.8), when it is not a failing test. Credentials are
 # assembled at run time, so this file holds none.
 PLANTED_FOR = {
+    "dependencies": {**CLEAN, "requirements.txt": "idna==3.10\nreqeusts==2.0.0\n"},
     "code_security": {
         **CLEAN,
         "web/config.js": "const k = '" + "AKIA" + "Q7XK2MPL" + "4ZRW9TBN';\n",
