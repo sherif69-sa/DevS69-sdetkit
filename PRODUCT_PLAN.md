@@ -775,7 +775,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.6 #8 no writes into the project | done | #2626 |
 | 1.12 #19 run the tests the way the project runs them | done | #2617 |
 | 1.7 experimental namespace | done | #2625 |
-| 1.8 move the shallow commands | done | (this PR) |
+| 1.8 move the shallow commands | done | #2627 |
 | 1.9 unhook sdetkit-only checks | open | |
 | 1.10 collapse duplicates | open | |
 | 1.11 honest help texts and main help list | open | |
