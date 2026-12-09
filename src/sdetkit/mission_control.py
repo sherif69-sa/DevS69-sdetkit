@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .state_dir import project_state_dir
 from .verdict import REVIEW, SHIP, build_verdict, normalize_decision, verdict_from_output
 
 SCHEMA_VERSION = "1"
@@ -59,7 +60,8 @@ def _git_dirty(repo: Path) -> bool:
 
 
 def _default_ledger_path(repo: Path) -> Path:
-    return repo / ".sdetkit" / "runs" / "mission-control-runs.jsonl"
+    # In the project's state folder in the user's cache, not the project (finding #8).
+    return project_state_dir(repo) / "runs" / "mission-control-runs.jsonl"
 
 
 def _command_steps() -> list[dict[str, Any]]:
@@ -1705,7 +1707,11 @@ def write_report(
 
 def _run(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
-    out_dir = Path(args.out_dir).resolve()
+    out_dir = (
+        Path(args.out_dir).resolve()
+        if args.out_dir
+        else project_state_dir(repo) / "mission-control"
+    )
     ledger_path = None
     if not bool(args.no_ledger):
         if args.ledger_path:
@@ -1927,7 +1933,7 @@ def _history(args: argparse.Namespace) -> int:
 
 def _report(args: argparse.Namespace) -> int:
     bundle_path = Path(args.bundle)
-    out_path = Path(args.out)
+    out_path = Path(args.out) if args.out else bundle_path.parent / "report.md"
 
     try:
         bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
@@ -1961,7 +1967,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="Write mission-control.json and mission-control.md")
     run.add_argument("--repo", default=".")
-    run.add_argument("--out-dir", default="build/mission-control")
+    run.add_argument(
+        "--out-dir",
+        default="",
+        help="Where the bundle is written (default: the project's folder in the user's cache)",
+    )
     run.add_argument("--execute", action="store_true")
     run.add_argument("--include-release", action="store_true")
     run.add_argument("--timeout-seconds", type=int, default=60)
@@ -1988,7 +1998,11 @@ def build_parser() -> argparse.ArgumentParser:
     report = sub.add_parser("report", help="Write a Markdown release brief from a bundle")
     report.add_argument("--bundle", required=True)
     report.add_argument("--history", default="")
-    report.add_argument("--out", default="build/mission-control/report.md")
+    report.add_argument(
+        "--out",
+        default="",
+        help="Where the brief is written (default: report.md beside the bundle)",
+    )
     report.set_defaults(func=_report)
 
     return parser

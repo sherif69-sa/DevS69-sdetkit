@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,10 @@ else:
 # repository would start this whole suite again. Doctor sets this variable for the tools it runs
 # for the same reason; tests of the tool runs remove it.
 os.environ["SDETKIT_DOCTOR_NO_TOOLS"] = "1"
+# What SDETKit keeps about a project goes to the user's cache (sdetkit.state_dir); the suite
+# keeps it in one temporary folder instead, never in the real cache; each project path still
+# gets its own folder there.
+os.environ.setdefault("SDETKIT_CACHE_DIR", tempfile.mkdtemp(prefix="sdetkit-cache-"))
 
 from sdetkit.test_bootstrap import build_test_bootstrap_report  # noqa: E402
 

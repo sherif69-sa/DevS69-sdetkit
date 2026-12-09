@@ -262,6 +262,7 @@ module = [
   "sdetkit.repo_precommit",
   "sdetkit.repo_render",
   "sdetkit.repo_scan",
+  "sdetkit.state_dir",
   "sdetkit.suite_readers",
   "sdetkit.tool_readers",
 ]
