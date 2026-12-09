@@ -21,7 +21,8 @@ _GIT = ["git", "-c", "user.email=planted@example.com", "-c", "user.name=planted"
 # No [project] table: the project needs no install, so `gate fast` runs its tests directly.
 _PYPROJECT = (
     '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n\n'
-    '[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\nfiles = ["src"]\n'
+    '[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\nfiles = ["src"]\n\n'
+    "[tool.coverage.report]\nfail_under = 90\n"
 )
 _SOURCE = "def add(a: int, b: int) -> int:\n    return a + b\n"
 _CONFTEST = (
@@ -73,6 +74,8 @@ class Defect:
     rule_prefix: str = ""
     covered: bool = True
     why_not: str = ""
+    # Planted as an uncommitted change on top of the clean commit (the change under review).
+    uncommitted: bool = False
 
 
 def _remove(name: str) -> Callable[[Path], None]:
@@ -137,13 +140,25 @@ DEFECTS: tuple[Defect, ...] = (
         "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
         rule_prefix="doctor.ci_workflows",
     ),
+    Defect(
+        "weakened_assertion", "test integrity", "test_integrity",
+        lambda r: _write(r, "tests/test_add.py", _TEST.replace("assert add(2, 2) == 4", "assert add(2, 2)")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened", uncommitted=True,
+    ),
+    Defect(
+        "skipped_test", "test integrity", "test_integrity",
+        lambda r: _write(r, "tests/test_add.py", "import pytest\n\n" + _TEST.replace(
+            "def test_add", "@pytest.mark.skip(reason='later')\ndef test_add")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.skip_added", uncommitted=True,
+    ),
+    Defect(
+        "lowered_threshold", "test integrity", "test_integrity",
+        lambda r: _write(r, "pyproject.toml", (r / "pyproject.toml").read_text(encoding="utf-8")
+                         .replace("fail_under = 90", "fail_under = 10")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.coverage_threshold_lowered",
+        uncommitted=True,
+    ),
     # Not caught today: each names the lane or gap that will catch it.
-    Defect("weakened_assertion", "test integrity", "test_integrity", None, covered=False,
-           why_not="the test_integrity lane is in review (#2642)"),
-    Defect("skipped_test", "test integrity", "test_integrity", None, covered=False,
-           why_not="the test_integrity lane is in review (#2642)"),
-    Defect("lowered_threshold", "test integrity", "test_integrity", None, covered=False,
-           why_not="the test_integrity lane is in review (#2642)"),
     Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
            why_not="no flakiness lane yet"),
     Defect("secret_in_git_history", "code security", "code_security", None, covered=False,
@@ -160,11 +175,15 @@ def build(root: Path, defect: Defect | None) -> Path:
 
     root.mkdir(parents=True)
     _base(root)
-    if defect is not None:
-        if defect.plant is None:
-            raise ValueError(f"{defect.id} is not planted yet: {defect.why_not}")
+    if defect is not None and defect.plant is None:
+        raise ValueError(f"{defect.id} is not planted yet: {defect.why_not}")
+    if defect is not None and not defect.uncommitted:
+        assert defect.plant is not None
         defect.plant(root)
     subprocess.run([*_GIT, "init", "-q", "-b", "main"], cwd=root, check=True)
     subprocess.run([*_GIT, "add", "-A"], cwd=root, check=True)
     subprocess.run([*_GIT, "commit", "-qm", "planted"], cwd=root, check=True)
+    if defect is not None and defect.uncommitted:
+        assert defect.plant is not None
+        defect.plant(root)
     return root.resolve()

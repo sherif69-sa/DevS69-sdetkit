@@ -5,6 +5,7 @@
 ### Added
 
 - **sdetkit checks itself with its own front door (plan 3.9, rule 8).** A new `Front door` workflow runs `sdetkit attack` on every pull request and every push to main. It writes the report to the run summary, keeps `attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN; REVIEW passes, with its findings in the summary. It is not a required check yet. `docs/contracts/required-checks.v1.json` now lists `Record qualification verdict`, which #2647 made required, and the workflow topology lists the new workflow.
+- **The `test_integrity` lane (plan 2.2).** When the project has an uncommitted change, it runs `sdetkit verify change --working-tree` and reads the report. FAILED reads `failed` with its blocking findings as blockers, REVIEW reads `review`, VERIFIED reads `passed` with its notes as minor findings, and NOT_RUN reads `not_run` with the reason. With no uncommitted change it does not apply. The planted-defect matrix now plants a loosened assertion, an added skip and a lowered coverage threshold as uncommitted changes, and the lane catches all three: 14 of 18.
 - **`sdetkit attack`, the front door (plan 2.3).** It runs every registered lane that applies (`--lane` to pick some), merges their records by plan 3.3's rule into one `sdetkit.verdict.v1` verdict with `lanes`, `not_tested`, `surviving_mutants` and `not_applicable`, and writes one report (text, `--format md` or `--format json`):
   1. the verdict;
   2. the problems ranked blocker, major and minor, each with its evidence, fix and verify command;
