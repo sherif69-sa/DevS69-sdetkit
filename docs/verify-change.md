@@ -48,6 +48,7 @@ example files are created in a temporary directory and removed on exit.
 | --- | --- | --- |
 | The patch applies to the base | `verify change error: the patch does not apply` | exit 2 |
 | A test that passed on the base fails on the change, or a new test fails | regressions, new failures | `FAILED` |
+| The change adds a credential with a fixed shape (an AWS access key, a GitHub token or a private key), whatever the tests say. The finding names the file, line and kind, never the key; a key already in the file before the change does not count, and a name such as `password = ...` is not a key | `credential_added` | `FAILED` |
 | A test that existed on the base is gone (by name, and by what pytest ran) | `tests_removed`, missing tests | `REVIEW` |
 | A test was renamed or moved to another test file with its body, arguments and decorators unchanged | `tests_renamed` (not counted as removed or missing) | note only |
 | A test that checked something now asserts nothing (asserting a constant such as `True` counts as nothing) | `assertions_removed` | `REVIEW` |
