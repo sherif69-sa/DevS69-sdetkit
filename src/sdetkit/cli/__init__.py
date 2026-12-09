@@ -588,6 +588,7 @@ DEPRECATED_ALIASES: dict[str, str] = {
     "verify genome": "genome",
     "verify heal": "auto-fix --verify",
     "heal": "auto-fix --verify",
+    "triage-ci": "investigate failure",
     "verify impact": "test-impact",
     "verify mocks": "mocks",
     "verify perf": "perf",

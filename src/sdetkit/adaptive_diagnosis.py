@@ -180,7 +180,7 @@ MATRIX_FAMILIES = (
         ("ci-exit-code", "failed-steps"),
         ("exit code", "failed_steps", "workflow"),
         "Open the first failed CI step and map it back to the local proof command.",
-        "python -m sdetkit triage-ci --log <ci-log> --format json",
+        "python -m sdetkit investigate failure --log <ci-log>",
         "high",
     ),
     FailureMatrixFamily(

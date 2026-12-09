@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from sdetkit import adaptive_diagnosis, adaptive_failure_bundle
+from sdetkit import adaptive_diagnosis, adaptive_failure_bundle, ci_failure_triage
 from sdetkit.boost import build_scan
 from sdetkit.failure_vector_adapters import (
     FailureVectorAdapterResult,
@@ -491,6 +491,26 @@ def render_failure_markdown(payload: dict[str, Any]) -> str:
         for command in proof:
             lines.append(str(command))
         lines.append("```")
+
+    triage = payload.get("triage")
+    if isinstance(triage, dict):
+        lines.extend(
+            [
+                "",
+                "## Triage",
+                "",
+                f"- classification: **{triage.get('classification', 'unknown')}**",
+                f"- actual failure: `{triage.get('actual_failure', 'none')}`",
+            ]
+        )
+        owners = triage.get("likely_owner_files") or []
+        if owners:
+            lines.append("- likely owner files: " + ", ".join(f"`{o}`" for o in owners))
+        for noise in triage.get("noise_to_ignore") or []:
+            lines.append(f"- ignore: {noise}")
+        commands = triage.get("verification_commands") or []
+        if commands:
+            lines.append("- reproduce: " + ", ".join(f"`{c}`" for c in commands))
 
     key = str(payload.get("memory_lookup_key", "")).strip()
     if key:
@@ -1250,6 +1270,11 @@ def main(argv: list[str] | None = None) -> int:
                 _payload_for_failure(log_text),
                 log_path=args.log,
                 out_dir=args.failure_bundle_out_dir or None,
+            )
+            # What `triage-ci` reported: the first failure, its owner files, the noise to
+            # ignore and the command that reproduces it (plan item 1.10).
+            payload["triage"] = ci_failure_triage.as_payload(
+                ci_failure_triage.build_triage_report(log_text)
             )
             rendered = (
                 json.dumps(payload, indent=2, sort_keys=True) + "\n"
