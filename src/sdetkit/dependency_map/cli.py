@@ -47,7 +47,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args_list = args_list[1:]
         return blast_radius_main(args_list)
     parser = argparse.ArgumentParser(
-        prog="sdetkit verify impact",
+        prog="sdetkit test-impact",
         description="Predict and select impacted tests via AST dependency graph traversal.",
     )
     parser.add_argument(

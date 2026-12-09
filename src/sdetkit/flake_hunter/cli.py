@@ -66,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return quarantine_main(args_list)
 
     parser = argparse.ArgumentParser(
-        prog="sdetkit verify flake",
+        prog="sdetkit flake-hunter",
         description="Hunt flaky tests, prove test non-determinism, and measure duration variance.",
     )
     parser.add_argument(

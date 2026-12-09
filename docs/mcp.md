@@ -112,7 +112,7 @@ The tool safely separates deterministic mechanical errors (which can be auto-rem
 
 ### `hunt_flakes`
 
-Runs `sdetkit verify flake` to stress-test target tests over multiple randomized iterations, proving non-determinism, computing flake rates, and capturing execution duration variance and timing anomalies.
+Runs `sdetkit flake-hunter` to stress-test target tests over multiple randomized iterations, proving non-determinism, computing flake rates, and capturing execution duration variance and timing anomalies.
 
 | Argument | What it does |
 | --- | --- |
@@ -126,7 +126,7 @@ The tool returns a verdict (`deterministic`, `flaky`, or `broken`), flake rate p
 
 ### `select_impacted_tests`
 
-Runs `sdetkit verify impact` to analyze changed files using AST dependency graph traversal. It selects the minimal set of directly and transitively impacted tests, allowing agents and developers to bypass unimpacted test files and drastically accelerate verification cycles.
+Runs `sdetkit test-impact` to analyze changed files using AST dependency graph traversal. It selects the minimal set of directly and transitively impacted tests, allowing agents and developers to bypass unimpacted test files and drastically accelerate verification cycles.
 
 | Argument | What it does |
 | --- | --- |
@@ -166,7 +166,7 @@ The tool outputs structured JSON and formatted markdown reporting the blast radi
 
 ### `heal_workspace`
 
-Runs `sdetkit heal` to autonomously diagnose errors, apply verified AST-guarded mechanical fixes (formatting drift, ruff lint), isolate proven flaky tests into quarantine, and run impact-guided verification tests to restore repository health.
+Runs `sdetkit auto-fix --verify` (formerly `sdetkit heal`) to autonomously diagnose errors, apply verified AST-guarded mechanical fixes (formatting drift, ruff lint), isolate proven flaky tests into quarantine, and run impact-guided verification tests to restore repository health.
 
 | Argument | What it does |
 | --- | --- |

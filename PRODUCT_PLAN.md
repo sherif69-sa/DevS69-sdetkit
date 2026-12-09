@@ -777,5 +777,5 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.7 experimental namespace | done | #2625 |
 | 1.8 move the shallow commands | done | #2627 |
 | 1.9 unhook sdetkit-only checks | part: doctor --repo, --deps, --ci, maintenance, init (#2628); readiness, ci templates and boost left | |
-| 1.10 collapse duplicates | part: verify's 21 copies (#2629), heal into auto-fix (#2630), one log parser (#2631), one secret scanner (PR-1.10d); front door left | |
+| 1.10 collapse duplicates | part: verify's 21 copies (#2629), heal into auto-fix (#2630); investigate, front door, secret scanners left | |
 | 1.11 honest help texts and main help list | open | |
