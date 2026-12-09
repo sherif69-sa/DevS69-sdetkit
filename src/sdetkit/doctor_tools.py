@@ -36,6 +36,7 @@ from .gates.gate_config import (
     plan_pytest,
     plan_ruff,
     plan_suite,
+    project_test_env,
     rerun_past_collection_errors,
 )
 from .gates.project_env import (
@@ -96,6 +97,9 @@ class ToolRun:
     # A check that can fail the project but never proves it healthy (the secrets scan finds
     # committed credentials; finding none says nothing about the code). Not in the payload.
     guard: bool = False
+    # The variables the project's own test script exports, and that script.
+    env: dict[str, str] = field(default_factory=dict)
+    env_from: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -114,6 +118,8 @@ class ToolRun:
             "summary",
             "read_as",
             "working_directory",
+            "env_from",
+            "env",
         ):
             value = getattr(self, key)
             if value:
@@ -148,8 +154,10 @@ def tools_disabled() -> bool:
     return os.environ.get(NO_TOOLS_ENV, "") not in ("", "0")
 
 
-def _run(cmd: Sequence[str], root: Path, timeout: int | None) -> _Result:
-    env = dict(os.environ)
+def _run(
+    cmd: Sequence[str], root: Path, timeout: int | None, extra_env: dict[str, str] | None = None
+) -> _Result:
+    env = {**os.environ, **(extra_env or {})}
     env[NO_TOOLS_ENV] = "1"
     started = time.monotonic()
     try:
@@ -300,7 +308,9 @@ class _Runner:
         if self.progress:
             self.progress(run.tool, run)
 
-    def run_command(self, cmd: Sequence[str]) -> _Result:
+    def run_command(self, cmd: Sequence[str], env: dict[str, str] | None = None) -> _Result:
+        if env:
+            return _run(cmd, self.root, self.timeout, env)
         return _run(cmd, self.root, self.timeout)
 
     # secrets ------------------------------------------------------------------------------
@@ -485,6 +495,7 @@ class _Runner:
         with tempfile.TemporaryDirectory(prefix="sdetkit-doctor-") as temp_dir:
             junit = Path(temp_dir) / "junit.xml"
             args = list(plan.args)
+            test_env, test_env_from = project_test_env(self.root)
 
             def command(args: list[str]) -> list[str]:
                 return [
@@ -499,12 +510,12 @@ class _Runner:
                 ]
 
             self.start("pytest")
-            result = self.run_command(command(args))
+            result = self.run_command(command(args), test_env)
             rerun = rerun_past_collection_errors(args, result.output)
             if rerun is not None:
                 # A loading error stopped every test: run the rest, so a failure is not hidden.
                 args = rerun
-                result = self.run_command(command(args))
+                result = self.run_command(command(args), test_env)
             shown = _display([*python, "-m", "pytest", *args], self.root)
             unrunnable = _unrunnable(
                 "pytest", env.executable, env, shown, result, setup, self.timeout
@@ -513,7 +524,9 @@ class _Runner:
                 self.add(unrunnable)
                 return
             report = read_junit(junit, self.root, python=_display(python, self.root))
-        run = ToolRun("pytest", PASSED, shown, read_as="junit")
+        run = ToolRun(
+            "pytest", PASSED, shown, read_as="junit", env=test_env, env_from=test_env_from
+        )
         if result.exit_code == 5:
             unchecked = _not_run("pytest", "pytest collected no tests", shown)
             unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
