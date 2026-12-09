@@ -17,7 +17,7 @@ from ..evidence_workspace import load_workspace_manifest, record_workspace_run
 from ..inspect_compare import run_compare
 from ..inspect_data import _discover_supported_files, run_inspect
 from ..security import SecurityError, safe_path
-from ..state_dir import project_state_dir
+from ..state_dir import project_state_dir, shown
 from ..utils.atomicio import atomic_write_text
 from .judgment import build_judgment, load_latest_previous_payload
 from .review_engine import (
@@ -2082,6 +2082,7 @@ def run_review(
                 if isinstance(item, dict)
             ],
         )
+        workspace_entry["workspace_manifest"] = shown(workspace_entry["workspace_manifest"], target)
         payload["workspace"] = workspace_entry
         atomic_write_text(json_path, json.dumps(payload, sort_keys=True, indent=2) + "\n")
 
