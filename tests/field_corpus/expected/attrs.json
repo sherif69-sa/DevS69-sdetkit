@@ -16,13 +16,13 @@
     "tool_runs": [
       {
         "applies": true,
-        "cmd": "python -m ruff check --output-format json --no-fix .",
+        "cmd": ".venv/bin/python -m ruff check --output-format json --no-fix .",
         "status": "passed",
         "tool": "ruff"
       },
       {
         "applies": true,
-        "cmd": "python -m ruff format --check --output-format json .",
+        "cmd": ".venv/bin/python -m ruff format --check --output-format json .",
         "status": "passed",
         "tool": "ruff format"
       },
@@ -35,7 +35,7 @@
       },
       {
         "applies": true,
-        "cmd": "python -m pytest -q",
+        "cmd": ".venv/bin/python -m pytest -q",
         "status": "failed",
         "tool": "pytest"
       }
