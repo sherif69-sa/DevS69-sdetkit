@@ -241,6 +241,35 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 ]
 
 
+# Credentials with a fixed shape: matching one is a key, not a guess. The secrets-only scan
+# (run by `gate fast`, `doctor` and `polyglot`, where a finding fails the run) reads these
+# alone; the name-based patterns above (`password = ...`) match ordinary code and docs.
+EXACT_SECRET_MESSAGES = frozenset(
+    {"Potential AWS access key", "Potential GitHub token", "Potential PEM private key"}
+)
+
+
+def _exact_secrets(rel_path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        for rule_id, pattern, msg in SECRET_PATTERNS:
+            if msg not in EXACT_SECRET_MESSAGES or not pattern.search(line):
+                continue
+            if _is_test_fixture_secret(rel_path, line):
+                continue
+            findings.append(
+                Finding(
+                    rule_id=rule_id,
+                    severity=RULES[rule_id].severity,
+                    path=rel_path,
+                    line=i,
+                    column=0,
+                    message=msg,
+                )
+            )
+    return findings
+
+
 class SecurityScanError(ValueError):
     pass
 
@@ -842,16 +871,14 @@ def _entropy(text: str) -> float:
     return -sum((v / total) * math.log2(v / total) for v in counts.values())
 
 
-SECRET_RULES = frozenset({"SEC_SECRET_PATTERN"})
-
-
 def scan_repo(
     root: Path, *, allowlist_path: Path | None = None, secrets_only: bool = False
 ) -> list[Finding]:
     """Every finding in the repository's files; with ``secrets_only``, its credentials only.
 
-    The secrets-only scan reads text patterns alone (no Python rules), so it is quick enough
-    for `gate fast` and `doctor` to run on every call.
+    The secrets-only scan reads the fixed-shape credential patterns alone (no Python rules, no
+    name-based guesses), so it is quick enough for `gate fast` and `doctor` to run on every
+    call, and a finding is a key, not a variable called `password`.
     """
 
     allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
@@ -873,9 +900,10 @@ def scan_repo(
                 visitor = _RuleVisitor(rel, lines)
                 visitor.visit(tree)
                 file_findings.extend(visitor.findings)
-        file_findings.extend(_scan_text_patterns(rel, text))
         if secrets_only:
-            file_findings = [f for f in file_findings if f.rule_id in SECRET_RULES]
+            file_findings.extend(_exact_secrets(rel, text))
+        else:
+            file_findings.extend(_scan_text_patterns(rel, text))
 
         for finding in file_findings:
             with_fp = Finding(
@@ -1457,8 +1485,8 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument(
         "--secrets-only",
         action="store_true",
-        help="Look for credentials only (AWS keys, tokens, private keys): no code rules, "
-        "no dependency checks.",
+        help="Look for credentials with a fixed shape only (AWS keys, GitHub tokens, private "
+        "keys): no code rules, no name-based guesses, no dependency checks.",
     )
     scan.add_argument(
         "--include-info",

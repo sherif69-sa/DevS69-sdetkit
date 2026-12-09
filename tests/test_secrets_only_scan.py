@@ -42,6 +42,23 @@ def test_code_rules_and_token_guesses_are_left_out(tmp_path: Path) -> None:
     assert scan_repo(root, secrets_only=True) == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        # requests' adapters.py, httpx's and typer's docs: names, not keys.
+        'password = "correct-horse-battery"',
+        "token = get_token_from_environment()",
+        "proxy_headers = {'Proxy-Authorization': password_value}",
+    ],
+)
+def test_a_variable_named_like_a_credential_is_not_a_committed_key(
+    tmp_path: Path, line: str
+) -> None:
+    root = _project(tmp_path, line + "\n")
+
+    assert scan_repo(root, secrets_only=True) == []
+
+
 def test_the_command_prints_only_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
