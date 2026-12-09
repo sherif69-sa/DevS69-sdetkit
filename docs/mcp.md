@@ -166,7 +166,7 @@ The tool outputs structured JSON and formatted markdown reporting the blast radi
 
 ### `heal_workspace`
 
-Runs `sdetkit heal` to autonomously diagnose errors, apply verified AST-guarded mechanical fixes (formatting drift, ruff lint), isolate proven flaky tests into quarantine, and run impact-guided verification tests to restore repository health.
+Runs `sdetkit auto-fix --verify` (formerly `sdetkit heal`) to autonomously diagnose errors, apply verified AST-guarded mechanical fixes (formatting drift, ruff lint), isolate proven flaky tests into quarantine, and run impact-guided verification tests to restore repository health.
 
 | Argument | What it does |
 | --- | --- |

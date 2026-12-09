@@ -1015,25 +1015,47 @@ def heal_main(argv: Sequence[str] | None = None) -> int:
         log_text = target.read_text(encoding="utf-8")
 
     should_apply = args.apply and not args.dry_run
-
-    report = heal_workspace(
+    return _run_heal(
         root,
         apply=should_apply,
         verify=not args.no_verify,
         target_test=args.target_test,
         log_text=log_text,
         rules=rule_list,
+        out=args.out,
+        fmt=args.format,
     )
 
-    if args.out:
-        out_path = Path(args.out)
+
+def _run_heal(
+    root: Path,
+    *,
+    apply: bool,
+    verify: bool,
+    target_test: str | None,
+    log_text: str | None,
+    rules: Sequence[str],
+    out: str | None,
+    fmt: str,
+) -> int:
+    """The fix, then the impacted tests (`verify`) and one flaky test's hunt (`target_test`)."""
+
+    report = heal_workspace(
+        root,
+        apply=apply,
+        verify=verify,
+        target_test=target_test,
+        log_text=log_text,
+        rules=rules,
+    )
+
+    if out:
+        out_path = Path(out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    if args.format == "json":
+    if fmt == "json":
         print(json.dumps(report, indent=2))
-    elif args.format in ("md", "markdown"):
-        print(render_heal_markdown(report))
     else:
         print(render_heal_markdown(report))
 
@@ -1044,10 +1066,10 @@ def heal_main(argv: Sequence[str] | None = None) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args_list = list(argv) if argv is not None else list(sys.argv[1:])
-    is_heal = (
-        ("heal" in sys.argv)
-        or (os.environ.get("SDETKIT_SUBCOMMAND") == "heal")
-        or (bool(args_list) and args_list[0] == "heal")
+    # `heal` is the old name of `auto-fix --verify` (plan item 1.10): it keeps its own parser
+    # for one release. An argument that happens to be the word "heal" does not count.
+    is_heal = (os.environ.get("SDETKIT_SUBCOMMAND") == "heal") or (
+        bool(args_list) and args_list[0] == "heal"
     )
     if is_heal:
         if args_list and args_list[0] == "heal":
@@ -1082,6 +1104,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--diff", "--preview", action="store_true", help="Output unified diff of proposed changes"
     )
     parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="After the fix, run the tests the changed files affect (the report becomes heal's)",
+    )
+    parser.add_argument(
+        "--flaky-test",
+        default=None,
+        help="Run this test repeatedly and quarantine it if it is flaky (the report becomes heal's)",
+    )
+    parser.add_argument(
         "--format",
         choices=["text", "json", "md"],
         default="text",
@@ -1089,7 +1121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--out", default=None, help="Write output payload to this file")
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_list)
     root = Path(args.repo_root).resolve()
 
     try:
@@ -1110,10 +1142,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         log_text = target.read_text(encoding="utf-8")
 
+    should_apply = args.apply and not args.dry_run
+    if args.verify or args.flaky_test:
+        return _run_heal(
+            root,
+            apply=should_apply,
+            verify=bool(args.verify),
+            target_test=args.flaky_test,
+            log_text=log_text,
+            rules=rule_list,
+            out=args.out,
+            fmt=args.format,
+        )
+
     diagnosis = diagnose_evidence(log_text, root=root, rules=rule_list)
     plan = plan_remediation(diagnosis, root=root, rules=rule_list)
-
-    should_apply = args.apply and not args.dry_run
 
     result = execute_safe_fix(
         plan,

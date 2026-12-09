@@ -53,6 +53,7 @@
 
 ### Fixed
 
+- **`heal` and `auto-fix` are one command, `auto-fix` (plan 1.10).** They ran one module under two names. `auto-fix` gains heal's two steps: `--verify` re-runs the tests the fix affects, and `--flaky-test TEST` reruns one test and quarantines it if it is flaky. Either gives heal's report. `heal` and `verify heal` still run as before for one release, with a `deprecated:` line naming `sdetkit auto-fix --verify`, and the main help leaves `heal` out. A run of `auto-fix` with an argument that is the word `heal` (`--text heal`) no longer switches to heal.
 - **`sdetkit verify` stops re-exposing other commands (plan 1.10).** 21 of its subcommands ran a command that has its own name (`verify chaos` is `sdetkit chaos`, `verify flake` is `sdetkit flake-hunter`, `verify impact` is `sdetkit test-impact`). They still run for one release, with a `deprecated:` line on stderr naming the command to use, and `sdetkit verify --help` lists only verify's own nine. `verify benchmark` stays: it differs from `perf`.
 - **Checks written for sdetkit's own repository judge a customer's project fairly (plan 1.9).**
   - `doctor --repo` checks `ci.sh`, `quality.sh`, `security.sh`, `scripts/bootstrap.sh` and `scripts/check_repo_layout.py` only in sdetkit's repository. Anywhere else it is not run: "sdetkit-internal check, not applicable".

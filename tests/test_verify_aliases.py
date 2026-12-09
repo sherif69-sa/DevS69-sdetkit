@@ -53,7 +53,12 @@ def _run(args: list[str]) -> tuple[object, str, str]:
 
 
 def test_the_aliases_are_the_verify_copies_of_other_commands() -> None:
-    assert cli.DEPRECATED_ALIASES == {f"verify {sub}": top for sub, top in ALIASES.items()}
+    verify = {old: new for old, new in cli.DEPRECATED_ALIASES.items() if old.startswith("verify ")}
+    # `heal` itself became `auto-fix --verify` (plan item 1.10), so `verify heal` names that.
+    assert verify == {
+        f"verify {sub}": "auto-fix --verify" if sub == "heal" else top
+        for sub, top in ALIASES.items()
+    }
     assert set(cli.SUBCOMMANDS["verify"]) == OWN | set(ALIASES)
 
 
@@ -75,7 +80,8 @@ def test_an_alias_does_what_its_command_does_and_says_which_command_that_is(
         return re.sub(r"usage: \S+( \S+)*? (?=\[|-|$)", "usage: X ", text)
 
     assert (rc, usage_free(out)) == (top_rc, usage_free(top_out))
-    shown = f"sdetkit experimental {top}" if top in cli.EXPERIMENTAL else f"sdetkit {top}"
+    new = cli.DEPRECATED_ALIASES[f"verify {sub}"]
+    shown = f"sdetkit experimental {new}" if new in cli.EXPERIMENTAL else f"sdetkit {new}"
     assert err.splitlines()[0] == (
         f"deprecated: `sdetkit verify {sub}` is `{shown}`; the old name goes in the next release."
     )

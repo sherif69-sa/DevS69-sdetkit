@@ -26,7 +26,7 @@ thirty tools:
 - ``evaluate_blast_radius`` runs ``sdetkit blast-radius``: computes architectural fan-out,
   critical infrastructure risk, public surface exposure, and test defense density to deliver
   a 0-100% blast radius index and prescriptive release strategy.
-- ``heal_workspace`` runs ``sdetkit heal``: autonomously diagnoses errors, applies verified
+- ``heal_workspace`` runs ``sdetkit auto-fix --verify``: autonomously diagnoses errors, applies verified
   AST-guarded mechanical fixes, quarantines proven flakes, and verifies health via impacted tests.
 - ``inject_chaos`` runs ``sdetkit chaos``: stress-tests test resilience and exposes concurrency races
   via injected latency, microsecond thread preemption, memory pressure, and socket fault resets.
