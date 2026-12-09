@@ -13,11 +13,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: maintenance-autopilot-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   autopilot:
     # The check-run name is the required `maintenance-autopilot` context.
     name: maintenance-autopilot
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       issues: write

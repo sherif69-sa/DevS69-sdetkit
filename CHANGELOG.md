@@ -63,6 +63,10 @@
 
 ### Fixed
 
+- **CI wastes fewer minutes and cannot hang.**
+  - Seven pull-request workflows had no concurrency group: adoption replay, dependency audit, dependency review, OSV, security, versioning and maintenance autopilot. Every push ran them again beside the run before. They now cancel the older run, as CI, quality and repo audit already did.
+  - Every job now has a time limit, about three times its usual length, so a hung job cannot run for GitHub's six-hour default. The two short release-candidate jobs are the exception: that file's 250-line budget leaves room for one.
+  - The release-candidate qualification keeps its gate reports when a gate fails. On 2026-12-09 the job said only "gate: problems found", and its report was lost.
 - **`verify change` catches an assertion that stopped comparing.** Changing `assert add(2, 3) == 5` to `assert add(2, 3)`, or `assertEqual` to `assertTrue`, kept the assertion count, so the change read VERIFIED, although any wrong non-zero result now passes the test. Each test's comparisons (`==`, `in`, `<`, `is`, `assertEqual`, `assertIn` and the other comparing assertions) are counted too, and fewer of them with no fewer assertions is a new blocking finding, `assertions_loosened`.
 - **Help texts say only what the code does (plan 1.11).** Nine claims checked against the code are gone:
   - `mcp` served 30 tools, not 8, and `docs/mcp.md` left out `audit_mock_purity`;
