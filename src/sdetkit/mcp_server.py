@@ -17,16 +17,16 @@ thirty tools:
   gaps in test assertions, returning mutation score, surviving mutants, and prescriptive test hints.
 - ``auto_fix`` runs ``sdetkit auto-fix``: plans and optionally executes verified safe mechanical fixes
   (formatting drift, ruff fixable lint) with automated proof verification.
-- ``hunt_flakes`` runs ``sdetkit verify flake``: stress-tests target tests over multiple iterations
+- ``hunt_flakes`` runs ``sdetkit flake-hunter``: stress-tests target tests over multiple iterations
   to detect non-determinism, measure execution duration variance, and isolate timing races.
-- ``select_impacted_tests`` runs ``sdetkit verify impact``: selects and optionally executes the
+- ``select_impacted_tests`` runs ``sdetkit test-impact``: selects and optionally executes the
   minimal subset of directly and transitively impacted tests using AST dependency graph traversal.
 - ``manage_test_quarantine`` runs ``sdetkit quarantine``: isolates flaky tests into TTL-governed
   quarantine, audits manifest integrity, emits pytest exclusion filters, and graduates stable tests.
 - ``evaluate_blast_radius`` runs ``sdetkit blast-radius``: computes architectural fan-out,
   critical infrastructure risk, public surface exposure, and test defense density to deliver
   a 0-100% blast radius index and prescriptive release strategy.
-- ``heal_workspace`` runs ``sdetkit heal``: autonomously diagnoses errors, applies verified
+- ``heal_workspace`` runs ``sdetkit auto-fix --verify``: autonomously diagnoses errors, applies verified
   AST-guarded mechanical fixes, quarantines proven flakes, and verifies health via impacted tests.
 - ``inject_chaos`` runs ``sdetkit chaos``: stress-tests test resilience and exposes concurrency races
   via injected latency, microsecond thread preemption, memory pressure, and socket fault resets.
