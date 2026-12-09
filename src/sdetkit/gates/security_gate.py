@@ -754,7 +754,18 @@ def _entropy(text: str) -> float:
     return -sum((v / total) * math.log2(v / total) for v in counts.values())
 
 
-def scan_repo(root: Path, *, allowlist_path: Path | None = None) -> list[Finding]:
+SECRET_RULES = frozenset({"SEC_SECRET_PATTERN"})
+
+
+def scan_repo(
+    root: Path, *, allowlist_path: Path | None = None, secrets_only: bool = False
+) -> list[Finding]:
+    """Every finding in the repository's files; with ``secrets_only``, its credentials only.
+
+    The secrets-only scan reads text patterns alone (no Python rules), so it is quick enough
+    for `gate fast` and `doctor` to run on every call.
+    """
+
     allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
     findings: list[Finding] = []
     for file_path in _iter_files(root):
@@ -765,7 +776,7 @@ def scan_repo(root: Path, *, allowlist_path: Path | None = None) -> list[Finding
             continue
         lines = text.splitlines()
         file_findings: list[Finding] = []
-        if file_path.suffix == ".py":
+        if file_path.suffix == ".py" and not secrets_only:
             try:
                 tree = ast.parse(text)
             except SyntaxError:
@@ -775,6 +786,8 @@ def scan_repo(root: Path, *, allowlist_path: Path | None = None) -> list[Finding
                 visitor.visit(tree)
                 file_findings.extend(visitor.findings)
         file_findings.extend(_scan_text_patterns(rel, text))
+        if secrets_only:
+            file_findings = [f for f in file_findings if f.rule_id in SECRET_RULES]
 
         for finding in file_findings:
             with_fp = Finding(
@@ -1354,6 +1367,12 @@ def main(argv: list[str] | None = None) -> int:
 
     scan = sub.add_parser("scan", parents=[common])
     scan.add_argument(
+        "--secrets-only",
+        action="store_true",
+        help="Look for credentials only (AWS keys, tokens, private keys): no code rules, "
+        "no dependency checks.",
+    )
+    scan.add_argument(
         "--include-info",
         action="store_true",
         help="Include info-level findings when rendering SARIF output.",
@@ -1493,6 +1512,8 @@ def main(argv: list[str] | None = None) -> int:
                     json.dumps(sbom, ensure_ascii=True, sort_keys=True, indent=2) + "\n",
                     encoding="utf-8",
                 )
+        elif getattr(ns, "secrets_only", False):
+            findings, sbom = scan_repo(root, allowlist_path=allowlist, secrets_only=True), None
         else:
             findings, sbom = run_security_scan(
                 root,

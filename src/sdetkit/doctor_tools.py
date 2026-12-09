@@ -91,6 +91,9 @@ class ToolRun:
     left_out: bool = False
     # Where a suite ran, from the repository root, when not at the root (a web app in `web/`).
     working_directory: str = ""
+    # A check that can fail the project but never proves it healthy (the secrets scan finds
+    # committed credentials; finding none says nothing about the code). Not in the payload.
+    guard: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -282,6 +285,47 @@ class _Runner:
 
     def run_command(self, cmd: Sequence[str]) -> _Result:
         return _run(cmd, self.root, self.timeout)
+
+    # secrets ------------------------------------------------------------------------------
+    def secrets(self) -> None:
+        """Credentials committed to the repository: AWS keys, tokens, private keys."""
+
+        from .gates.security_gate import SecurityScanError, scan_repo
+
+        shown = ["python", "-m", "sdetkit", "security", "scan", "--secrets-only"]
+        self.start("secrets scan")
+        started = time.monotonic()
+        try:
+            hits = scan_repo(self.root, secrets_only=True)
+        except (OSError, SecurityScanError) as exc:
+            unread = _not_run(
+                "secrets scan", f"the secrets scan could not read the repository: {exc}"
+            )
+            unread.guard = True
+            self.add(unread)
+            return
+        found = [
+            Finding(
+                id=f"secrets:{hit.path}:{hit.line}",
+                tool="secrets scan",
+                kind="security",
+                severity="high",
+                message=f"{hit.message} committed to the repository",
+                file=hit.path,
+                line=hit.line,
+                code=hit.rule_id,
+                source_line="",
+                fix="remove the credential from the repository and rotate it",
+                verify=tuple(shown),
+            )
+            for hit in hits
+        ]
+        run = ToolRun("secrets scan", PASSED, shown, read_as="json", guard=True)
+        run.exit_code = 1 if found else 0
+        run.duration_ms = int((time.monotonic() - started) * 1000)
+        run.findings = len(found)
+        run.status = FAILED if found else PASSED
+        self.add(run, found)
 
     # ruff check ---------------------------------------------------------------------------
     def ruff(self, env: ProjectPython, config: GateConfig, setup: str) -> None:
@@ -577,7 +621,7 @@ def run_tools(
     progress: Progress | None = None,
 ) -> ToolReport:
     """Run ruff, ruff format, mypy and pytest on the project at `root`, cheapest first, then
-    every other test suite the repository has."""
+    every other test suite the repository has, then look for committed credentials."""
 
     clear_caches()
     runner = _Runner(root, timeout=timeout, progress=progress)
@@ -599,5 +643,6 @@ def run_tools(
         runner.mypy(env, config, setup)
         runner.pytest(env, config, setup, quick=quick)
     runner.suites(build_repo_model(root), quick=quick)
+    runner.secrets()
     runner.report.findings = sort_findings(runner.report.findings)
     return runner.report

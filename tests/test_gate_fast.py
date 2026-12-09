@@ -66,6 +66,7 @@ def test_gate_fast_can_run_ci_templates_only(tmp_path: Path) -> None:
         "--format",
         "json",
         "--no-doctor",
+        "--no-secrets",
         "--no-ruff",
         "--no-mypy",
         "--no-pytest",
@@ -113,6 +114,7 @@ def test_gate_fast_fix_runs_before_ruff_checks(tmp_path: Path) -> None:
         "json",
         "--fix",
         "--no-doctor",
+        "--no-secrets",
         "--no-ci-templates",
         "--no-mypy",
         "--no-pytest",
@@ -137,6 +139,7 @@ def test_gate_fast_list_steps() -> None:
         "ruff_format_apply",
         "doctor",
         "ci_templates",
+        "secrets",
         "ruff",
         "ruff_format",
         "mypy",
@@ -202,7 +205,7 @@ def _fake_ok_run(calls: list[list[str]]):
     return fake_run
 
 
-_ONLY_PYTEST = ["--no-doctor", "--no-ci-templates", "--no-ruff", "--no-mypy"]
+_ONLY_PYTEST = ["--no-doctor", "--no-secrets", "--no-ci-templates", "--no-ruff", "--no-mypy"]
 
 
 def test_gate_fast_runs_repo_test_suite_when_tests_detected(
@@ -276,6 +279,7 @@ def test_gate_fast_full_pytest_uses_entire_suite(monkeypatch, tmp_path: Path, ca
             "--format",
             "json",
             "--no-doctor",
+            "--no-secrets",
             "--no-ci-templates",
             "--no-ruff",
             "--no-mypy",
@@ -308,6 +312,7 @@ def test_gate_fast_default_ruff_scope_is_the_whole_project(
             "--format",
             "json",
             "--no-doctor",
+            "--no-secrets",
             "--no-ci-templates",
             "--no-mypy",
             "--no-pytest",
@@ -345,6 +350,7 @@ def test_gate_fast_ruff_scope_covers_a_flat_layout_package(
             "--format",
             "json",
             "--no-doctor",
+            "--no-secrets",
             "--no-ci-templates",
             "--no-mypy",
             "--no-pytest",
@@ -365,7 +371,17 @@ def test_gate_fast_skips_ruff_and_mypy_when_repo_does_not_configure_them(
     (tmp_path / "src").mkdir()
     monkeypatch.chdir(tmp_path)
 
-    rc = gate.main(["fast", "--format", "json", "--no-doctor", "--no-ci-templates", "--no-pytest"])
+    rc = gate.main(
+        [
+            "fast",
+            "--format",
+            "json",
+            "--no-doctor",
+            "--no-secrets",
+            "--no-ci-templates",
+            "--no-pytest",
+        ]
+    )
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert calls == []
@@ -478,6 +494,7 @@ def test_gate_fast_reports_first_failing_test_in_an_unrelated_repo(tmp_path: Pat
         "--format",
         "json",
         "--no-doctor",
+        "--no-secrets",
     )
     assert proc.returncode == 2, proc.stderr
     data = json.loads(proc.stdout)
@@ -515,7 +532,16 @@ def test_gate_fast_reports_a_missing_pytest_as_not_run(monkeypatch, tmp_path: Pa
     monkeypatch.chdir(tmp_path)
 
     rc = gate.main(
-        ["fast", "--format", "json", "--no-doctor", "--no-ci-templates", "--no-ruff", "--no-mypy"]
+        [
+            "fast",
+            "--format",
+            "json",
+            "--no-doctor",
+            "--no-secrets",
+            "--no-ci-templates",
+            "--no-ruff",
+            "--no-mypy",
+        ]
     )
     assert rc == 2
     payload = json.loads(capsys.readouterr().out)
