@@ -12,7 +12,7 @@
     "maximum_metadata_drift_workflow_count": 2,
     "maximum_monolithic_workflow_count": 0,
     "maximum_unpinned_action_count": 0,
-    "maximum_workflow_count": 24,
+    "maximum_workflow_count": 25,
     "maximum_write_permission_workflow_count": 9,
     "minimum_reusable_workflow_count": 0,
     "target_primary_workflow_count": 9
@@ -27,6 +27,7 @@
     ".github/workflows/enforce-branch-protection.yml",
     ".github/workflows/field-corpus.yml",
     ".github/workflows/first-proof.yml",
+    ".github/workflows/front-door.yml",
     ".github/workflows/fuzz.yml",
     ".github/workflows/legacy-required-status-bridge.yml",
     ".github/workflows/maintenance-autopilot.yml",

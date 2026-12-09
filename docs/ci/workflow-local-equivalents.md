@@ -138,6 +138,18 @@ make first-proof-verify
 python - <<'PY'
 ```
 
+## `.github/workflows/front-door.yml`
+
+Local equivalent command:
+
+```bash
+python -m sdetkit attack --format md
+```
+
+The workflow runs `sdetkit attack --format json`, writes the Markdown report to the run summary,
+keeps `build/attack/attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN (exit code 2).
+REVIEW passes: its findings are in the summary.
+
 ## `.github/workflows/fuzz.yml`
 
 Local equivalent command (Linux x86_64, Python 3.12 or newer; Atheris has no other wheels):
