@@ -48,11 +48,29 @@ def applies(model: RepoModel) -> bool:
     return model.file_count > 0 or bool(model.languages or model.test_suites)
 
 
+# Where a test runner's report of what failed starts (pytest's sections).
+_FAILURE_MARKERS = ("= FAILURES =", "= ERRORS =")
+
+
 def _evidence(step: Mapping[str, Any]) -> str:
-    output = "\n".join(
-        str(step.get(key) or "").strip() for key in ("stdout", "stderr") if step.get(key)
-    )
-    return output[-_EVIDENCE_CHARS:] or f"exit code {step.get('rc')}"
+    """What the step printed about its failure.
+
+    Its stdout first: warnings a tool writes to stderr (a deprecation notice) must not push the
+    failure out. From a pytest report, the start of its FAILURES section and its last lines;
+    from anything else, the last lines.
+    """
+
+    stdout = str(step.get("stdout") or "").strip()
+    text = stdout or str(step.get("stderr") or "").strip()
+    if not text:
+        return f"exit code {step.get('rc')}"
+    for marker in _FAILURE_MARKERS:
+        start = text.find(marker)
+        if start >= 0:
+            head = text[start : start + _EVIDENCE_CHARS * 3 // 4]
+            tail = text[-_EVIDENCE_CHARS // 4 :]
+            return head if text.endswith(head) else f"{head}\n...\n{tail}"
+    return text[-_EVIDENCE_CHARS:]
 
 
 def _command(step: Mapping[str, Any]) -> str:

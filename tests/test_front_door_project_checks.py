@@ -108,3 +108,24 @@ def test_run_lanes_reports_the_failure(tmp_path: Path) -> None:
 
     record = next(r for r in result.records if r["lane"] == "project_checks")
     assert record["status"] == lane.FAILED
+
+
+def test_the_evidence_keeps_the_failure_past_long_warnings() -> None:
+    # CI's pytest wrote a long deprecation warning to stderr and a long warnings summary before
+    # its short summary: the failure itself must still be in the evidence.
+    stdout = (
+        "F\n" + "=" * 30 + " FAILURES " + "=" * 30 + "\n"
+        "    def test_add():\n>       assert 2 + 2 == 5\nE       assert 4 == 5\n"
+        + "warnings summary: "
+        + "x" * 5000
+        + "\n"
+        + "FAILED tests/test_math.py::test_add - assert 4 == 5\n1 failed in 0.01s"
+    )
+    step = {"id": "pytest", "rc": 1, "stdout": stdout, "stderr": "DeprecationWarning " * 500}
+
+    evidence = project_checks._evidence(step)
+
+    assert "assert 2 + 2 == 5" in evidence
+    assert "1 failed" in evidence
+    assert "DeprecationWarning" not in evidence
+    assert len(evidence) <= 2100
