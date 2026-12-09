@@ -45,6 +45,7 @@ AVAILABLE_STEPS = [
     "ruff_format_apply",
     "doctor",
     "ci_templates",
+    "secrets",
     "ruff",
     "ruff_format",
     "mypy",
@@ -119,6 +120,41 @@ def _launchable(cmd: list[str]) -> list[str]:
         return cmd
     found = shutil.which(cmd[0])
     return [found, *cmd[1:]] if found else cmd
+
+
+SECRETS_COMMAND = ["python", "-m", "sdetkit", "security", "scan", "--secrets-only"]
+
+
+def _secrets_step(root: Path) -> dict[str, Any]:
+    """The secrets scan as a step: credentials committed to the repository fail it.
+
+    It runs in this process (the scan reads files only); its command is the one that shows
+    the same findings.
+    """
+
+    from .security_gate import SecurityScanError, scan_repo
+
+    started = time.time()
+    try:
+        hits = scan_repo(root, secrets_only=True)
+    except (OSError, SecurityScanError) as exc:
+        return {
+            "cmd": SECRETS_COMMAND,
+            "rc": 2,
+            "ok": False,
+            "duration_ms": int((time.time() - started) * 1000),
+            "stdout": "",
+            "stderr": f"the secrets scan could not read the repository: {exc}\n",
+        }
+    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in hits]
+    return {
+        "cmd": SECRETS_COMMAND,
+        "rc": 1 if hits else 0,
+        "ok": not hits,
+        "duration_ms": int((time.time() - started) * 1000),
+        "stdout": "".join(f"{line}\n" for line in lines),
+        "stderr": "",
+    }
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -599,7 +635,8 @@ def _format_md(payload: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-_NON_CODE_STEPS = SETUP_STEPS
+# The secrets scan can fail a release; its pass says nothing about the code.
+_NON_CODE_STEPS = SETUP_STEPS | {"secrets"}
 _INSTALL_AND_RERUN = "Install the missing tools and re-run: python -m sdetkit gate fast"
 
 _NOTHING_TO_CHECK = (
@@ -634,6 +671,12 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
         if step_id == "doctor":
             recommendations.append(
                 "Inspect doctor evidence first: python -m sdetkit doctor --format json --out build/doctor.json."
+            )
+            continue
+        if step_id == "secrets":
+            recommendations.append(
+                "Remove the credential from the repository and rotate it; to see where it is: "
+                "python -m sdetkit security scan --secrets-only"
             )
             continue
         if step_id == "ci_templates":
@@ -812,6 +855,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
         )
         if ns.fix_only:
             ns.no_doctor = True
+            ns.no_secrets = True
             ns.no_ci_templates = True
             ns.no_ruff = True
             ns.no_mypy = True
@@ -870,6 +914,10 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 ),
             }
         )
+
+    if not getattr(ns, "no_secrets", False) and should_run("secrets"):
+        # A credential committed to the repository fails the gate whatever the tests say.
+        steps.append({"id": "secrets", **_secrets_step(root)})
 
     for ruff_step, ruff_cmd in (("ruff", ["check"]), ("ruff_format", ["format", "--check"])):
         if ns.no_ruff or not should_run(ruff_step):
@@ -1513,6 +1561,9 @@ def main(argv: list[str] | None = None) -> int:
     fast.add_argument("--fix-only", dest="fix_only", action="store_true")
 
     fast.add_argument("--no-doctor", action="store_true")
+    fast.add_argument(
+        "--no-secrets", action="store_true", help="Do not look for committed credentials."
+    )
     fast.add_argument("--no-ci-templates", action="store_true")
     fast.add_argument("--no-ruff", action="store_true")
     fast.add_argument("--no-mypy", action="store_true")

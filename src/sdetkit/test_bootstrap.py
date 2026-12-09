@@ -148,6 +148,17 @@ def discover_polyglot_projects(root: Path, max_depth: int = 3) -> list[dict[str,
     return projects
 
 
+def _python_not_run(reason: str) -> dict[str, Any]:
+    return {
+        "exit_code": 1,
+        "duration_seconds": 0.0,
+        "counts": {"passed": 0, "failed": 0, "skipped": 0, "total": 0},
+        "output_tail": reason,
+        "runner_missing": True,
+        "timed_out": False,
+    }
+
+
 def _run_python_project(
     project_dir: Path,
     junit_path: Path,
@@ -155,7 +166,20 @@ def _run_python_project(
     timeout: int,
     fail_fast: bool = False,
 ) -> dict[str, Any]:
-    python_bin = sys.executable
+    from sdetkit.gates.project_env import resolve_project_python
+
+    # The project's own interpreter runs its tests, as in `gate fast`; SDETKit's own runs them
+    # only when the project has none.
+    try:
+        project = resolve_project_python(project_dir)
+    except ValueError as exc:
+        return _python_not_run(str(exc))
+    if not project.is_sdetkit and "pytest" not in project.tools:
+        return _python_not_run(
+            f"pytest is not installed in the project's environment ({project.executable}); "
+            "install it there"
+        )
+    python_bin = project.executable
     args = [
         python_bin,
         "-m",
@@ -467,9 +491,11 @@ def run_polyglot_matrix(
     failed = [m for m in matrix if m["status"] in ("FAILED", "TIMED_OUT")]
     not_run = [m for m in matrix if m["status"] == "NOT_RUN"]
     has_passes = any(m["status"] == "PASSED" for m in matrix)
+    key_scan = _key_scan_findings(root)
 
     # A language that did not run proves nothing: it never lets the matrix PASS.
-    if failed:
+    # A credential committed to the repository fails it whatever the tests say.
+    if failed or key_scan:
         verdict = "FAIL"
     elif not_run:
         verdict = "NOT_RUN"
@@ -482,9 +508,12 @@ def run_polyglot_matrix(
         decision={"FAIL": NO_SHIP, "PASS": SHIP}.get(verdict, NOT_RUN),
         reasons=[f"{m['folder']} ({m['language']}): {m['status']}" for m in failed]
         + [f"{m['folder']} ({m['language']}): {m['not_run_reason']}" for m in not_run]
+        + [f"{item['path']}:{item['line']}: {item['message']} committed" for item in key_scan]
         + ([] if matrix else ["no test project found"]),
         next_action=(
-            f"Install the {not_run[0]['runner']} tool, then re-run"
+            "Remove the credential from the repository and rotate it"
+            if key_scan
+            else f"Install the {not_run[0]['runner']} tool, then re-run"
             if not_run and not failed
             else ""
         ),
@@ -498,7 +527,17 @@ def run_polyglot_matrix(
         "shared_verdict": shared,
         "totals": totals,
         "matrix": matrix,
+        "key_scan_findings": key_scan,
     }
+
+
+def _key_scan_findings(root: Path) -> list[dict[str, Any]]:
+    from sdetkit.gates.security_gate import scan_repo
+
+    return [
+        {"path": hit.path, "line": hit.line, "rule_id": hit.rule_id, "message": hit.message}
+        for hit in scan_repo(root, secrets_only=True)
+    ]
 
 
 def render_polyglot_markdown(report: Mapping[str, Any]) -> str:

@@ -33,7 +33,8 @@ def test_gate_fast_adoption_profile_runs_basic_doctor_only(
     assert payload["profile"] == "fast"
     assert payload["gate_profile"] == "adoption"
     assert payload["failed_steps"] == []
-    assert [step["id"] for step in payload["steps"]] == ["doctor"]
+    # The secrets scan runs in-process: a committed credential fails even the adoption profile.
+    assert [step["id"] for step in payload["steps"]] == ["doctor", "secrets"]
     assert calls == [[sys.executable, "-m", "sdetkit", "doctor", "--checkup", "--format", "json"]]
 
 
@@ -118,6 +119,7 @@ def test_gate_fast_strict_default_runs_every_configured_step(
     assert [step["id"] for step in payload["steps"]] == [
         "doctor",
         "ci_templates",
+        "secrets",
         "ruff",
         "ruff_format",
         "mypy",
