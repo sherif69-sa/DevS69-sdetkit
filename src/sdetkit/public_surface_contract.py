@@ -25,7 +25,7 @@ PUBLIC_SURFACE_CONTRACT: tuple[CommandFamilyContract, ...] = (
         stability_tier="Public / stable",
         first_time_recommended=True,
         transition_legacy_oriented=False,
-        top_level_commands=("gate", "doctor"),
+        top_level_commands=("attack", "gate", "doctor"),
     ),
     CommandFamilyContract(
         name="umbrella-kits",
