@@ -33,7 +33,7 @@ _GNU_LINK_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _GNU_LINK_OBJECT_RE = re.compile(
-    r"(?P<object>(?:CMakeFiles/[^\s:]+\.dir/)?[^\s:]+\.(?:cxx|cpp|cc|c)\.o)"
+    r"(?<![^\s:])(?P<object>(?:CMakeFiles/[^\s:]+\.dir/)?[^\s:]+\.(?:cxx|cpp|cc|c)\.o)"
 )
 _GTEST_PATH_RE = re.compile(
     r"^(?P<path>[^\n:]+?\.(?:cxx|cpp|cc|c|hxx|hpp|hh|h)):\d+:\s+Failure$",
@@ -56,7 +56,7 @@ _CTEST_SUMMARY_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _PATH_TOKEN_RE = re.compile(
-    r"(?P<path>(?:[A-Za-z]:)?[\w./\\-]+\.(?:cxx|cpp|cc|c|hxx|hpp|hh|h))",
+    r"(?<![\w./\\-])(?P<path>(?:[A-Za-z]:)?[\w./\\-]+\.(?:cxx|cpp|cc|c|hxx|hpp|hh|h))",
     re.IGNORECASE,
 )
 

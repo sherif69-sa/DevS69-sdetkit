@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from sdetkit.failure_vector_adapters import extract_ecosystem_failure_vector
+
 SCHEMA_VERSION = "sdetkit.ci_failure_triage.v1"
 
 PYTEST_NODE_RE = re.compile(r"FAILED\s+([A-Za-z0-9_./:-]+::[^\s]+)(?:\s+-\s+(.+))?")
@@ -140,8 +142,65 @@ def _pytest_collection_failure(text: str) -> tuple[str, str] | None:
     return owner, actual
 
 
-def _as_payload(report: CiFailureTriageReport) -> dict[str, Any]:
+def as_payload(report: CiFailureTriageReport) -> dict[str, Any]:
     return asdict(report)
+
+
+# What failed, as the ecosystem parser names it, and how triage classifies it.
+_ECOSYSTEM_CLASSIFICATION = {
+    "test": "test_failure",
+    "lint": "lint_failure",
+    "formatter_only": "formatting_drift",
+    "type": "type_check_failure",
+}
+_ECOSYSTEM_FIX_SHAPE = {
+    "test_failure": "Fix the failing test or the code it covers before changing CI or gates.",
+    "lint_failure": "Fix the first lint finding at the reported line; do not disable the rule.",
+    "formatting_drift": "Run the formatter on the reported files and commit the result.",
+    "type_check_failure": "Fix the first type error at the reported line.",
+}
+
+
+def _ecosystem_report(
+    text: str, owners: list[str], exits: tuple[str, ...]
+) -> CiFailureTriageReport | None:
+    """The first failure of a non-Python log, from the ecosystem parser `investigate` uses.
+
+    Only a confident reading counts: the parser recognised the tool, so the failing line, the
+    file and the command that reproduces it come from the tool's own output.
+    """
+
+    result = extract_ecosystem_failure_vector(text, check="ci", environment="local_saved_evidence")
+    if result.ecosystem in {"python", "unknown"} or result.confidence != "high":
+        return None
+    vector = result.vector
+    actual = vector.actual_failure or vector.first_failing_line
+    if not actual:
+        return None
+    files = list(vector.affected_files)
+    classification = _ECOSYSTEM_CLASSIFICATION.get(vector.failure_class, "check_failure")
+    repro = vector.local_repro_command
+    owner = files[0] if files else "the reported file"
+    return CiFailureTriageReport(
+        schema_version=SCHEMA_VERSION,
+        classification=classification,
+        blocker=True,
+        headline_failure=vector.first_failing_line or actual,
+        actual_failure=actual,
+        root_cause_candidates=(
+            f"the first {result.tool} {vector.failure_class} failure is the real blocker",
+            "later CI wrapper failures should not be patched first",
+        ),
+        likely_owner_files=_unique([*files, *(o for o in owners if o not in files)]),
+        contract_that_failed=f"{result.tool} {vector.failure_class} contract",
+        noise_to_ignore=_unique(["nonzero process exit is a wrapper"] if exits else []),
+        recommended_fix_shape=_ECOSYSTEM_FIX_SHAPE.get(
+            classification, "Fix the first failure the tool reported."
+        ),
+        verification_commands=(repro,) if repro else (),
+        confidence="high",
+        next_best_action=f"open {owner} and run `{repro}`" if repro else f"open {owner}",
+    )
 
 
 def build_triage_report(text: str) -> CiFailureTriageReport:
@@ -284,6 +343,10 @@ def build_triage_report(text: str) -> CiFailureTriageReport:
             next_best_action=f"inspect the first mypy error in {owner}",
         )
 
+    ecosystem = _ecosystem_report(text, owners, exits)
+    if ecosystem is not None:
+        return ecosystem
+
     if coverage:
         return CiFailureTriageReport(
             schema_version=SCHEMA_VERSION,
@@ -361,7 +424,7 @@ def build_triage_report(text: str) -> CiFailureTriageReport:
 
 
 def _render_text(report: CiFailureTriageReport) -> str:
-    payload = _as_payload(report)
+    payload = as_payload(report)
     lines: list[str] = []
     for key, value in payload.items():
         if isinstance(value, bool):
@@ -879,7 +942,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = build_triage_report(text)
 
     if args.format == "json":
-        rendered = json.dumps(_as_payload(report), indent=2, sort_keys=True) + "\n"
+        rendered = json.dumps(as_payload(report), indent=2, sort_keys=True) + "\n"
     elif args.format in {"md", "markdown"}:
         rendered = _render_markdown(report)
     else:

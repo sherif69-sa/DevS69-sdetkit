@@ -52,7 +52,7 @@ PUBLIC_SURFACE_CONTRACT: tuple[CommandFamilyContract, ...] = (
         top_level_commands=(
             "repo",
             "maintenance",
-            "triage-ci",
+            "investigate",
             "inspect",
             "apiget",
             "cassette-get",
