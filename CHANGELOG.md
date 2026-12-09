@@ -4,6 +4,7 @@
 
 ### Added
 
+- **The `test_integrity` lane (plan 2.2).** When the project has an uncommitted change, it runs `sdetkit verify change --working-tree` and reads the report. FAILED reads `failed` with its blocking findings as blockers, REVIEW reads `review`, VERIFIED reads `passed` with its notes as minor findings, and NOT_RUN reads `not_run` with the reason. With no uncommitted change it does not apply.
 - **`sdetkit attack`, the front door (plan 2.3).** It runs every registered lane that applies (`--lane` to pick some), merges their records by plan 3.3's rule into one `sdetkit.verdict.v1` verdict with `lanes`, `not_tested`, `surviving_mutants` and `not_applicable`, and writes one report (text, `--format md` or `--format json`):
   1. the verdict;
   2. the problems ranked blocker, major and minor, each with its evidence, fix and verify command;
