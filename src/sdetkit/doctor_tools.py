@@ -37,6 +37,7 @@ from .gates.gate_config import (
     plan_ruff,
     plan_suite,
     project_test_env,
+    rerun_past_collection_errors,
 )
 from .gates.project_env import (
     ProjectPython,
@@ -449,20 +450,29 @@ class _Runner:
             return
         with tempfile.TemporaryDirectory(prefix="sdetkit-doctor-") as temp_dir:
             junit = Path(temp_dir) / "junit.xml"
-            cmd = [
-                *python,
-                "-m",
-                "pytest",
-                *plan.args,
-                f"--junitxml={junit}",
-                "-o",
-                "junit_family=xunit1",
-                "--tb=short",
-            ]
-            shown = _display([*python, "-m", "pytest", *plan.args], self.root)
+            args = list(plan.args)
             test_env, test_env_from = project_test_env(self.root)
+
+            def command(args: list[str]) -> list[str]:
+                return [
+                    *python,
+                    "-m",
+                    "pytest",
+                    *args,
+                    f"--junitxml={junit}",
+                    "-o",
+                    "junit_family=xunit1",
+                    "--tb=short",
+                ]
+
             self.start("pytest")
-            result = self.run_command(cmd, test_env)
+            result = self.run_command(command(args), test_env)
+            rerun = rerun_past_collection_errors(args, result.output)
+            if rerun is not None:
+                # A loading error stopped every test: run the rest, so a failure is not hidden.
+                args = rerun
+                result = self.run_command(command(args), test_env)
+            shown = _display([*python, "-m", "pytest", *args], self.root)
             unrunnable = _unrunnable(
                 "pytest", env.executable, env, shown, result, setup, self.timeout
             )

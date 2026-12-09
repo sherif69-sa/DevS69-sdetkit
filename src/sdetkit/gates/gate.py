@@ -25,6 +25,7 @@ from .gate_config import (
     plan_ruff,
     plan_suite,
     project_test_env,
+    rerun_past_collection_errors,
 )
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
@@ -924,14 +925,22 @@ def _run_fast(ns: argparse.Namespace) -> int:
             )
         else:
             test_env, test_env_from = project_test_env(root)
-            if test_env:
-                pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root, env=test_env)}
-            else:
-                pytest_step = {"id": "pytest", **_run(pytest_cmd, cwd=root)}
-            if test_env:
+
+            def run_pytest(cmd: list[str]) -> dict[str, Any]:
+                if not test_env:
+                    return {"id": "pytest", **_run(cmd, cwd=root)}
+                step = {"id": "pytest", **_run(cmd, cwd=root, env=test_env)}
                 # The project's own test script sets these before pytest; its tests need them.
-                pytest_step["env_from"], pytest_step["env"] = test_env_from, test_env
+                step["env_from"], step["env"] = test_env_from, test_env
+                return step
+
+            pytest_step = run_pytest(pytest_cmd)
             pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
+            rerun = rerun_past_collection_errors(pytest_plan.args, pytest_output)
+            if rerun is not None:
+                # A loading error stopped every test: run the rest, so a failure is not hidden.
+                pytest_step = run_pytest([env.executable, "-m", "pytest", *rerun])
+                pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun
             )
