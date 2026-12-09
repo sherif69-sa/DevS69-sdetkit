@@ -118,7 +118,7 @@ def test_root_cli_dispatches_triage_ci_arguments(tmp_path: Path, capsys) -> None
     assert payload["actual_failure"].startswith("tests/test_x.py::test_a")
 
 
-def test_root_help_keeps_patch_and_triage_ci_commands(capsys) -> None:
+def test_root_help_keeps_patch_and_investigate_commands(capsys) -> None:
     from sdetkit import cli
 
     try:
@@ -127,7 +127,9 @@ def test_root_help_keeps_patch_and_triage_ci_commands(capsys) -> None:
         assert exc.code == 0
 
     out = capsys.readouterr().out
-    assert "triage-ci" in out
+    # `triage-ci` is the old name of `investigate failure` (plan item 1.10).
+    assert "investigate" in out
+    assert "triage-ci" not in out
     assert "patch" in out
 
 

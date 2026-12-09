@@ -16,8 +16,12 @@ from sdetkit.failure_vector import (
 from sdetkit.failure_vector_cpp import extract_cpp_failure_vector, looks_like_cpp_failure
 from sdetkit.safety_gate import evaluate_failure_vector
 
-TS_ERROR = re.compile(r"(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx))\(\d+,\d+\): error (?P<check>TS\d+):")
-JS_LOCATION = re.compile(r"(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx)):\d+:\d+\s+error\s+(?P<check>.+)")
+TS_ERROR = re.compile(
+    r"(?<![\w./-])(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx))\(\d+,\d+\): error (?P<check>TS\d+):"
+)
+JS_LOCATION = re.compile(
+    r"(?<![\w./-])(?P<path>[\w./-]+\.(?:ts|tsx|js|jsx)):\d+:\d+\s+error\s+(?P<check>.+)"
+)
 # eslint's default (stylish) output: each file on a line of its own, then its problems under it.
 ESLINT_FILE = re.compile(r"^(?P<path>[^\s>].*\.(?:[cm]?[jt]sx?|vue|svelte))$")
 ESLINT_PROBLEM = re.compile(
@@ -31,12 +35,12 @@ JS_TEST = re.compile(
     r"^(?:FAIL|\u276F)\s+(?P<path>[\w./-]+\.(?:test|spec)\.(?:ts|tsx|js|jsx))",
     re.MULTILINE,
 )
-GO_LOCATION = re.compile(r"(?P<path>[\w./-]+\.go):\d+(?::\d+)?:\s*(?P<check>.+)")
+GO_LOCATION = re.compile(r"(?<![\w./-])(?P<path>[\w./-]+\.go):\d+(?::\d+)?:\s*(?P<check>.+)")
 GO_TEST = re.compile(r"---\s+FAIL:\s+(?P<check>[\w./-]+)")
 JAVA_LOCATION = re.compile(
-    r"(?P<path>[\w./-]+\.java)(?::\d+|:\[\d+(?:,\d+)?\])(?::\s*(?P<check>.+))?"
+    r"(?<![\w./-])(?P<path>[\w./-]+\.java)(?::\d+|:\[\d+(?:,\d+)?\])(?::\s*(?P<check>.+))?"
 )
-RUST_LOCATION = re.compile(r"(?:-->\s+|at\s+)?(?P<path>[\w./-]+\.rs):\d+:\d+")
+RUST_LOCATION = re.compile(r"(?:-->\s+|at\s+)?(?<![\w./-])(?P<path>[\w./-]+\.rs):\d+:\d+")
 RUST_TEST = re.compile(r"^test\s+(?P<check>[\w:./-]+)\s+\.\.\.\s+FAILED$", re.MULTILINE)
 DOTNET_LOCATION = re.compile(
     r"(?P<path>(?:src|tests)[/\\][\w./\\-]+\.(?:cs|fs|vb))"
@@ -56,7 +60,7 @@ DOTNET_TEST_COMMAND = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 DOTNET_PROJECT = re.compile(
-    r"(?P<project>[\w./\\-]+\.(?:csproj|fsproj|vbproj))",
+    r"(?<![\w./\\-])(?P<project>[\w./\\-]+\.(?:csproj|fsproj|vbproj))",
     re.IGNORECASE,
 )
 COMMAND = re.compile(r"^(?:Run|\$)\s+(?P<command>.+)$", re.MULTILINE)
