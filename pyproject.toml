@@ -248,13 +248,9 @@ module = [
   "sdetkit.failure_context",
   "sdetkit.findings",
   "sdetkit.front_door",
-<<<<<<< HEAD
   "sdetkit.front_door.code_security",
   "sdetkit.front_door.common",
   "sdetkit.front_door.dependencies",
-=======
-  "sdetkit.front_door.common",
->>>>>>> origin/main
   "sdetkit.front_door.project_checks",
   "sdetkit.front_door.repo_health",
   "sdetkit.gates.gate",
