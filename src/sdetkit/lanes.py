@@ -131,11 +131,17 @@ def _not_run(lane_id: str, evidence_dir: Path, reason: str) -> dict[str, Any]:
     )
 
 
-def run_lanes(root: Path, *, evidence_root: Path | None = None) -> LaneRun:
+def run_lanes(
+    root: Path,
+    *,
+    evidence_root: Path | None = None,
+    only: Iterable[str] | None = None,
+) -> LaneRun:
     """Run every registered lane that applies to the project at ``root``.
 
     Evidence goes to ``evidence_root/<lane>``, by default the project's folder in the user's
-    cache (`sdetkit.state_dir`), never into the checkout.
+    cache (`sdetkit.state_dir`), never into the checkout. With ``only``, just those
+    lanes run.
     """
 
     from .repo_model import build_repo_model
@@ -145,9 +151,10 @@ def run_lanes(root: Path, *, evidence_root: Path | None = None) -> LaneRun:
     base = evidence_root if evidence_root is not None else project_state_dir(resolved) / "lanes"
     model = build_repo_model(resolved)
     result = LaneRun()
+    wanted = set(only) if only is not None else None
     for lane_id in LANE_IDS:
         lane = LANES.get(lane_id)
-        if lane is None:
+        if lane is None or (wanted is not None and lane_id not in wanted):
             continue
         evidence_dir = base / lane_id
         try:
