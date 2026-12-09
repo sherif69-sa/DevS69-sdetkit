@@ -305,6 +305,49 @@ A new lane must pass this test before it can be registered. This test is what st
 
 **The first slice** (one failing test, one secret, one missing tool) is built in Phase 0.8.
 
+### 3.9 The quality bar (Shiko, 2026-12-09)
+
+sdetkit is a real product in every part, not a demo. Every change is measured against this bar, and each rule is enforced by a test, not by intent.
+
+**Strict verdicts**
+
+1. **No SHIP without proof.** A SHIP names the tool runs behind it: commands, exit codes, test counts. A SHIP with no tool run behind it is a bug, and the lane contract rejects it (`passed` already needs a tool run; the combined verdict will too).
+2. **A strict release profile.** `sdetkit attack --profile release` cannot read SHIP unless every lane that applies ran. A lane that could not run makes it NOT_RUN, never SHIP.
+3. **The planted-defect matrix is a hard gate.** A lane registers only once it catches its planted defects (3.8). The catch rate is published and can only go up, in all five languages.
+4. **Nothing passes quietly.** A missing tool, a skipped step or an unreadable report is NOT_RUN with the reason and the setup command, never silence.
+
+**Design**
+
+5. **One contract.** Every lane goes through the record shape (3.4) and the conformance test (3.5). `sdetkit.verdict.v1`, `sdetkit.lane.v1` and `sdetkit.finding.v1` get published JSON Schema files, and every output is validated against them in tests.
+6. **One CLI style.** The same flags everywhere (`--root`, `--format`, `--out`), the same exit codes (0 SHIP, 1 REVIEW, 2 NO_SHIP or NOT_RUN), help text that says only what the code does (1.11), and command docs generated from the parsers so they cannot drift.
+7. **A small surface.** The main help lists 3.6's commands. Experimental commands and old names leave after one release, unless 3.10 finishes them first.
+
+**sdetkit holds itself to the same bar**
+
+8. **Dogfooding.** `sdetkit attack` runs on every sdetkit pull request, as a required check, through the GitHub Action.
+9. **Every CI check that guards main is required,** including the wheel qualification (a failing one let a broken change into main on 2026-12-09, fixed by #2633).
+10. **sdetkit's own core is mutation-tested:** `verdict`, `lanes`, `change_verifier` and the front door. Its tests must catch planted bugs too.
+
+### 3.10 Finish or retire: nothing stays a toy
+
+Every feature that exists is either finished to the bar in 3.9 or retired. "Finished" means: it does what its help text says, in every language it claims, with a planted defect it catches and a test that proves it. The list, from 2.1, 2.5, 3.1 and the planted matrix (3.8):
+
+| Part | Today | Finished means |
+|---|---|---|
+| `code_security` | Every text file (#2632), Python code rules only, files only | Secrets in git history; dangerous patterns for JS/TS, Go, Rust and Java; gitleaks and Semgrep optional, NOT_RUN when missing |
+| `dependencies` | 3-package vulnerability list, 9 look-alike names, a license table with no copyleft package, no SBOM | The offline OSV database, larger look-alike and license tables (copyleft included), a CycloneDX SBOM, every lockfile format; vulnerabilities move here from `code_security` |
+| `project_checks` | Lint and types only in Python | `go vet`, `gofmt`, `cargo clippy`, `cargo fmt --check`, Gradle and Maven checks |
+| `test_integrity` | Real in seven runners; missed a loosened assertion (#2643) | Every weakening in 3.8 planted and caught, in every runner it supports |
+| `test_strength` | Only inside `verify change --mutate`, changed lines only | Its own lane, and a "risky files" mode for whole-repo runs |
+| `flakiness` | flake-hunter reruns with seeds, never shuffles order | Order shuffle per runner (pytest-randomly, `go test -shuffle=on`, `jest --randomize`) |
+| `install` | Field corpus only | A lane: a fresh clone installs from the lockfile in a throwaway environment and its tests pass |
+| `ci_failure` | One parser, one entry point (#2631) | A lane, when a log is passed to `attack` |
+| `repo_health` | Real; readiness, `ci` templates and boost still assume sdetkit's layout (1.9) | No sdetkit-only expectation anywhere |
+| Commands that use sdetkit's own Python | `perf`, `polyglot`, `shadow`, `maintenance` | The project's interpreter, as `gate fast` and `doctor` use (1.5) |
+| The 64 experimental commands | Hidden and stamped (1.8, 1.11) | Each one either finished to this bar and back in the main help, or retired after one release with Shiko's yes per command |
+
+The order follows the planted matrix: the next part to finish is the one whose planted defect is not caught yet.
+
 ---
 
 ## 4. The road, in order
