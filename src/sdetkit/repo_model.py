@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ._toml import loads as _toml_loads
 from .adoption_surface import discover_adoption_surface
 from .adoption_surface.core import shared_walk, walk_files
 
@@ -69,6 +70,21 @@ CI_SECURITY_TOOLS = (
     "trufflehog",
     "yarn audit",
 )
+# The reason a check written for sdetkit's own repository gives on any other project.
+SDETKIT_INTERNAL = "sdetkit-internal check, not applicable"
+
+
+def is_sdetkit_source(root: Path) -> bool:
+    """True for sdetkit's own repository: its pyproject.toml names the project `sdetkit`."""
+
+    try:
+        data = _toml_loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    project = data.get("project")
+    return isinstance(project, dict) and project.get("name") == "sdetkit"
+
+
 _PYTHON_TEST_DIRS = ("tests", "test")
 # The scripts in package.json a project checks its own code with, by what they check, in the
 # order the names are tried. A script named `format` or `lint:fix` changes files: not a check.
