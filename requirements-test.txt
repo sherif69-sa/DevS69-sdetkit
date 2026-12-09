@@ -3,7 +3,7 @@ pygments==2.21.0
 pytest-cov==7.1.0
 pytest-asyncio==1.5.0
 pytest-xdist[psutil]==3.8.0
-hypothesis==6.170.28
+hypothesis==6.170.29
 PyYAML==6.0.4
 httpx==0.28.1
 ruff==0.17.6
