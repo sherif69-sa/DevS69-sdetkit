@@ -789,6 +789,9 @@ def _looks_like_slug(token: str) -> bool:
 def _looks_like_snake_identifier(token: str) -> bool:
     if len(token) < 20:
         return False
+    # A name in one case: `snake_case`, or an `UPPER_SNAKE` constant name. Mixed case reads as a token.
+    if token.upper() == token:
+        token = token.lower()
     if token.lower() != token:
         return False
     if "_" not in token:

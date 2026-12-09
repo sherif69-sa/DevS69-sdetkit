@@ -34,7 +34,8 @@ def test_code_rules_and_token_guesses_are_left_out(tmp_path: Path) -> None:
     source = (
         "import subprocess\n\n"
         "def run(cmd):\n    return subprocess.run(cmd, shell=True)\n\n"
-        'LABEL = "q8Zr4Lw2Xv7Nc1Bm5Kd9Hf3Jt6Ys0Pa"\n'
+        'LABEL = "q8Zr4Lw2Xv7Nc1'
+        'Bm5Kd9Hf3Jt6Ys0Pa"\n'
     )
     root = _project(tmp_path, source)
 
