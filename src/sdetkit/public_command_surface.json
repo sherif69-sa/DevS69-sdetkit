@@ -8,30 +8,21 @@
   ],
   "public_stable_front_door_commands": [
     "gate",
-    "doctor",
-    "release"
+    "doctor"
   ],
-  "advanced_supported_next_step": "python -m sdetkit kits list",
+  "advanced_supported_next_step": "python -m sdetkit experimental --help",
   "tier_a_contract_commands": [
     "gate",
-    "doctor",
-    "release"
+    "doctor"
   ],
   "tier_b_contract_commands": [
-    "kits",
-    "review",
     "inspect",
-    "inspect-compare",
-    "serve",
-    "repo",
-    "boost"
+    "repo"
   ],
   "best_effort_compatibility_commands": [
     "legacy",
     "cassette-get",
     "policy",
-    "report",
-    "evidence",
     "security"
   ],
   "required_policy_tiers": [
@@ -44,7 +35,7 @@
     "show_canonical_path": true,
     "show_policy_tiers": true,
     "show_compatibility_namespace": true,
-    "advanced_inventory_command": "python -m sdetkit kits list",
+    "advanced_inventory_command": "python -m sdetkit experimental --help",
     "experimental_inventory_location": "docs/command-surface.md"
   },
   "primary_make_targets": [
@@ -71,5 +62,42 @@
       "id": "reference",
       "entry": "docs/cli.md"
     }
+  ],
+  "experimental_commands": [
+    "adaptive",
+    "adoption",
+    "adoption-proof-recommendations",
+    "adoption-repo-topology",
+    "advise",
+    "boost",
+    "ci",
+    "cockpit",
+    "contract",
+    "dev",
+    "evidence",
+    "example",
+    "fit",
+    "forensics",
+    "index",
+    "inspect-compare",
+    "inspect-project",
+    "integration",
+    "intelligence",
+    "kits",
+    "kv",
+    "mission-control",
+    "notify",
+    "radar",
+    "readiness",
+    "release",
+    "release-room",
+    "report",
+    "review",
+    "scan",
+    "serve",
+    "shadow",
+    "ship",
+    "slo",
+    "trend"
   ]
 }

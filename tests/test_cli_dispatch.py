@@ -284,6 +284,8 @@ def test_subcommand_group_help_lists_subcommands(
     assert cli.main([group, "--help"]) == 0
     out = capsys.readouterr().out
     for subcommand in cli.SUBCOMMANDS[group]:
+        if f"{group} {subcommand}" in cli.EXPERIMENTAL:
+            continue  # listed by `sdetkit experimental --help` instead (plan item 1.8)
         assert subcommand in out
     assert calls == []
 

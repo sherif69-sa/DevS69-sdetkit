@@ -153,6 +153,8 @@ def _unknown_flags(code: str) -> set[str]:
 
 def _missing(text: str) -> list[str]:
     code, fences = _code(text)
+    # `sdetkit experimental <command> ...` runs <command>: check that command and its options.
+    code = re.sub(r"(python -m sdetkit|(?<![\w./-])sdetkit) experimental (?=[a-z])", r"\1 ", code)
     targets = set(re.findall(r"(?m)^([a-z][a-z0-9-]*):", (ROOT / "Makefile").read_text()))
     pyproject = toml_loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     console_scripts = set(pyproject["project"].get("scripts", {}))
