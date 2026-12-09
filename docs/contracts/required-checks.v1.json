@@ -14,7 +14,8 @@
   "contexts": [
     "Record qualification verdict",
     "ci",
-    "maintenance-autopilot"
+    "maintenance-autopilot",
+    "sdetkit attack"
   ],
   "schema_version": "devs69.required_checks.v1"
 }
