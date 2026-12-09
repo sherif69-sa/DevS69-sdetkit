@@ -2,41 +2,11 @@ name: Release Candidate Qualification
 
 on:
   workflow_dispatch:
+  # No path filter: this is a required check, and a required check that never starts
+  # blocks the pull request.
   pull_request:
-    paths:
-      - ".github/workflows/release-candidate.yml"
-      - ".github/workflows/release.yml"
-      - "pyproject.toml"
-      - "CHANGELOG.md"
-      - "constraints-ci.txt"
-      - "requirements-test.txt"
-      - "requirements-docs.txt"
-      - "scripts/release_preflight.py"
-      - "scripts/check_release_tag_version.py"
-      - "scripts/build_release_distribution_manifest.py"
-      - "scripts/build_release_candidate_qualification.py"
-      - "tests/contract/check_installed_wheel.py"
-      - "tests/test_release_candidate_qualification_contract.py"
-      - "tests/test_release_candidate_qualification_evidence.py"
-      - "docs/project/release-process.md"
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/release-candidate.yml"
-      - ".github/workflows/release.yml"
-      - "pyproject.toml"
-      - "CHANGELOG.md"
-      - "constraints-ci.txt"
-      - "requirements-test.txt"
-      - "requirements-docs.txt"
-      - "scripts/release_preflight.py"
-      - "scripts/check_release_tag_version.py"
-      - "scripts/build_release_distribution_manifest.py"
-      - "scripts/build_release_candidate_qualification.py"
-      - "tests/contract/check_installed_wheel.py"
-      - "tests/test_release_candidate_qualification_contract.py"
-      - "tests/test_release_candidate_qualification_evidence.py"
-      - "docs/project/release-process.md"
 
 permissions:
   contents: read
@@ -49,6 +19,7 @@ jobs:
   build:
     name: Build candidate distributions
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.meta.outputs.version }}
       candidate_tag: ${{ steps.meta.outputs.candidate_tag }}
@@ -206,8 +177,12 @@ jobs:
   qualification-verdict:
     name: Record qualification verdict
     needs: [build, qualify-wheel]
+    if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: The build and every wheel qualification passed
+        run: test "${{ needs.build.result }}" = success && test "${{ needs.qualify-wheel.result }}" = success
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
