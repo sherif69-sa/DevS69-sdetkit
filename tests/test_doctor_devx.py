@@ -11,8 +11,9 @@ def test_doctor_dev_flags_report_missing_venv_and_pr_mode(tmp_path: Path, monkey
     wf = root / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "ci.yml").write_text("name: ci\n", encoding="utf-8")
-    (wf / "quality.yml").write_text("name: quality\n", encoding="utf-8")
-    (wf / "security.yml").write_text("name: security\n", encoding="utf-8")
+    # doctor --ci reads what a CI file runs, not its name (plan 1.9).
+    (wf / "quality.yml").write_text("name: quality\nsteps: [run: ruff check .]\n", encoding="utf-8")
+    (wf / "security.yml").write_text("name: security\nsteps: [run: pip-audit]\n", encoding="utf-8")
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
     def fake_run(cmd, *, cwd=None):
@@ -28,6 +29,8 @@ def test_doctor_dev_flags_report_missing_venv_and_pr_mode(tmp_path: Path, monkey
     monkeypatch.setattr(doctor, "_run", fake_run)
     monkeypatch.setattr(doctor, "_check_tools", lambda: (["git", "python3"], []))
     monkeypatch.setattr(doctor, "_in_virtualenv", lambda: False)
+    # pip check runs in the project's own environment (plan 1.9).
+    monkeypatch.setattr(doctor, "_project_interpreter", lambda _root: "/work/.venv/bin/python")
     monkeypatch.setattr(
         doctor, "_check_pyproject_toml", lambda _root: (True, "pyproject.toml is valid TOML")
     )

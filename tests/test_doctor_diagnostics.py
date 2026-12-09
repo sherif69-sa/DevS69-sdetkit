@@ -54,6 +54,8 @@ def test_doctor_pre_commit_and_deps_and_clean_tree(tmp_path: Path, monkeypatch, 
         return 0, "", ""
 
     monkeypatch.setattr(doctor, "_run", fake_run)
+    # pip check runs in the project's own environment (plan 1.9).
+    monkeypatch.setattr(doctor, "_project_interpreter", lambda _root: "/work/.venv/bin/python")
     monkeypatch.chdir(root)
 
     rc = doctor.main(["--pre-commit", "--deps", "--clean-tree", "--json"])

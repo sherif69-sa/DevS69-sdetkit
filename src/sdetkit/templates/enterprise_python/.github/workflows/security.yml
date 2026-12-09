@@ -4,8 +4,14 @@ on:
   push:
     branches: [main]
 jobs:
-  security-placeholder:
+  dependency-audit:
     runs-on: ubuntu-latest
     steps:
-      - name: Security policy placeholder
-        run: echo "Run your security checks here"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the project and pip-audit
+        run: python -m pip install -e . pip-audit
+      - name: Audit the installed dependencies for known vulnerabilities
+        run: pip-audit
