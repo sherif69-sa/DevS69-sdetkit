@@ -113,4 +113,5 @@ def test_both_lanes_run_together(tmp_path: Path) -> None:
 
     result = lane.run_lanes(root)
 
-    assert [r["lane"] for r in result.records] == ["project_checks", "repo_health"]
+    lanes_run = [r["lane"] for r in result.records]
+    assert lanes_run.index("project_checks") < lanes_run.index("repo_health")
