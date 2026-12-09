@@ -1,0 +1,126 @@
+"""`sdetkit attack --profile release` (PRODUCT_PLAN.md 3.9, rule 2): no SHIP unless every lane a
+release needs ran.
+
+The release profile needs every repository-level lane: project checks, test strength, test
+integrity, flakiness, code security, dependencies, install and repository health. A lane that is
+not built yet is "not tested" with its reason, so the verdict reads NOT_RUN, never SHIP. A lane
+that is built but does not apply here (test integrity on a clean tree) is not missing. The
+default profile is unchanged: it reads what the built lanes found.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sdetkit import lanes as lane
+from sdetkit.front_door import attack
+
+ENGINE = {"name": "fake", "version": "1", "installed": True, "install_command": "pip install x"}
+
+
+def _passing(lane_id: str, *, applies: bool = True) -> lane.Lane:
+    def run(_model: Any, ctx: lane.LaneContext) -> dict[str, Any]:
+        tool = lane.run_tool(
+            ["git", "--version"], cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="git"
+        )
+        return lane.build_lane(
+            lane=lane_id,
+            status=lane.PASSED,
+            engine=ENGINE,
+            evidence_dir=ctx.evidence_dir,
+            tool_runs=[tool],
+        )
+
+    return lane.Lane(id=lane_id, applies=lambda _m: applies, run=run)
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    return root
+
+
+def _registry(monkeypatch: pytest.MonkeyPatch, *items: lane.Lane) -> None:
+    monkeypatch.setattr(lane, "LANES", {item.id: item for item in items})
+    # Keep importing the package from registering the real lanes over the fakes.
+    monkeypatch.setattr(attack, "_register_builtin_lanes", lambda: None)
+
+
+def _attack(project: Path, *args: str) -> tuple[int, dict[str, Any]]:
+    out = project.parent / "out.json"
+    rc = attack.main(["--root", str(project), "--format", "json", "--out", str(out), *args])
+    return rc, json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_release_reads_not_run_while_a_needed_lane_is_not_built(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, _passing("project_checks"), _passing("code_security"))
+
+    rc, verdict = _attack(project, "--profile", "release")
+
+    assert rc == 2
+    assert verdict["decision"] == "NOT_RUN"
+    assert verdict["profile"] == "release"
+    missing = {item["lane"] for item in verdict["not_tested"]}
+    assert missing == set(attack.RELEASE_LANES) - {"project_checks", "code_security"}
+    for item in verdict["not_tested"]:
+        assert "not built yet" in item["reason"]
+        assert item["setup_command"]
+
+
+def test_release_reads_ship_when_every_needed_lane_ran(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, *(_passing(lane_id) for lane_id in attack.RELEASE_LANES))
+
+    rc, verdict = _attack(project, "--profile", "release")
+
+    assert (rc, verdict["decision"]) == (0, "SHIP")
+    assert verdict["not_tested"] == []
+
+
+def test_a_built_lane_that_does_not_apply_is_not_missing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    others = [_passing(lane_id) for lane_id in attack.RELEASE_LANES if lane_id != "test_integrity"]
+    _registry(monkeypatch, *others, _passing("test_integrity", applies=False))
+
+    rc, verdict = _attack(project, "--profile", "release")
+
+    assert (rc, verdict["decision"]) == (0, "SHIP")
+    assert "test_integrity" in verdict["not_applicable"]
+
+
+def test_the_default_profile_reads_what_the_built_lanes_found(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, _passing("project_checks"))
+
+    rc, verdict = _attack(project)
+
+    assert (rc, verdict["decision"]) == (0, "SHIP")
+    assert verdict["profile"] == "default"
+    assert verdict["not_tested"] == []
+
+
+def test_the_markdown_says_the_lane_is_not_built_yet(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, _passing("project_checks"))
+    out = project.parent / "out.md"
+
+    attack.main(
+        ["--root", str(project), "--profile", "release", "--format", "md", "--out", str(out)]
+    )
+
+    text = out.read_text(encoding="utf-8")
+    assert "# SDETKit attack: NOT_RUN" in text
+    assert "**flakiness**" in text and "not built yet" in text
