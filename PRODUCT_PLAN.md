@@ -764,6 +764,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 0.6 advise | done | #2611 |
 | 0.7 heal, auto-fix dry run | done | #2612 |
 | 0.8 SHIP sweep, first planted slice and contract test | done | #2621 |
+| 0.8b verify change fails a change that commits a credential | done | #2624 |
 | 0.9 bisect blames the right commit | done | #2613 |
 | 0.10 lane contract and conformance test | done | #2614 |
 | 1.1 #6 failing test behind a loading error | done | #2615 |

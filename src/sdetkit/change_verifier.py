@@ -57,6 +57,7 @@ from sdetkit.changed_mutation import (
     survivor_items,
 )
 from sdetkit.gates.project_env import ProjectPython, resolve_project_python
+from sdetkit.gates.security_gate import exact_secrets
 from sdetkit.go_tests import _module_path as go_module_path
 from sdetkit.go_tests import (
     dependent_test_packages,
@@ -581,6 +582,36 @@ def _finding(code: str, message: str, *, blocking: bool, items: Sequence[str] = 
     return {"code": code, "message": message, "blocking": blocking, "items": sorted(items)}
 
 
+def added_credentials(workspace: Path, change: Mapping[str, Any]) -> list[str]:
+    """Where the change adds a credential with a fixed shape: `path:line (what)`, never the key.
+
+    A key already in the file before the change is not the change's: lines are compared by
+    their text, so one moved or kept is not counted, and one more copy is.
+    """
+
+    base_sha, head_sha = change["base_sha"], change["head_sha"]
+    items: list[str] = []
+    for entry in change["changed"]:
+        path, old_path, status = entry["path"], entry["old_path"], entry["status"]
+        if status == "D":
+            continue
+        after = _file_at(workspace, head_sha, path) or ""
+        before = "" if status == "A" else _file_at(workspace, base_sha, old_path) or ""
+        before_lines = before.splitlines()
+        kept: dict[str, int] = {}
+        for hit in exact_secrets(old_path, before):
+            text = before_lines[hit.line - 1].strip()
+            kept[text] = kept.get(text, 0) + 1
+        after_lines = after.splitlines()
+        for hit in exact_secrets(path, after):
+            text = after_lines[hit.line - 1].strip()
+            if kept.get(text, 0):
+                kept[text] -= 1
+                continue
+            items.append(f"{path}:{hit.line} ({hit.message})")
+    return items
+
+
 def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObject]:
     """What the diff does to the tests and their configuration, read without running anything."""
 
@@ -790,6 +821,16 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
                 "The minimum coverage went down.",
                 blocking=True,
                 items=coverage,
+            )
+        )
+    credentials = added_credentials(workspace, change)
+    if credentials:
+        findings.append(
+            _finding(
+                "credential_added",
+                "The change commits a credential: remove it from the change and rotate it.",
+                blocking=True,
+                items=credentials,
             )
         )
     if harness:
@@ -1655,6 +1696,10 @@ def decide(
     """The status and the reasons for it, most important first. `python_env` is the
     interpreter the Python tests ran with, so a missing pytest can name it."""
 
+    # A committed credential is published when the change merges, whatever the tests say.
+    added = [finding for finding in findings if finding["code"] == "credential_added"]
+    if added:
+        return FAILED, [f"credential_added: {added[0]['message']} " + _shown(added[0]["items"])]
     runner = head_run.get("runner", "pytest")
     if head_run.get("runner_missing") or head_run["pytest_missing"]:
         if runner in RUNNERS:
@@ -1735,6 +1780,11 @@ def _next_action(status: str, findings: Sequence[Mapping[str, Any]] = ()) -> str
         FAILED: "Send the change back: it breaks tests (see change-verification.md).",
         NOT_RUN: "Fix the reason the tests could not run, then verify again.",
     }[status]
+    if status == FAILED and any(f["code"] == "credential_added" for f in findings):
+        return (
+            "Send the change back: it commits a credential. Remove it from the change, rotate "
+            "it, and keep it in the environment or a secrets store."
+        )
     if status not in {VERIFIED, REVIEW}:
         return action
     items = {finding["code"]: list(finding.get("items") or []) for finding in findings}
