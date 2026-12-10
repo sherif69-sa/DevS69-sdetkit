@@ -312,3 +312,30 @@ def test_yaml_safe_load_rewrite_leaves_calls_with_a_loader_alone() -> None:
         "b = yaml.load(f, Loader=yaml.SafeLoader)\n"
         "c = yaml.load(f, yaml.FullLoader)\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("pin", "flagged"),
+    [
+        # CVE-2020-14343 affects PyYAML before 5.4; 5.4 is the fix.
+        ("pyyaml==5.3", True),
+        ("pyyaml==5.3.1", True),
+        ("pyyaml==5.4", False),
+        ("pyyaml==5.4.1", False),
+        # CVE-2019-10906 affects Jinja2 before 2.10.1.
+        ("jinja2==2.10", True),
+        ("jinja2==2.10.0", True),
+        ("jinja2==2.10.1", False),
+        ("jinja2==2.10.3", False),
+    ],
+)
+def test_the_offline_vulnerability_rules_match_exact_versions(
+    tmp_path: Path, pin: str, flagged: bool
+) -> None:
+    # Before, a version was matched by prefix: the fixed pyyaml 5.4 and jinja2 2.10.1 read as
+    # vulnerable.
+    (tmp_path / "requirements.txt").write_text(pin + "\n", encoding="utf-8")
+
+    vulns = sg._scan_dependency_vulns_offline(tmp_path)
+
+    assert bool(vulns) is flagged, [v.message for v in vulns]

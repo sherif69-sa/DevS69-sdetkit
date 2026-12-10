@@ -210,19 +210,36 @@ RULES: dict[str, RuleMeta] = {
     ),
 }
 
+# Exact vulnerable versions (a release written with or without trailing zeros: 5.3 is 5.3.0).
+# Each entry is a version the advisory names as affected, never one it names as the fix.
 OFFLINE_VULN_RULES: dict[str, dict[str, str]] = {
     "filelock": {
         "3.18.0": "CVE-2025-68146: TOCTOU race condition allows symlink attacks.",
         "3.18.1": "CVE-2026-22701: TOCTOU symlink vulnerability in SoftFileLock.",
     },
     "pyyaml": {
-        "5.3": "CVE-2020-14343: unsafe loader behavior in older versions.",
-        "5.4": "CVE-2020-14343: unsafe loader behavior in older versions.",
+        # CVE-2020-14343 affects PyYAML before 5.4; 5.4 is the fix.
+        "5.3": "CVE-2020-14343: arbitrary code execution through FullLoader (fixed in 5.4).",
+        "5.3.1": "CVE-2020-14343: arbitrary code execution through FullLoader (fixed in 5.4).",
     },
     "jinja2": {
-        "2.10": "CVE-2019-10906: sandbox escape in older versions.",
+        # CVE-2019-10906 affects Jinja2 before 2.10.1.
+        "2.10": "CVE-2019-10906: sandbox escape through str.format_map (fixed in 2.10.1).",
     },
 }
+
+
+def _release(version: str) -> tuple[int, ...] | str:
+    """`version` as its release numbers without trailing zeros (5.3.0 and 5.3 are equal);
+    the text itself when it is not plain numbers."""
+
+    parts = version.strip().split(".")
+    if not all(part.isdigit() for part in parts):
+        return version.strip().lower()
+    numbers = [int(part) for part in parts]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
 
 
 @dataclass(frozen=True)
@@ -1150,8 +1167,10 @@ def _scan_dependency_vulns_offline(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for pin in pinned_python_packages(root):
         advisories = OFFLINE_VULN_RULES.get(pin.name, {})
-        for vulnerable_prefix, reason in sorted(advisories.items()):
-            if pin.version.startswith(vulnerable_prefix):
+        for vulnerable, reason in sorted(advisories.items()):
+            # Exact versions: a prefix match read the fixed pyyaml 5.4 and jinja2 2.10.1 as
+            # vulnerable.
+            if _release(pin.version) == _release(vulnerable):
                 findings.append(
                     Finding(
                         rule_id="SEC_DEP_VULN",
