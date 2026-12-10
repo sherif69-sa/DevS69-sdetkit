@@ -466,6 +466,41 @@ def _pom_unpinned(path: Path) -> list[dict[str, Any]]:
             for name, version in _pom_dependencies(path) if _MAVEN_MOVING.search(version)]  # fmt: skip
 
 
+def _online_licenses(
+    packages: list[dict[str, Any]], violations: list[dict[str, str]], policy: str
+) -> None:
+    """Licenses the lockfiles leave unknown, from deps.dev; a copyleft one is a license risk."""
+
+    from .depsdev import licenses
+
+    # Unknown and undeclared: deps.dev would only repeat a license the lockfile declares.
+    unknown = [
+        p for p in packages if p.get("license_category") == "UNKNOWN" and not p.get("declared")
+    ]
+    found = licenses((str(p["ecosystem"]), str(p["name"]), str(p["version"])) for p in unknown)
+    flagged = {v["package"] for v in violations if v["category"] == "LICENSE_RISK"}
+    for package in unknown:
+        names = found.get(
+            (str(package["ecosystem"]), str(package["name"]), str(package["version"]))
+        )
+        if not names:
+            continue
+        category = classify_license(str(package["name"]), " ".join(names))
+        package["license_category"] = category
+        package["license"] = " OR ".join(names)
+        if (
+            policy == "permissive"
+            and category == "COPYLEFT_RESTRICTED"
+            and package["name"] not in flagged
+        ):
+            violations.append({
+                "severity": "HIGH", "category": "LICENSE_RISK", "package": str(package["name"]),
+                "file": str(package["file"]),
+                "message": f"Package '{package['name']}' {package['version']} is under "
+                f"{', '.join(names)} (deps.dev), a copyleft license restricting proprietary use.",
+            })  # fmt: skip
+
+
 def classify_license(name: str, declared: str = "") -> str:
     norm_declared = declared.strip().lower()
     if norm_declared in _COPYLEFT_LICENSES or any(
@@ -489,6 +524,7 @@ def audit_provenance(
     root: Path,
     policy: str = "permissive",
     allow_unpinned: bool = False,
+    online: bool = False,
 ) -> dict[str, Any]:
     root = root.resolve()
     analyzed_lockfiles: list[str] = []
@@ -588,6 +624,8 @@ def audit_provenance(
                 "version": js_item["version"],
                 "file": js_item["file"],
                 "license_category": lic,
+                # What the lockfile declares, even when the classifier does not know it.
+                "declared": js_item.get("license", ""),
             }
         )
         if js_item["name"] in _SUSPICIOUS_NAMES:
@@ -635,6 +673,9 @@ def audit_provenance(
                     "file": item["file"],
                     "message": f"Package '{item['name']}' matches known typosquatting heuristic.",
                 })  # fmt: skip
+
+    if online:
+        _online_licenses(all_packages, violations, policy)
 
     # Compute digest
     tree_str = json.dumps(
@@ -757,6 +798,12 @@ def provenance_main(argv: Sequence[str] | None = None) -> int:
         default="text",
         help="Output format (default: text).",
     )
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help="Look up the licenses the lockfiles leave unknown (Go, Rust, Maven, often npm) on "
+        "deps.dev. Without it the audit makes no network request.",
+    )
     parser.add_argument("--out", help="Path to write JSON provenance report.")
     parser.add_argument("--summary-out", help="Path to write Markdown summary report.")
 
@@ -766,11 +813,18 @@ def provenance_main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(raw)
 
     root_path = Path(args.root).resolve()
-    report = audit_provenance(
-        root=root_path,
-        policy=args.policy,
-        allow_unpinned=args.allow_unpinned,
-    )
+    from .depsdev import DepsDevError
+
+    try:
+        report = audit_provenance(
+            root=root_path,
+            policy=args.policy,
+            allow_unpinned=args.allow_unpinned,
+            online=args.online,
+        )
+    except DepsDevError as exc:
+        sys.stderr.write(f"provenance: the online license lookup failed: {exc}\n")
+        return 2
 
     md = render_provenance_markdown(report)
 

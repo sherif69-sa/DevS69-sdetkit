@@ -9,6 +9,7 @@ them. By plan 3.3 a blocker fails the lane and a major finding makes it `review`
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -86,7 +87,11 @@ def _finding(root: Any, item: Mapping[str, Any]) -> dict[str, Any]:
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit provenance")
-    tool_run, _command, report = common.run_report(ctx, AUDIT, name="provenance")
+    # `sdetkit attack --online`: the licenses the lockfiles leave unknown come from deps.dev.
+    online = os.environ.get("SDETKIT_ONLINE") == "1"
+    tool_run, _command, report = common.run_report(
+        ctx, [*AUDIT, "--online"] if online else AUDIT, name="provenance"
+    )
     if tool_run is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run the audit with.")
     if report is None:

@@ -41,7 +41,6 @@ def _gap(defect_id: str, category: str, lane: str, why: str) -> Defect:
 
 
 _NO_DEPS_LANE = "the dependencies lane does not read {files}"
-_NO_LICENSES = "{files} hold no dependency licenses, and none are read offline"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
 _PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
@@ -104,7 +103,7 @@ GO = Matrix(
     language="go",
     base=_go_base,
     tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
-    caught_at_least=13,
+    caught_at_least=14,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -139,7 +138,11 @@ GO = Matrix(
                rule_prefix="provenance.SUSPICIOUS_NAME"),
         _gap("unpinned_requirement", "dependencies", "dependencies",
              "go.mod and go.sum always pin an exact module version: Go has no unpinned form"),
-        _gap("disallowed_license", "dependencies", "dependencies", _NO_LICENSES.format(files="go.mod and go.sum")),
+        # go-ethereum v1.13.0 is under GPL-3.0 (with others): go.mod holds no license, deps.dev does.
+        Defect("disallowed_license", "dependencies", "dependencies",
+               lambda r: _write(r, "go.mod", "module example.com/planted\n\ngo 1.21\n\n"
+                                             "require github.com/ethereum/go-ethereum v1.13.0\n"),
+               rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
         _gap("weakened_assertion", "test integrity", "test_integrity",
@@ -201,7 +204,7 @@ RUST = Matrix(
     language="rust",
     base=_rust_base,
     tools={lane_id: ("cargo",) for lane_id in ("project_checks", "test_integrity", "test_strength")},
-    caught_at_least=15,
+    caught_at_least=16,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -241,8 +244,12 @@ RUST = Matrix(
         Defect("unpinned_requirement", "dependencies", "dependencies",
                lambda r: _write(r, "Cargo.toml", _CARGO_TOML + 'helper = { git = "https://example.com/helper.git" }\n'),
                caught_as=("review", "failed"), rule_prefix="provenance.UNPINNED"),
-        _gap("disallowed_license", "dependencies", "dependencies",
-             _NO_LICENSES.format(files="Cargo.toml and Cargo.lock")),
+        # rug 1.22.0 is under LGPL-3.0+: Cargo.lock holds no license, deps.dev does.
+        Defect("disallowed_license", "dependencies", "dependencies",
+               lambda r: _write(r, "Cargo.lock", _CARGO_LOCK + '\n[[package]]\nname = "rug"\n'
+                                'version = "1.22.0"\n'
+                                'source = "registry+https://github.com/rust-lang/crates.io-index"\n'),
+               rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
         # assert_eq!(x, 4) became assert!(x.is_positive()): one assertion still, no comparison.
@@ -353,7 +360,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength")},
     network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=13,
+    caught_at_least=14,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -391,8 +398,13 @@ JAVA = Matrix(
                lambda r: _write(r, "pom.xml", _POM.replace("<version>5.10.2</version>",
                                                           "<version>[5.10,)</version>")),
                caught_as=("review", "failed"), rule_prefix="provenance.UNPINNED"),
-        _gap("disallowed_license", "dependencies", "dependencies",
-             _NO_LICENSES.format(files="pom.xml and build.gradle")),
+        # mariadb-java-client 3.3.2 is under LGPL-2.1: pom.xml holds no license, deps.dev does.
+        Defect("disallowed_license", "dependencies", "dependencies",
+               lambda r: _write(r, "pom.xml", _POM.replace("  </dependencies>",
+                   "    <dependency>\n      <groupId>org.mariadb.jdbc</groupId>\n"
+                   "      <artifactId>mariadb-java-client</artifactId>\n      <version>3.3.2</version>\n"
+                   "    </dependency>\n  </dependencies>")),
+               rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
         # assertEquals(4, x) became assertNotNull(x): one assertion still, no comparison.
