@@ -56,6 +56,9 @@ from sdetkit.changed_mutation import (
     mutation_line,
     survivor_items,
 )
+from sdetkit.coverage_thresholds import is_threshold_file
+from sdetkit.coverage_thresholds import lowered as threshold_lowered
+from sdetkit.coverage_thresholds import thresholds as coverage_thresholds
 from sdetkit.gates.project_env import ProjectPython, resolve_project_python
 from sdetkit.gates.security_gate import exact_secrets
 from sdetkit.go_tests import _module_path as go_module_path
@@ -979,6 +982,14 @@ def _fail_under(name: str, text: str | None) -> float | None:
 
 def _coverage_threshold_lowered(workspace: Path, base: str, head: str, old: str, new: str) -> str:
     name = PurePosixPath(new).name
+    if is_threshold_file(name):
+        # JavaScript (Jest, Vitest, nyc, c8) and Java (JaCoCo): each metric on its own.
+        return ", ".join(
+            threshold_lowered(
+                coverage_thresholds(name, _file_at(workspace, base, old)),
+                coverage_thresholds(name, _file_at(workspace, head, new)),
+            )
+        )
     if name not in {"pyproject.toml", ".coveragerc", "setup.cfg", "tox.ini"}:
         return ""
     before = _fail_under(name, _file_at(workspace, base, old))
