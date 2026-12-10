@@ -119,6 +119,8 @@ def render() -> str:
             lane = LANES.get(d.lane, d.lane)  # type: ignore[attr-defined]
             if d.covered:  # type: ignore[attr-defined]
                 result = f"caught: `{d.rule_prefix.rstrip('_')}`"  # type: ignore[attr-defined]
+                if getattr(d, "network", False):
+                    result += " (with `--online`: asks OSV)"
             else:
                 result = f"missed: {d.why_not}"  # type: ignore[attr-defined]
             lines.append(f"| {problem} | {lane} | {result.replace('|', '/')} |")

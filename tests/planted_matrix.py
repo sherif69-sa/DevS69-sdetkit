@@ -98,6 +98,8 @@ class Defect:
     # Planted in a commit on top of the clean one, then reverted: gone from the files, still in
     # the history every clone has.
     in_history: bool = False
+    # Caught online only (OSV): the case runs with `--online`, as a network test.
+    network: bool = False
 
 
 def _remove(name: str) -> Callable[[Path], None]:

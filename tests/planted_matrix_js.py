@@ -104,8 +104,12 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "src/run.js", _RUN),
         rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE",
     ),
-    Defect("vulnerable_pin", "dependencies", "code_security", None, covered=False,
-           why_not="the offline vulnerability data covers Python packages only"),
+    Defect(
+        # lodash 4.17.20: CVE-2021-23337, fixed in 4.17.21. Asks OSV, so it runs online.
+        "vulnerable_pin", "dependencies", "code_security",
+        lambda r: _write(r, "package-lock.json", _lock(lodash={"version": "4.17.20"})),
+        rule_prefix="security.SEC_DEP_VULN", network=True,
+    ),
     Defect(
         "look_alike_package", "dependencies", "dependencies",
         lambda r: _write(r, "package-lock.json", _lock(**{_LOOK_ALIKE: {"version": "1.0.0"}})),

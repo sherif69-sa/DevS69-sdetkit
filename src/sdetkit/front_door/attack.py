@@ -79,6 +79,14 @@ def _parser() -> argparse.ArgumentParser:
             "yet reads as not tested (default: what the built lanes found)."
         ),
     )
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help=(
+            "Let the lanes use the network: code security looks up every pinned dependency's "
+            "known vulnerabilities in OSV. Without it no lane makes a network request of its own."
+        ),
+    )
     parser.add_argument("--format", choices=["text", "md", "json"], default="text")
     parser.add_argument("--out", default="", help="Write the report to this file.")
     parser.add_argument(
@@ -233,6 +241,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not root.is_dir():
         sys.stderr.write(f"attack: no such folder: {root}\n")
         return 2
+    if args.online:
+        import os
+
+        from .code_security import ONLINE_ENV
+
+        os.environ[ONLINE_ENV] = "1"
     verdict = build_report(
         root,
         only=args.lane,

@@ -31,8 +31,7 @@ The `sdetkit security` command provides an offline-first, deterministic security
 
 ## Offline vs online
 
-Offline is the default mode and never requires network. Optional online mode can be enabled with `--online`.
-For online dependency scanning you can set `SDETKIT_SECURITY_ONLINE_CMD` to your organization-approved scanner command.
+Offline is the default mode and never requires network. With `--online`, the scan looks up every pinned dependency's known vulnerabilities in [OSV](https://osv.dev): Python pins (lockfiles and `==` requirements), `package-lock.json`, `go.mod` and `go.sum`, `Cargo.lock` and `pom.xml`. Each finding is `SEC_DEP_VULN` with the advisory id and its CVE, a summary and the fixed version; critical and high advisories are errors, moderate ones warnings, low ones info. A project with no pinned dependency makes no request; when OSV cannot be reached, the scan fails and says so. `sdetkit attack --online` runs the code security lane this way.
 
 ## Output formats
 
