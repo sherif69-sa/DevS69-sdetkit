@@ -5,7 +5,8 @@ several times, the first as collected, the second reversed and the rest shuffled
 another hash seed. A test that fails in some runs and passes in others is one major finding
 (`flakiness.flaky_test`), with the order of each run it failed in, so the lane reads `review`.
 A suite that fails in every run, as collected too, is a blocker. A test suite flake-hunter
-cannot run yet (not pytest) is `not_run` with the reason, never a pass.
+cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven, Vitest, Jest
+and node --test (Node 26.1 and later) suites are reordered by their own runner instead (shuffled.py).
 """
 
 from __future__ import annotations
@@ -87,8 +88,6 @@ def _findings(root: Path, report: Mapping[str, Any]) -> list[dict[str, Any]]:
 # Why a suite cannot be reordered yet, by ecosystem.
 _NO_SHUFFLE = {
     "rust": "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)",
-    "javascript_typescript": "flake-hunter runs pytest, and node --test has no shuffle; Vitest's "
-    "and Jest's are not wired in yet",
 }
 
 
@@ -96,14 +95,40 @@ def _gradle(root: Path) -> bool:
     return (root / "build.gradle").is_file() or (root / "build.gradle.kts").is_file()
 
 
+_ENGINES = {
+    "go": "go test -shuffle",
+    "maven": "Maven Surefire runOrder=random",
+    "vitest": "vitest --sequence.shuffle",
+    "jest": "jest --randomize",
+    "node": "node --test-random-seed",
+}
+
+
+def _js_shuffle(root: Path) -> tuple[str, str]:
+    """(the JavaScript runner to shuffle, "") or ("", why the suite cannot be shuffled)."""
+
+    from ..js_tests import detect_runner
+    from .shuffled import node_cannot_shuffle
+
+    runner = detect_runner(root)
+    if runner in ("vitest", "jest"):
+        binary = root / "node_modules" / ".bin" / runner
+        if binary.exists() or binary.with_suffix(".cmd").exists():
+            return runner, ""
+        return "", f"{runner} is not installed: install the project's packages (npm ci) first"
+    if runner == "node":
+        why = node_cannot_shuffle()
+        return ("", why) if why else ("node", "")
+    return "", "package.json names no test runner sdetkit knows (vitest, jest or node --test)"
+
+
 def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
-    """Go and Maven reorder their own tests: the first run as collected, then fixed seeds."""
+    """Go, Maven and the JavaScript runners reorder their own tests: the first run as
+    collected, then fixed seeds."""
 
     from . import shuffled
 
-    engine = common.engine(
-        "go test -shuffle" if runner == "go" else "Maven Surefire runOrder=random"
-    )
+    engine = common.engine(_ENGINES[runner])
     result = shuffled.run_shuffled(runner, ctx.root, ctx.evidence_dir / "runs")
     finished = result.finished
     if not finished:
@@ -142,6 +167,9 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit flake-hunter")
     if not _python_suite(model):
         kinds = sorted({suite.ecosystem for suite in model.test_suites})
+        js_runner, js_why = _js_shuffle(ctx.root) if "javascript_typescript" in kinds else ("", "")
+        if js_runner:
+            return _shuffled_lane(js_runner, ctx)
         if "go" in kinds and lanes.find_tool("go"):
             return _shuffled_lane("go", ctx)
         if "java" in kinds:
@@ -157,6 +185,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 reasons.append("Gradle has no built-in test shuffle")
             elif kind == "java":
                 reasons.append("mvn is not installed, so the Java tests cannot be shuffled")
+            elif kind == "javascript_typescript":
+                reasons.append(js_why)
             else:
                 reasons.append(_NO_SHUFFLE.get(kind, f"{kind} suites are not reordered yet"))
         return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")
