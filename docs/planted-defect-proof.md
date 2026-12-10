@@ -13,7 +13,7 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 12 of 19 |
 | Go | a Go module tested with `go test` | 12 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 10 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 13 of 19 |
 | Java | a Maven project tested with JUnit 5 | 11 of 19 |
 
 ## Python
@@ -95,7 +95,7 @@ A Go module tested with `go test`. Caught 12 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 10 of 19.
+A cargo crate tested with `cargo test`. Caught 13 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -110,12 +110,12 @@ A cargo crate tested with `cargo test`. Caught 10 of 19.
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
 | A dependency under a GPL license | dependencies | missed: Cargo.toml and Cargo.lock hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
-| A test assertion loosened by the change | test integrity | missed: verify change has no cargo test runner |
-| A test skipped by the change | test integrity | missed: verify change has no cargo test runner, and #[ignore] is not read as a skip |
-| A test assertion deleted by the change | test integrity | missed: verify change has no cargo test runner |
-| A coverage threshold lowered by the change | test integrity | missed: verify change has no cargo test runner |
+| A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only |
+| A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
+| A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
+| A coverage threshold lowered by the change | test integrity | missed: verify change does not measure Rust coverage yet (cargo-llvm-cov), so no threshold is read |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
-| A change no test checks (a surviving mutant) | test strength | missed: Rust files are not mutated, and verify change has no cargo test runner |
+| A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
 | A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
 | A package that breaks on a fresh install | install | missed: the install lane installs Python and npm packages only |
 
