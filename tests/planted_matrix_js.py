@@ -45,6 +45,11 @@ _DISCOUNT_TEST = (
     "test('no discount', () => {\n  assert.strictEqual(discount(100, 0), 100);\n});\n"
 )
 _LOOK_ALIKE = "".join(("cross", "env"))
+# child_process.exec runs its command through a shell.
+_RUN = (
+    "const { exec } = require('child_process');\n\n"
+    "function run(command) {\n  exec(command);\n}\n\nmodule.exports = { run };\n"
+)
 
 
 def _lock(**packages: dict[str, str]) -> str:
@@ -94,9 +99,11 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "src/config.js", f"module.exports = {{ key: '{_AWS_KEY}' }};\n"),
         rule_prefix="security.SEC_SECRET_PATTERN",
     ),
-    Defect("dangerous_call", "code security", "code_security", None, covered=False,
-           why_not="the code rules read Python only: eval, new Function and child_process.exec in "
-                   "JavaScript are not read"),
+    Defect(
+        "dangerous_call", "code security", "code_security",
+        lambda r: _write(r, "src/run.js", _RUN),
+        rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE",
+    ),
     Defect("vulnerable_pin", "dependencies", "code_security", None, covered=False,
            why_not="the offline vulnerability data covers Python packages only"),
     Defect(
