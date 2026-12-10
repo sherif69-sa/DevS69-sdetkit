@@ -101,6 +101,13 @@ from sdetkit.network_boundary import (
     build_loopback_isolated_argv,
     unavailable_reason,
 )
+from sdetkit.rust_tests import (
+    is_rust_test_file,
+    run_cargo_tests,
+    rust_test_facts,
+    rust_test_fingerprints,
+    test_module_lines,
+)
 from sdetkit.utils.patchio import decode_git_output, patch_bytes, read_patch, write_patch
 from sdetkit.verdict import build_verdict
 from sdetkit.versioning import tool_version
@@ -127,7 +134,7 @@ PYTEST_CONFIG_FILES = frozenset({"pytest.ini", "tox.ini", "setup.cfg"})
 HARNESS_FILE_NAMES = frozenset({"conftest.py", "noxfile.py"})
 HARNESS_PREFIXES = (".github/workflows/",)
 _SKIP_WORDS = ("skip", "skipif", "xfail")
-RUNNER_CHOICES = ("auto", "pytest", *RUNNERS, "go", *JAVA_RUNNERS)
+RUNNER_CHOICES = ("auto", "pytest", *RUNNERS, "go", "cargo", *JAVA_RUNNERS)
 # A repository with any of these is a Python project: `auto` runs pytest there.
 _PYTHON_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini")
 
@@ -595,6 +602,13 @@ def test_fingerprints(source: str) -> dict[str, str]:
     return prints
 
 
+def _text_or_empty(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _test_junit_id(path: str, test: str) -> str:
     """The JUnit id of a test function, as `junit_id` gives it for its node id."""
 
@@ -608,6 +622,8 @@ def _test_readers(
         return js_test_facts, js_test_fingerprints
     if is_go_test_file(path):
         return go_test_facts, go_test_fingerprints
+    if is_rust_test_file(path):
+        return rust_test_facts, rust_test_fingerprints
     if is_java_test_file(path):
         return java_test_facts, java_test_fingerprints
     return test_facts, test_fingerprints
@@ -769,6 +785,8 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
                     if is_js_test_file(old_path)
                     else f"{package_dir(old_path)}::{test}"
                     if is_go_test_file(old_path)
+                    else f"{old_path}::{test}"
+                    if is_rust_test_file(old_path)
                     else java_test_id(_file_at(workspace, base_sha, old_path) or "", old_path, test)
                     if is_java_test_file(old_path)
                     else _test_junit_id(old_path, test),
@@ -1228,6 +1246,10 @@ def _source_file(runner: str) -> Callable[[str], bool]:
             return False
         if runner == "go":
             return path.endswith(".go") and not is_go_test_file(path)
+        if runner == "cargo":
+            # Integration tests, benchmarks and examples are not the crate's code; unit tests in a
+            # source file are left out line by line (test_module_lines).
+            return path.endswith(".rs") and not {"tests", "benches", "examples"} & set(parts)
         if runner in JAVA_RUNNERS:
             return (
                 path.endswith(".java")
@@ -2273,12 +2295,14 @@ PROJECT_MARKERS = {
     "python": ("pyproject.toml", "setup.py", "setup.cfg"),
     "javascript": ("package.json",),
     "go": ("go.mod",),
+    "rust": ("Cargo.toml",),
     "java": ("pom.xml", "build.gradle", "build.gradle.kts"),
 }
 _RUNNER_LANGUAGE = {
     "pytest": "python",
     **{name: "javascript" for name in RUNNERS},
     "go": "go",
+    "cargo": "rust",
     **{name: "java" for name in JAVA_RUNNERS},
 }
 
@@ -2287,7 +2311,6 @@ _RUNNER_LANGUAGE = {
 UNSUPPORTED_LANGUAGES = {
     ".cs": "C#",
     ".fs": "F#",
-    ".rs": "Rust",
     ".rb": "Ruby",
     ".php": "PHP",
     ".kt": "Kotlin",
@@ -2312,6 +2335,8 @@ def _language(path: str) -> str:
         return "javascript"
     if path.endswith(".go"):
         return "go"
+    if path.endswith(".rs"):
+        return "rust"
     if path.endswith(".java"):
         return "java"
     return ""
@@ -2430,7 +2455,8 @@ def _in_project(project: str, path: str) -> str:
 
 def resolve_runner(repo_root: Path, runner: str = "auto") -> str:
     """The test runner `auto` means: pytest in a Python project, else what package.json uses,
-    else go test with a go.mod, else Maven with a pom.xml or Gradle with a Gradle build."""
+    else go test with a go.mod, else cargo test with a Cargo.toml, else Maven with a pom.xml or
+    Gradle with a Gradle build."""
 
     if runner not in RUNNER_CHOICES:
         raise ChangeError(f"unknown test runner: {runner}")
@@ -2442,6 +2468,8 @@ def resolve_runner(repo_root: Path, runner: str = "auto") -> str:
         return detect_runner(repo_root)
     if (repo_root / "go.mod").is_file():
         return "go"
+    if (repo_root / "Cargo.toml").is_file():
+        return "cargo"
     return detect_java_runner(repo_root) or "pytest"
 
 
@@ -2583,6 +2611,10 @@ def _verify_project(
             js_coverage = None if why_not else Path(temp_dir) / "js-coverage"
         elif changed and runner == "go":
             go_profile = Path(temp_dir) / "go.cover"
+        elif changed and runner == "cargo":
+            why_not = (
+                "measuring Rust coverage needs cargo-llvm-cov, which verify change does not run"
+            )
         elif changed and _importable(interpreter, "coverage"):
             coverage_rc = Path(temp_dir) / "coveragerc"
             measured_dirs = sorted({(workspace / path).parent.resolve() for path in changed})
@@ -2603,6 +2635,17 @@ def _verify_project(
             timeout: int = timeout_seconds,
             related: Sequence[str] = (),
         ) -> JsonObject:
+            if runner == "cargo":
+                return run_cargo_tests(
+                    workspace=workspace,
+                    junit_path=Path(temp_dir) / name,
+                    test_args=args,
+                    timeout_seconds=timeout,
+                    environment=environment,
+                    output_tail_chars=OUTPUT_TAIL_CHARS,
+                    isolate=isolate,
+                    fail_fast=fail_fast,
+                )
             if runner == "go":
                 return run_go_tests(
                     workspace=workspace,
@@ -2710,6 +2753,16 @@ def _verify_project(
                 if measured
                 else changed
             )
+            if runner == "cargo":
+                # A source file's #[cfg(test)] module is its tests: not code to mutate.
+                ran = {
+                    path: [
+                        n
+                        for n in lines
+                        if n not in test_module_lines(_text_or_empty(workspace / path))
+                    ]
+                    for path, lines in ran.items()
+                }
             # A mutant that hangs the tests counts as caught once it takes twice the change's run.
             mutant_timeout = min(timeout_seconds, int(head_seconds * 2) + 30)
 
@@ -3048,6 +3101,8 @@ def _project_runner(root: Path, language: str) -> str:
         return "pytest"
     if language == "go":
         return "go"
+    if language == "rust":
+        return "cargo"
     if language == "javascript":
         return detect_runner(root)
     return detect_java_runner(root) or ""
