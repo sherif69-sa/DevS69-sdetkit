@@ -338,7 +338,8 @@ jobs:
         run: |
           set -o pipefail
           java -version 2>&1 | head -1; mvn -v | head -1; gradle --version | grep '^Gradle'
-          python -m pytest -q -rs -p no:cacheprovider -m network tests/test_verify_change_java.py | tee java.log
+          python -m pytest -q -rs -p no:cacheprovider -m network tests/test_verify_change_java.py \
+            tests/test_planted_matrix_langs.py | tee java.log
           ! grep -q SKIPPED java.log
 
   precommit-hook:
