@@ -11,7 +11,7 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | language | project | caught |
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
-| JavaScript | an npm package tested with `node --test` | 14 of 19 |
+| JavaScript | an npm package tested with `node --test` | 15 of 19 |
 | Go | a Go module tested with `go test` | 13 of 19 |
 | Rust | a cargo crate tested with `cargo test` | 15 of 19 |
 | Java | a Maven project tested with JUnit 5 | 14 of 19 |
@@ -43,7 +43,7 @@ A Python package tested with pytest. Caught 18 of 18.
 
 ## JavaScript
 
-An npm package tested with `node --test`. Caught 14 of 19.
+An npm package tested with `node --test`. Caught 15 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -55,7 +55,7 @@ An npm package tested with `node --test`. Caught 14 of 19.
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
-| An unpinned dependency | dependencies | missed: version ranges in package.json (^1.2.3) are not read; only requirements files |
+| An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
 | A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
