@@ -18,7 +18,7 @@ from tests.planted_matrix import DEFECTS, build
 
 COVERED = [defect for defect in DEFECTS if defect.covered]
 # The number of planted problems the front door catches today: it may only grow.
-CAUGHT_AT_LEAST = 16
+CAUGHT_AT_LEAST = 17
 
 
 @pytest.fixture(autouse=True)

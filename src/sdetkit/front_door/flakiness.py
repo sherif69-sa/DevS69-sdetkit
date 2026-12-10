@@ -1,0 +1,170 @@
+"""The `flakiness` lane: do the tests pass every time, in any order? (plan 2.2, 3.8)
+
+It adds no checks of its own: it runs `sdetkit flake-hunter`, which runs the pytest suite
+several times, the first as collected, the second reversed and the rest shuffled, each with
+another hash seed. A test that fails in some runs and passes in others is one major finding
+(`flakiness.flaky_test`), with the order of each run it failed in, so the lane reads `review`.
+A suite that fails in every run, as collected too, is a blocker. A test suite flake-hunter
+cannot run yet (not pytest) is `not_run` with the reason, never a pass.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from .. import lanes
+from ..repo_model import RepoModel
+from . import common
+
+LANE_ID = "flakiness"
+RUNS = 5
+# Per run, and for the whole hunt.
+RUN_TIMEOUT = 600
+MAX_SECONDS = 1800
+VERIFY = f"python -m sdetkit flake-hunter --runs {RUNS}"
+_FIX = (
+    "Make the test set up what it needs itself, with a fixture, instead of relying on a test "
+    "that ran before it or on state another test left behind."
+)
+
+
+def applies(model: RepoModel) -> bool:
+    """The project has a test suite."""
+
+    return bool(model.test_suites)
+
+
+def _python_suite(model: RepoModel) -> bool:
+    return any(suite.ecosystem == "python" for suite in model.test_suites)
+
+
+def _location(root: Path, test: str) -> dict[str, Any]:
+    """The test's file and `def` line, from its pytest id (`path::[Class::]name[params]`)."""
+
+    path, _, rest = test.partition("::")
+    name = rest.split("::")[-1].split("[")[0]
+    try:
+        lines = (root / path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {"command": f"{VERIFY} {test}"}
+    for number, line in enumerate(lines, start=1):
+        if line.lstrip().startswith((f"def {name}(", f"async def {name}(")):
+            return {"file": path, "line": number}
+    return {"file": path, "line": 1}
+
+
+def _findings(root: Path, report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    runs = [run for run in report.get("runs") or [] if isinstance(run, Mapping)]
+    completed = int(report.get("runs_completed") or len(runs))
+    findings = []
+    for test in report.get("flaky_tests") or []:
+        failed = [run for run in runs if test in (run.get("failed_tests") or [])] or [
+            run for run in runs if not run.get("passed")
+        ]
+        orders = ", ".join(
+            f"run {run.get('run')} ({run.get('order') or 'as collected'})" for run in failed
+        )
+        causes = sorted({str(run.get("cause")) for run in failed if run.get("cause")})
+        findings.append(
+            lanes.build_finding(
+                severity="major",
+                location=_location(root, str(test)),
+                message=f"{test} failed in {len(failed)} of {completed} runs and passed in the rest",
+                evidence=f"failed in {orders}"
+                + (f"; cause: {', '.join(causes)}" if causes else ""),
+                fix=_FIX,
+                verify=VERIFY,
+                rule_id=f"{LANE_ID}.flaky_test",
+            )
+        )
+    return findings
+
+
+def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
+    engine = common.engine("sdetkit flake-hunter")
+    if not _python_suite(model):
+        kinds = ", ".join(sorted({suite.ecosystem for suite in model.test_suites}))
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"flake-hunter runs pytest suites; this project's tests are {kinds}, which it does "
+            "not run yet.",
+        )
+    python = lanes.find_tool(sys.executable)
+    if python is None:
+        return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
+    out = ctx.evidence_dir / "flake-hunter.json"
+    command = [python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root),
+               "--runs", str(RUNS), "--timeout", str(RUN_TIMEOUT),
+               "--max-seconds", str(MAX_SECONDS), "--format", "json",
+               "--out", str(out)]  # fmt: skip
+    tool_run = lanes.run_tool(
+        command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="flake-hunter",
+        interpreter=python,
+    )  # fmt: skip
+    try:
+        report = json.loads(Path(out).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = None
+    if not isinstance(report, Mapping):
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"flake-hunter wrote no report (exit code {tool_run['rc']}); see its output.",
+            runs=[tool_run],
+        )
+    verdict = str(report.get("verdict"))
+    if verdict == "flaky":
+        status, findings = lanes.LANE_REVIEW, _findings(ctx.root, report)
+    elif verdict == "broken":
+        status = lanes.FAILED
+        findings = [
+            lanes.build_finding(
+                severity="blocker",
+                location={"command": VERIFY},
+                message=f"The tests failed in all {report.get('runs_completed')} runs, "
+                "as collected too",
+                evidence="; ".join(str(r) for r in report.get("reasons") or []),
+                fix="Fix the failing tests; project checks names them.",
+                verify=VERIFY,
+                rule_id=f"{LANE_ID}.always_fails",
+            )
+        ]
+    elif verdict == "deterministic":
+        status, findings = lanes.PASSED, []
+    else:
+        reason = "; ".join(str(r) for r in report.get("reasons") or []) or verdict
+        return common.not_run(
+            LANE_ID, ctx, engine, f"flake-hunter did not finish a run: {reason}", runs=[tool_run]
+        )
+    timed_out = int(report.get("timed_out_runs") or 0)
+    if timed_out:
+        findings.append(
+            lanes.build_finding(
+                severity="minor",
+                location={"command": VERIFY},
+                message=f"{timed_out} of {RUNS} runs did not finish within {RUN_TIMEOUT} s and "
+                "were not counted",
+                evidence="; ".join(str(r) for r in report.get("reasons") or []),
+                fix="Run the verify command with a longer --timeout.",
+                verify=VERIFY,
+                rule_id=f"{LANE_ID}.time_limit",
+            )
+        )
+    return lanes.build_lane(
+        lane=LANE_ID,
+        status=status,
+        engine=engine,
+        evidence_dir=ctx.evidence_dir,
+        tool_runs=[tool_run],
+        findings=findings,
+    )
+
+
+LANE = lanes.Lane(id=LANE_ID, applies=applies, run=run)

@@ -213,3 +213,53 @@ def test_flake_hunter_mock_purity_integration(tmp_path: Path) -> None:
 
     rc = verify_mocks_main(["--repo-root", str(tmp_path), "--format", "json"])
     assert rc == 0
+
+
+_ORDER_DEPENDENT = (
+    "STATE = {'ready': False}\n\n\n"
+    "def test_setup():\n    STATE['ready'] = True\n\n\n"
+    "def test_uses_setup():\n    assert STATE['ready']\n"
+)
+
+
+def test_shuffling_reorders_the_tests_so_an_order_dependent_test_is_flaky(
+    tmp_path: Path,
+) -> None:
+    # `test_uses_setup` passes only after `test_setup`: varying the hash seed alone never finds it.
+    test_file = tmp_path / "test_order.py"
+    test_file.write_text(_ORDER_DEPENDENT, encoding="utf-8")
+
+    result = flake_hunter.hunt_flakes(root=tmp_path, target=test_file, runs=8, seed=7)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["test_order.py::test_uses_setup"]
+    orders = [run["order"] for run in result["runs"]]
+    assert orders[:2] == [None, "reversed"]
+    assert all(order.startswith("shuffled:") for order in orders[2:])
+    # As collected it passes; reversed puts `test_uses_setup` first, and it fails.
+    assert [run["passed"] for run in result["runs"][:2]] == [True, False]
+
+
+def test_without_shuffling_the_order_dependent_test_passes(tmp_path: Path) -> None:
+    test_file = tmp_path / "test_order.py"
+    test_file.write_text(_ORDER_DEPENDENT, encoding="utf-8")
+
+    result = flake_hunter.hunt_flakes(root=tmp_path, target=test_file, runs=3, shuffle=False)
+
+    assert result["verdict"] == "deterministic"
+    assert all(run["order"] is None for run in result["runs"])
+
+
+def test_a_run_that_times_out_is_neither_a_pass_nor_a_failure(tmp_path: Path) -> None:
+    # Before, a timeout counted as a failure: a slow suite read as flaky or broken.
+    test_file = tmp_path / "test_slow.py"
+    test_file.write_text(
+        "import time\n\n\ndef test_slow():\n    time.sleep(30)\n", encoding="utf-8"
+    )
+
+    result = flake_hunter.hunt_flakes(root=tmp_path, target=test_file, runs=2, timeout=1)
+
+    assert result["verdict"] == "not_run"
+    assert result["timed_out_runs"] == 2
+    assert result["reason"] == "no run finished: 2 timed out after 1 s each"
+    assert result["failures"] == []
