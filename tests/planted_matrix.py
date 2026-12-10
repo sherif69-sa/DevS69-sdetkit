@@ -139,7 +139,7 @@ DEFECTS: tuple[Defect, ...] = (
     ),
     Defect(
         "vulnerable_pin", "dependencies", "code_security",
-        lambda r: _write(r, "requirements.txt", "idna==3.10\npyyaml==5.4\n"),
+        lambda r: _write(r, "requirements.txt", "idna==3.10\npyyaml==5.3.1\n"),
         rule_prefix="security.SEC_DEP_VULN",
     ),
     Defect(
