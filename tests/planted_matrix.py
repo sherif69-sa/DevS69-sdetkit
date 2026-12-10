@@ -43,6 +43,11 @@ _DISCOUNT_TEST = (
     "from planted import discount\n\n\n"
     "def test_no_discount() -> None:\n    assert discount(100, 0) == 100\n"
 )
+_ORDER_DEPENDENT = (
+    "STATE = {'ready': False}\n\n\n"
+    "def test_setup() -> None:\n    STATE['ready'] = True\n\n\n"
+    "def test_uses_setup() -> None:\n    assert STATE['ready']\n"
+)
 _AWS_KEY = "".join(("AKIA", "Z7Q2Z7Q2", "Z7Q2Z7Q2"))
 _LOOK_ALIKE = "".join(("col", "orma"))
 
@@ -183,9 +188,13 @@ DEFECTS: tuple[Defect, ...] = (
         )[-1],
         caught_as=("review",), rule_prefix="test_strength.surviving_mutant", uncommitted=True,
     ),
+    Defect(
+        # Passes as collected; run after the other test, it fails.
+        "order_dependent_test", "flakiness", "flakiness",
+        lambda r: _write(r, "tests/test_state.py", _ORDER_DEPENDENT),
+        caught_as=("review",), rule_prefix="flakiness.flaky_test",
+    ),
     # Not caught today: each names the lane or gap that will catch it.
-    Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
-           why_not="no flakiness lane yet"),
     Defect("broken_fresh_install", "install", "install", None, covered=False,
            why_not="no install lane yet"),
 )  # fmt: skip
