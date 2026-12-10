@@ -234,6 +234,7 @@ ignore_errors = false
 module = [
   "sdetkit.adaptive_diagnosis",
   "sdetkit.coverage_thresholds",
+  "sdetkit.depsdev",
   "sdetkit.doctor",
   "sdetkit.doctor_advice",
   "sdetkit.doctor_args",

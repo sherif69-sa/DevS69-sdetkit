@@ -12,9 +12,9 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 15 of 19 |
-| Go | a Go module tested with `go test` | 14 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 15 of 19 |
-| Java | a Maven project tested with JUnit 5 | 15 of 19 |
+| Go | a Go module tested with `go test` | 15 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 16 of 19 |
+| Java | a Maven project tested with JUnit 5 | 16 of 19 |
 
 ## Python
 
@@ -69,7 +69,7 @@ An npm package tested with `node --test`. Caught 15 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 14 of 19.
+A Go module tested with `go test`. Caught 15 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -82,7 +82,7 @@ A Go module tested with `go test`. Caught 14 of 19.
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
-| A dependency under a GPL license | dependencies | missed: go.mod and go.sum hold no dependency licenses, and none are read offline |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | missed: a plain Go check is a comparison already (if got != want); a loosened testify assertion (Equal to NotNil) is caught, but planting one needs a testify download |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
@@ -95,7 +95,7 @@ A Go module tested with `go test`. Caught 14 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 15 of 19.
+A cargo crate tested with `cargo test`. Caught 16 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -108,7 +108,7 @@ A cargo crate tested with `cargo test`. Caught 15 of 19.
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
-| A dependency under a GPL license | dependencies | missed: Cargo.toml and Cargo.lock hold no dependency licenses, and none are read offline |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 15 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 15 of 19.
+A Maven project tested with JUnit 5. Caught 16 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -136,7 +136,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
-| A dependency under a GPL license | dependencies | missed: pom.xml and build.gradle hold no dependency licenses, and none are read offline |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
