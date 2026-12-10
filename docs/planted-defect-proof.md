@@ -12,9 +12,9 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 11 of 19 |
-| Go | a Go module tested with `go test` | 9 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 6 of 19 |
-| Java | a Maven project tested with JUnit 5 | 9 of 19 |
+| Go | a Go module tested with `go test` | 10 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 8 of 19 |
+| Java | a Maven project tested with JUnit 5 | 10 of 19 |
 
 ## Python
 
@@ -69,7 +69,7 @@ An npm package tested with `node --test`. Caught 11 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 9 of 19.
+A Go module tested with `go test`. Caught 10 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -80,9 +80,9 @@ A Go module tested with `go test`. Caught 9 of 19.
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: exec.Command("sh", "-c", ...) is not read |
 | A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
-| A look-alike (typosquatted) package | dependencies | missed: go.sum is read for an inventory only: no look-alike names |
-| An unpinned dependency | dependencies | missed: go.mod is not read; only requirements files are checked for pins |
-| A dependency under a GPL license | dependencies | missed: module licenses are not read |
+| A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
+| An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
+| A dependency under a GPL license | dependencies | missed: go.mod and go.sum hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
@@ -95,7 +95,7 @@ A Go module tested with `go test`. Caught 9 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 6 of 19.
+A cargo crate tested with `cargo test`. Caught 8 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -106,9 +106,9 @@ A cargo crate tested with `cargo test`. Caught 6 of 19.
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Command::new("sh") and unsafe blocks are not read |
 | A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
-| A look-alike (typosquatted) package | dependencies | missed: the dependencies lane does not read Cargo.toml or Cargo.lock |
-| An unpinned dependency | dependencies | missed: the dependencies lane does not read Cargo.toml or Cargo.lock |
-| A dependency under a GPL license | dependencies | missed: the dependencies lane does not read Cargo.toml or Cargo.lock |
+| A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
+| An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
+| A dependency under a GPL license | dependencies | missed: Cargo.toml and Cargo.lock hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | missed: verify change has no cargo test runner |
 | A test skipped by the change | test integrity | missed: verify change has no cargo test runner, and #[ignore] is not read as a skip |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 6 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 9 of 19.
+A Maven project tested with JUnit 5. Caught 10 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -134,9 +134,9 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Runtime.exec and ProcessBuilder are not read |
 | A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
-| A look-alike (typosquatted) package | dependencies | missed: the dependencies lane does not read pom.xml or build.gradle |
-| An unpinned dependency | dependencies | missed: the dependencies lane does not read pom.xml or build.gradle |
-| A dependency under a GPL license | dependencies | missed: the dependencies lane does not read pom.xml or build.gradle |
+| A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |
+| An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
+| A dependency under a GPL license | dependencies | missed: pom.xml and build.gradle hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |

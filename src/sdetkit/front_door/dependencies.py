@@ -30,6 +30,10 @@ DEPENDENCY_FILES = (
     "requirements.in",
     "package-lock.json",
     "go.sum",
+    "go.mod",
+    "Cargo.lock",
+    "Cargo.toml",
+    "pom.xml",
 )
 _SEVERITY = {"HIGH": "blocker", "CRITICAL": "blocker", "MEDIUM": "major", "LOW": "minor"}
 _FIX = {
@@ -37,7 +41,8 @@ _FIX = {
     "Remove it unless it is the package you meant.",
     "LICENSE_RISK": "Replace the package, or accept its license and rerun with "
     "`--policy allow-copyleft`.",
-    "UNPINNED": "Pin it to an exact version (`==`) so every install gets the same code.",
+    "UNPINNED": "Pin it to an exact version (`==` in a requirements file, a fixed `<version>` "
+    "in pom.xml, a `rev` or `tag` on a Cargo git dependency) so every build gets the same code.",
 }
 
 
@@ -54,6 +59,8 @@ def _line(root: Any, file: str, package: str) -> int:
         text = (root / file).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return 1
+    # A Maven dependency (group:artifact) is on the line of its artifactId.
+    package = package.rsplit(":", 1)[-1]
     pattern = re.compile(rf"(?<![\w.-]){re.escape(package)}(?![\w.-])", re.IGNORECASE)
     for number, line in enumerate(text.splitlines(), start=1):
         if pattern.search(line.replace("_", "-")) or pattern.search(line):
