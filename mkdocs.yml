@@ -197,6 +197,7 @@ nav:
   - Proof and project:
       - Proof:
           - External repository proof: external-repo-proof.md
+          - Planted-defect proof: planted-defect-proof.md
           - Field corpus: field-corpus.md
           - Public launch proof: public-launch-proof.md
           - Live-adoption product proof: live-adoption-product-proof.md

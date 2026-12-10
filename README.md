@@ -140,6 +140,8 @@ After a failing local `gate fast`, `python -m sdetkit diagnose run --prove` pick
 
 `gate fast` has been run on seven well-known open-source projects at pinned commits. Each ran once on a fresh clone and once after the setup command SDETKit suggests. Every fresh clone reads NOT_RUN with the setup command it needs. After setup, pallets/itsdangerous, markupsafe and click, pytest-dev/pluggy and python-poetry/poetry-core read SHIP; python-attrs/attrs and psf/requests read NO_SHIP, each for a real failing test. The page records every result as it came out and explains each one: [external repository proof](docs/external-repo-proof.md).
 
+What `sdetkit attack` catches is proven per language: one problem at a time is planted in a small clean project, and a named rule must catch it, on every pull request. Python is caught 18 of 18; JavaScript, Go, Rust and Java each list what is caught and what is still missed, with the reason: [planted-defect proof](docs/planted-defect-proof.md).
+
 <!-- product-proof-start -->
 SDETKit is also backed by committed live-adoption proof.
 
