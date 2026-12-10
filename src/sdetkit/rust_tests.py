@@ -150,16 +150,62 @@ def _assertions(masked_body: str) -> int:
     return count
 
 
-def rust_test_facts(source: str) -> dict[str, JsonObject]:
-    """{test name: {"assertions": n, "skips": n}} for every `#[test]` function in a file."""
+_EQ_MACRO = re.compile(r"(?<![\w!])(?:debug_)?assert_(?:eq|ne)!\s*[\(\[{]")
+_TRUTH_MACRO = re.compile(r"(?<![\w!])(?:debug_)?assert!\s*\(")
+_OPERATOR = re.compile(r"==|!=|<=|>=|(?<![<>=-])[<>](?![<>=])")
 
-    return {
-        test["name"]: {
-            "assertions": _assertions(test["masked"]),
+
+def _macro_arguments(masked: str, open_paren: int) -> str:
+    depth = 0
+    for index in range(open_paren, len(masked)):
+        if masked[index] in "([{":
+            depth += 1
+        elif masked[index] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return masked[open_paren + 1 : index]
+    return masked[open_paren + 1 :]
+
+
+def _comparisons(masked_body: str) -> int:
+    """Assertions that compare with an expected value: `assert_eq!`, `assert_ne!`, and
+    `assert!` whose condition compares. `assert!(x.is_positive())` only checks truth."""
+
+    count = len(_EQ_MACRO.findall(masked_body))
+    for match in _TRUTH_MACRO.finditer(masked_body):
+        if _OPERATOR.search(_condition(_macro_arguments(masked_body, match.end() - 1))):
+            count += 1
+    return count
+
+
+def _condition(arguments: str) -> str:
+    """`assert!`'s first argument: up to the first comma outside brackets (the rest is the
+    message)."""
+
+    depth = 0
+    for index, char in enumerate(arguments):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return arguments[:index]
+    return arguments
+
+
+def rust_test_facts(source: str) -> dict[str, JsonObject]:
+    """{test name: {"assertions": n, "comparisons": n, "skips": n}} for every `#[test]`
+    function in a file."""
+
+    facts: dict[str, JsonObject] = {}
+    for test in _tests(source):
+        assertions = _assertions(test["masked"])
+        facts[test["name"]] = {
+            "assertions": assertions,
+            "comparisons": min(_comparisons(test["masked"]), assertions),
             "skips": sum(1 for a in test["attributes"] if re.match(r"#\[\s*ignore\b", a)),
         }
-        for test in _tests(source)
-    }
+    return facts
 
 
 def rust_test_fingerprints(source: str) -> dict[str, str]:

@@ -728,6 +728,12 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
                     )
                 if after[test]["skips"] > facts["skips"]:
                     skipped.append(label)
+                # JavaScript, Go and Java (Python below, from its syntax tree): as many
+                # assertions as before, fewer that compare. `strictEqual(x, 4)` became `ok(x)`.
+                if "comparisons" in facts and not _is_test_file(path):
+                    was, now = int(facts["comparisons"]), int(after[test].get("comparisons", 0))
+                    if now < was and after[test]["assertions"] >= facts["assertions"]:
+                        loosened.append(f"{path}::{test} ({was} -> {now} comparisons)")
             if _is_test_file(path) and status != "D":
                 before_t = test_facts(
                     _file_at(workspace, base_sha, old_path) or "", anti_cheating=True

@@ -63,7 +63,10 @@ func Testify(t *testing.T) {}
 
 
 def test_the_scanner_counts_assertions_with_helpers_and_skips() -> None:
-    assert go_tests.go_test_facts(SOURCE) == {
+    assert {
+        n: {k: v for k, v in f.items() if k != "comparisons"}
+        for n, f in go_tests.go_test_facts(SOURCE).items()
+    } == {
         "TestAdd": {"assertions": 2, "skips": 0},
         "TestSkipped": {"assertions": 1, "skips": 1},
         "TestNothing": {"assertions": 0, "skips": 0},

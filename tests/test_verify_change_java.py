@@ -92,7 +92,10 @@ class CartTest {
 
 
 def test_the_scanner_counts_assertions_with_helpers_and_skips() -> None:
-    assert java_tests.java_test_facts(SOURCE) == {
+    assert {
+        n: {k: v for k, v in f.items() if k != "comparisons"}
+        for n, f in java_tests.java_test_facts(SOURCE).items()
+    } == {
         "adds": {"assertions": 2, "skips": 0},
         "disabled": {"assertions": 1, "skips": 1},
         "assumes": {"assertions": 1, "skips": 1},

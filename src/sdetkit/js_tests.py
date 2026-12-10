@@ -42,6 +42,21 @@ _ASSERTION = re.compile(r"(?<![\w$])(?:expect|expectTypeOf|assert)(?:\s*\.\s*\w+
 _ALWAYS_TRUE = re.compile(r"\s*(?:true|1|!0)\s*\)")
 _BODY_SKIP = re.compile(r"(?<![\w$])(?:t|ctx|context|this)\s*\.\s*(?:skip|todo)\s*\(")
 _OPTION_SKIP = re.compile(r"(?<![\w$])(?:skip|todo)\s*:\s*(?!false\b)")
+# Assertions that compare the result with an expected value; `ok`, `toBeTruthy`, `toBeDefined`
+# and the like only check that it is truthy.
+_COMPARING_MATCHER = re.compile(
+    r"\.\s*(?:not\s*\.\s*)?(?:toBe|toEqual|toStrictEqual|toMatchObject|toHaveLength|toContain|"
+    r"toContainEqual|toMatch|toBeGreaterThan|toBeGreaterThanOrEqual|toBeLessThan|"
+    r"toBeLessThanOrEqual|toBeCloseTo|toHaveProperty|toHaveBeenCalledWith|"
+    r"toHaveBeenLastCalledWith|toHaveBeenNthCalledWith|toHaveBeenCalledTimes|"
+    r"toHaveReturnedWith)\s*\("
+)
+_COMPARING_ASSERT = re.compile(
+    r"(?<![\w$])assert\s*\.\s*(?:equal|strictEqual|deepEqual|deepStrictEqual|notEqual|"
+    r"notStrictEqual|notDeepEqual|notDeepStrictEqual|match|doesNotMatch)\s*\("
+)
+_TRUTH_ASSERT = re.compile(r"(?<![\w$])assert(?:\s*\.\s*ok)?\s*\(")
+_OPERATOR = re.compile(r"===|!==|==|!=|<=|>=|(?<![=<>])[<>](?![=<>])")
 
 
 def is_js_test_file(path: str) -> bool:
@@ -248,16 +263,48 @@ def _assertions(masked_body: str, source_body: str) -> int:
     return count
 
 
+def _call_arguments(masked: str, open_paren: int) -> str:
+    """The masked text between a call's parentheses."""
+
+    depth = 0
+    for index in range(open_paren, len(masked)):
+        if masked[index] == "(":
+            depth += 1
+        elif masked[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return masked[open_paren + 1 : index]
+    return masked[open_paren + 1 :]
+
+
+def _comparisons(masked_body: str) -> int:
+    """Assertions that compare a result with an expected value: a comparing matcher or
+    `assert.strictEqual` and its kin, or `assert(...)` / `assert.ok(...)` whose argument holds a
+    comparison."""
+
+    count = len(_COMPARING_MATCHER.findall(masked_body)) + len(
+        _COMPARING_ASSERT.findall(masked_body)
+    )
+    for match in _TRUTH_ASSERT.finditer(masked_body):
+        if _OPERATOR.search(_call_arguments(masked_body, match.end() - 1)):
+            count += 1
+    return count
+
+
 def js_test_facts(source: str) -> dict[str, JsonObject]:
-    """{test name: {"assertions": n, "skips": n, "only": bool}} for every test in a file."""
+    """{test name: {"assertions": n, "comparisons": n, "skips": n, "only": bool}} for every
+    test in a file."""
 
     facts: dict[str, JsonObject] = {}
     for test in _tests(source):
         skips = int(test["skipped"]) + len(_BODY_SKIP.findall(test["masked"]))
+        assertions = _assertions(test["masked"], test["source"])
         facts.setdefault(
             test["name"],
             {
-                "assertions": _assertions(test["masked"], test["source"]),
+                "assertions": assertions,
+                # Never more than the assertions: `expect(true).toBe(true)` is neither.
+                "comparisons": min(_comparisons(test["masked"]), assertions),
                 "skips": skips,
                 "only": bool(test["only"]),
             },

@@ -127,9 +127,14 @@ DEFECTS: tuple[Defect, ...] = (
         "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
         rule_prefix="doctor.ci_workflows",
     ),
-    Defect("weakened_assertion", "test integrity", "test_integrity", None, covered=False,
-           why_not="a loosened assertion is read in Python tests only: strictEqual to ok is not "
-                   "seen"),
+    Defect(
+        # strictEqual(x, 4) became ok(x): one assertion still, no comparison.
+        "weakened_assertion", "test integrity", "test_integrity",
+        lambda r: _write(r, "test/add.test.js",
+                         _TEST.replace("assert.strictEqual(add(2, 2), 4);", "assert.ok(add(2, 2));")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened",
+        uncommitted=True,
+    ),
     Defect(
         "skipped_test", "test integrity", "test_integrity",
         lambda r: _write(r, "test/add.test.js", _TEST.replace("test('add', ()", "test.skip('add', ()")),

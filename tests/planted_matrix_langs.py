@@ -44,7 +44,6 @@ _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 _NO_LICENSES = "{files} hold no dependency licenses, and none are read offline"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
-_PY_ONLY_LOOSENED = "a loosened assertion is read in Python tests only"
 _PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
 _FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
@@ -141,7 +140,9 @@ GO = Matrix(
         _gap("disallowed_license", "dependencies", "dependencies", _NO_LICENSES.format(files="go.mod and go.sum")),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
-        _gap("weakened_assertion", "test integrity", "test_integrity", _PY_ONLY_LOOSENED),
+        _gap("weakened_assertion", "test integrity", "test_integrity",
+             "a plain Go check is a comparison already (if got != want); a loosened testify "
+             "assertion (Equal to NotNil) is caught, but planting one needs a testify download"),
         Defect("skipped_test", "test integrity", "test_integrity",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace(
                    "testing.T) {\n", 'testing.T) {\n\tt.Skip("later")\n')),
@@ -198,7 +199,7 @@ RUST = Matrix(
     language="rust",
     base=_rust_base,
     tools={lane_id: ("cargo",) for lane_id in ("project_checks", "test_integrity", "test_strength")},
-    caught_at_least=13,
+    caught_at_least=14,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -239,7 +240,12 @@ RUST = Matrix(
              _NO_LICENSES.format(files="Cargo.toml and Cargo.lock")),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
-        _gap("weakened_assertion", "test integrity", "test_integrity", _PY_ONLY_LOOSENED),
+        # assert_eq!(x, 4) became assert!(x.is_positive()): one assertion still, no comparison.
+        Defect("weakened_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace(
+                   "assert_eq!(add(2, 2), 4);", "assert!(add(2, 2).is_positive());")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened",
+               uncommitted=True),
         Defect("skipped_test", "test integrity", "test_integrity",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("    #[test]\n", "    #[test]\n    #[ignore]\n")),
                caught_as=("review", "failed"), rule_prefix="verify_change.skip_added",
@@ -342,7 +348,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength")},
     network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=11,
+    caught_at_least=12,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -380,7 +386,14 @@ JAVA = Matrix(
              _NO_LICENSES.format(files="pom.xml and build.gradle")),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
-        _gap("weakened_assertion", "test integrity", "test_integrity", _PY_ONLY_LOOSENED),
+        # assertEquals(4, x) became assertNotNull(x): one assertion still, no comparison.
+        Defect("weakened_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace(
+                   "assertEquals(4, Add.add(2, 2));", "assertNotNull(Add.add(2, 2));").replace(
+                   "import static org.junit.jupiter.api.Assertions.assertEquals;",
+                   "import static org.junit.jupiter.api.Assertions.assertNotNull;")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened",
+               uncommitted=True),
         Defect("skipped_test", "test integrity", "test_integrity",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace(
                    "import org.junit.jupiter.api.Test;\n",

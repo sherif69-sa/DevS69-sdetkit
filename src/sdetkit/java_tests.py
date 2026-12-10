@@ -49,6 +49,16 @@ _SKIP_ANNOTATION = re.compile(
     r"@(?:\w+\.)*(?:Disabled|Ignore|DisabledIf\w*|EnabledIf\w*|DisabledOn\w*|EnabledOn\w*)\b"
 )
 _ASSUMPTION = re.compile(r"(?<![\w$])assume\w*\s*\(|(?<![\w$])abort\s*\(")
+# Assertions that compare with an expected value: JUnit's assertEquals family and AssertJ's
+# isEqualTo and kin; assertNotNull, assertTrue(x) and the like only check truth.
+_COMPARING = re.compile(
+    r"(?<![\w$])assert(?:Equals|NotEquals|ArrayEquals|IterableEquals|LinesMatch|Same|NotSame)\s*\("
+    r"|\.\s*(?:isEqualTo|isNotEqualTo|isSameAs|isNotSameAs|isEqualToIgnoringCase|hasSize|"
+    r"contains|containsExactly|containsOnly|doesNotContain|startsWith|endsWith|matches|"
+    r"isGreaterThan|isGreaterThanOrEqualTo|isLessThan|isLessThanOrEqualTo|isBetween|isCloseTo)\s*\("
+)
+_TRUTH_ASSERT = re.compile(r"(?<![\w$])(?:assertTrue|assertFalse)\s*\(")
+_OPERATOR = re.compile(r"==|!=|<=|>=|(?<![<>-])[<>](?![<>=])")
 _EXPECTED = re.compile(r"\bexpected\s*=")
 # Stack frames of the test frameworks and the JDK, not of the code under test.
 _FRAMEWORK_FRAME = re.compile(
@@ -199,6 +209,28 @@ def _assertions(masked_body: str) -> int:
     return len(_ASSERTION.findall(masked_body)) - len(_ALWAYS_TRUE.findall(masked_body))
 
 
+def _call_arguments(masked: str, open_paren: int) -> str:
+    """The masked text between a call's parentheses."""
+
+    depth = 0
+    for index in range(open_paren, len(masked)):
+        if masked[index] == "(":
+            depth += 1
+        elif masked[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return masked[open_paren + 1 : index]
+    return masked[open_paren + 1 :]
+
+
+def _comparisons(masked_body: str) -> int:
+    count = len(_COMPARING.findall(masked_body))
+    for match in _TRUTH_ASSERT.finditer(masked_body):
+        if _OPERATOR.search(_call_arguments(masked_body, match.end() - 1)):
+            count += 1
+    return count
+
+
 def java_test_facts(source: str) -> dict[str, JsonObject]:
     """{test name: {"assertions": n, "skips": n}} for every test method in a file; a method of
     a nested class is named `Inner.method`."""
@@ -221,6 +253,10 @@ def java_test_facts(source: str) -> dict[str, JsonObject]:
             # JUnit 4's @Test(expected = X.class) checks that X is thrown.
             "assertions": with_helpers(test["masked"], frozenset())
             + len(_EXPECTED.findall(test["header"])),
+            "comparisons": min(
+                _comparisons(test["masked"]),
+                with_helpers(test["masked"], frozenset()) + len(_EXPECTED.findall(test["header"])),
+            ),
             "skips": len(_SKIP_ANNOTATION.findall(test["header"]))
             + test["class_skips"]
             + len(_ASSUMPTION.findall(test["masked"])),

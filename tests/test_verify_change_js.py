@@ -55,7 +55,10 @@ pattern.test("not a test");
 
 
 def test_the_scanner_names_tests_with_their_groups_and_counts_assertions() -> None:
-    facts = js_tests.js_test_facts(SOURCE)
+    facts = {
+        name: {k: v for k, v in f.items() if k != "comparisons"}
+        for name, f in js_tests.js_test_facts(SOURCE).items()
+    }
 
     assert facts == {
         "cart > adds an item": {"assertions": 2, "skips": 0, "only": False},

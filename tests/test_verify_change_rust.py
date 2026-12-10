@@ -53,10 +53,21 @@ mod tests {
 
 def test_facts_count_assertions_and_ignore_skips() -> None:
     assert rust_tests.rust_test_facts(LIB) == {
-        "adds": {"assertions": 2, "skips": 0},
-        "later": {"assertions": 1, "skips": 1},
+        # assert_eq! and assert!(a > b) compare.
+        "adds": {"assertions": 2, "comparisons": 2, "skips": 0},
+        "later": {"assertions": 1, "comparisons": 1, "skips": 1},
         # assert!(true) checks nothing.
-        "nothing": {"assertions": 0, "skips": 0},
+        "nothing": {"assertions": 0, "comparisons": 0, "skips": 0},
+    }
+
+
+def test_assert_eq_swapped_for_a_truth_check_compares_less() -> None:
+    loosened = LIB.replace("assert_eq!(add(2, 2), 4);", "assert!(add(2, 2).is_positive());")
+
+    assert rust_tests.rust_test_facts(loosened)["adds"] == {
+        "assertions": 2,
+        "comparisons": 1,
+        "skips": 0,
     }
 
 

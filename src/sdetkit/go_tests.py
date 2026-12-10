@@ -35,6 +35,15 @@ _ASSERTION = re.compile(
 )
 _ALWAYS_TRUE = re.compile(r"\s*\w+\s*,\s*true\s*[,)]")
 _SKIP = re.compile(r"(?<![\w])\w+\s*\.\s*(?:Skip|Skipf|SkipNow)\s*\(")
+# Checks that compare with an expected value: testify's Equal family, and a plain `if` whose
+# condition compares (`if got != want {`, `if got := f(); got != want {`). NotNil, True and the
+# like only check truth.
+_COMPARING = re.compile(
+    r"(?<![\w.])(?:assert|require)\s*\.\s*(?:Equal|EqualValues|Exactly|NotEqual|NotEqualValues|"
+    r"Greater|GreaterOrEqual|Less|LessOrEqual|Len|Contains|NotContains|ElementsMatch|Subset|"
+    r"InDelta|InEpsilon|JSONEq|YAMLEq|Regexp|ErrorIs|ErrorContains|EqualError|Same|IsType)f?\s*\("
+    r"|\bif\s+[^{]*?(?:==|!=|<=|>=|(?<![<-])<(?![-=])|(?<![-=])>(?!=))[^{]*\{"
+)
 
 
 def is_go_test_file(path: str) -> bool:
@@ -219,13 +228,16 @@ def go_test_facts(source: str) -> dict[str, JsonObject]:
             count += helper_counts[name]
         return count
 
-    return {
-        test["name"]: {
-            "assertions": with_helpers(test["masked"], frozenset()),
+    facts: dict[str, JsonObject] = {}
+    for test in tests:
+        assertions = with_helpers(test["masked"], frozenset())
+        facts[test["name"]] = {
+            "assertions": assertions,
+            # Never more than the assertions (an `if` with no t.Error in it checks nothing).
+            "comparisons": min(len(_COMPARING.findall(test["masked"])), assertions),
             "skips": len(_SKIP.findall(test["masked"])),
         }
-        for test in tests
-    }
+    return facts
 
 
 def go_test_fingerprints(source: str) -> dict[str, str]:
