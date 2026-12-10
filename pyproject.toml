@@ -233,6 +233,7 @@ ignore_errors = false
 # The release-confidence decision path: gates, doctor, diagnosis, mission control.
 module = [
   "sdetkit.adaptive_diagnosis",
+  "sdetkit.coverage_thresholds",
   "sdetkit.depsdev",
   "sdetkit.doctor",
   "sdetkit.doctor_advice",

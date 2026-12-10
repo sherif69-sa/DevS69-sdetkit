@@ -43,7 +43,6 @@ def _gap(defect_id: str, category: str, lane: str, why: str) -> Defect:
 _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
-_PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
 _FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
 
@@ -158,7 +157,9 @@ GO = Matrix(
                    "\tif Add(2, 2) != 4 {\n\t\tt.Fatal(Add(2, 2))\n\t}\n", "\t_ = Add(2, 2)\n")),
                caught_as=("review", "failed"), rule_prefix="verify_change.assertions_",
                uncommitted=True),
-        _gap("lowered_threshold", "test integrity", "test_integrity", _PY_ONLY_THRESHOLD),
+        _gap("lowered_threshold", "test integrity", "test_integrity",
+             "Go has no standard coverage minimum in a file: go test -cover reports, and a "
+             "minimum lives in a CI script"),
         Defect("secret_in_git_history", "code security", "code_security",
                lambda r: _write(r, "settings.go", f'package planted\n\nconst key = "{_AWS_KEY}"\n'),
                rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True),
@@ -311,6 +312,28 @@ _POM = """<?xml version="1.0" encoding="UTF-8"?>
     </dependency>
   </dependencies>
   <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.jacoco</groupId>
+          <artifactId>jacoco-maven-plugin</artifactId>
+          <version>0.8.12</version>
+          <configuration>
+            <rules>
+              <rule>
+                <limits>
+                  <limit>
+                    <counter>LINE</counter>
+                    <value>COVEREDRATIO</value>
+                    <minimum>0.80</minimum>
+                  </limit>
+                </limits>
+              </rule>
+            </rules>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
@@ -360,7 +383,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength")},
     network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=14,
+    caught_at_least=15,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -427,8 +450,12 @@ JAVA = Matrix(
                    "        assertEquals(4, Add.add(2, 2));\n", "        Add.add(2, 2);\n")),
                caught_as=("review", "failed"), rule_prefix="verify_change.assertions_",
                uncommitted=True),
-        _gap("lowered_threshold", "test integrity", "test_integrity",
-             _PY_ONLY_THRESHOLD + "; JaCoCo limits are read as a changed test configuration"),
+        # JaCoCo's line minimum 0.80 became 0.10.
+        Defect("lowered_threshold", "test integrity", "test_integrity",
+               lambda r: _write(r, "pom.xml", _POM.replace("<minimum>0.80</minimum>",
+                                                          "<minimum>0.10</minimum>")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.coverage_threshold_lowered",
+               uncommitted=True),
         Defect("secret_in_git_history", "code security", "code_security",
                lambda r: _write(r, "src/main/java/planted/Settings.java",
                                 f'package planted;\n\nfinal class Settings {{\n    static final String KEY = "{_AWS_KEY}";\n}}\n'),
