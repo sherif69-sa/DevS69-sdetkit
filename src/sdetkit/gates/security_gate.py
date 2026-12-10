@@ -1034,6 +1034,79 @@ def _scan_js_code(rel_path: str, source: str) -> list[Finding]:
     return findings
 
 
+# --- Go, Rust and Java: a shell given a command string ---------------------------------
+# These start a process with an argument list; a shell given a command string (`sh -c cmd`)
+# turns that string back into shell code: the same rule as Python's shell=True.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe",
+                     "powershell", "powershell.exe", "pwsh"})  # fmt: skip
+_COMMAND_FLAGS = frozenset({"-c", "/c", "/C", "/k", "/K", "-Command", "-command"})
+_SHELL_CALLS = {
+    ".go": re.compile(r"\bexec\s*\.\s*Command(?:Context)?\s*\("),
+    ".rs": re.compile(r"\bCommand\s*::\s*new\s*\("),
+    ".java": re.compile(r"\bnew\s+ProcessBuilder\s*\(|\.\s*exec\s*\("),
+}
+_GO_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|`([^`]*)`')
+_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"')
+_SHELL_STRING = re.compile(r"^\s*(?:/(?:usr/)?bin/)?(?:sh|bash|zsh)\s+-c\b")
+SHELL_CODE_SUFFIXES = tuple(_SHELL_CALLS)
+
+
+def _span(masked: str, start: int, rust: bool) -> int:
+    """Where the call starting at `start` ends: its closing parenthesis, or for Rust the end of
+    the statement (`Command::new("sh").arg("-c")` chains the arguments)."""
+
+    depth = 0
+    for index in range(start, len(masked)):
+        char = masked[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0 and not rust:
+                return index + 1
+            if depth < 0:
+                return index
+        elif char == ";" and depth == 0 and rust:
+            return index
+    return len(masked)
+
+
+def _scan_shell_calls(rel_path: str, source: str, suffix: str) -> list[Finding]:
+    from ..go_tests import mask as go_mask
+    from ..java_tests import mask as java_mask
+    from ..rust_tests import mask as rust_mask
+
+    masked = {".go": go_mask, ".rs": rust_mask, ".java": java_mask}[suffix](source)
+    literal = _GO_LITERAL if suffix == ".go" else _LITERAL
+    findings: list[Finding] = []
+    for match in _SHELL_CALLS[suffix].finditer(masked):
+        end = _span(masked, match.end() - 1, suffix == ".rs")
+        values = [m.group(1) if m.group(1) is not None else (m.group(m.lastindex or 1) or "")
+                  for m in literal.finditer(source, match.end() - 1, end)]  # fmt: skip
+        if not values:
+            continue
+        shell = values[0].rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        command_string = shell.lower() in _SHELLS and any(v in _COMMAND_FLAGS for v in values[1:4])
+        # Runtime.exec("sh -c ...") splits the string on spaces: sh runs the rest.
+        command_string = command_string or (
+            suffix == ".java" and bool(_SHELL_STRING.match(values[0]))
+        )
+        if not command_string:
+            continue
+        findings.append(
+            Finding(
+                rule_id="SEC_SUBPROCESS_SHELL_TRUE",
+                severity=RULES["SEC_SUBPROCESS_SHELL_TRUE"].severity,
+                path=rel_path,
+                line=masked.count("\n", 0, match.start()) + 1,
+                column=match.start() - (masked.rfind("\n", 0, match.start()) + 1),
+                message=f"A shell ({values[0]}) is given a command string to run: whatever the "
+                "string holds runs as shell code. Start the program with its arguments as a list.",
+            )
+        )
+    return findings
+
+
 def _is_test_fixture_secret(rel_path: str, line: str) -> bool:
     if not rel_path.startswith("tests/"):
         return False
@@ -1134,6 +1207,8 @@ def scan_repo(
                 file_findings.extend(visitor.findings)
         if file_path.suffix in JS_CODE_SUFFIXES and not secrets_only:
             file_findings.extend(_scan_js_code(rel, text))
+        if file_path.suffix in SHELL_CODE_SUFFIXES and not secrets_only:
+            file_findings.extend(_scan_shell_calls(rel, text, file_path.suffix))
         # Fixed-shape credentials are read in every text file; the name-based guesses and
         # the quoted-token heuristic only in the file types they were written for.
         if secrets_only or not _should_scan_file(file_path):
