@@ -925,6 +925,100 @@ def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[
     return findings
 
 
+# --- JavaScript and TypeScript code -------------------------------------------------------
+# The Python rules, under the same ids, read in the masked source (comments and strings blanked,
+# offsets kept), so a word in a comment or a string is not code.
+_JS_EVAL = re.compile(r"(?<![\w$.])eval\s*\(|(?<![\w$.])new\s+Function\s*\(")
+_JS_CHILD_PROCESS = r"""['"](?:node:)?child_process['"]"""
+# `const { exec, execSync: run } = require('child_process')` / `import { exec } from '...'`.
+_JS_NAMED = re.compile(
+    r"(?:const|let|var|import)\s*\{(?P<names>[^}]*)\}\s*(?:=\s*require\s*\(\s*|from\s*)"
+    + _JS_CHILD_PROCESS
+)
+# `const cp = require('child_process')` / `import cp from` / `import * as cp from '...'`.
+_JS_MODULE = re.compile(
+    r"(?:(?:const|let|var)\s+(?P<a>[\w$]+)\s*=\s*require\s*\(\s*"
+    r"|import\s+(?:\*\s+as\s+)?(?P<b>[\w$]+)\s+from\s*)" + _JS_CHILD_PROCESS
+)
+_JS_ALWAYS_SHELL = ("exec", "execSync")
+_JS_SHELL_OPTION = ("spawn", "spawnSync", "execFile", "execFileSync")
+_JS_SHELL_TRUE = re.compile(r"\bshell\s*:\s*(?!false\b)(?:true|['\"`])")
+JS_CODE_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+
+
+def _js_bindings(source: str) -> tuple[dict[str, str], set[str]]:
+    """The names bound to child_process functions ({local: function}) and module variables."""
+
+    functions: dict[str, str] = {}
+    for match in _JS_NAMED.finditer(source):
+        for part in match.group("names").split(","):
+            name, _, alias = part.partition(":") if ":" in part else part.partition(" as ")
+            name, alias = name.strip(), (alias.strip() or name.strip())
+            if name in _JS_ALWAYS_SHELL + _JS_SHELL_OPTION and alias:
+                functions[alias] = name
+    modules = {m.group("a") or m.group("b") for m in _JS_MODULE.finditer(source)}
+    return functions, {m for m in modules if m}
+
+
+def _js_call_arguments(masked: str, open_paren: int) -> str:
+    depth = 0
+    for index in range(open_paren, len(masked)):
+        if masked[index] in "([{":
+            depth += 1
+        elif masked[index] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return masked[open_paren : index + 1]
+    return masked[open_paren:]
+
+
+def _scan_js_code(rel_path: str, source: str) -> list[Finding]:
+    from ..js_tests import mask
+
+    masked = mask(source)
+
+    def finding(rule_id: str, offset: int, message: str) -> Finding:
+        return Finding(
+            rule_id=rule_id,
+            severity=RULES[rule_id].severity,
+            path=rel_path,
+            line=masked.count("\n", 0, offset) + 1,
+            column=offset - (masked.rfind("\n", 0, offset) + 1),
+            message=message,
+        )
+
+    findings = [
+        finding("SEC_DANGEROUS_EVAL", m.start(), "eval() or new Function() runs a string as code.")
+        for m in _JS_EVAL.finditer(masked)
+    ]
+    functions, modules = _js_bindings(source)
+    callers = [(re.escape(local), name) for local, name in functions.items()]
+    pattern_parts = [rf"(?<![\w$.])(?P<f{i}>{local})\s*\(" for i, (local, _) in enumerate(callers)]
+    if modules:
+        names = "|".join(re.escape(m) for m in sorted(modules))
+        functions_alt = "|".join(_JS_ALWAYS_SHELL + _JS_SHELL_OPTION)
+        pattern_parts.append(rf"(?<![\w$.])(?:{names})\s*\.\s*(?P<member>{functions_alt})\s*\(")
+    if pattern_parts:
+        for m in re.finditer("|".join(pattern_parts), masked):
+            called = (
+                m.group("member")
+                if modules and m.groupdict().get("member")
+                else next(callers[i][1] for i in range(len(callers)) if m.group(f"f{i}"))
+            )
+            if called in _JS_ALWAYS_SHELL:
+                message = (f"child_process.{called} runs the command through a shell; use "
+                           "execFile or spawn with an argument list.")  # fmt: skip
+            else:
+                arguments = _js_call_arguments(source, m.end() - 1)
+                if not _JS_SHELL_TRUE.search(arguments):
+                    continue
+                message = (
+                    f"child_process.{called} with shell: true runs the command through a shell."
+                )
+            findings.append(finding("SEC_SUBPROCESS_SHELL_TRUE", m.start(), message))
+    return findings
+
+
 def _is_test_fixture_secret(rel_path: str, line: str) -> bool:
     if not rel_path.startswith("tests/"):
         return False
@@ -1023,6 +1117,8 @@ def scan_repo(
                 visitor = _RuleVisitor(rel, lines)
                 visitor.visit(tree)
                 file_findings.extend(visitor.findings)
+        if file_path.suffix in JS_CODE_SUFFIXES and not secrets_only:
+            file_findings.extend(_scan_js_code(rel, text))
         # Fixed-shape credentials are read in every text file; the name-based guesses and
         # the quoted-token heuristic only in the file types they were written for.
         if secrets_only or not _should_scan_file(file_path):
