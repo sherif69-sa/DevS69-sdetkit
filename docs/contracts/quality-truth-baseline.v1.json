@@ -64,6 +64,7 @@
       "sdetkit.changed_mutation",
       "sdetkit.cli",
       "sdetkit.cockpit",
+      "sdetkit.coverage_thresholds",
       "sdetkit.decision_card",
       "sdetkit.dependency_map",
       "sdetkit.dependency_map.__main__",

@@ -20,6 +20,8 @@ _PACKAGE = {
     "version": "1.0.0",
     "private": True,
     "scripts": {"test": "node --test"},
+    # A coverage minimum (inert: nothing here runs c8), for the lowered-threshold defect.
+    "c8": {"check-coverage": True, "lines": 90},
 }
 _SOURCE = "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n"
 _TEST = (
@@ -155,9 +157,14 @@ DEFECTS: tuple[Defect, ...] = (
                          _TEST.replace("assert.strictEqual(add(2, 2), 4);", "add(2, 2);")),  # fmt: skip
         caught_as=("review", "failed"), rule_prefix="verify_change.assertions_", uncommitted=True,
     ),
-    Defect("lowered_threshold", "test integrity", "test_integrity", None, covered=False,
-           why_not="the coverage threshold is read in Python configuration only (pyproject, "
-                   ".coveragerc); c8 and nyc settings are not read"),
+    Defect(
+        # c8's line minimum 90 became 10.
+        "lowered_threshold", "test integrity", "test_integrity",
+        lambda r: _write(r, "package.json", json.dumps(
+            {**_PACKAGE, "c8": {"check-coverage": True, "lines": 10}}, indent=2) + "\n"),
+        caught_as=("review", "failed"), rule_prefix="verify_change.coverage_threshold_lowered",
+        uncommitted=True,
+    ),
     Defect(
         "secret_in_git_history", "code security", "code_security",
         lambda r: _write(r, "src/settings.js", f"module.exports = {{ key: '{_AWS_KEY}' }};\n"),
