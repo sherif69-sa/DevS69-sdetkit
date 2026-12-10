@@ -1,10 +1,13 @@
 """Shuffled runs for the `flakiness` lane, with the test runner's own shuffle (PRODUCT_PLAN.md 3.8).
 
-flake-hunter reorders pytest runs; Go and Maven can reorder their own:
+flake-hunter reorders pytest runs; Go, Maven and the JavaScript runners can reorder their own:
 
 - Go: `go test -count=1 -shuffle=<seed>` (tests within each package, a fresh run each time);
 - Maven: Surefire's `-Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed=<seed>`
-  (the test classes, in the same JVM: a class that needs another to run first fails).
+  (the test classes, in the same JVM: a class that needs another to run first fails);
+- Vitest: `--sequence.shuffle --sequence.seed=<seed>` (files and the tests in each file);
+- Jest: `--randomize --seed=<seed>` (the tests in each file; Jest 29.2 and later);
+- node --test: `--test-random-seed=<seed>` (files and the tests in each file; Node 26.1 and later).
 
 The first run keeps the runner's order and the others use fixed seeds, so every finding can be
 run again exactly. A test that fails in some runs and passes in others is flaky; one that fails
@@ -15,6 +18,9 @@ nothing either way.
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,12 +50,45 @@ def shuffle_args(runner: str, seed: int | None) -> list[str]:
         return ["-count=1", *([f"-shuffle={seed}"] if seed is not None else []), "./..."]
     if seed is None:
         return []
+    if runner == "vitest":
+        return ["--sequence.shuffle", f"--sequence.seed={seed}"]
+    if runner == "jest":
+        return ["--randomize", f"--seed={seed}"]
+    if runner == "node":
+        return [f"--test-random-seed={seed}"]
     return ["-Dsurefire.runOrder=random", f"-Dsurefire.runOrder.random.seed={seed}"]
+
+
+# The JavaScript runners: their own names and how the whole suite runs, as `reproduce` gives it.
+JS_COMMANDS = {"vitest": "npx vitest run", "jest": "npx jest", "node": "node --test"}
+NODE_SHUFFLE = (26, 1)
+
+
+def node_cannot_shuffle() -> str:
+    """Why this machine's node cannot shuffle `node --test`; empty when it can."""
+
+    node = shutil.which("node")
+    if not node:
+        return "node is not installed, so the node --test suite cannot be shuffled"
+    try:
+        version = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=30,
+                                 check=False, shell=False).stdout.strip()  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        version = ""
+    found = re.match(r"v(\d+)\.(\d+)", version)
+    if found and (int(found.group(1)), int(found.group(2))) >= NODE_SHUFFLE:
+        return ""
+    return (f"node --test shuffles from Node 26.1 (--test-random-seed); this machine has "
+            f"{version or 'an unknown version'}")  # fmt: skip
 
 
 def reproduce(runner: str, seed: int | None, test: str) -> str:
     """The command that runs `test` again in the order of the run it failed in."""
 
+    if runner in JS_COMMANDS:
+        # The whole suite: the seed draws the order of every file and test, so only the same
+        # run gives the same order.
+        return " ".join([JS_COMMANDS[runner], *shuffle_args(runner, seed)])
     if runner == "go":
         directory, _, name = test.partition("::")
         package = "./..." if directory in ("", ".") else f"./{directory}"
@@ -76,6 +115,11 @@ def run_shuffled(
             def run_tests(**kwargs: Any) -> JsonObject:
                 kwargs.pop("runner_name")
                 return run_go_tests(**kwargs)
+        elif runner in JS_COMMANDS:
+            from ..js_tests import run_js_tests
+
+            def run_tests(**kwargs: Any) -> JsonObject:
+                return run_js_tests(kwargs.pop("runner_name"), **kwargs)
         else:
             from ..java_tests import run_java_tests
 

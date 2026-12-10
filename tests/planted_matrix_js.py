@@ -44,6 +44,14 @@ _DISCOUNT_TEST = (
     "const { discount } = require('../src/add');\n\n"
     "test('no discount', () => {\n  assert.strictEqual(discount(100, 0), 100);\n});\n"
 )
+# The tests after the first need the state the first leaves: shuffled, most of them fail.
+_ORDER_DEPENDENT_TEST = (
+    "const assert = require('node:assert');\n"
+    "const test = require('node:test');\n\n"
+    "let ready = false;\n\n"
+    "test('sets up', () => {\n  ready = true;\n});\n"
+    + "".join(f"test('uses it {i}', () => {{\n  assert.ok(ready);\n}});\n" for i in range(5))
+)
 _LOOK_ALIKE = "".join(("cross", "env"))
 # child_process.exec runs its command through a shell.
 _RUN = (
@@ -162,13 +170,17 @@ DEFECTS: tuple[Defect, ...] = (
                    _write(r, "test/discount.test.js", _DISCOUNT_TEST))[-1],  # fmt: skip
         caught_as=("review",), rule_prefix="test_strength.surviving_mutant", uncommitted=True,
     ),
-    Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
-           why_not="flake-hunter runs pytest suites only"),
+    Defect(
+        # node --test-random-seed (Node 26.1 and later) runs them in other orders.
+        "order_dependent_test", "flakiness", "flakiness",
+        lambda r: _write(r, "test/state.test.js", _ORDER_DEPENDENT_TEST),
+        caught_as=("review",), rule_prefix="flakiness.flaky_test",
+    ),
     Defect("broken_fresh_install", "install", "install", None, covered=False,
            why_not="the install lane installs Python packages only; npm packages are not "
                    "installed fresh yet"),
 )  # fmt: skip
 
-# Lanes that report "not tested" on a JavaScript project because they do not read it yet: the
-# clean project may show them, and nothing else, as not run.
+# Lanes that may report "not tested" on the clean JavaScript project, and nothing else: the
+# flakiness lane where node is older than 26.1, which cannot shuffle node --test.
 NOT_RUN_YET = {"flakiness"}

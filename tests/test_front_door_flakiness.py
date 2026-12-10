@@ -82,7 +82,7 @@ def test_a_suite_flake_hunter_cannot_run_is_not_tested(
     record = _record(root)
 
     assert record["status"] == "not_run"
-    assert "node --test has no shuffle" in record["not_run_reason"]
+    assert "vitest is not installed" in record["not_run_reason"]
 
 
 def test_a_project_without_tests_does_not_apply(

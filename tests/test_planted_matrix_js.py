@@ -14,6 +14,7 @@ import pytest
 
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
+from sdetkit.front_door.shuffled import node_cannot_shuffle
 from tests.planted_matrix import build
 from tests.planted_matrix_js import DEFECTS, NOT_RUN_YET, base
 
@@ -25,17 +26,25 @@ needs_node = pytest.mark.skipif(
     reason="needs node and npm (GitHub's Ubuntu runners have them)",
 )
 
+# The flakiness lane shuffles node --test with --test-random-seed, from Node 26.1 (CI sets it up).
+needs_node_shuffle = pytest.mark.skipif(
+    shutil.which("node") is None or bool(node_cannot_shuffle()),
+    reason="needs Node 26.1 or later, which shuffles node --test (CI's Full CI lane sets it up)",
+)
+
 COVERED = [defect for defect in DEFECTS if defect.covered]
 _CASES = [
     pytest.param(
         defect,
         id=defect.id,
-        marks=[needs_node] * (defect.lane in _RUNS_TESTS) + [pytest.mark.network] * defect.network,
+        marks=[needs_node] * (defect.lane in _RUNS_TESTS)
+        + [needs_node_shuffle] * (defect.lane == "flakiness")
+        + [pytest.mark.network] * defect.network,
     )
     for defect in COVERED
 ]
 # The number of planted problems the front door catches in a JavaScript project: it may only grow.
-CAUGHT_AT_LEAST = 13
+CAUGHT_AT_LEAST = 14
 
 
 @pytest.fixture(autouse=True)
