@@ -1,0 +1,356 @@
+"""Rust for `verify change`: the facts of a file's `#[test]` functions, and `cargo test` runs.
+
+Rust keeps unit tests in the source file (`#[cfg(test)] mod tests`) and integration tests in
+`tests/`, so any `.rs` file can hold tests: its facts are those of its `#[test]` functions. A
+test's assertions are its `assert!`, `assert_eq!`, `assert_ne!` (and `debug_` forms) and
+`panic!` calls, `assert!(true)` excepted; a skip is `#[ignore]`. Lines inside a
+`#[cfg(test)]` module are tests, not code to mutate. `cargo test` prints one line per test
+(`test tests::adds ... ok`) under the target that ran it (`Running unittests src/lib.rs`), so
+a test's id is `<target>::<test path>`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from .go_tests import write_junit
+
+JsonObject = dict[str, Any]
+
+# An attribute that makes the next fn a test: #[test], #[tokio::test], #[rstest] and the like.
+_TEST_ATTR = re.compile(r"#\[\s*(?:\w+::)*(?:test|rstest)\s*(?:\([^\]]*\))?\s*\]")
+_ATTR = re.compile(r"#\[[^\]]*\]")
+_FN = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*[<(]")
+_ASSERTION = re.compile(r"(?<![\w!])(?:debug_)?(?:assert|assert_eq|assert_ne|panic)!\s*[\(\[{]")
+_ALWAYS_TRUE = re.compile(r"\s*true\s*[,)]")
+_CFG_TEST_MOD = re.compile(
+    r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
+)
+_RUNNING = re.compile(r"^\s*Running (?:unittests |tests? )?(?P<target>\S+)")
+_DOC_TESTS = re.compile(r"^\s*Doc-tests\s+(?P<name>\S+)")
+_RESULT = re.compile(
+    r"^test (?P<name>\S+?)(?: - should panic)? \.\.\. (?P<result>ok|FAILED|ignored)\b"
+)
+_FAILURE = re.compile(r"^---- (?P<name>\S+) stdout ----$")
+_OUTCOME = {"ok": "passed", "FAILED": "failed", "ignored": "skipped"}
+
+
+def is_rust_test_file(path: str) -> bool:
+    return path.endswith(".rs")
+
+
+def mask(source: str) -> str:
+    """`source` with comments, strings and char literals blanked (offsets and newlines kept)."""
+
+    out = list(source)
+    n = len(source)
+
+    def blank(start: int, end: int) -> None:
+        for k in range(start, min(end, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif source.startswith("/*", i):
+            depth, k = 1, i + 2
+            while k < n and depth:
+                if source.startswith("/*", k):
+                    depth, k = depth + 1, k + 2
+                elif source.startswith("*/", k):
+                    depth, k = depth - 1, k + 2
+                else:
+                    k += 1
+            blank(i, k)
+            i = k
+        elif (raw := re.match(r'b?r(#*)"', source[i : i + 260])) and (
+            i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_")
+        ):
+            close = '"' + raw.group(1)
+            end = source.find(close, i + raw.end())
+            end = n if end < 0 else end + len(close)
+            blank(i + raw.end(), end - len(close))
+            i = end
+        elif source[i] == '"':
+            k = i + 1
+            while k < n and source[k] != '"':
+                k += 2 if source[k] == "\\" else 1
+            blank(i + 1, k)
+            i = k + 1
+        elif source[i] == "'" and (
+            char := re.match(r"'(?:\\.|\\u\{[0-9a-fA-F]+\}|[^'\\\n])'", source[i : i + 12])
+        ):
+            blank(i + 1, i + char.end() - 1)
+            i += char.end()
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _closing(masked: str, open_index: int) -> int:
+    depth = 0
+    for k in range(open_index, len(masked)):
+        if masked[k] == "{":
+            depth += 1
+        elif masked[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+    return -1
+
+
+def _tests(source: str) -> list[JsonObject]:
+    """Each `#[test]` function: its name, its attributes, its masked body and its text."""
+
+    masked = mask(source)
+    tests: list[JsonObject] = []
+    for attr in _TEST_ATTR.finditer(masked):
+        # The attributes from this one to the fn, then the fn itself.
+        k = attr.end()
+        attributes = [masked[attr.start() : attr.end()]]
+        while True:
+            gap = re.match(r"\s*", masked[k:])
+            k += gap.end() if gap else 0
+            more = _ATTR.match(masked, k)
+            if not more:
+                break
+            attributes.append(more.group())
+            k = more.end()
+        fn = _FN.match(masked, k)
+        if not fn:
+            continue
+        brace = masked.find("{", fn.end())
+        close = _closing(masked, brace) if brace >= 0 else -1
+        if close < 0:
+            continue
+        tests.append({"name": fn.group(1), "attributes": attributes,
+                      "masked": masked[brace : close + 1], "text": source[fn.end(1) : close + 1]})  # fmt: skip
+    return tests
+
+
+def _assertions(masked_body: str) -> int:
+    count = 0
+    for match in _ASSERTION.finditer(masked_body):
+        if match.group().startswith(("assert!", "debug_assert!")) and _ALWAYS_TRUE.match(
+            masked_body, match.end()
+        ):
+            continue  # assert!(true) checks nothing
+        count += 1
+    return count
+
+
+_EQ_MACRO = re.compile(r"(?<![\w!])(?:debug_)?assert_(?:eq|ne)!\s*[\(\[{]")
+_TRUTH_MACRO = re.compile(r"(?<![\w!])(?:debug_)?assert!\s*\(")
+_OPERATOR = re.compile(r"==|!=|<=|>=|(?<![<>=-])[<>](?![<>=])")
+
+
+def _macro_arguments(masked: str, open_paren: int) -> str:
+    depth = 0
+    for index in range(open_paren, len(masked)):
+        if masked[index] in "([{":
+            depth += 1
+        elif masked[index] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return masked[open_paren + 1 : index]
+    return masked[open_paren + 1 :]
+
+
+def _comparisons(masked_body: str) -> int:
+    """Assertions that compare with an expected value: `assert_eq!`, `assert_ne!`, and
+    `assert!` whose condition compares. `assert!(x.is_positive())` only checks truth."""
+
+    count = len(_EQ_MACRO.findall(masked_body))
+    for match in _TRUTH_MACRO.finditer(masked_body):
+        if _OPERATOR.search(_condition(_macro_arguments(masked_body, match.end() - 1))):
+            count += 1
+    return count
+
+
+def _condition(arguments: str) -> str:
+    """`assert!`'s first argument: up to the first comma outside brackets (the rest is the
+    message)."""
+
+    depth = 0
+    for index, char in enumerate(arguments):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return arguments[:index]
+    return arguments
+
+
+def rust_test_facts(source: str) -> dict[str, JsonObject]:
+    """{test name: {"assertions": n, "comparisons": n, "skips": n}} for every `#[test]`
+    function in a file."""
+
+    facts: dict[str, JsonObject] = {}
+    for test in _tests(source):
+        assertions = _assertions(test["masked"])
+        facts[test["name"]] = {
+            "assertions": assertions,
+            "comparisons": min(_comparisons(test["masked"]), assertions),
+            "skips": sum(1 for a in test["attributes"] if re.match(r"#\[\s*ignore\b", a)),
+        }
+    return facts
+
+
+def rust_test_fingerprints(source: str) -> dict[str, str]:
+    return {
+        test["name"]: hashlib.sha256(" ".join(test["text"].split()).encode("utf-8")).hexdigest()
+        for test in _tests(source)
+    }
+
+
+def test_module_lines(source: str) -> set[int]:
+    """The line numbers inside `#[cfg(test)] mod ... { }` blocks: tests, not code to mutate."""
+
+    masked = mask(source)
+    lines: set[int] = set()
+    for match in _CFG_TEST_MOD.finditer(masked):
+        close = _closing(masked, match.end() - 1)
+        if close < 0:
+            continue
+        first = masked.count("\n", 0, match.start()) + 1
+        last = masked.count("\n", 0, close) + 1
+        lines.update(range(first, last + 1))
+    return lines
+
+
+# --- running the tests ------------------------------------------------------------------
+
+
+def read_cargo_output(text: str) -> dict[str, str]:
+    """{test id: passed | failed | skipped} from `cargo test` output; doc tests are left out."""
+
+    outcomes: dict[str, str] = {}
+    target = ""
+    for line in text.splitlines():
+        running = _RUNNING.match(line)
+        if running:
+            target = running.group("target")
+            continue
+        if _DOC_TESTS.match(line):
+            target = ""  # doc tests run code from comments: not the change's tests
+            continue
+        result = _RESULT.match(line)
+        if result and target:
+            outcomes[f"{target}::{result.group('name')}"] = _OUTCOME[result.group("result")]
+    return outcomes
+
+
+def read_cargo_failures(text: str) -> dict[str, str]:
+    """{test id: what it printed} for each failing test (`---- name stdout ----` sections)."""
+
+    failures: dict[str, str] = {}
+    target, current = "", ""
+    body: list[str] = []
+
+    def flush() -> None:
+        if current:
+            failures[f"{target}::{current}"] = "\n".join(body).strip()
+
+    for line in text.splitlines():
+        running = _RUNNING.match(line)
+        if running:
+            flush()
+            target, current, body = running.group("target"), "", []
+            continue
+        header = _FAILURE.match(line)
+        if header:
+            flush()
+            current, body = header.group("name"), []
+        elif current and (line.startswith("failures:") or line.startswith("---- ")):
+            flush()
+            current, body = "", []
+        elif current:
+            body.append(line)
+    flush()
+    return failures
+
+
+def run_cargo_tests(
+    *,
+    workspace: Path,
+    junit_path: Path,
+    test_args: Sequence[str],
+    timeout_seconds: int,
+    environment: Mapping[str, str],
+    output_tail_chars: int,
+    isolate: Callable[[list[str]], list[str]] | None = None,
+    fail_fast: bool = False,
+) -> JsonObject:
+    """Run `cargo test` (every test, unless `fail_fast`); the result has a pytest run's shape.
+    `isolate` wraps the command to run it without network access (the crates must then be in
+    cargo's cache)."""
+
+    cargo = shutil.which("cargo", path=environment.get("PATH"))
+    result: JsonObject = {
+        "runner": "cargo",
+        "command": " ".join(["cargo", "test", *test_args]),
+        "exit_code": 127,
+        "timed_out": False,
+        "pytest_missing": False,
+        "runner_missing": not cargo,
+        "counts": {"passed": 0, "failed": 0, "skipped": 0},
+        "outcomes": {},
+        "failures": {},
+        "output_tail": "",
+    }
+    if not cargo:
+        result["output_tail"] = "cargo is not installed"
+        return result
+    argv = [cargo, "test", *([] if fail_fast else ["--no-fail-fast"]), *test_args]
+    env = {**environment, "CARGO_TERM_COLOR": "never"}
+    try:
+        completed = subprocess.run(isolate(argv) if isolate else argv, cwd=workspace, env=env,
+                                   capture_output=True, text=True, timeout=timeout_seconds,
+                                   check=False, shell=False)  # fmt: skip
+        result["exit_code"] = completed.returncode
+        stdout, stderr = completed.stdout, completed.stderr
+    except subprocess.TimeoutExpired as exc:
+        result.update(exit_code=-1, timed_out=True)
+        stdout, stderr = (
+            part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
+            for part in (exc.stdout, exc.stderr)
+        )
+    merged = merge_streams(stderr, stdout)
+    outcomes = read_cargo_output(merged)
+    write_junit(outcomes, junit_path)
+    result["outcomes"] = outcomes
+    result["failures"] = {
+        test: why
+        for test, why in read_cargo_failures(merged).items()
+        if outcomes.get(test) == "failed"
+    }
+    result["counts"] = {key: sum(1 for v in outcomes.values() if v == key)
+                        for key in ("passed", "failed", "skipped")}  # fmt: skip
+    result["output_tail"] = f"{stdout}\n{stderr}".strip()[-output_tail_chars:]
+    return result
+
+
+def merge_streams(stderr: str, stdout: str) -> str:
+    """One text with each `Running <target>` line (stderr) before that target's block of test
+    lines (stdout): cargo writes them to different streams, in the same order."""
+
+    if "Running " in stdout:
+        return stdout
+    targets = [
+        line for line in stderr.splitlines() if _RUNNING.match(line) or _DOC_TESTS.match(line)
+    ]
+    blocks = re.split(r"(?m)^(?=running \d+ tests?$)", stdout)
+    blocks = [block for block in blocks if block.startswith("running ")]
+    return "\n".join(f"{header}\n{block}" for header, block in zip(targets, blocks, strict=False))

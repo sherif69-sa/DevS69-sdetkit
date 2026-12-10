@@ -44,7 +44,6 @@ _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 _NO_LICENSES = "{files} hold no dependency licenses, and none are read offline"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
-_PY_ONLY_LOOSENED = "a loosened assertion is read in Python tests only"
 _PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
 _FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
@@ -196,13 +195,11 @@ def _rust_base(root: Path) -> None:
     })  # fmt: skip
 
 
-_NO_CARGO_RUNNER = "verify change has no cargo test runner"
-
 RUST = Matrix(
     language="rust",
     base=_rust_base,
-    tools={"project_checks": ("cargo",)},
-    caught_at_least=10,
+    tools={lane_id: ("cargo",) for lane_id in ("project_checks", "test_integrity", "test_strength")},
+    caught_at_least=14,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -243,16 +240,38 @@ RUST = Matrix(
              _NO_LICENSES.format(files="Cargo.toml and Cargo.lock")),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
                rule_prefix="doctor.ci_workflows"),
-        _gap("weakened_assertion", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
-        _gap("skipped_test", "test integrity", "test_integrity",
-             _NO_CARGO_RUNNER + ", and #[ignore] is not read as a skip"),
-        _gap("deleted_assertion", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
-        _gap("lowered_threshold", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
+        # assert_eq!(x, 4) became assert!(x.is_positive()): one assertion still, no comparison.
+        Defect("weakened_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace(
+                   "assert_eq!(add(2, 2), 4);", "assert!(add(2, 2).is_positive());")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_loosened",
+               uncommitted=True),
+        Defect("skipped_test", "test integrity", "test_integrity",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("    #[test]\n", "    #[test]\n    #[ignore]\n")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.skip_added",
+               uncommitted=True),
+        Defect("deleted_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("assert_eq!(add(2, 2), 4);",
+                                                                   "let _ = add(2, 2);")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_",
+               uncommitted=True),
+        _gap("lowered_threshold", "test integrity", "test_integrity",
+             "verify change does not measure Rust coverage yet (cargo-llvm-cov), so no threshold "
+             "is read"),
         Defect("secret_in_git_history", "code security", "code_security",
                lambda r: _write(r, "src/settings.rs", f'pub const KEY: &str = "{_AWS_KEY}";\n'),
                rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True),
-        _gap("surviving_mutant", "test strength", "test_strength",
-             "Rust files are not mutated, and verify change has no cargo test runner"),
+        # discount() is tested at 0% only: `-` to `+` still passes.
+        Defect("surviving_mutant", "test strength", "test_strength",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace(
+                   "#[cfg(test)]",
+                   "pub fn discount(price: i64, percent: i64) -> i64 {\n    price - price * percent / 100\n}\n\n"
+                   "#[cfg(test)]",
+               ).replace("    #[test]\n    fn adds()",
+                         "    #[test]\n    fn no_discount() {\n        assert_eq!(discount(100, 0), 100);\n    }\n\n"
+                         "    #[test]\n    fn adds()")),
+               caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
+               uncommitted=True),
         _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
         _gap("broken_fresh_install", "install", "install", _INSTALL),
     ),

@@ -28,6 +28,7 @@ from typing import Any
 from sdetkit.go_tests import mask as go_mask
 from sdetkit.java_tests import mask as java_mask
 from sdetkit.js_tests import mask as js_mask
+from sdetkit.rust_tests import mask as rust_mask
 
 JsonObject = dict[str, Any]
 
@@ -189,6 +190,8 @@ def language(path: str) -> str:
         return "go"
     if path.endswith(".java"):
         return "java"
+    if path.endswith(".rs"):
+        return "rust"
     if path.endswith(_JS_SUFFIXES):
         return "js"
     if path.endswith(_C_SUFFIXES):
@@ -334,7 +337,9 @@ def _c_conditions(masked: str, go: bool) -> list[tuple[int, int]]:
 
 def _c_mutants(path: str, source: str, wanted: set[int]) -> dict[int, list[Mutant]]:
     kind_of_language = language(path)
-    masker = {"go": go_mask, "java": java_mask, "c": java_mask}.get(kind_of_language, js_mask)
+    masker = {"go": go_mask, "java": java_mask, "c": java_mask, "rust": rust_mask}.get(
+        kind_of_language, js_mask
+    )
     masked_lines = masker(source).splitlines()
     lines = source.splitlines()
     found: dict[int, list[Mutant]] = {}
@@ -356,7 +361,8 @@ def _c_mutants(path: str, source: str, wanted: set[int]) -> dict[int, list[Mutan
         ]
         edits += [
             ("negation", start, end, f"!({before[start:end]})")
-            for start, end in _c_conditions(masked, kind_of_language == "go")
+            # Go and Rust write a condition without parentheses: `if x > 0 {`.
+            for start, end in _c_conditions(masked, kind_of_language in ("go", "rust"))
         ]
         edits += [("negation", m.start(), m.end(), "") for m in _C_NEGATION.finditer(masked)]
         edits += [
