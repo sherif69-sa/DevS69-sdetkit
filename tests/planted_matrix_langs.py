@@ -47,7 +47,6 @@ _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
 _PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
 _FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
-_NO_CODE_RULES = "the code rules read Python only"
 
 
 @dataclass(frozen=True)
@@ -105,7 +104,7 @@ GO = Matrix(
     language="go",
     base=_go_base,
     tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
-    caught_at_least=12,
+    caught_at_least=13,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -125,8 +124,11 @@ GO = Matrix(
         Defect("secret_in_a_file", "code security", "code_security",
                lambda r: _write(r, "config.go", f'package planted\n\nconst key = "{_AWS_KEY}"\n'),
                rule_prefix="security.SEC_SECRET_PATTERN"),
-        _gap("dangerous_call", "code security", "code_security",
-             _NO_CODE_RULES + ': exec.Command("sh", "-c", ...) is not read'),
+        Defect("dangerous_call", "code security", "code_security",
+               lambda r: _write(r, "run.go", 'package planted\n\nimport "os/exec"\n\n'
+                                "// Run runs a command line.\nfunc Run(line string) error {\n"
+                                '\treturn exec.Command("sh", "-c", line).Run()\n}\n'),
+               rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE"),
         Defect("vulnerable_pin", "dependencies", "code_security",
                lambda r: _write(r, "go.mod", "module example.com/planted\n\ngo 1.21\n\n"
                                              "require golang.org/x/text v0.3.7\n"),
@@ -199,7 +201,7 @@ RUST = Matrix(
     language="rust",
     base=_rust_base,
     tools={lane_id: ("cargo",) for lane_id in ("project_checks", "test_integrity", "test_strength")},
-    caught_at_least=14,
+    caught_at_least=15,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -220,8 +222,11 @@ RUST = Matrix(
         Defect("secret_in_a_file", "code security", "code_security",
                lambda r: _write(r, "src/config.rs", f'pub const KEY: &str = "{_AWS_KEY}";\n'),
                rule_prefix="security.SEC_SECRET_PATTERN"),
-        _gap("dangerous_call", "code security", "code_security",
-             _NO_CODE_RULES + ': Command::new("sh") and unsafe blocks are not read'),
+        Defect("dangerous_call", "code security", "code_security",
+               lambda r: _write(r, "src/run.rs", "use std::process::Command;\n\n"
+                                "pub fn run(line: &str) {\n"
+                                '    Command::new("sh").arg("-c").arg(line).status().unwrap();\n}\n'),
+               rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE"),
         Defect("vulnerable_pin", "dependencies", "code_security",
                lambda r: _write(r, "Cargo.lock", _CARGO_LOCK + '\n[[package]]\nname = "smallvec"\n'
                                 'version = "1.6.0"\n'
@@ -348,7 +353,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength")},
     network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=12,
+    caught_at_least=13,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -367,8 +372,12 @@ JAVA = Matrix(
                lambda r: _write(r, "src/main/java/planted/Config.java",
                                 f'package planted;\n\nfinal class Config {{\n    static final String KEY = "{_AWS_KEY}";\n}}\n'),
                rule_prefix="security.SEC_SECRET_PATTERN"),
-        _gap("dangerous_call", "code security", "code_security",
-             _NO_CODE_RULES + ": Runtime.exec and ProcessBuilder are not read"),
+        Defect("dangerous_call", "code security", "code_security",
+               lambda r: _write(r, "src/main/java/planted/Run.java",
+                                "package planted;\n\nfinal class Run {\n"
+                                "    static void run(String line) throws Exception {\n"
+                                '        new ProcessBuilder("sh", "-c", line).start();\n    }\n}\n'),
+               rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE"),
         Defect("vulnerable_pin", "dependencies", "code_security",
                lambda r: _write(r, "pom.xml", _POM.replace("  </dependencies>",
                    "    <dependency>\n      <groupId>org.apache.logging.log4j</groupId>\n"

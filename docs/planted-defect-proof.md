@@ -12,9 +12,9 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 13 of 19 |
-| Go | a Go module tested with `go test` | 12 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 14 of 19 |
-| Java | a Maven project tested with JUnit 5 | 12 of 19 |
+| Go | a Go module tested with `go test` | 13 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 15 of 19 |
+| Java | a Maven project tested with JUnit 5 | 13 of 19 |
 
 ## Python
 
@@ -69,7 +69,7 @@ An npm package tested with `node --test`. Caught 13 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 12 of 19.
+A Go module tested with `go test`. Caught 13 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -78,7 +78,7 @@ A Go module tested with `go test`. Caught 12 of 19.
 | A lint error | project checks | caught: `gate_fast.lint:go` |
 | A type error | project checks | caught: `gate_fast.tests:go` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
-| A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: exec.Command("sh", "-c", ...) is not read |
+| A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
@@ -95,7 +95,7 @@ A Go module tested with `go test`. Caught 12 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 14 of 19.
+A cargo crate tested with `cargo test`. Caught 15 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -104,7 +104,7 @@ A cargo crate tested with `cargo test`. Caught 14 of 19.
 | A lint error | project checks | caught: `gate_fast.lint:rust` |
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
-| A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Command::new("sh") and unsafe blocks are not read |
+| A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 14 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 12 of 19.
+A Maven project tested with JUnit 5. Caught 13 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -132,7 +132,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A lint error | project checks | missed: gate fast runs no Java linter (checkstyle, spotbugs) |
 | A type error | project checks | caught: `gate_fast.tests:java` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
-| A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Runtime.exec and ProcessBuilder are not read |
+| A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
