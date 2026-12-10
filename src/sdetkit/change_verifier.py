@@ -693,7 +693,13 @@ def static_findings(workspace: Path, change: Mapping[str, Any]) -> list[JsonObje
         name = PurePosixPath(path).name
         if any(
             check(file)
-            for check in (_is_test_file, is_js_test_file, is_go_test_file, is_java_test_file)
+            for check in (
+                _is_test_file,
+                is_js_test_file,
+                is_go_test_file,
+                is_rust_test_file,
+                is_java_test_file,
+            )
             for file in (old_path, path)
         ):
             facts_of, prints_of = _test_readers(path)

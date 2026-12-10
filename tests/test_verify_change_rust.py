@@ -190,5 +190,45 @@ def test_verify_change_runs_cargo_and_finds_an_ignored_test(
                           "--format", "json", "--out-dir", str(tmp_path / "out")])  # fmt: skip
     report = json.loads(capsys.readouterr().out)
 
-    assert report["runner"] == "cargo"
+    assert report["tests"]["runner"] == "cargo"
     assert "skip_added" in {f["code"] for f in report["findings"]}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize(
+    ("old", "new", "code"),
+    [
+        ("    #[test]\n    fn adds()", "    #[test]\n    #[ignore]\n    fn adds()", "skip_added"),
+        ("        assert_eq!(add(2, 2), 4);\n", "", "assertions_reduced"),
+    ],
+)
+def test_static_findings_read_rust_test_changes(
+    tmp_path: Path, old: str, new: str, code: str
+) -> None:
+    # The gate that decides which changed files hold tests must include .rs files.
+    root = tmp_path / "crate"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "lib.rs").write_text(LIB, encoding="utf-8")
+    git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q", "-b", "main"], cwd=root, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    (root / "src" / "lib.rs").write_text(LIB.replace(old, new), encoding="utf-8")
+    subprocess.run([*git, "commit", "-qam", "change"], cwd=root, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    findings = change_verifier.static_findings(
+        root,
+        {
+            "base_sha": base,
+            "head_sha": head,
+            "changed": [{"path": "src/lib.rs", "old_path": "src/lib.rs", "status": "M"}],
+        },
+    )
+
+    assert code in {f["code"] for f in findings}
