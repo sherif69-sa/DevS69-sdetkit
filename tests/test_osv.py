@@ -9,6 +9,7 @@ OSV; one network test asks the real one.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -195,6 +196,8 @@ def test_attack_online_runs_the_code_security_scan_online(
     )
 
     assert commands == [code_security.SCAN, [*code_security.SCAN, "--online"]]
+    # The run does not leave the process online: a later run in it stays offline.
+    assert code_security.ONLINE_ENV not in os.environ
 
 
 @pytest.mark.network

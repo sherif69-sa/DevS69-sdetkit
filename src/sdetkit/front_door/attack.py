@@ -241,19 +241,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not root.is_dir():
         sys.stderr.write(f"attack: no such folder: {root}\n")
         return 2
+    import os
+
+    from .code_security import ONLINE_ENV
+
+    # The lanes read `--online` from the environment while this run builds its report; it is
+    # restored after, so a later run in the same process (a test, an MCP call) stays offline.
+    before = os.environ.get(ONLINE_ENV)
     if args.online:
-        import os
-
-        from .code_security import ONLINE_ENV
-
         os.environ[ONLINE_ENV] = "1"
-    verdict = build_report(
-        root,
-        only=args.lane,
-        skip=args.skip_lane,
-        evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
-        profile=args.profile,
-    )
+    try:
+        verdict = build_report(
+            root,
+            only=args.lane,
+            skip=args.skip_lane,
+            evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
+            profile=args.profile,
+        )
+    finally:
+        if before is None:
+            os.environ.pop(ONLINE_ENV, None)
+        else:
+            os.environ[ONLINE_ENV] = before
     if args.format == "json":
         rendered = json.dumps(verdict, indent=2, sort_keys=True) + "\n"
     else:
