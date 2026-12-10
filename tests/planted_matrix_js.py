@@ -115,8 +115,14 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "package-lock.json", _lock(**{_LOOK_ALIKE: {"version": "1.0.0"}})),
         rule_prefix="provenance.SUSPICIOUS_NAME",
     ),
-    Defect("unpinned_requirement", "dependencies", "dependencies", None, covered=False,
-           why_not="version ranges in package.json (^1.2.3) are not read; only requirements files"),
+    Defect(
+        # A range, and no lockfile to pin it: every install may get another version.
+        "unpinned_requirement", "dependencies", "dependencies",
+        lambda r: (_write(r, "package.json", json.dumps(
+            {**_PACKAGE, "dependencies": {"left-pad": "^1.3.0"}}, indent=2) + "\n"),
+            (r / "package-lock.json").unlink())[-1],
+        caught_as=("review", "failed"), rule_prefix="provenance.UNPINNED",
+    ),
     Defect(
         "disallowed_license", "dependencies", "dependencies",
         lambda r: _write(r, "package-lock.json",

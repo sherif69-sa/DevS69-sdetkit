@@ -420,6 +420,38 @@ def _cargo_unpinned(path: Path) -> list[dict[str, Any]]:
     return unpinned
 
 
+# A lockfile pins every npm dependency, whatever range package.json asks for.
+_NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+                  "bun.lock", "bun.lockb")  # fmt: skip
+_NPM_EXACT = re.compile(r"^=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
+
+
+def _npm_unpinned(root: Path) -> list[dict[str, Any]]:
+    """package.json dependencies that are not an exact version, when no lockfile pins them:
+    every install may then get other code (`^1.2.0`, `~1.2`, `*`, `latest`, a git branch)."""
+
+    if any((root / name).is_file() for name in _NPM_LOCKFILES):
+        return []
+    data = _load_json((root / "package.json").read_text(encoding="utf-8", errors="replace")) if (
+        root / "package.json"
+    ).is_file() else {}  # fmt: skip
+    unpinned: list[dict[str, Any]] = []
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        table = data.get(section) if isinstance(data, dict) else None
+        if not isinstance(table, dict):
+            continue
+        for name, spec in table.items():
+            text = str(spec).strip()
+            # A local path or a workspace package is not downloaded.
+            if text.startswith(("file:", "link:", "workspace:", "portal:")) or _NPM_EXACT.match(
+                text
+            ):
+                continue
+            unpinned.append({"package": str(name), "file": "package.json", "line": 0,
+                             "specifier": f"{name}@{text}"})  # fmt: skip
+    return unpinned
+
+
 def _pom_dependencies(path: Path) -> list[tuple[str, str]]:
     """(groupId:artifactId, version) for each dependency in pom.xml, `${property}` resolved
     from <properties>; a version the parent or a BOM manages is empty."""
@@ -519,7 +551,7 @@ def audit_provenance(
     ]
     analyzed_lockfiles.extend(
         name
-        for name in ("go.mod", "Cargo.lock", "Cargo.toml", "pom.xml")
+        for name in ("go.mod", "Cargo.lock", "Cargo.toml", "pom.xml", "package.json")
         if (root / name).is_file()
     )
 
@@ -528,6 +560,7 @@ def audit_provenance(
         *_scan_unpinned_dependencies(root),
         *_cargo_unpinned(root / "Cargo.toml"),
         *_pom_unpinned(root / "pom.xml"),
+        *_npm_unpinned(root),
     ]
 
     violations: list[dict[str, str]] = []
