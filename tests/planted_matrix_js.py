@@ -1,0 +1,165 @@
+"""The planted-defect matrix for JavaScript (PRODUCT_PLAN.md 3.8): the same 18 problems, planted
+in a small npm project.
+
+The clean base is an npm package with no dependencies, tested with Node's built-in runner
+(`node --test`), so it runs without `npm ci` and without the network. Each defect mirrors the
+Python matrix's entry of the same id. Where a lane does not read JavaScript yet, the entry is
+`covered=False` with the reason, so "caught X of Y" stays honest and every gap is named.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.planted_matrix import _AWS_KEY, Defect, _remove, _write
+
+_NAME = "planted-js"
+_PACKAGE = {
+    "name": _NAME,
+    "version": "1.0.0",
+    "private": True,
+    "scripts": {"test": "node --test"},
+}
+_SOURCE = "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n"
+_TEST = (
+    "const assert = require('node:assert');\n"
+    "const test = require('node:test');\n"
+    "const { add } = require('../src/add');\n\n"
+    "test('add', () => {\n  assert.strictEqual(add(2, 2), 4);\n});\n"
+)
+_CI = (
+    "name: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+    "    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci\n"
+    "      - run: npx eslint .\n      - run: npm test\n      - run: npm audit\n"
+)
+_DISCOUNT = (
+    "function add(a, b) {\n  return a + b;\n}\n\n"
+    "function discount(price, percent) {\n  return price - price * percent / 100;\n}\n\n"
+    "module.exports = { add, discount };\n"
+)
+_DISCOUNT_TEST = (
+    "const assert = require('node:assert');\n"
+    "const test = require('node:test');\n"
+    "const { discount } = require('../src/add');\n\n"
+    "test('no discount', () => {\n  assert.strictEqual(discount(100, 0), 100);\n});\n"
+)
+_LOOK_ALIKE = "".join(("cross", "env"))
+# child_process.exec runs its command through a shell.
+_RUN = (
+    "const { exec } = require('child_process');\n\n"
+    "function run(command) {\n  exec(command);\n}\n\nmodule.exports = { run };\n"
+)
+
+
+def _lock(**packages: dict[str, str]) -> str:
+    entries: dict[str, dict[str, str]] = {"": {"name": _NAME, "version": "1.0.0"}}
+    entries.update({f"node_modules/{name}": info for name, info in packages.items()})
+    lock = {"name": _NAME, "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+            "packages": entries}  # fmt: skip
+    return json.dumps(lock, indent=2) + "\n"
+
+
+def base(root: Path) -> None:
+    files = {
+        "package.json": json.dumps(_PACKAGE, indent=2) + "\n",
+        "package-lock.json": _lock(),
+        "src/add.js": _SOURCE,
+        "test/add.test.js": _TEST,
+        ".github/workflows/ci.yml": _CI,
+        ".gitignore": "node_modules/\n.sdetkit/\nbuild/\ncoverage/\n",
+    }
+    files.update({name: f"# {name}\n" for name in
+                  ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE")})  # fmt: skip
+    for name, text in files.items():
+        _write(root, name, text)
+
+
+_OFFLINE = (
+    "the matrix runs offline, without `npm ci`, and a real {tool} comes from the dependencies"
+)
+
+DEFECTS: tuple[Defect, ...] = (
+    Defect(
+        "failing_test", "project checks", "project_checks",
+        lambda r: _write(r, "test/add.test.js", _TEST.replace("), 4)", "), 5)")),
+        rule_prefix="gate_fast.tests:javascript_typescript",
+    ),
+    Defect(
+        "test_loading_error", "project checks", "project_checks",
+        lambda r: _write(r, "test/add.test.js", _TEST.replace("'../src/add'", "'../src/missing'")),
+        rule_prefix="gate_fast.tests:javascript_typescript",
+    ),
+    Defect("lint_error", "project checks", "project_checks", None, covered=False,
+           why_not="gate fast runs the project's lint script; " + _OFFLINE.format(tool="eslint")),
+    Defect("type_error", "project checks", "project_checks", None, covered=False,
+           why_not="gate fast runs the project's typecheck script; " + _OFFLINE.format(tool="tsc")),
+    Defect(
+        "secret_in_a_file", "code security", "code_security",
+        lambda r: _write(r, "src/config.js", f"module.exports = {{ key: '{_AWS_KEY}' }};\n"),
+        rule_prefix="security.SEC_SECRET_PATTERN",
+    ),
+    Defect(
+        "dangerous_call", "code security", "code_security",
+        lambda r: _write(r, "src/run.js", _RUN),
+        rule_prefix="security.SEC_SUBPROCESS_SHELL_TRUE",
+    ),
+    Defect("vulnerable_pin", "dependencies", "code_security", None, covered=False,
+           why_not="the offline vulnerability data covers Python packages only"),
+    Defect(
+        "look_alike_package", "dependencies", "dependencies",
+        lambda r: _write(r, "package-lock.json", _lock(**{_LOOK_ALIKE: {"version": "1.0.0"}})),
+        rule_prefix="provenance.SUSPICIOUS_NAME",
+    ),
+    Defect("unpinned_requirement", "dependencies", "dependencies", None, covered=False,
+           why_not="version ranges in package.json (^1.2.3) are not read; only requirements files"),
+    Defect(
+        "disallowed_license", "dependencies", "dependencies",
+        lambda r: _write(r, "package-lock.json",
+                         _lock(readline={"version": "1.0.0", "license": "GPL-3.0"})),  # fmt: skip
+        rule_prefix="provenance.LICENSE_RISK",
+    ),
+    Defect(
+        "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
+        rule_prefix="doctor.ci_workflows",
+    ),
+    Defect("weakened_assertion", "test integrity", "test_integrity", None, covered=False,
+           why_not="a loosened assertion is read in Python tests only: strictEqual to ok is not "
+                   "seen"),
+    Defect(
+        "skipped_test", "test integrity", "test_integrity",
+        lambda r: _write(r, "test/add.test.js", _TEST.replace("test('add', ()", "test.skip('add', ()")),
+        caught_as=("review", "failed"), rule_prefix="verify_change.skip_added", uncommitted=True,
+    ),
+    Defect(
+        # Not in the Python list: the JavaScript form of a weakened test that is caught.
+        "deleted_assertion", "test integrity", "test_integrity",
+        lambda r: _write(r, "test/add.test.js",
+                         _TEST.replace("assert.strictEqual(add(2, 2), 4);", "add(2, 2);")),  # fmt: skip
+        caught_as=("review", "failed"), rule_prefix="verify_change.assertions_", uncommitted=True,
+    ),
+    Defect("lowered_threshold", "test integrity", "test_integrity", None, covered=False,
+           why_not="the coverage threshold is read in Python configuration only (pyproject, "
+                   ".coveragerc); c8 and nyc settings are not read"),
+    Defect(
+        "secret_in_git_history", "code security", "code_security",
+        lambda r: _write(r, "src/settings.js", f"module.exports = {{ key: '{_AWS_KEY}' }};\n"),
+        rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True,
+    ),
+    Defect(
+        # discount() is tested at 0% only: `-` to `+` still passes.
+        "surviving_mutant", "test strength", "test_strength",
+        lambda r: (_write(r, "src/add.js", _DISCOUNT),
+                   _write(r, "test/discount.test.js", _DISCOUNT_TEST))[-1],  # fmt: skip
+        caught_as=("review",), rule_prefix="test_strength.surviving_mutant", uncommitted=True,
+    ),
+    Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
+           why_not="flake-hunter runs pytest suites only"),
+    Defect("broken_fresh_install", "install", "install", None, covered=False,
+           why_not="the install lane installs Python packages only; npm packages are not "
+                   "installed fresh yet"),
+)  # fmt: skip
+
+# Lanes that report "not tested" on a JavaScript project because they do not read it yet: the
+# clean project may show them, and nothing else, as not run.
+NOT_RUN_YET = {"flakiness"}
