@@ -124,6 +124,21 @@ _GO_DOWNLOAD = re.compile(
     r"dial tcp|proxy\.golang\.org.*(?:timeout|refused|no such host)|i/o timeout"
 )
 _CARGO_VERSION = re.compile(r"Cargo \((?P<version>[\d.]+)\)|cargo (?P<v2>[\d.]+)")
+# Maven and Gradle could not reach the repository for a plugin, a dependency or the Gradle
+# distribution. Only network failures: an artifact the repository does not have ("Could not
+# find artifact") is the project's problem, and stays a finding.
+_JVM_DOWNLOAD = re.compile(
+    r"Could not transfer artifact|in offline mode and the artifact|"
+    r"No cached version of \S+ available for offline mode|Could not (?:GET|HEAD) '|"
+    r"UnknownHostException|Could not resolve host|Name or service not known|"
+    r"Temporary failure in name resolution|Network is unreachable|Connection refused|"
+    r"Connect to \S+ failed"
+)
+# Tests that ran, or code that did not compile: a finding, whatever else was printed.
+_JVM_RAN = re.compile(
+    r"Tests run: \d+|COMPILATION ERROR|There are test failures|There were failing tests|"
+    r"Compilation failed|\d+ tests completed"
+)
 
 _JS_LOCKFILES = (
     ("pnpm-lock.yaml", "pnpm install --frozen-lockfile"),
@@ -261,6 +276,16 @@ def suite_environment_problem(
                 + _first_line_matching(output, _GO_DOWNLOAD),
                 next_command=f"{_in(suite, 'go mod download')} && {rerun}",
             )
+    if suite.ecosystem == "java" and _JVM_DOWNLOAD.search(output) and not _JVM_RAN.search(output):
+        # Without this, a build that could not download JUnit read as the tests failing.
+        tool = (suite.commands[-1].split() or ["mvn"])[0] if suite.commands else "mvn"
+        gradle = "gradle" in tool
+        fetch = f"{tool} dependencies" if gradle else f"{tool} -B dependency:go-offline"
+        return SetupProblem(
+            reason=f"{'gradle' if gradle else 'maven'} could not download the build's "
+            "dependencies: " + _first_line_matching(output, _JVM_DOWNLOAD),
+            next_command=f"{_in(suite, fetch)} && {rerun}",
+        )
     return None
 
 

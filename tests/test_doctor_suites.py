@@ -780,6 +780,84 @@ def test_a_suite_that_could_not_run_says_why_and_how_to_set_it_up(
     assert (problem.reason, problem.next_command) == (reason, next_command)
 
 
+MAVEN = Suite("java", ".", ("mvn test",))
+GRADLE = Suite("java", ".", ("./gradlew test",))
+MAVEN_OFFLINE = (
+    "[ERROR] Plugin org.apache.maven.plugins:maven-resources-plugin:3.3.1 or one of its "
+    "dependencies could not be resolved:\n"
+    "[ERROR] \tFailed to read artifact descriptor for org.apache.maven.plugins:"
+    "maven-resources-plugin:jar:3.3.1\n"
+    "[ERROR] \t\tCaused by: The following artifacts could not be resolved: org.apache.maven."
+    "plugins:maven-resources-plugin:pom:3.3.1 (absent): Could not transfer artifact org.apache."
+    "maven.plugins:maven-resources-plugin:pom:3.3.1 from/to central (https://repo.maven.apache."
+    "org/maven2): repo.maven.apache.org: Name or service not known\n"
+    "[ERROR] -> [Help 1]\n"
+)
+GRADLE_OFFLINE = (
+    "FAILURE: Build failed with an exception.\n\n* What went wrong:\n"
+    "Execution failed for task ':compileTestJava'.\n"
+    "> Could not resolve all files for configuration ':testCompileClasspath'.\n"
+    "   > Could not resolve org.junit.jupiter:junit-jupiter:5.10.2.\n"
+    "      > Could not GET 'https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-"
+    "jupiter/5.10.2/junit-jupiter-5.10.2.pom'.\n"
+    "         > repo.maven.apache.org: Temporary failure in name resolution\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("suite", "output", "reason", "next_command"),
+    [
+        (
+            MAVEN,
+            MAVEN_OFFLINE,
+            "maven could not download the build's dependencies: [ERROR] \t\tCaused by: The "
+            "following artifacts could not be resolved: org.apache.maven.plugins:maven-resources-"
+            "plugin:pom:3.3.1 (absent): Could not transfer artifact org.apache.maven.plugins:maven-"
+            "resources-plugin:pom:3.3.1 from/to central (https://repo.maven.apache.org/maven2): "
+            "repo.maven.apache.org: Name or service not known",
+            "mvn -B dependency:go-offline && python -m sdetkit doctor",
+        ),
+        (
+            GRADLE,
+            GRADLE_OFFLINE,
+            "gradle could not download the build's dependencies: > Could not GET 'https://repo."
+            "maven.apache.org/maven2/org/junit/jupiter/junit-jupiter/5.10.2/junit-jupiter-5.10.2."
+            "pom'.",
+            "./gradlew dependencies && python -m sdetkit doctor",
+        ),
+    ],
+)
+def test_a_java_build_that_could_not_download_is_not_a_test_failure(
+    tmp_path: Path, suite: Suite, output: str, reason: str, next_command: str
+) -> None:
+    # Before, an offline Maven or Gradle build read as the project's tests failing: NO_SHIP.
+    problem = suite_environment_problem(output, suite, 1, tmp_path)
+
+    assert problem is not None
+    assert (problem.reason, problem.next_command) == (reason, next_command)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        # Tests ran and failed; a download warning on the way does not make that a setup problem.
+        "[WARNING] Could not transfer metadata x:y/maven-metadata.xml from/to central: timeout\n"
+        "[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0\n"
+        "[ERROR] There are test failures.\n",
+        # The code does not compile.
+        "[ERROR] COMPILATION ERROR :\n[ERROR] /src/main/java/A.java:[3,5] cannot find symbol\n"
+        "[ERROR] UnknownHostException while reporting\n",
+        # An artifact the repository does not have: the project names a version that is not there.
+        "[ERROR] Failed to execute goal on project app: Could not resolve dependencies for project "
+        "x:app:jar:1.0: Could not find artifact org.junit:junit:jar:9.9 in central\n",
+    ],
+)
+def test_java_test_failures_and_missing_artifacts_stay_findings(
+    tmp_path: Path, output: str
+) -> None:
+    assert suite_environment_problem(output, MAVEN, 1, tmp_path) is None
+
+
 def test_a_test_that_prints_not_found_is_still_a_failing_test(tmp_path: Path) -> None:
     output = "--- FAIL: TestLookup (0.00s)\n    user_test.go:4: user: not found\nFAIL\n"
 
