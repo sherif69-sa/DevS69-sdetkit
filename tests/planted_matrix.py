@@ -48,6 +48,12 @@ _ORDER_DEPENDENT = (
     "def test_setup() -> None:\n    STATE['ready'] = True\n\n\n"
     "def test_uses_setup() -> None:\n    assert STATE['ready']\n"
 )
+# Packaging metadata, so the project installs with `pip install .` (the install lane applies).
+_PACKAGED = (
+    '[build-system]\nrequires = ["setuptools>=61"]\nbuild-backend = "setuptools.build_meta"\n\n'
+    '[project]\nname = "planted"\nversion = "0.1.0"\ndependencies = []\n\n'
+    '[tool.setuptools.packages.find]\nwhere = ["src"]\n\n'
+)
 _AWS_KEY = "".join(("AKIA", "Z7Q2Z7Q2", "Z7Q2Z7Q2"))
 _LOOK_ALIKE = "".join(("col", "orma"))
 
@@ -194,9 +200,16 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "tests/test_state.py", _ORDER_DEPENDENT),
         caught_as=("review",), rule_prefix="flakiness.flaky_test",
     ),
-    # Not caught today: each names the lane or gap that will catch it.
-    Defect("broken_fresh_install", "install", "install", None, covered=False,
-           why_not="no install lane yet"),
+    Defect(
+        # The code imports idna, the package metadata does not declare it: the checkout (where
+        # idna is installed) works, a fresh `pip install .` does not.
+        "broken_fresh_install", "install", "install",
+        lambda r: (
+            _write(r, "pyproject.toml", _PACKAGED + _PYPROJECT),
+            _write(r, "src/planted/__init__.py", "import idna  # noqa: F401\n\n" + _SOURCE),
+        )[-1],
+        rule_prefix="install.import_fails",
+    ),
 )  # fmt: skip
 
 

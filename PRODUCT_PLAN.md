@@ -823,6 +823,6 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 1.10 collapse duplicates | part: verify's 21 copies (#2629), heal into auto-fix (#2630), one log parser (#2631), one secret scanner (#2632); front door left | |
 | 1.11 honest help texts and main help list | done | #2635 |
 | 2.1 the lane registry | done | #2636 |
-| 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (#2638), code_security (#2639), dependencies (#2640), test_integrity (#2642), test_strength, flakiness | |
+| 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (#2638), code_security (#2639), dependencies (#2640), test_integrity (#2642), test_strength, flakiness, install | |
 | 2.3 the front door command and its report | part: `sdetkit attack` (#2641); Markdown PR comment and attestation left | |
-| 3.8 the planted-defect matrix | part: Python, caught 17 of 18 (#2644, #2642, secrets in history, test strength, flakiness) | |
+| 3.8 the planted-defect matrix | part: Python, caught 18 of 18 (#2644, #2642, secrets in history, test strength, flakiness, install) | |
