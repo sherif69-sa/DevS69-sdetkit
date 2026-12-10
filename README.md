@@ -8,6 +8,7 @@
     <a href="https://pypi.org/project/sdetkit/"><img src="https://img.shields.io/pypi/pyversions/sdetkit" alt="Supported Python versions" /></a>
     <a href="https://github.com/sherif69-sa/DevS69-sdetkit/actions/workflows/ci.yml"><img src="https://github.com/sherif69-sa/DevS69-sdetkit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <a href="https://github.com/ossf/scorecard/blob/main/docs/checks.md"><img src="https://api.scorecard.dev/projects/github.com/sherif69-sa/DevS69-sdetkit/badge" alt="OpenSSF Scorecard" /></a>
+    <a href="https://www.bestpractices.dev/projects/17932"><img src="https://www.bestpractices.dev/projects/17932/badge" alt="OpenSSF Best Practices" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
     <a href="https://sherif69-sa.github.io/DevS69-sdetkit/"><img src="https://img.shields.io/badge/docs-online-informational" alt="Documentation" /></a>
   </p>
