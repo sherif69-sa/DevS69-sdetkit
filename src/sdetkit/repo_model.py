@@ -466,6 +466,52 @@ def _check_scripts(root: Path, surface: Mapping[str, Any]) -> tuple[CheckScript,
     return tuple(checks)
 
 
+_GOLANGCI_CONFIGS = (".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
+# `cargo clippy ...` on one line of a CI file, with what follows it.
+_CLIPPY = re.compile(r"cargo\s+(?:\+\S+\s+)?clippy(?P<args>[^\n]*)")
+
+
+def _ci_text(root: Path, ci_files: tuple[str, ...]) -> str:
+    texts = []
+    for rel in ci_files:
+        try:
+            texts.append((root / rel).read_text(encoding="utf-8", errors="ignore").lower())
+        except OSError:
+            continue
+    return "\n".join(texts)
+
+
+def _native_lint_checks(
+    root: Path, languages: tuple[str, ...], ci_files: tuple[str, ...]
+) -> tuple[CheckScript, ...]:
+    """Go's and Rust's linters, when the project lints with them (gate fast runs the
+    repository's own checks, never one it did not choose).
+
+    Go: `go vet ./...` when a CI file runs `go vet` or `golangci-lint`, or a `.golangci.*`
+    config exists; go vet ships with Go, and golangci-lint runs it by default. Rust:
+    `cargo clippy --all-targets` when a CI file runs clippy or `clippy.toml` exists, with
+    `-- -D warnings` when the CI makes warnings errors."""
+
+    text = _ci_text(root, ci_files)
+    checks: list[CheckScript] = []
+    if "go" in languages and (root / "go.mod").is_file():
+        configs = [name for name in _GOLANGCI_CONFIGS if (root / name).is_file()]
+        if configs or "go vet" in text or "golangci-lint" in text:
+            checks.append(CheckScript(kind="lint", ecosystem="go", working_directory=".",
+                                      script="go vet", command="go vet ./...",
+                                      evidence=tuple(configs) or ci_files))  # fmt: skip
+    if "rust" in languages and (root / "Cargo.toml").is_file():
+        clippy = _CLIPPY.search(text)
+        config = (root / "clippy.toml").is_file() or (root / ".clippy.toml").is_file()
+        if clippy or config:
+            deny = clippy is not None and "-d warnings" in clippy.group("args")
+            command = "cargo clippy --all-targets" + (" -- -D warnings" if deny else "")
+            checks.append(CheckScript(kind="lint", ecosystem="rust", working_directory=".",
+                                      script="cargo clippy", command=command,
+                                      evidence=ci_files if clippy else ("clippy.toml",)))  # fmt: skip
+    return tuple(checks)
+
+
 def _python_sources(files: tuple[str, ...]) -> bool:
     for path in files:
         if not path.endswith(".py"):
@@ -508,5 +554,8 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         file_count=len(files),
         python_sources=_python_sources(files),
         surface=surface,
-        check_scripts=_check_scripts(repo_root, surface),
+        check_scripts=(
+            *_check_scripts(repo_root, surface),
+            *_native_lint_checks(repo_root, languages, ci_files),
+        ),
     )

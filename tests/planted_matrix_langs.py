@@ -106,7 +106,7 @@ GO = Matrix(
     language="go",
     base=_go_base,
     tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
-    caught_at_least=11,
+    caught_at_least=12,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -114,8 +114,11 @@ GO = Matrix(
         Defect("test_loading_error", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("Add(2, 2) != 4", "Missing() != 4")),
                rule_prefix="gate_fast.tests:go"),
-        _gap("lint_error", "project checks", "project_checks",
-             "gate fast runs no Go linter (go vet beyond go test's own, golangci-lint)"),
+        # Unreachable code compiles; go vet reports it (the CI runs golangci-lint, so go vet runs).
+        Defect("lint_error", "project checks", "project_checks",
+               lambda r: _write(r, "add.go", _GO_SOURCE + "\n// Unreachable returns 1.\n"
+                                "func Unreachable() int {\n\treturn 1\n\tprintln(\"never\")\n}\n"),
+               rule_prefix="gate_fast.lint:go"),
         # A type error is a compile error in Go: `go test` fails on it.
         Defect("type_error", "project checks", "project_checks",
                lambda r: _write(r, "add.go", _GO_SOURCE + '\nvar bad int = "x"\n'),
@@ -197,7 +200,7 @@ RUST = Matrix(
     language="rust",
     base=_rust_base,
     tools={"project_checks": ("cargo",)},
-    caught_at_least=9,
+    caught_at_least=10,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -206,7 +209,11 @@ RUST = Matrix(
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("assert_eq!(add(2, 2), 4);",
                                                                    "assert_eq!(missing(), 4);")),
                rule_prefix="gate_fast.tests:rust"),
-        _gap("lint_error", "project checks", "project_checks", "gate fast runs no clippy step"),
+        # Compiles; clippy warns (ptr_arg, len_zero), and the CI denies warnings.
+        Defect("lint_error", "project checks", "project_checks",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace(
+                   "#[cfg(test)]", "pub fn is_empty(v: &Vec<i64>) -> bool {\n    v.len() == 0\n}\n\n#[cfg(test)]")),
+               rule_prefix="gate_fast.lint:rust"),
         # A type error is a compile error: `cargo test` fails on it.
         Defect("type_error", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB + '\npub const BAD: i64 = "x";\n'),
