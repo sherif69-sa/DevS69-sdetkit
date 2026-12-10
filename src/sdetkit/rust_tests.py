@@ -210,7 +210,8 @@ def read_cargo_failures(text: str) -> dict[str, str]:
     """{test id: what it printed} for each failing test (`---- name stdout ----` sections)."""
 
     failures: dict[str, str] = {}
-    target, current, body = "", "", []
+    target, current = "", ""
+    body: list[str] = []
 
     def flush() -> None:
         if current:
