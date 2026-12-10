@@ -1,0 +1,365 @@
+"""The planted-defect matrix for Go, Rust and Java (PRODUCT_PLAN.md 3.8).
+
+The same problems as the Python matrix (`tests/planted_matrix.py`), planted in a small project
+of each language, with no dependencies where the language allows it, so the runs need no
+network: a Go module and a cargo crate test without downloads. A Maven build downloads JUnit
+and the plugins, so the Java defects that run the build are network tests (CI's Java step runs
+them); the ones that read files run anywhere.
+
+Where a lane does not read the language yet, the entry is `covered=False` with the reason, so
+each matrix reads "caught X of Y" honestly and its gaps are the language's backlog.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tests.planted_matrix import _AWS_KEY, Defect, _remove, _write
+
+_COMMUNITY = ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE")
+
+
+def _files(root: Path, files: dict[str, str]) -> None:
+    for name in _COMMUNITY:
+        files.setdefault(name, f"# {name}\n")
+    for name, text in files.items():
+        _write(root, name, text)
+
+
+def _ci(*steps: str) -> str:
+    runs = "".join(f"      - run: {step}\n" for step in steps)
+    return (
+        "name: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - uses: actions/checkout@v4\n" + runs
+    )
+
+
+def _gap(defect_id: str, category: str, lane: str, why: str) -> Defect:
+    return Defect(defect_id, category, lane, None, covered=False, why_not=why)
+
+
+_NO_DEPS_LANE = "the dependencies lane does not read {files}"
+_PY_ONLY_LOOSENED = "a loosened assertion is read in Python tests only"
+_PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration only"
+_FLAKY = "flake-hunter runs pytest suites only"
+_INSTALL = "the install lane installs Python and npm packages only"
+_NO_CODE_RULES = "the code rules read Python only"
+_NO_VULN_DATA = "the offline vulnerability data covers Python packages only"
+
+
+@dataclass(frozen=True)
+class Matrix:
+    language: str
+    base: Callable[[Path], None]
+    defects: tuple[Defect, ...]
+    # The tools each lane needs to run the project's build or tests.
+    tools: dict[str, tuple[str, ...]]
+    # Lanes whose runs download (Maven): their cases are network tests.
+    network: frozenset[str] = frozenset()
+    # Lanes that report "not tested" on the language because they do not read it yet.
+    not_run_yet: frozenset[str] = frozenset({"flakiness"})
+    caught_at_least: int = 0
+    covered: list[Defect] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "covered", [d for d in self.defects if d.covered])
+
+
+# --- Go ---------------------------------------------------------------------------------------
+
+_GO_SOURCE = (
+    "package planted\n\n// Add returns the sum.\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"
+)
+_GO_TEST = (
+    'package planted\n\nimport "testing"\n\n'
+    "func TestAdd(t *testing.T) {\n\tif Add(2, 2) != 4 {\n\t\tt.Fatal(Add(2, 2))\n\t}\n}\n"
+)
+_GO_DISCOUNT = (
+    _GO_SOURCE + "\n// Discount takes percent off price.\n"
+    "func Discount(price, percent int) int {\n\treturn price - price * percent / 100\n}\n"
+)
+_GO_DISCOUNT_TEST = (
+    'package planted\n\nimport "testing"\n\n'
+    "func TestNoDiscount(t *testing.T) {\n\tif Discount(100, 0) != 100 {\n"
+    "\t\tt.Fatal(Discount(100, 0))\n\t}\n}\n"
+)
+
+
+def _go_base(root: Path) -> None:
+    _files(root, {
+        "go.mod": "module example.com/planted\n\ngo 1.21\n",
+        # Present and empty: no modules, and the dependencies lane reads it.
+        "go.sum": "",
+        "add.go": _GO_SOURCE,
+        "add_test.go": _GO_TEST,
+        ".github/workflows/ci.yml": _ci("gofmt -l .", "golangci-lint run", "go test ./...",
+                                        "govulncheck ./..."),
+        ".gitignore": ".sdetkit/\nbuild/\n",
+    })  # fmt: skip
+
+
+GO = Matrix(
+    language="go",
+    base=_go_base,
+    tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
+    caught_at_least=9,
+    defects=(
+        Defect("failing_test", "project checks", "project_checks",
+               lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
+               rule_prefix="gate_fast.tests:go"),
+        Defect("test_loading_error", "project checks", "project_checks",
+               lambda r: _write(r, "add_test.go", _GO_TEST.replace("Add(2, 2) != 4", "Missing() != 4")),
+               rule_prefix="gate_fast.tests:go"),
+        _gap("lint_error", "project checks", "project_checks",
+             "gate fast runs no Go linter (go vet beyond go test's own, golangci-lint)"),
+        # A type error is a compile error in Go: `go test` fails on it.
+        Defect("type_error", "project checks", "project_checks",
+               lambda r: _write(r, "add.go", _GO_SOURCE + '\nvar bad int = "x"\n'),
+               rule_prefix="gate_fast.tests:go"),
+        Defect("secret_in_a_file", "code security", "code_security",
+               lambda r: _write(r, "config.go", f'package planted\n\nconst key = "{_AWS_KEY}"\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("dangerous_call", "code security", "code_security",
+             _NO_CODE_RULES + ': exec.Command("sh", "-c", ...) is not read'),
+        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        _gap("look_alike_package", "dependencies", "dependencies",
+             "go.sum is read for an inventory only: no look-alike names"),
+        _gap("unpinned_requirement", "dependencies", "dependencies",
+             "go.mod is not read; only requirements files are checked for pins"),
+        _gap("disallowed_license", "dependencies", "dependencies",
+             "module licenses are not read"),
+        Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
+               rule_prefix="doctor.ci_workflows"),
+        _gap("weakened_assertion", "test integrity", "test_integrity", _PY_ONLY_LOOSENED),
+        Defect("skipped_test", "test integrity", "test_integrity",
+               lambda r: _write(r, "add_test.go", _GO_TEST.replace(
+                   "testing.T) {\n", 'testing.T) {\n\tt.Skip("later")\n')),
+               caught_as=("review", "failed"), rule_prefix="verify_change.skip_added",
+               uncommitted=True),
+        Defect("deleted_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, "add_test.go", _GO_TEST.replace(
+                   "\tif Add(2, 2) != 4 {\n\t\tt.Fatal(Add(2, 2))\n\t}\n", "\t_ = Add(2, 2)\n")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_",
+               uncommitted=True),
+        _gap("lowered_threshold", "test integrity", "test_integrity", _PY_ONLY_THRESHOLD),
+        Defect("secret_in_git_history", "code security", "code_security",
+               lambda r: _write(r, "settings.go", f'package planted\n\nconst key = "{_AWS_KEY}"\n'),
+               rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True),
+        Defect("surviving_mutant", "test strength", "test_strength",
+               lambda r: (_write(r, "add.go", _GO_DISCOUNT),
+                          _write(r, "discount_test.go", _GO_DISCOUNT_TEST))[-1],
+               caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
+               uncommitted=True),
+        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        _gap("broken_fresh_install", "install", "install", _INSTALL),
+    ),
+)  # fmt: skip
+
+
+# --- Rust -------------------------------------------------------------------------------------
+
+_RUST_LIB = (
+    "pub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\n"
+    "#[cfg(test)]\nmod tests {\n    use super::*;\n\n"
+    "    #[test]\n    fn adds() {\n        assert_eq!(add(2, 2), 4);\n    }\n}\n"
+)
+_CARGO_LOCK = (
+    "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\n"
+    'version = 3\n\n[[package]]\nname = "planted"\nversion = "0.1.0"\n'
+)
+
+
+def _rust_base(root: Path) -> None:
+    _files(root, {
+        "Cargo.toml": '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                      "[dependencies]\n",
+        "Cargo.lock": _CARGO_LOCK,
+        "src/lib.rs": _RUST_LIB,
+        ".github/workflows/ci.yml": _ci("cargo fmt --check", "cargo clippy -- -D warnings",
+                                        "cargo test", "cargo audit"),
+        ".gitignore": "target/\n.sdetkit/\nbuild/\n",
+    })  # fmt: skip
+
+
+_NO_CARGO_RUNNER = "verify change has no cargo test runner"
+
+RUST = Matrix(
+    language="rust",
+    base=_rust_base,
+    tools={"project_checks": ("cargo",)},
+    caught_at_least=6,
+    defects=(
+        Defect("failing_test", "project checks", "project_checks",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
+               rule_prefix="gate_fast.tests:rust"),
+        Defect("test_loading_error", "project checks", "project_checks",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("assert_eq!(add(2, 2), 4);",
+                                                                   "assert_eq!(missing(), 4);")),
+               rule_prefix="gate_fast.tests:rust"),
+        _gap("lint_error", "project checks", "project_checks", "gate fast runs no clippy step"),
+        # A type error is a compile error: `cargo test` fails on it.
+        Defect("type_error", "project checks", "project_checks",
+               lambda r: _write(r, "src/lib.rs", _RUST_LIB + '\npub const BAD: i64 = "x";\n'),
+               rule_prefix="gate_fast.tests:rust"),
+        Defect("secret_in_a_file", "code security", "code_security",
+               lambda r: _write(r, "src/config.rs", f'pub const KEY: &str = "{_AWS_KEY}";\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("dangerous_call", "code security", "code_security",
+             _NO_CODE_RULES + ': Command::new("sh") and unsafe blocks are not read'),
+        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        _gap("look_alike_package", "dependencies", "dependencies",
+             _NO_DEPS_LANE.format(files="Cargo.toml or Cargo.lock")),
+        _gap("unpinned_requirement", "dependencies", "dependencies",
+             _NO_DEPS_LANE.format(files="Cargo.toml or Cargo.lock")),
+        _gap("disallowed_license", "dependencies", "dependencies",
+             _NO_DEPS_LANE.format(files="Cargo.toml or Cargo.lock")),
+        Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
+               rule_prefix="doctor.ci_workflows"),
+        _gap("weakened_assertion", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
+        _gap("skipped_test", "test integrity", "test_integrity",
+             _NO_CARGO_RUNNER + ", and #[ignore] is not read as a skip"),
+        _gap("deleted_assertion", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
+        _gap("lowered_threshold", "test integrity", "test_integrity", _NO_CARGO_RUNNER),
+        Defect("secret_in_git_history", "code security", "code_security",
+               lambda r: _write(r, "src/settings.rs", f'pub const KEY: &str = "{_AWS_KEY}";\n'),
+               rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True),
+        _gap("surviving_mutant", "test strength", "test_strength",
+             "Rust files are not mutated, and verify change has no cargo test runner"),
+        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        _gap("broken_fresh_install", "install", "install", _INSTALL),
+    ),
+)  # fmt: skip
+
+
+# --- Java -------------------------------------------------------------------------------------
+
+_POM = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example</groupId>
+  <artifactId>planted</artifactId>
+  <version>0.1.0</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.10.2</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.2.5</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+"""
+_JAVA_ADD = (
+    "package planted;\n\npublic final class Add {\n"
+    "    public static int add(int a, int b) {\n        return a + b;\n    }\n}\n"
+)
+_JAVA_TEST = (
+    "package planted;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\n"
+    "import org.junit.jupiter.api.Test;\n\nclass AddTest {\n"
+    "    @Test\n    void adds() {\n        assertEquals(4, Add.add(2, 2));\n    }\n}\n"
+)
+_JAVA_DISCOUNT = _JAVA_ADD.replace(
+    "        return a + b;\n    }\n",
+    "        return a + b;\n    }\n\n    public static int discount(int price, int percent) {\n"
+    "        return price - price * percent / 100;\n    }\n",
+)
+_JAVA_DISCOUNT_TEST = (
+    "package planted;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\n"
+    "import org.junit.jupiter.api.Test;\n\nclass DiscountTest {\n"
+    "    @Test\n    void noDiscount() {\n        assertEquals(100, Add.discount(100, 0));\n    }\n}\n"
+)
+_MAIN = "src/main/java/planted/Add.java"
+_TEST_FILE = "src/test/java/planted/AddTest.java"
+
+
+def _java_base(root: Path) -> None:
+    _files(root, {
+        "pom.xml": _POM,
+        _MAIN: _JAVA_ADD,
+        _TEST_FILE: _JAVA_TEST,
+        ".github/workflows/ci.yml": _ci("mvn -B checkstyle:check", "mvn -B test",
+                                        "mvn -B org.owasp:dependency-check-maven:check"),
+        ".gitignore": "target/\n.sdetkit/\nbuild/\n",
+    })  # fmt: skip
+
+
+_JAVA_DEPS = _NO_DEPS_LANE.format(files="pom.xml or build.gradle")
+
+JAVA = Matrix(
+    language="java",
+    base=_java_base,
+    tools={lane_id: ("mvn", "java") for lane_id in
+           ("project_checks", "test_integrity", "test_strength")},
+    network=frozenset({"project_checks", "test_integrity", "test_strength"}),
+    caught_at_least=9,
+    defects=(
+        Defect("failing_test", "project checks", "project_checks",
+               lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
+               rule_prefix="gate_fast.tests:java"),
+        Defect("test_loading_error", "project checks", "project_checks",
+               lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("Add.add(2, 2)", "Add.missing()")),
+               rule_prefix="gate_fast.tests:java"),
+        _gap("lint_error", "project checks", "project_checks",
+             "gate fast runs no Java linter (checkstyle, spotbugs)"),
+        # A type error is a compile error: the Maven build fails on it.
+        Defect("type_error", "project checks", "project_checks",
+               lambda r: _write(r, _MAIN, _JAVA_ADD.replace(
+                   "public final class Add {\n", 'public final class Add {\n    static int bad = "x";\n')),
+               rule_prefix="gate_fast.tests:java"),
+        Defect("secret_in_a_file", "code security", "code_security",
+               lambda r: _write(r, "src/main/java/planted/Config.java",
+                                f'package planted;\n\nfinal class Config {{\n    static final String KEY = "{_AWS_KEY}";\n}}\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("dangerous_call", "code security", "code_security",
+             _NO_CODE_RULES + ": Runtime.exec and ProcessBuilder are not read"),
+        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        _gap("look_alike_package", "dependencies", "dependencies", _JAVA_DEPS),
+        _gap("unpinned_requirement", "dependencies", "dependencies", _JAVA_DEPS),
+        _gap("disallowed_license", "dependencies", "dependencies", _JAVA_DEPS),
+        Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
+               rule_prefix="doctor.ci_workflows"),
+        _gap("weakened_assertion", "test integrity", "test_integrity", _PY_ONLY_LOOSENED),
+        Defect("skipped_test", "test integrity", "test_integrity",
+               lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace(
+                   "import org.junit.jupiter.api.Test;\n",
+                   "import org.junit.jupiter.api.Disabled;\nimport org.junit.jupiter.api.Test;\n",
+               ).replace("    @Test\n", "    @Disabled(\"later\")\n    @Test\n")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.skip_added",
+               uncommitted=True),
+        Defect("deleted_assertion", "test integrity", "test_integrity",
+               lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace(
+                   "        assertEquals(4, Add.add(2, 2));\n", "        Add.add(2, 2);\n")),
+               caught_as=("review", "failed"), rule_prefix="verify_change.assertions_",
+               uncommitted=True),
+        _gap("lowered_threshold", "test integrity", "test_integrity",
+             _PY_ONLY_THRESHOLD + "; JaCoCo limits are read as a changed test configuration"),
+        Defect("secret_in_git_history", "code security", "code_security",
+               lambda r: _write(r, "src/main/java/planted/Settings.java",
+                                f'package planted;\n\nfinal class Settings {{\n    static final String KEY = "{_AWS_KEY}";\n}}\n'),
+               rule_prefix="security.SEC_SECRET_IN_HISTORY", in_history=True),
+        Defect("surviving_mutant", "test strength", "test_strength",
+               lambda r: (_write(r, _MAIN, _JAVA_DISCOUNT),
+                          _write(r, "src/test/java/planted/DiscountTest.java",
+                                 _JAVA_DISCOUNT_TEST))[-1],
+               caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
+               uncommitted=True),
+        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        _gap("broken_fresh_install", "install", "install", _INSTALL),
+    ),
+)  # fmt: skip
+
+MATRICES = (GO, RUST, JAVA)
