@@ -12,6 +12,8 @@ import hashlib
 import json
 import re
 import sys
+import tomllib
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,6 +78,12 @@ _SUSPICIOUS_NAMES: set[str] = {
     "python-dateutil-fake",
     "setup-tools",
     "pip-installer",
+    # Documented typosquats: crates.io removed rustdecimal (of rust_decimal, 2022) and faster_log
+    # and async_println (of fast_log, 2025); github.com/boltdb-go/bolt imitated boltdb/bolt (2025).
+    "rustdecimal",
+    "faster-log",
+    "async-println",
+    "github.com/boltdb-go/bolt",
 }
 
 _KNOWN_PACKAGE_LICENSES: dict[str, str] = {
@@ -331,6 +339,133 @@ def _from_go_sum(path: Path) -> list[dict[str, Any]]:
     return packages
 
 
+_GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?(?P<module>[^\s()]+)\s+(?P<version>v[^\s]+)")
+
+
+def _from_go_mod(path: Path) -> list[dict[str, Any]]:
+    """Each module go.mod requires (a `require` line or a line in a `require ( ... )` block)."""
+
+    if not path.is_file():
+        return []
+    packages: list[dict[str, Any]] = []
+    in_block = False
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if line.startswith("require ("):
+            in_block = True
+            continue
+        if in_block and line == ")":
+            in_block = False
+            continue
+        if not (in_block or line.startswith("require ")):
+            continue
+        match = _GO_REQUIRE.match(line)
+        if match:
+            packages.append({"file": "go.mod", "name": match["module"].lower(),
+                             "version": match["version"], "license": "", "has_hash": False})  # fmt: skip
+    return packages
+
+
+def _load_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _from_cargo_lock(path: Path) -> list[dict[str, Any]]:
+    """Each crate in Cargo.lock that comes from a registry or git (the project's own crates,
+    without a `source`, are not dependencies)."""
+
+    if not path.is_file():
+        return []
+    packages: list[dict[str, Any]] = []
+    for item in _load_toml(path).get("package") or []:
+        if not isinstance(item, dict) or not item.get("source"):
+            continue
+        packages.append({"file": "Cargo.lock", "name": normalize_name(str(item.get("name", ""))),
+                         "version": str(item.get("version", "")), "license": "",
+                         "has_hash": bool(item.get("checksum"))})  # fmt: skip
+    return packages
+
+
+def _cargo_unpinned(path: Path) -> list[dict[str, Any]]:
+    """Cargo.toml git dependencies with no `rev` or `tag`: they follow a branch."""
+
+    if not path.is_file():
+        return []
+    data = _load_toml(path)
+    tables: list[Any] = [data.get(k) for k in ("dependencies", "dev-dependencies",
+                                                "build-dependencies")]  # fmt: skip
+    workspace = data.get("workspace")
+    if isinstance(workspace, dict):
+        tables.append(workspace.get("dependencies"))
+    for target in (data.get("target") or {}).values():
+        if isinstance(target, dict):
+            tables += [target.get(k) for k in ("dependencies", "dev-dependencies",
+                                                "build-dependencies")]  # fmt: skip
+    unpinned: list[dict[str, Any]] = []
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        for name, spec in table.items():
+            if (
+                isinstance(spec, dict)
+                and spec.get("git")
+                and not (spec.get("rev") or spec.get("tag"))
+            ):
+                branch = f" (branch {spec['branch']})" if spec.get("branch") else ""
+                unpinned.append({"package": normalize_name(str(name)), "file": "Cargo.toml",
+                                 "line": 0, "specifier": f"git = {spec['git']}{branch}"})  # fmt: skip
+    return unpinned
+
+
+def _pom_dependencies(path: Path) -> list[tuple[str, str]]:
+    """(groupId:artifactId, version) for each dependency in pom.xml, `${property}` resolved
+    from <properties>; a version the parent or a BOM manages is empty."""
+
+    if not path.is_file():
+        return []
+    try:
+        tree = ET.parse(path)
+    except (OSError, ET.ParseError):
+        return []
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    root = tree.getroot()
+    properties: dict[str, str] = {}
+    for element in root:
+        if local(element.tag) == "properties":
+            properties = {local(p.tag): (p.text or "").strip() for p in element}
+    found: list[tuple[str, str]] = []
+    for element in root.iter():
+        if local(element.tag) != "dependency":
+            continue
+        fields = {local(child.tag): (child.text or "").strip() for child in element}
+        version = re.sub(r"\$\{([^}]+)\}", lambda m: properties.get(m[1], m[0]),
+                         fields.get("version", ""))  # fmt: skip
+        if fields.get("groupId") and fields.get("artifactId"):
+            found.append((f"{fields['groupId']}:{fields['artifactId']}", version))
+    return found
+
+
+def _from_pom(path: Path) -> list[dict[str, Any]]:
+    return [{"file": "pom.xml", "name": name, "version": version, "license": "",
+             "has_hash": False} for name, version in _pom_dependencies(path)]  # fmt: skip
+
+
+_MAVEN_MOVING = re.compile(r"^[\[(]|^(?:LATEST|RELEASE)$|-SNAPSHOT$")
+
+
+def _pom_unpinned(path: Path) -> list[dict[str, Any]]:
+    """pom.xml dependencies whose version is a range, LATEST, RELEASE or a -SNAPSHOT."""
+
+    return [{"package": name, "file": "pom.xml", "line": 0, "specifier": version}
+            for name, version in _pom_dependencies(path) if _MAVEN_MOVING.search(version)]  # fmt: skip
+
+
 def classify_license(name: str, declared: str = "") -> str:
     norm_declared = declared.strip().lower()
     if norm_declared in _COPYLEFT_LICENSES or any(
@@ -370,13 +505,30 @@ def audit_provenance(
     if (root / "package-lock.json").is_file():
         analyzed_lockfiles.append("package-lock.json")
 
-    # 3. Go packages
+    # 3. Go packages: go.sum's inventory, and go.mod's requires
     go_pkgs = _from_go_sum(root / "go.sum")
     if (root / "go.sum").is_file():
         analyzed_lockfiles.append("go.sum")
+    go_mod_pkgs = _from_go_mod(root / "go.mod")
+
+    # 4. Rust crates and 5. Java (Maven) dependencies
+    other_pkgs = [
+        ("go", go_mod_pkgs),
+        ("rust", _from_cargo_lock(root / "Cargo.lock")),
+        ("java", _from_pom(root / "pom.xml")),
+    ]
+    analyzed_lockfiles.extend(
+        name
+        for name in ("go.mod", "Cargo.lock", "Cargo.toml", "pom.xml")
+        if (root / name).is_file()
+    )
 
     # Unpinned dependencies
-    unpinned = _scan_unpinned_dependencies(root)
+    unpinned = [
+        *_scan_unpinned_dependencies(root),
+        *_cargo_unpinned(root / "Cargo.toml"),
+        *_pom_unpinned(root / "pom.xml"),
+    ]
 
     violations: list[dict[str, str]] = []
 
@@ -470,6 +622,19 @@ def audit_provenance(
                 "license_category": lic,
             }
         )
+
+    for ecosystem, items in other_pkgs:
+        for item in items:
+            lic = classify_license(item["name"], item.get("license", ""))
+            all_packages.append({"ecosystem": ecosystem, "name": item["name"],
+                                 "version": item["version"], "file": item["file"],
+                                 "license_category": lic})  # fmt: skip
+            if item["name"] in _SUSPICIOUS_NAMES:
+                violations.append({
+                    "severity": "HIGH", "category": "SUSPICIOUS_NAME", "package": item["name"],
+                    "file": item["file"],
+                    "message": f"Package '{item['name']}' matches known typosquatting heuristic.",
+                })  # fmt: skip
 
     # Compute digest
     tree_str = json.dumps(
