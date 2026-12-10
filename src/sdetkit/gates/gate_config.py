@@ -19,6 +19,7 @@ import json
 import re
 import shlex
 import shutil
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -287,6 +288,17 @@ def _node_dependencies_installed(root: Path, workdir: Path) -> bool:
         folder = folder.parent
 
 
+def _clippy_installed(root: Path) -> bool:
+    """`cargo clippy` works: the clippy component is installed for the toolchain here."""
+
+    try:
+        done = subprocess.run(["cargo", "clippy", "--version"], cwd=root, capture_output=True,
+                              text=True, timeout=60, check=False)  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 def plan_check(root: Path, check: CheckScript) -> StepPlan:
     """Run a check script the project defines (lint, format, types), or say why it cannot run."""
 
@@ -296,6 +308,14 @@ def plan_check(root: Path, check: CheckScript) -> StepPlan:
     runner = (check.argv() or [""])[0]
     if not runner or not shutil.which(runner):
         return StepPlan(skip_reason=f"{runner or 'command'} is not installed")
+    if (
+        check.ecosystem == "rust"
+        and check.script == "cargo clippy"
+        and not _clippy_installed(workdir)
+    ):
+        return StepPlan(skip_reason="clippy is not installed: rustup component add clippy")
+    if check.ecosystem != "javascript_typescript":
+        return StepPlan((check.command,))
     if not _node_dependencies_installed(root, workdir):
         return StepPlan(
             skip_reason=f"its dependencies are not installed (no node_modules): run {runner} install"
