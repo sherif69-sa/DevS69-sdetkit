@@ -11,10 +11,10 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | language | project | caught |
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
-| JavaScript | an npm package tested with `node --test` | 11 of 19 |
-| Go | a Go module tested with `go test` | 10 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 8 of 19 |
-| Java | a Maven project tested with JUnit 5 | 10 of 19 |
+| JavaScript | an npm package tested with `node --test` | 12 of 19 |
+| Go | a Go module tested with `go test` | 11 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 9 of 19 |
+| Java | a Maven project tested with JUnit 5 | 11 of 19 |
 
 ## Python
 
@@ -43,7 +43,7 @@ A Python package tested with pytest. Caught 18 of 18.
 
 ## JavaScript
 
-An npm package tested with `node --test`. Caught 11 of 19.
+An npm package tested with `node --test`. Caught 12 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -53,7 +53,7 @@ An npm package tested with `node --test`. Caught 11 of 19.
 | A type error | project checks | missed: gate fast runs the project's typecheck script; the matrix runs offline, without `npm ci`, and a real tsc comes from the dependencies |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
-| A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
+| A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | missed: version ranges in package.json (^1.2.3) are not read; only requirements files |
 | A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` |
@@ -69,7 +69,7 @@ An npm package tested with `node --test`. Caught 11 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 10 of 19.
+A Go module tested with `go test`. Caught 11 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -79,7 +79,7 @@ A Go module tested with `go test`. Caught 10 of 19.
 | A type error | project checks | caught: `gate_fast.tests:go` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: exec.Command("sh", "-c", ...) is not read |
-| A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
+| A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
 | A dependency under a GPL license | dependencies | missed: go.mod and go.sum hold no dependency licenses, and none are read offline |
@@ -95,7 +95,7 @@ A Go module tested with `go test`. Caught 10 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 8 of 19.
+A cargo crate tested with `cargo test`. Caught 9 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -105,7 +105,7 @@ A cargo crate tested with `cargo test`. Caught 8 of 19.
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Command::new("sh") and unsafe blocks are not read |
-| A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
+| A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
 | A dependency under a GPL license | dependencies | missed: Cargo.toml and Cargo.lock hold no dependency licenses, and none are read offline |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 8 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 10 of 19.
+A Maven project tested with JUnit 5. Caught 11 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -133,7 +133,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A type error | project checks | caught: `gate_fast.tests:java` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Runtime.exec and ProcessBuilder are not read |
-| A dependency pinned to a vulnerable version | code security | missed: the offline vulnerability data covers Python packages only |
+| A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
 | A dependency under a GPL license | dependencies | missed: pom.xml and build.gradle hold no dependency licenses, and none are read offline |

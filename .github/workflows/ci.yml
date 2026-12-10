@@ -342,6 +342,16 @@ jobs:
             tests/test_planted_matrix_langs.py | tee java.log
           ! grep -q SKIPPED java.log
 
+      # The OSV lookups (`security scan --online`, `sdetkit attack --online`) ask the real
+      # OSV here: network tests, off by default. The Go, Rust and Java planted vulnerable pins
+      # run in the step above.
+      - name: The OSV lookups run, not skip
+        run: |
+          set -o pipefail
+          python -m pytest -q -rs -p no:cacheprovider -m network tests/test_osv.py \
+            tests/test_planted_matrix_js.py | tee osv.log
+          ! grep -q SKIPPED osv.log
+
   precommit-hook:
     name: Pre-commit hook (self)
     runs-on: ubuntu-latest

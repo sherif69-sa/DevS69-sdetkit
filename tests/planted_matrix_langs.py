@@ -49,7 +49,6 @@ _PY_ONLY_THRESHOLD = "the coverage threshold is read in Python configuration onl
 _FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
 _NO_CODE_RULES = "the code rules read Python only"
-_NO_VULN_DATA = "the offline vulnerability data covers Python packages only"
 
 
 @dataclass(frozen=True)
@@ -107,7 +106,7 @@ GO = Matrix(
     language="go",
     base=_go_base,
     tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
-    caught_at_least=10,
+    caught_at_least=11,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -126,7 +125,10 @@ GO = Matrix(
                rule_prefix="security.SEC_SECRET_PATTERN"),
         _gap("dangerous_call", "code security", "code_security",
              _NO_CODE_RULES + ': exec.Command("sh", "-c", ...) is not read'),
-        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        Defect("vulnerable_pin", "dependencies", "code_security",
+               lambda r: _write(r, "go.mod", "module example.com/planted\n\ngo 1.21\n\n"
+                                             "require golang.org/x/text v0.3.7\n"),
+               rule_prefix="security.SEC_DEP_VULN", network=True),
         Defect("look_alike_package", "dependencies", "dependencies",
                lambda r: _write(r, "go.mod", f"module example.com/planted\n\ngo 1.21\n\n"
                                              f"require {_GO_LOOK_ALIKE} v1.3.1\n"),
@@ -195,7 +197,7 @@ RUST = Matrix(
     language="rust",
     base=_rust_base,
     tools={"project_checks": ("cargo",)},
-    caught_at_least=8,
+    caught_at_least=9,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -214,7 +216,11 @@ RUST = Matrix(
                rule_prefix="security.SEC_SECRET_PATTERN"),
         _gap("dangerous_call", "code security", "code_security",
              _NO_CODE_RULES + ': Command::new("sh") and unsafe blocks are not read'),
-        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        Defect("vulnerable_pin", "dependencies", "code_security",
+               lambda r: _write(r, "Cargo.lock", _CARGO_LOCK + '\n[[package]]\nname = "smallvec"\n'
+                                'version = "1.6.0"\n'
+                                'source = "registry+https://github.com/rust-lang/crates.io-index"\n'),
+               rule_prefix="security.SEC_DEP_VULN", network=True),
         Defect("look_alike_package", "dependencies", "dependencies",
                lambda r: _write(r, "Cargo.lock", _CARGO_LOCK + f'\n[[package]]\nname = "{_CRATE_LOOK_ALIKE}"\n'
                                 'version = "1.23.1"\n'
@@ -314,7 +320,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength")},
     network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=10,
+    caught_at_least=11,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -335,7 +341,12 @@ JAVA = Matrix(
                rule_prefix="security.SEC_SECRET_PATTERN"),
         _gap("dangerous_call", "code security", "code_security",
              _NO_CODE_RULES + ": Runtime.exec and ProcessBuilder are not read"),
-        _gap("vulnerable_pin", "dependencies", "code_security", _NO_VULN_DATA),
+        Defect("vulnerable_pin", "dependencies", "code_security",
+               lambda r: _write(r, "pom.xml", _POM.replace("  </dependencies>",
+                   "    <dependency>\n      <groupId>org.apache.logging.log4j</groupId>\n"
+                   "      <artifactId>log4j-core</artifactId>\n      <version>2.14.1</version>\n"
+                   "    </dependency>\n  </dependencies>")),
+               rule_prefix="security.SEC_DEP_VULN", network=True),
         _gap("look_alike_package", "dependencies", "dependencies",
              "no documented Maven typosquat is in the look-alike list yet"),
         # A version range lets every build resolve a newer release.

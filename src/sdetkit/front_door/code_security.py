@@ -8,6 +8,7 @@ fails the lane and a major finding makes it `review`.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,6 +19,8 @@ from . import common
 LANE_ID = "code_security"
 # `--history`: a key deleted from the files is still in every clone (plan 3.8).
 SCAN = ["security", "scan", "--history", "--fail-on", "none"]
+# `sdetkit attack --online` sets this: the scan then asks OSV about every pinned dependency.
+ONLINE_ENV = "SDETKIT_ONLINE"
 VERIFY = "python -m sdetkit security scan --history --fail-on high"
 _SEVERITY = {"error": "blocker", "critical": "blocker", "high": "blocker", "warn": "major",
              "medium": "major"}  # fmt: skip
@@ -80,7 +83,9 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit security scan")
-    tool_run, _command, report = common.run_report(ctx, SCAN, name="security-scan")
+    online = os.environ.get(ONLINE_ENV) == "1"
+    scan = [*SCAN, "--online"] if online else SCAN
+    tool_run, _command, report = common.run_report(ctx, scan, name="security-scan")
     if tool_run is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run the scan with.")
     if report is None:

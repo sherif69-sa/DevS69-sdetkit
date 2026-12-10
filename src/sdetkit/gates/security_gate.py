@@ -6,9 +6,7 @@ import difflib
 import hashlib
 import json
 import math
-import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -1225,16 +1223,34 @@ def _generate_sbom_cyclonedx(root: Path) -> dict[str, Any]:
 
 
 def _maybe_online_dep_scan(root: Path) -> list[Finding]:
-    cmd = os.environ.get("SDETKIT_SECURITY_ONLINE_CMD", "")
-    if not cmd.strip():
-        return []
-    proc = subprocess.run(shlex.split(cmd), cwd=str(root), capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise SecurityScanError(
-            "online dependency scan command failed; provide a working command in "
-            "SDETKIT_SECURITY_ONLINE_CMD or run without --online"
+    """Known vulnerabilities of every pinned dependency, from OSV (`--online` only)."""
+
+    from .. import osv
+
+    try:
+        pairs = osv.known_vulnerabilities(root)
+    except osv.OsvError as exc:
+        raise SecurityScanError(f"online dependency scan failed: {exc}") from exc
+    findings: list[Finding] = []
+    for package, advisory in pairs:
+        fixed = ", ".join(advisory.fixed)
+        findings.append(
+            Finding(
+                rule_id="SEC_DEP_VULN",
+                severity=osv.severity(advisory),
+                path=package.file,
+                line=package.line,
+                column=1,
+                message=osv.describe(package, advisory),
+                suggestion=f"Upgrade {package.name} to {fixed}."
+                if fixed
+                else f"Upgrade {package.name} past the affected versions ({advisory.id}).",
+                fingerprint=hashlib.sha256(
+                    f"SEC_DEP_VULN\n{package.file}\n{package.name}\n{package.version}\n{advisory.id}".encode()
+                ).hexdigest()[:24],
+            )
         )
-    return []
+    return findings
 
 
 def run_security_scan(
@@ -1245,9 +1261,10 @@ def run_security_scan(
     sbom_output: Path | None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     findings = scan_repo(root, allowlist_path=allowlist_path)
-    findings.extend(_scan_dependency_vulns_offline(root))
-    if online:
-        findings.extend(_maybe_online_dep_scan(root))
+    # Online, OSV answers for every ecosystem; offline, the short built-in table for Python.
+    findings.extend(
+        _maybe_online_dep_scan(root) if online else _scan_dependency_vulns_offline(root)
+    )
     findings.sort(key=lambda x: (x.path, x.line, x.column, x.rule_id, x.message))
     sbom = _generate_sbom_cyclonedx(root)
     if sbom_output is not None:
@@ -1718,7 +1735,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=["none", "low", "medium", "high", "critical", "warn", "error"],
         default="medium",
     )
-    common.add_argument("--online", action="store_true", help="Enable optional online scanning")
+    common.add_argument(
+        "--online",
+        action="store_true",
+        help="Look up every pinned dependency's known vulnerabilities in OSV (osv.dev): Python, "
+        "npm, Go, Rust and Maven. Without it the scan makes no network request.",
+    )
     common.add_argument("--sbom-output", default=None, help="Write CycloneDX SBOM JSON to file")
 
     scan = sub.add_parser("scan", parents=[common])

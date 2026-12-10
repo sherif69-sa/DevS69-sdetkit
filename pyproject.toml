@@ -264,6 +264,7 @@ module = [
   "sdetkit.investigate",
   "sdetkit.lanes",
   "sdetkit.mission_control",
+  "sdetkit.osv",
   "sdetkit.repo",
   "sdetkit.repo_args",
   "sdetkit.repo_base",

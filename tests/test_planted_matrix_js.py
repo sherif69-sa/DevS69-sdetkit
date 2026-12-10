@@ -27,11 +27,15 @@ needs_node = pytest.mark.skipif(
 
 COVERED = [defect for defect in DEFECTS if defect.covered]
 _CASES = [
-    pytest.param(defect, id=defect.id, marks=[needs_node] if defect.lane in _RUNS_TESTS else [])
+    pytest.param(
+        defect,
+        id=defect.id,
+        marks=[needs_node] * (defect.lane in _RUNS_TESTS) + [pytest.mark.network] * defect.network,
+    )
     for defect in COVERED
 ]
 # The number of planted problems the front door catches in a JavaScript project: it may only grow.
-CAUGHT_AT_LEAST = 11
+CAUGHT_AT_LEAST = 12
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +49,8 @@ def test_each_planted_defect_is_caught_by_its_lane(
 ) -> None:
     root = build(tmp_path / defect.id, defect, base=base)
     monkeypatch.setattr(lane, "LANES", {defect.lane: lane.LANES[defect.lane]})
+    if defect.network:
+        monkeypatch.setenv("SDETKIT_ONLINE", "1")
 
     [record] = lane.run_lanes(root).records
 

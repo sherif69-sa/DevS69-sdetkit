@@ -36,7 +36,7 @@ def _marks(matrix: Matrix, lane_ids: set[str]) -> list[Any]:
 
 _CASES = [
     pytest.param(matrix, defect, id=f"{matrix.language}-{defect.id}",
-                 marks=_marks(matrix, {defect.lane}))
+                 marks=_marks(matrix, {defect.lane}) + [pytest.mark.network] * defect.network)
     for matrix in MATRICES
     for defect in matrix.covered
 ]  # fmt: skip
@@ -57,6 +57,8 @@ def test_each_planted_defect_is_caught_by_its_lane(
 ) -> None:
     root = build(tmp_path / defect.id, defect, base=matrix.base)
     monkeypatch.setattr(lane, "LANES", {defect.lane: lane.LANES[defect.lane]})
+    if defect.network:
+        monkeypatch.setenv("SDETKIT_ONLINE", "1")
 
     [record] = lane.run_lanes(root).records
 
