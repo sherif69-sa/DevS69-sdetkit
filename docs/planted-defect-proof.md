@@ -12,8 +12,8 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 12 of 19 |
-| Go | a Go module tested with `go test` | 11 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 12 of 19 |
+| Go | a Go module tested with `go test` | 12 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 13 of 19 |
 | Java | a Maven project tested with JUnit 5 | 11 of 19 |
 
 ## Python
@@ -69,13 +69,13 @@ An npm package tested with `node --test`. Caught 12 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 11 of 19.
+A Go module tested with `go test`. Caught 12 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
 | A test that fails | project checks | caught: `gate_fast.tests:go` |
 | A test that does not load or compile | project checks | caught: `gate_fast.tests:go` |
-| A lint error | project checks | missed: gate fast runs no Go linter (go vet beyond go test's own, golangci-lint) |
+| A lint error | project checks | caught: `gate_fast.lint:go` |
 | A type error | project checks | caught: `gate_fast.tests:go` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: exec.Command("sh", "-c", ...) is not read |
@@ -95,13 +95,13 @@ A Go module tested with `go test`. Caught 11 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 12 of 19.
+A cargo crate tested with `cargo test`. Caught 13 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
 | A test that fails | project checks | caught: `gate_fast.tests:rust` |
 | A test that does not load or compile | project checks | caught: `gate_fast.tests:rust` |
-| A lint error | project checks | missed: gate fast runs no clippy step |
+| A lint error | project checks | caught: `gate_fast.lint:rust` |
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | missed: the code rules read Python only: Command::new("sh") and unsafe blocks are not read |
