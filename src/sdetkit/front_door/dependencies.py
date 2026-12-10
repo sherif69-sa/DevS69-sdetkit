@@ -30,6 +30,7 @@ DEPENDENCY_FILES = (
     "requirements.txt",
     "requirements.in",
     "package-lock.json",
+    "package.json",
     "go.sum",
     "go.mod",
     "Cargo.lock",
@@ -43,7 +44,8 @@ _FIX = {
     "LICENSE_RISK": "Replace the package, or accept its license and rerun with "
     "`--policy allow-copyleft`.",
     "UNPINNED": "Pin it to an exact version (`==` in a requirements file, a fixed `<version>` "
-    "in pom.xml, a `rev` or `tag` on a Cargo git dependency) so every build gets the same code.",
+    "in pom.xml, a `rev` or `tag` on a Cargo git dependency, an exact version or a lockfile for "
+    "npm) so every build gets the same code.",
 }
 
 
