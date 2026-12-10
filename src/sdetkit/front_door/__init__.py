@@ -11,6 +11,7 @@ from . import (
     code_security,
     dependencies,
     flakiness,
+    install,
     integrity,
     project_checks,
     repo_health,
@@ -24,6 +25,7 @@ for _lane in (
     flakiness.LANE,
     code_security.LANE,
     dependencies.LANE,
+    install.LANE,
     repo_health.LANE,
 ):
     lanes.register_lane(_lane)
@@ -32,6 +34,7 @@ __all__ = [
     "code_security",
     "dependencies",
     "flakiness",
+    "install",
     "integrity",
     "project_checks",
     "repo_health",
