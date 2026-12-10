@@ -11,10 +11,10 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | language | project | caught |
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
-| JavaScript | an npm package tested with `node --test` | 14 of 19 |
+| JavaScript | an npm package tested with `node --test` | 15 of 19 |
 | Go | a Go module tested with `go test` | 13 of 19 |
 | Rust | a cargo crate tested with `cargo test` | 15 of 19 |
-| Java | a Maven project tested with JUnit 5 | 13 of 19 |
+| Java | a Maven project tested with JUnit 5 | 14 of 19 |
 
 ## Python
 
@@ -43,7 +43,7 @@ A Python package tested with pytest. Caught 18 of 18.
 
 ## JavaScript
 
-An npm package tested with `node --test`. Caught 14 of 19.
+An npm package tested with `node --test`. Caught 15 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -61,7 +61,7 @@ An npm package tested with `node --test`. Caught 14 of 19.
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
-| A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only (pyproject, .coveragerc); c8 and nyc settings are not read |
+| A coverage threshold lowered by the change | test integrity | caught: `verify_change.coverage_threshold_lowered` |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
 | A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
@@ -87,7 +87,7 @@ A Go module tested with `go test`. Caught 13 of 19.
 | A test assertion loosened by the change | test integrity | missed: a plain Go check is a comparison already (if got != want); a loosened testify assertion (Equal to NotNil) is caught, but planting one needs a testify download |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
-| A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only |
+| A coverage threshold lowered by the change | test integrity | missed: Go has no standard coverage minimum in a file: go test -cover reports, and a minimum lives in a CI script |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
 | A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 15 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 13 of 19.
+A Maven project tested with JUnit 5. Caught 14 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -141,7 +141,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
-| A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only; JaCoCo limits are read as a changed test configuration |
+| A coverage threshold lowered by the change | test integrity | caught: `verify_change.coverage_threshold_lowered` |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
 | A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
