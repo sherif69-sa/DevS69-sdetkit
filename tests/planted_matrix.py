@@ -200,11 +200,12 @@ DEFECTS: tuple[Defect, ...] = (
 )  # fmt: skip
 
 
-def build(root: Path, defect: Defect | None) -> Path:
-    """The clean base at ``root``, with ``defect`` planted (None: the clean project), committed."""
+def build(root: Path, defect: Defect | None, *, base: Callable[[Path], None] | None = None) -> Path:
+    """The clean base at ``root``, with ``defect`` planted (None: the clean project), committed.
+    ``base`` writes another clean project (the JavaScript matrix's); default: the Python one."""
 
     root.mkdir(parents=True)
-    _base(root)
+    (base or _base)(root)
     if defect is not None and defect.plant is None:
         raise ValueError(f"{defect.id} is not planted yet: {defect.why_not}")
     if defect is not None and not (defect.uncommitted or defect.in_history):
