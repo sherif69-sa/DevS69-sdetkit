@@ -48,10 +48,10 @@ jobs:
         run: |
           set +e
           mkdir -p build/attack
-          # Test strength mutates the change and runs the whole suite per mutant: the job
-          # below runs it, so this required check stays quick.
-          python -m sdetkit attack --skip-lane test_strength --format json \
-            --out build/attack/attack.json
+          # Test strength runs the whole suite per mutant and flakiness runs it five times: the
+          # job below runs them, so this required check stays quick.
+          python -m sdetkit attack --skip-lane test_strength --skip-lane flakiness \
+            --format json --out build/attack/attack.json
           echo "rc=$?" >> "$GITHUB_OUTPUT"
 
       - name: Write the report to the run summary
@@ -86,12 +86,13 @@ jobs:
           echo "sdetkit attack exit code: ${ATTACK_RC}"
           test "${ATTACK_RC}" -le 1
 
-  test-strength:
-    # Not a required check: it reports the changed lines no test checks, in the run summary.
-    name: "sdetkit attack: test strength"
+  slow-lanes:
+    # Not a required check: it reports the changed lines no test checks and the tests that pass
+    # or fail by run order, in the run summary.
+    name: "sdetkit attack: slow lanes"
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -109,12 +110,12 @@ jobs:
           python -m pip install --require-hashes -r locks/test-requirements.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
-      - name: Run sdetkit attack --lane test_strength
-        # REVIEW (surviving mutants) and NOT_RUN are reported, not failed: the summary has them.
+      - name: Run sdetkit attack on the slow lanes
+        # REVIEW and NOT_RUN are reported, not failed: the summary has them.
         run: |
           mkdir -p build/attack
-          python -m sdetkit attack --lane test_strength --format json \
-            --out build/attack/test-strength.json || true
+          python -m sdetkit attack --lane test_strength --lane flakiness --format json \
+            --out build/attack/slow-lanes.json || true
 
       - name: Write the report to the run summary
         if: ${{ !cancelled() }}
@@ -125,7 +126,7 @@ jobs:
 
           from sdetkit.front_door.attack import render_markdown
 
-          report = Path("build/attack/test-strength.json")
+          report = Path("build/attack/slow-lanes.json")
           if report.is_file():
               print(render_markdown(json.loads(report.read_text(encoding="utf-8"))))
           else:
@@ -136,6 +137,6 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: front-door-test-strength
-          path: build/attack/test-strength.json
+          name: front-door-slow-lanes
+          path: build/attack/slow-lanes.json
           if-no-files-found: warn

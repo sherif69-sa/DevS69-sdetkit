@@ -43,6 +43,11 @@ _DISCOUNT_TEST = (
     "from planted import discount\n\n\n"
     "def test_no_discount() -> None:\n    assert discount(100, 0) == 100\n"
 )
+_ORDER_DEPENDENT = (
+    "STATE = {'ready': False}\n\n\n"
+    "def test_setup() -> None:\n    STATE['ready'] = True\n\n\n"
+    "def test_uses_setup() -> None:\n    assert STATE['ready']\n"
+)
 # Packaging metadata, so the project installs with `pip install .` (the install lane applies).
 _PACKAGED = (
     '[build-system]\nrequires = ["setuptools>=61"]\nbuild-backend = "setuptools.build_meta"\n\n'
@@ -190,6 +195,12 @@ DEFECTS: tuple[Defect, ...] = (
         caught_as=("review",), rule_prefix="test_strength.surviving_mutant", uncommitted=True,
     ),
     Defect(
+        # Passes as collected; run after the other test, it fails.
+        "order_dependent_test", "flakiness", "flakiness",
+        lambda r: _write(r, "tests/test_state.py", _ORDER_DEPENDENT),
+        caught_as=("review",), rule_prefix="flakiness.flaky_test",
+    ),
+    Defect(
         # The code imports idna, the package metadata does not declare it: the checkout (where
         # idna is installed) works, a fresh `pip install .` does not.
         "broken_fresh_install", "install", "install",
@@ -199,9 +210,6 @@ DEFECTS: tuple[Defect, ...] = (
         )[-1],
         rule_prefix="install.import_fails",
     ),
-    # Not caught today: each names the lane or gap that will catch it.
-    Defect("order_dependent_test", "flakiness", "flakiness", None, covered=False,
-           why_not="no flakiness lane yet"),
 )  # fmt: skip
 
 

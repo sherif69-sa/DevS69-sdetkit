@@ -7,7 +7,9 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from collections.abc import Mapping, Sequence
@@ -23,6 +25,32 @@ DEFAULT_FLAKE_RUNS = 5
 
 
 DEFAULT_PER_RUN_TIMEOUT = 60
+TIMED_OUT = "test execution timed out"
+
+# A pytest plugin that imports nothing of sdetkit, so it loads in the project's own interpreter
+# too: it runs the collected tests in the order SDETKIT_FLAKE_ORDER names, `reversed` or
+# `shuffled:<seed>`. Varying the hash seed alone never reorders the tests, so it never finds a
+# test that needs another to run first. The first run keeps the collected order; the second
+# reverses it, which puts every such pair the wrong way round; the others shuffle it. A string seed is hashed, so the order does
+# not follow from the run seeds drawn from one generator.
+ORDER_PLUGIN = "_sdetkit_flake_order"
+ORDER_ENV = "SDETKIT_FLAKE_ORDER"
+_ORDER_PLUGIN_SOURCE = f'''"""Written by sdetkit flake-hunter: run the tests in another order."""
+
+import os
+import random
+
+import pytest
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(session, config, items):
+    order = os.environ.get("{ORDER_ENV}", "")
+    if order == "reversed":
+        items.reverse()
+    elif order.startswith("shuffled:"):
+        random.Random("sdetkit-order-" + order.split(":", 1)[1]).shuffle(items)
+'''
 
 
 # Regex patterns to detect failure causes and test ids from pytest output
@@ -121,7 +149,7 @@ def _run_single_test_iteration(
         return proc.returncode == 0, duration, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         duration = time.monotonic() - t0
-        return False, duration, "", "test execution timed out"
+        return False, duration, "", TIMED_OUT
     except OSError as err:
         duration = time.monotonic() - t0
         return False, duration, "", f"execution error: {err}"
@@ -151,6 +179,32 @@ def hunt_flakes(
     env = resolve_project_python(root)
     total_runs = max(2, min(runs, 100))
     rng = random.Random(seed if seed is not None else 42)
+    plugin_dir = Path(tempfile.mkdtemp(prefix="sdetkit-flake-order-")) if shuffle else None
+    try:
+        return _hunt(root, target, target_args, env.executable, total_runs, rng, shuffle,
+                     seed, timeout, max_seconds, fail_fast, plugin_dir)  # fmt: skip
+    finally:
+        if plugin_dir is not None:
+            shutil.rmtree(plugin_dir, ignore_errors=True)
+
+
+def _hunt(
+    root: Path,
+    target: str | Path | None,
+    target_args: list[str],
+    executable: str,
+    total_runs: int,
+    rng: random.Random,
+    shuffle: bool,
+    seed: int | None,
+    timeout: int,
+    max_seconds: float | None,
+    fail_fast: bool,
+    plugin_dir: Path | None,
+) -> JsonObject:
+    if plugin_dir is not None:
+        (plugin_dir / f"{ORDER_PLUGIN}.py").write_text(_ORDER_PLUGIN_SOURCE, encoding="utf-8")
+        target_args = ["-p", ORDER_PLUGIN, *target_args]
 
     durations: list[float] = []
     run_records: list[JsonObject] = []
@@ -159,6 +213,7 @@ def hunt_flakes(
 
     passed_count = 0
     failed_count = 0
+    timed_out_count = 0
 
     for iteration in range(1, total_runs + 1):
         if max_seconds is not None and (time.monotonic() - start_time) > max_seconds:
@@ -166,9 +221,21 @@ def hunt_flakes(
 
         current_seed = rng.randint(1, 1_000_000) if shuffle else (seed or 0)
         iter_env = {"PYTHONHASHSEED": str(current_seed)}
+        order: str | None = None
+        if plugin_dir is not None:
+            # Run 1 as collected (the baseline), run 2 reversed, the rest shuffled.
+            if iteration == 2:
+                order = "reversed"
+            elif iteration > 2:
+                order = f"shuffled:{current_seed}"
+            if order is not None:
+                iter_env[ORDER_ENV] = order
+            iter_env["PYTHONPATH"] = os.pathsep.join(
+                [str(plugin_dir), *filter(None, [os.environ.get("PYTHONPATH")])]
+            )
 
         passed, duration, out, err = _run_single_test_iteration(
-            env.executable,
+            executable,
             target_args,
             cwd=root,
             timeout=timeout,
@@ -182,10 +249,17 @@ def hunt_flakes(
             "passed": passed,
             "duration": round(duration, 4),
             "seed": current_seed,
+            # The test order of this run (`reversed`, `shuffled:<seed>`, or None: as collected).
+            "order": order,
             "failed_tests": failed_tests,
         }
 
-        if passed:
+        if not passed and err == TIMED_OUT:
+            # A run that did not finish proves nothing either way: it is neither a pass nor a
+            # failure, or a slow suite would read as flaky or broken.
+            record["timed_out"] = True
+            timed_out_count += 1
+        elif passed:
             passed_count += 1
         else:
             failed_count += 1
@@ -199,21 +273,28 @@ def hunt_flakes(
         if fail_fast and failed_count > 0 and passed_count > 0:
             break
 
-    completed = len(run_records)
+    completed = passed_count + failed_count
     if completed == 0:
+        reason = (
+            f"no run finished: {timed_out_count} timed out after {timeout} s each"
+            if timed_out_count
+            else "no runs completed within time limit"
+        )
         return {
             "ok": True,
             "verdict": "not_run",
-            "reason": "no runs completed within time limit",
+            "reason": reason,
             "runs_planned": total_runs,
             "runs_completed": 0,
+            "timed_out_runs": timed_out_count,
             "passed_runs": 0,
             "failed_runs": 0,
             "flake_rate": 0.0,
             "duration_stats": _compute_stats([]),
             "flaky_tests": [],
             "failures": [],
-            "reasons": ["no runs completed"],
+            "runs": run_records,
+            "reasons": [reason],
         }
 
     # If it failed some runs and passed other runs: PROVEN FLAKY!
@@ -237,12 +318,17 @@ def hunt_flakes(
         flaky_tests = []
         flake_rate = 0.0
         reasons = [f"deterministic: passed all {completed} runs"]
+    if timed_out_count:
+        reasons.append(f"{timed_out_count} run(s) timed out after {timeout} s and were not counted")
 
     replay_cap_rel: str | None = None
     replay_cmd: str | None = None
     if failed_count > 0:
         try:
-            failed_run = next((r for r in run_records if not r.get("passed", True)), None)
+            failed_run = next(
+                (r for r in run_records if not r.get("passed", True) and not r.get("timed_out")),
+                None,
+            )
             failing_node = (
                 (failed_run.get("failed_tests") or [str(target or "all")])[0]
                 if failed_run
@@ -268,12 +354,15 @@ def hunt_flakes(
         "target": str(target) if target else "all",
         "runs_planned": total_runs,
         "runs_completed": completed,
+        "timed_out_runs": timed_out_count,
         "passed_runs": passed_count,
         "failed_runs": failed_count,
         "flake_rate": flake_rate,
         "duration_stats": _compute_stats(durations),
         "flaky_tests": flaky_tests,
-        "failures": [r for r in run_records if not r.get("passed", True)],
+        "failures": [
+            r for r in run_records if not r.get("passed", True) and not r.get("timed_out")
+        ],
         "runs": run_records,
         "reasons": reasons,
         "replay_capsule": replay_cap_rel,

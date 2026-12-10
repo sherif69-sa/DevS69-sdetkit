@@ -252,6 +252,7 @@ module = [
   "sdetkit.front_door.code_security",
   "sdetkit.front_door.common",
   "sdetkit.front_door.dependencies",
+  "sdetkit.front_door.flakiness",
   "sdetkit.front_door.install",
   "sdetkit.front_door.integrity",
   "sdetkit.front_door.project_checks",
