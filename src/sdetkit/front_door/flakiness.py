@@ -84,17 +84,82 @@ def _findings(root: Path, report: Mapping[str, Any]) -> list[dict[str, Any]]:
     return findings
 
 
+# Why a suite cannot be reordered yet, by ecosystem.
+_NO_SHUFFLE = {
+    "rust": "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)",
+    "javascript_typescript": "flake-hunter runs pytest, and node --test has no shuffle; Vitest's "
+    "and Jest's are not wired in yet",
+}
+
+
+def _gradle(root: Path) -> bool:
+    return (root / "build.gradle").is_file() or (root / "build.gradle.kts").is_file()
+
+
+def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
+    """Go and Maven reorder their own tests: the first run as collected, then fixed seeds."""
+
+    from . import shuffled
+
+    engine = common.engine(
+        "go test -shuffle" if runner == "go" else "Maven Surefire runOrder=random"
+    )
+    result = shuffled.run_shuffled(runner, ctx.root, ctx.evidence_dir / "runs")
+    finished = result.finished
+    if not finished:
+        tail = (result.runs[0].get("output_tail") or "").strip()[-400:] if result.runs else ""
+        return common.not_run(LANE_ID, ctx, engine,
+                              f"No run finished with test results ({runner}); see the output: {tail}")  # fmt: skip
+    flaky, always = shuffled.classify(result)
+    findings: list[dict[str, Any]] = []
+    for test, failed in flaky.items():
+        first = failed[0]
+        findings.append(lanes.build_finding(
+            severity="major",
+            location={"command": shuffled.reproduce(runner, first.get("seed"), test)},
+            message=f"{test} failed in {len(failed)} of {len(finished)} runs and passed in the rest",
+            evidence="failed in " + ", ".join(f"run {r['run']} ({shuffled.order(r)})" for r in failed),
+            fix=_FIX,
+            verify=shuffled.reproduce(runner, first.get("seed"), test),
+            rule_id=f"{LANE_ID}.flaky_test",
+        ))  # fmt: skip
+    if always:
+        findings.append(lanes.build_finding(
+            severity="blocker",
+            location={"command": shuffled.reproduce(runner, None, always[0])},
+            message=f"{len(always)} test(s) failed in all {len(finished)} runs, as collected too",
+            evidence=", ".join(always[:10]),
+            fix="Fix the failing tests; project checks names them.",
+            verify=shuffled.reproduce(runner, None, always[0]),
+            rule_id=f"{LANE_ID}.always_fails",
+        ))  # fmt: skip
+    status = lanes.FAILED if always else lanes.LANE_REVIEW if flaky else lanes.PASSED
+    return lanes.build_lane(lane=LANE_ID, status=status, engine=engine,
+                            evidence_dir=ctx.evidence_dir, tool_runs=[], findings=findings)  # fmt: skip
+
+
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit flake-hunter")
     if not _python_suite(model):
-        kinds = ", ".join(sorted({suite.ecosystem for suite in model.test_suites}))
-        return common.not_run(
-            LANE_ID,
-            ctx,
-            engine,
-            f"flake-hunter runs pytest suites; this project's tests are {kinds}, which it does "
-            "not run yet.",
-        )
+        kinds = sorted({suite.ecosystem for suite in model.test_suites})
+        if "go" in kinds and lanes.find_tool("go"):
+            return _shuffled_lane("go", ctx)
+        if "java" in kinds:
+            from ..java_tests import detect_java_runner
+
+            if detect_java_runner(ctx.root) == "maven" and lanes.find_tool("mvn"):
+                return _shuffled_lane("maven", ctx)
+        reasons = []
+        for kind in kinds:
+            if kind == "go":
+                reasons.append("go is not installed, so the Go tests cannot be shuffled")
+            elif kind == "java" and _gradle(ctx.root):
+                reasons.append("Gradle has no built-in test shuffle")
+            elif kind == "java":
+                reasons.append("mvn is not installed, so the Java tests cannot be shuffled")
+            else:
+                reasons.append(_NO_SHUFFLE.get(kind, f"{kind} suites are not reordered yet"))
+        return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")
     python = lanes.find_tool(sys.executable)
     if python is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")

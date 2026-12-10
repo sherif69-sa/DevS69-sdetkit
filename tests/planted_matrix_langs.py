@@ -43,7 +43,6 @@ def _gap(defect_id: str, category: str, lane: str, why: str) -> Defect:
 _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
-_FLAKY = "flake-hunter runs pytest suites only"
 _INSTALL = "the install lane installs Python and npm packages only"
 
 
@@ -101,8 +100,9 @@ def _go_base(root: Path) -> None:
 GO = Matrix(
     language="go",
     base=_go_base,
-    tools={"project_checks": ("go",), "test_integrity": ("go",), "test_strength": ("go",)},
-    caught_at_least=14,
+    tools={lane_id: ("go",) for lane_id in ("project_checks", "test_integrity", "test_strength",
+                                            "flakiness")},
+    caught_at_least=15,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -168,10 +168,20 @@ GO = Matrix(
                           _write(r, "discount_test.go", _GO_DISCOUNT_TEST))[-1],
                caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
                uncommitted=True),
-        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        # TestUsesSetup passes only after TestSetup: go test -shuffle reorders them.
+        Defect("order_dependent_test", "flakiness", "flakiness",
+               lambda r: _write(r, "state_test.go", _GO_ORDER_DEPENDENT),
+               caught_as=("review",), rule_prefix="flakiness.flaky_test"),
         _gap("broken_fresh_install", "install", "install", _INSTALL),
     ),
 )  # fmt: skip
+
+
+_GO_ORDER_DEPENDENT = (
+    'package planted\n\nimport "testing"\n\nvar ready bool\n\n'
+    "func TestSetup(t *testing.T) {\n\tready = true\n}\n\n"
+    "func TestUsesSetup(t *testing.T) {\n\tif !ready {\n\t\tt.Fatal(ready)\n\t}\n}\n"
+)
 
 
 # --- Rust -------------------------------------------------------------------------------------
@@ -285,7 +295,8 @@ RUST = Matrix(
                          "    #[test]\n    fn adds()")),
                caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
                uncommitted=True),
-        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        _gap("order_dependent_test", "flakiness", "flakiness",
+             "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)"),
         _gap("broken_fresh_install", "install", "install", _INSTALL),
     ),
 )  # fmt: skip
@@ -362,6 +373,14 @@ _JAVA_DISCOUNT_TEST = (
     "import org.junit.jupiter.api.Test;\n\nclass DiscountTest {\n"
     "    @Test\n    void noDiscount() {\n        assertEquals(100, Add.discount(100, 0));\n    }\n}\n"
 )
+_JAVA_ORDER_DEPENDENT = {
+    "State.java": "package planted;\n\nfinal class State {\n    static boolean ready;\n}\n",
+    "AStateTest.java": "package planted;\n\nimport org.junit.jupiter.api.Test;\n\n"
+                       "class AStateTest {\n    @Test\n    void sets() {\n        State.ready = true;\n    }\n}\n",
+    "BUsesStateTest.java": "package planted;\n\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\n"
+                           "import org.junit.jupiter.api.Test;\n\nclass BUsesStateTest {\n    @Test\n"
+                           "    void uses() {\n        assertTrue(State.ready);\n    }\n}\n",
+}  # fmt: skip
 _MAIN = "src/main/java/planted/Add.java"
 _TEST_FILE = "src/test/java/planted/AddTest.java"
 
@@ -381,9 +400,9 @@ JAVA = Matrix(
     language="java",
     base=_java_base,
     tools={lane_id: ("mvn", "java") for lane_id in
-           ("project_checks", "test_integrity", "test_strength")},
-    network=frozenset({"project_checks", "test_integrity", "test_strength"}),
-    caught_at_least=15,
+           ("project_checks", "test_integrity", "test_strength", "flakiness")},
+    network=frozenset({"project_checks", "test_integrity", "test_strength", "flakiness"}),
+    caught_at_least=16,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -466,7 +485,11 @@ JAVA = Matrix(
                                  _JAVA_DISCOUNT_TEST))[-1],
                caught_as=("review",), rule_prefix="test_strength.surviving_mutant",
                uncommitted=True),
-        _gap("order_dependent_test", "flakiness", "flakiness", _FLAKY),
+        # BUsesStateTest passes only after AStateTest: Surefire's random run order reorders them.
+        Defect("order_dependent_test", "flakiness", "flakiness",
+               lambda r: [_write(r, f"src/test/java/planted/{name}", text)
+                          for name, text in _JAVA_ORDER_DEPENDENT.items()][-1],
+               caught_as=("review",), rule_prefix="flakiness.flaky_test"),
         _gap("broken_fresh_install", "install", "install", _INSTALL),
     ),
 )  # fmt: skip

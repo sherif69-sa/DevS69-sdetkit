@@ -12,9 +12,9 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 15 of 19 |
-| Go | a Go module tested with `go test` | 14 of 19 |
+| Go | a Go module tested with `go test` | 15 of 19 |
 | Rust | a cargo crate tested with `cargo test` | 16 of 19 |
-| Java | a Maven project tested with JUnit 5 | 15 of 19 |
+| Java | a Maven project tested with JUnit 5 | 16 of 19 |
 
 ## Python
 
@@ -69,7 +69,7 @@ An npm package tested with `node --test`. Caught 15 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 14 of 19.
+A Go module tested with `go test`. Caught 15 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -90,7 +90,7 @@ A Go module tested with `go test`. Caught 14 of 19.
 | A coverage threshold lowered by the change | test integrity | missed: Go has no standard coverage minimum in a file: go test -cover reports, and a minimum lives in a CI script |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
-| A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
+| A test that passes only after another one | flakiness | caught: `flakiness.flaky_test` |
 | A package that breaks on a fresh install | install | missed: the install lane installs Python and npm packages only |
 
 ## Rust
@@ -116,12 +116,12 @@ A cargo crate tested with `cargo test`. Caught 16 of 19.
 | A coverage threshold lowered by the change | test integrity | missed: verify change does not measure Rust coverage yet (cargo-llvm-cov), so no threshold is read |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
-| A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
+| A test that passes only after another one | flakiness | missed: cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle) |
 | A package that breaks on a fresh install | install | missed: the install lane installs Python and npm packages only |
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 15 of 19.
+A Maven project tested with JUnit 5. Caught 16 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -144,5 +144,5 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A coverage threshold lowered by the change | test integrity | caught: `verify_change.coverage_threshold_lowered` |
 | A credential deleted from the files but still in git history | code security | caught: `security.SEC_SECRET_IN_HISTORY` |
 | A change no test checks (a surviving mutant) | test strength | caught: `test_strength.surviving_mutant` |
-| A test that passes only after another one | flakiness | missed: flake-hunter runs pytest suites only |
+| A test that passes only after another one | flakiness | caught: `flakiness.flaky_test` |
 | A package that breaks on a fresh install | install | missed: the install lane installs Python and npm packages only |
