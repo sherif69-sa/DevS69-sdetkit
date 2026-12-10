@@ -11,10 +11,10 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | language | project | caught |
 |---|---|---|
 | Python | a Python package tested with pytest | 18 of 18 |
-| JavaScript | an npm package tested with `node --test` | 12 of 19 |
+| JavaScript | an npm package tested with `node --test` | 13 of 19 |
 | Go | a Go module tested with `go test` | 12 of 19 |
 | Rust | a cargo crate tested with `cargo test` | 10 of 19 |
-| Java | a Maven project tested with JUnit 5 | 11 of 19 |
+| Java | a Maven project tested with JUnit 5 | 12 of 19 |
 
 ## Python
 
@@ -43,7 +43,7 @@ A Python package tested with pytest. Caught 18 of 18.
 
 ## JavaScript
 
-An npm package tested with `node --test`. Caught 12 of 19.
+An npm package tested with `node --test`. Caught 13 of 19.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -58,7 +58,7 @@ An npm package tested with `node --test`. Caught 12 of 19.
 | An unpinned dependency | dependencies | missed: version ranges in package.json (^1.2.3) are not read; only requirements files |
 | A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
-| A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only: strictEqual to ok is not seen |
+| A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
 | A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only (pyproject, .coveragerc); c8 and nyc settings are not read |
@@ -84,7 +84,7 @@ A Go module tested with `go test`. Caught 12 of 19.
 | An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
 | A dependency under a GPL license | dependencies | missed: go.mod and go.sum hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
-| A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only |
+| A test assertion loosened by the change | test integrity | missed: a plain Go check is a comparison already (if got != want); a loosened testify assertion (Equal to NotNil) is caught, but planting one needs a testify download |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
 | A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only |
@@ -121,7 +121,7 @@ A cargo crate tested with `cargo test`. Caught 10 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 11 of 19.
+A Maven project tested with JUnit 5. Caught 12 of 19.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -138,7 +138,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
 | A dependency under a GPL license | dependencies | missed: pom.xml and build.gradle hold no dependency licenses, and none are read offline |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
-| A test assertion loosened by the change | test integrity | missed: a loosened assertion is read in Python tests only |
+| A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
 | A test assertion deleted by the change | test integrity | caught: `verify_change.assertions` |
 | A coverage threshold lowered by the change | test integrity | missed: the coverage threshold is read in Python configuration only; JaCoCo limits are read as a changed test configuration |

@@ -35,7 +35,7 @@ _CASES = [
     for defect in COVERED
 ]
 # The number of planted problems the front door catches in a JavaScript project: it may only grow.
-CAUGHT_AT_LEAST = 12
+CAUGHT_AT_LEAST = 13
 
 
 @pytest.fixture(autouse=True)
