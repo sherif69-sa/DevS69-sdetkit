@@ -4,17 +4,17 @@
 
 # Runtime dependency
 httpx==0.28.1
-filelock==4.3.3
+filelock==4.5.0
 
 # Dev + QA tooling
-ruff==0.17.6
+ruff==0.17.7
 mypy==2.4.1
 pre-commit==4.7.0
 pytest==9.2.0
 pygments==2.21.0
 pytest-cov==7.1.0
 pytest-asyncio==1.5.0
-hypothesis==6.170.33
+hypothesis==6.170.44
 mutmut==3.10.0
 build==1.6.1
 twine==7.0.0
@@ -24,7 +24,7 @@ setuptools==84.2.1
 wheel==0.48.0
 
 # Security/compliance tooling used in workflows
-pip==26.3
+pip==26.3.1
 pip-audit==2.10.1
 cyclonedx-bom==9.0.2
 
@@ -34,5 +34,5 @@ mkdocs-material==9.8.1
 pymdown-extensions==12.3
 
 # Security scanner transitive dependency floors
-idna==3.21
+idna==3.22
 lxml==6.2.1

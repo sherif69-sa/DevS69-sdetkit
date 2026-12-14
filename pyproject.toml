@@ -44,11 +44,11 @@ dev = [
   "build==1.6.1",
   "mypy==2.4.1",
   "pre-commit==4.7.0",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
   "twine==7.0.0"
 ]
 test = [
-  "hypothesis==6.170.33",
+  "hypothesis==6.170.44",
   "pre-commit==4.7.0",
   "PyYAML",
   "pytest",
