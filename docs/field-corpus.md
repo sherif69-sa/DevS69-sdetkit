@@ -80,7 +80,7 @@ git diff tests/field_corpus/
 | [psf/requests](https://github.com/psf/requests) | Python | `NOT_RUN` | `NOT_RUN` | ruff is configured but not in its dev requirements, so it cannot run; pytest passes |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `NO_SHIP` | `NO_SHIP` | 5 tests fail at this commit: they expect help and error text that the click and rich versions its constraints hold print differently |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | its `check:lint` (eslint), `check:format` (prettier), `check:type` (tsc) and `npm test` pass; doctor runs `npm test` |
-| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `cargo test` passes |
+| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `cargo clippy --all-targets` and `cargo test` pass |
 | [google/uuid](https://github.com/google/uuid) | Go | `SHIP` | `SHIP` | `go test` passes |
 
 Each verdict was checked against the project's own tools when it was recorded. One is a known
