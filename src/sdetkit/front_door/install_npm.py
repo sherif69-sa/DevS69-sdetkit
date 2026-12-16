@@ -20,7 +20,10 @@ point under `dist/` that a build script makes. Then the half reads `not_run` and
 first, rather than blame the package. A command that crashes on `--help` is a blocker.
 
 An entry point that loads but throws for another reason, such as a browser library reaching
-for `window`, is not a packaging fault, and the half does not report it. When npm cannot reach
+for `window`, is not a packaging fault, and the half does not report it. Neither is a module
+the package declares in `peerDependencies` or `optionalDependencies` that the new folder lacks:
+the user's project provides a peer (zustand's entry point loads `react`), and an optional
+dependency may not install on every platform. When npm cannot reach
 the registry, the half is `not_run` with the reason, never a pass.
 """
 
@@ -74,6 +77,7 @@ _TYPES_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
 _NODE_ERROR = re.compile(r"^\w*Error(?: \[[A-Z0-9_]+\])?: ", re.M)
 _NODE_STACK = re.compile(r"^\s+at \S", re.M)
 _MISSING_CODES = frozenset({"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"})
+_CANNOT_FIND = re.compile(r"Cannot find (?:module|package) '([^']+)'")
 # Run with node in the new folder: load each entry point, report what failed and what is missing.
 _LOADER = r"""
 const path = require('node:path');
@@ -379,6 +383,13 @@ def _check(
                               runs=runs)  # fmt: skip
     findings: list[dict[str, Any]] = []
     unbuilt: list[str] = []
+    # What the user's project brings, or what may not install here: not the package's fault.
+    provided = frozenset(
+        str(dependency)
+        for group in ("peerDependencies", "optionalDependencies")
+        if isinstance(installed.get(group), dict)
+        for dependency in installed[group]
+    )
 
     def left_out(rel: str) -> str | None:
         """For a file the package needs and does not hold: the checkout's file when it has one
@@ -407,7 +418,7 @@ def _check(
         for result in results:
             if not isinstance(result, dict) or result.get("code") not in _MISSING_CODES:
                 continue  # loaded, or failed for a reason that is not the package's contents
-            finding = _missing(result, name, package_dir, left_out)
+            finding = _missing(result, name, package_dir, left_out, provided)
             if finding:
                 findings.append(finding)
     for command, target in sorted(commands(installed).items()):
@@ -429,6 +440,9 @@ def _check(
         ran = tool([node, str(script), "--help"], f"npm-bin-{_slug(command)}", consumer,
                    RUN_TIMEOUT)  # fmt: skip
         error = _tail(str(ran["stderr"]))
+        cannot_find = _CANNOT_FIND.search(error)
+        if cannot_find and _not_the_packages(cannot_find.group(1), provided):
+            continue
         if ran["rc"] not in (0, None) and _NODE_ERROR.search(error) and _NODE_STACK.search(error):
             findings.append(_blocker(
                 f"The `{command}` command crashes after a fresh install of the package",
@@ -474,14 +488,26 @@ def _package_name(specifier: str) -> str:
 _LEAVES_OUT = "Add the file to `files` in package.json (or stop ignoring it in .npmignore)."
 
 
+def _not_the_packages(specifier: str, provided: frozenset[str]) -> bool:
+    """A missing module that is not the package's fault: a built-in of a newer Node
+    (`node:sqlite`), or a peer or optional dependency it declares (`provided`)."""
+
+    if specifier.startswith("node:"):
+        return True
+    bare = not specifier.startswith((".", "/")) and ":" not in specifier
+    return bare and _package_name(specifier) in provided
+
+
 def _missing(
     result: Mapping[str, Any],
     name: str,
     package_dir: Path,
     left_out: Callable[[str], str | None],
+    provided: frozenset[str] = frozenset(),
 ) -> dict[str, Any] | None:
     """The finding for an entry point that failed because a module is missing, or None: a file
-    never built here (`left_out` records it), or a Node built-in this Node lacks."""
+    never built here (`left_out` records it), a Node built-in this Node lacks, or a peer or
+    optional dependency the package declares (`provided`)."""
 
     spec = str(result.get("spec") or name)
     loader = "import" if str(result.get("code")) == "ERR_MODULE_NOT_FOUND" else "require"
@@ -493,8 +519,8 @@ def _missing(
                         "Install the package into a new folder and read the error.",
                         "import_fails")  # fmt: skip
     other = str(missing.get("package") or "")
-    if other.startswith("node:"):
-        return None  # a built-in of a newer Node: not the package's contents
+    if other and _not_the_packages(other, provided):
+        return None
     if other and _package_name(other) != name:
         return _blocker(
             f"{failed}: it loads {other}, which is not installed with it",

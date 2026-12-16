@@ -149,6 +149,37 @@ def test_an_entry_point_that_throws_for_another_reason_is_not_a_packaging_fault(
 
 
 @needs_npm
+def test_a_peer_dependency_the_users_project_provides_is_not_a_fault(tmp_path: Path) -> None:
+    # zustand's entry point loads react, a peer the user's project brings. Optional here, so npm
+    # does not fetch it: the new folder lacks it, as a project without react would.
+    peers = {"peerDependencies": {"view-zz9": "*"},
+             "peerDependenciesMeta": {"view-zz9": {"optional": True}}}  # fmt: skip
+    cli = "#!/usr/bin/env node\nrequire('view-zz9');\n"
+    root = _package(
+        tmp_path / "pkg",
+        _manifest(bin={"tidy-sum": "cli.js"}, **peers),
+        {"index.js": "module.exports = require('view-zz9');\n", "cli.js": cli},
+    )
+
+    record = _record(root)
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+
+
+@needs_npm
+def test_a_missing_module_that_is_not_a_peer_is_still_a_fault(tmp_path: Path) -> None:
+    peers = {"peerDependencies": {"view-zz9": "*"},
+             "peerDependenciesMeta": {"view-zz9": {"optional": True}}}  # fmt: skip
+    root = _package(
+        tmp_path / "pkg",
+        _manifest(**peers),
+        {"index.js": "require('view-zz9-other');\n"},
+    )
+
+    assert _rules(_record(root)) == ["install.import_fails"]
+
+
+@needs_npm
 def test_an_entry_point_that_exits_while_loading_is_still_read(tmp_path: Path) -> None:
     root = _package(tmp_path / "pkg", _manifest(), {"index.js": "process.exit(3);\n"})
 
