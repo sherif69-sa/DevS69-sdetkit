@@ -187,6 +187,12 @@ RULES: dict[str, RuleMeta] = {
         "Secret in git history",
         "A credential was committed and is still in the history every clone has.",
     ),
+    "SEC_TEST_FIXTURE_KEY": RuleMeta(
+        "SEC_TEST_FIXTURE_KEY",
+        "info",
+        "Private key in a test directory",
+        "A private key under a test directory is read as a test fixture: listed, not counted.",
+    ),
     "SEC_HIGH_ENTROPY_STRING": RuleMeta(
         "SEC_HIGH_ENTROPY_STRING",
         "warn",
@@ -302,6 +308,66 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 # alone; the name-based patterns above (`password = ...`) match ordinary code and docs.
 EXACT_SECRET_MESSAGES = frozenset(shape.message for shape in CREDENTIAL_SHAPES)
 
+# Directories that hold a project's tests, by their usual names: `tests/` (Python, Rust),
+# `test/` (JavaScript, and Java's `src/test/`), Go's `testdata/`, Jest's `__tests__/` and
+# `__fixtures__/`, `spec/` (Ruby, JavaScript). TLS and signing tests need a private key, and
+# projects commit a throwaway one for them: requests keeps four under `tests/certs/`. A private
+# key in one of these directories is read as a test fixture, SEC_TEST_FIXTURE_KEY at info
+# level: listed, not counted. Every other credential is counted wherever it is: a token in a
+# test is as live as one anywhere else.
+TEST_DIRECTORIES = frozenset(
+    {
+        "test",
+        "tests",
+        "testdata",
+        "test_data",
+        "test-data",
+        "__tests__",
+        "__fixtures__",
+        "spec",
+        "specs",
+    }
+)
+_PRIVATE_KEY = next(shape for shape in CREDENTIAL_SHAPES if shape.label == "private_key_header")
+TEST_FIXTURE_KEY_MESSAGE = "Private key in a test directory, read as a test fixture"
+TEST_FIXTURE_KEY_FIX = (
+    "Nothing, if the tests made it for themselves. If it signs or serves anything outside the "
+    "tests, remove it from the repository and replace it."
+)
+
+
+def in_test_directory(rel_path: str) -> bool:
+    """Whether a repository path (`/`-separated) sits under a directory that holds tests: one of
+    TEST_DIRECTORIES anywhere above the file, whatever the case. The file's own name does not
+    count: `tests.pem` at the root is not in a test directory."""
+
+    return any(part.lower() in TEST_DIRECTORIES for part in rel_path.split("/")[:-1])
+
+
+def _is_fixture_key(rel_path: str, message: str) -> bool:
+    return message == _PRIVATE_KEY.message and in_test_directory(rel_path)
+
+
+def fixture_keys(rel_path: str, text: str) -> list[Finding]:
+    """The private keys in one file under a test directory, as SEC_TEST_FIXTURE_KEY findings at
+    info level. The credential scans (`exact_secrets`, the history scan) leave these keys out."""
+
+    if not in_test_directory(rel_path):
+        return []
+    return [
+        Finding(
+            rule_id="SEC_TEST_FIXTURE_KEY",
+            severity=RULES["SEC_TEST_FIXTURE_KEY"].severity,
+            path=rel_path,
+            line=i,
+            column=0,
+            message=TEST_FIXTURE_KEY_MESSAGE,
+            suggestion=TEST_FIXTURE_KEY_FIX,
+        )
+        for i, line in enumerate(text.splitlines(), start=1)
+        if _PRIVATE_KEY.pattern.search(line)
+    ]
+
 
 def exact_secrets(rel_path: str, text: str) -> list[Finding]:
     """The credentials with a fixed shape (AWS keys, GitHub tokens, private keys) in one file's
@@ -316,7 +382,7 @@ def _exact_secrets(rel_path: str, text: str) -> list[Finding]:
         for rule_id, pattern, msg in SECRET_PATTERNS:
             if msg not in EXACT_SECRET_MESSAGES or not pattern.search(line):
                 continue
-            if _is_test_fixture_secret(rel_path, line):
+            if _is_test_fixture_secret(rel_path, line) or _is_fixture_key(rel_path, msg):
                 continue
             findings.append(
                 Finding(
@@ -1108,11 +1174,12 @@ def _scan_shell_calls(rel_path: str, source: str, suffix: str) -> list[Finding]:
 
 
 def _is_test_fixture_secret(rel_path: str, line: str) -> bool:
+    # The two words sdetkit's own tests mark a planted credential with. (The set also held
+    # "dummy" and "example", which never matched: they were compared with the upper-cased line.)
     if not rel_path.startswith("tests/"):
         return False
-    marker_tokens = {"TOPSECRET", "SHOULD_NOT_LEAK", "dummy", "example"}
     upper_line = line.upper()
-    return any(token in upper_line for token in marker_tokens)
+    return any(token in upper_line for token in ("TOPSECRET", "SHOULD_NOT_LEAK"))
 
 
 def _scan_text_patterns(rel_path: str, text: str) -> list[Finding]:
@@ -1121,7 +1188,7 @@ def _scan_text_patterns(rel_path: str, text: str) -> list[Finding]:
     for i, line in enumerate(lines, start=1):
         for rule_id, pattern, msg in SECRET_PATTERNS:
             if pattern.search(line):
-                if _is_test_fixture_secret(rel_path, line):
+                if _is_test_fixture_secret(rel_path, line) or _is_fixture_key(rel_path, msg):
                     continue
                 findings.append(
                     Finding(
@@ -1215,6 +1282,8 @@ def scan_repo(
             file_findings.extend(_exact_secrets(rel, text))
         else:
             file_findings.extend(_scan_text_patterns(rel, text))
+        # The private keys the credential scans leave out as test fixtures, listed at info.
+        file_findings.extend(fixture_keys(rel, text))
 
         for finding in file_findings:
             with_fp = Finding(

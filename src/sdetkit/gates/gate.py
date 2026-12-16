@@ -147,11 +147,17 @@ def _secrets_step(root: Path) -> dict[str, Any]:
             "stdout": "",
             "stderr": f"the secrets scan could not read the repository: {exc}\n",
         }
-    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in hits]
+    # A private key under a test directory is a test fixture (info level): listed, not counted.
+    counted = [hit for hit in hits if hit.severity != "info"]
+    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in counted] + [
+        f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message} (not counted)"
+        for hit in hits
+        if hit.severity == "info"
+    ]
     return {
         "cmd": SECRETS_COMMAND,
-        "rc": 1 if hits else 0,
-        "ok": not hits,
+        "rc": 1 if counted else 0,
+        "ok": not counted,
         "duration_ms": int((time.time() - started) * 1000),
         "stdout": "".join(f"{line}\n" for line in lines),
         "stderr": "",

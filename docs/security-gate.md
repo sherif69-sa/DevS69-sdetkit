@@ -29,6 +29,21 @@ The `sdetkit security` command provides an offline-first, deterministic security
 - exit code `1`: finding(s) at/above threshold
 - exit code `2`: usage/config error
 
+## Credentials and test fixtures
+
+`security scan --secrets-only` reads every text file for credentials with a fixed shape: AWS access and secret keys, GitHub tokens and PEM private keys. `gate fast`, `doctor` and `polyglot` run this scan, and any credential it counts fails them. `security scan --history` also reads the git history, because a deleted key stays in every clone.
+
+A private key under a test directory is a test fixture: TLS and signing tests need a key, and projects commit a throwaway one for them (requests keeps four under `tests/certs/`). The test directories are any directory above the file named `test`, `tests`, `testdata`, `test_data`, `test-data`, `__tests__`, `__fixtures__`, `spec` or `specs`, matched without regard to case.
+
+Such a key is reported as `SEC_TEST_FIXTURE_KEY` at info level. It is listed but not counted:
+
+- `gate fast` shows it in the secrets step's output, marked `(not counted)`.
+- `doctor` names its file in the secrets scan's detail.
+- `sdetkit attack` lists it as a minor finding.
+- `--history` and `verify change` leave it out.
+
+A key that protects anything real must not live in a test directory. Every other credential is counted wherever it is: a token in a test is as live as one anywhere else.
+
 ## Offline vs online
 
 Offline is the default mode and never requires network. With `--online`, the scan looks up every pinned dependency's known vulnerabilities in [OSV](https://osv.dev): Python pins (lockfiles and `==` requirements), `package-lock.json`, `go.mod` and `go.sum`, `Cargo.lock` and `pom.xml`. Each finding is `SEC_DEP_VULN` with the advisory id and its CVE, a summary and the fixed version; critical and high advisories are errors, moderate ones warnings, low ones info. A project with no pinned dependency makes no request; when OSV cannot be reached, the scan fails and says so. `sdetkit attack --online` runs the code security lane this way.
