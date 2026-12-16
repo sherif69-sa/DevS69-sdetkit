@@ -112,6 +112,7 @@
       "sdetkit.front_door.dependencies",
       "sdetkit.front_door.flakiness",
       "sdetkit.front_door.install",
+      "sdetkit.front_door.install_npm",
       "sdetkit.front_door.integrity",
       "sdetkit.front_door.project_checks",
       "sdetkit.front_door.repo_health",
@@ -164,7 +165,7 @@
     ],
     "migration_complete": false,
     "new_unrecorded_suppression_allowed": false,
-    "source_module_count": 276,
+    "source_module_count": 277,
     "typing_debt_artifact_path": "build/quality/typing-debt-inventory.json",
     "typing_debt_inventory_sha256": "d8f243f463ce2853941715d16fe3f316934ee727ce0cc289e855536c1c244ee3",
     "typing_debt_module_count": 164

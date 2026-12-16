@@ -12,8 +12,9 @@ checkout:
 
 Each failure is a blocker. When pip cannot reach the package index the lane is `not_run` with
 the reason, never a pass. It applies to a Python project with packaging metadata
-(`[project]` or `[build-system]` in pyproject.toml, setup.py or setup.cfg); another publishable
-package (npm) is `not_run`: it is not checked yet.
+(`[project]` or `[build-system]` in pyproject.toml, setup.py or setup.cfg), and to an npm
+package someone installs (a package.json with a name, not private), which `install_npm` packs
+and installs the same way. A project that is both gets both, in one record.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from typing import Any
 
 from .. import lanes
 from ..repo_model import RepoModel
-from . import common
+from . import common, install_npm
 
 LANE_ID = "install"
 VERIFY = "python -m sdetkit attack --lane install"
@@ -74,18 +75,10 @@ def _python_package(root: Path) -> bool:
     )
 
 
-def _npm_package(root: Path) -> bool:
-    try:
-        data = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return False
-    return isinstance(data, dict) and bool(data.get("name")) and not data.get("private")
-
-
 def applies(model: RepoModel) -> bool:
     """The project is a package someone installs."""
 
-    return _python_package(model.root) or _npm_package(model.root)
+    return _python_package(model.root) or install_npm.package(model.root) is not None
 
 
 def _tail(path: str, limit: int = 1500) -> str:
@@ -125,13 +118,53 @@ def _lane(
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
-    engine = common.engine("pip install . into a new virtual environment")
-    if not _python_package(ctx.root):
+    halves: list[tuple[str, dict[str, Any]]] = []
+    if _python_package(ctx.root):
+        halves.append(("Python", _run_python(ctx)))
+    manifest = install_npm.package(ctx.root)
+    if manifest is not None:
+        halves.append(("npm", install_npm.run(ctx, manifest)))
+    if not halves:
         return common.not_run(
-            LANE_ID, ctx, engine,
-            "The install lane checks Python packages; this project's package (npm) is not "
-            "checked yet.",
+            LANE_ID, ctx, common.engine("pip install . or npm pack into a new environment"),
+            "Not a package someone installs: no Python packaging metadata ([project] or "
+            "[build-system] in pyproject.toml, setup.py, setup.cfg) and no package.json with a "
+            "name that is not private.",
+            setup="Run the lane on a Python or npm package.",
         )  # fmt: skip
+    if len(halves) == 1:
+        return halves[0][1]
+    return _merge(ctx, halves)
+
+
+def _merge(ctx: lanes.LaneContext, halves: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """One record for a project that is both a Python and an npm package: failed when either
+    half found a fault, else not_run when either could not run, else passed."""
+
+    records = [record for _, record in halves]
+    engine = common.engine("; ".join(str(record["engine"]["name"]) for record in records))
+    runs = [run for record in records for run in record["tool_runs"]]
+    findings = [finding for record in records for finding in record["findings"]]
+    if findings:
+        return _lane(ctx, engine, runs, findings)
+    skipped = [(kind, record) for kind, record in halves if record["status"] == lanes.LANE_NOT_RUN]
+    if skipped:
+        return lanes.build_lane(
+            lane=LANE_ID,
+            status=lanes.LANE_NOT_RUN,
+            engine=engine,
+            evidence_dir=ctx.evidence_dir,
+            tool_runs=runs,
+            not_run_reason=" ".join(
+                f"{kind}: {record['not_run_reason']}" for kind, record in skipped
+            ),
+            setup_command=str(skipped[0][1]["setup_command"]),
+        )
+    return _lane(ctx, engine, runs, findings)
+
+
+def _run_python(ctx: lanes.LaneContext) -> dict[str, Any]:
+    engine = common.engine("pip install . into a new virtual environment")
     python = lanes.find_tool(sys.executable)
     if python is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to build a venv with.")

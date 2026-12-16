@@ -2,7 +2,8 @@
 
 From outside the checkout it imports every top-level module the installed distribution holds
 and runs every console script with `--help`. Each failure is a blocker; no package index is
-`not_run`; an npm package is `not_run`; a project with no packaging metadata does not apply.
+`not_run`; an npm package goes to the npm half (test_front_door_install_npm.py); a project
+with no packaging metadata does not apply.
 """
 
 from __future__ import annotations
@@ -104,9 +105,13 @@ def test_without_the_package_index_it_is_not_tested(
     assert "could not reach the package index" in record["not_run_reason"]
 
 
-def test_an_npm_package_is_not_tested_yet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_npm_package_goes_to_the_npm_half(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tests/test_front_door_install_npm.py runs the npm half itself; without npm it says so.
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(lane, "LANES", {install.LANE_ID: install.LANE})
+    monkeypatch.setattr(lane, "find_tool", lambda name: None)
     root = tmp_path / "web"
     root.mkdir()
     (root / "package.json").write_text(json.dumps({"name": "web", "version": "1.0.0"}), "utf-8")
@@ -115,7 +120,7 @@ def test_an_npm_package_is_not_tested_yet(tmp_path: Path, monkeypatch: pytest.Mo
     record = _record(root)
 
     assert record["status"] == "not_run"
-    assert "npm" in record["not_run_reason"]
+    assert record["not_run_reason"].startswith("npm is not installed")
 
 
 def test_a_project_without_packaging_metadata_does_not_apply(project: Path) -> None:
