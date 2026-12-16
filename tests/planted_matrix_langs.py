@@ -43,7 +43,7 @@ def _gap(defect_id: str, category: str, lane: str, why: str) -> Defect:
 _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
-_INSTALL = "the install lane installs Python and npm packages only"
+_INSTALL = "the install lane installs Python and npm packages and packages Rust crates only"
 
 
 @dataclass(frozen=True)
@@ -196,6 +196,12 @@ _CARGO_LOCK = (
     'version = 3\n\n[[package]]\nname = "planted"\nversion = "0.1.0"\n'
 )
 _CARGO_TOML = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n'
+# Published (a description and a license), with `include` naming src/lib.rs alone.
+_CARGO_PUBLISHED = _CARGO_TOML.replace(
+    'edition = "2021"\n',
+    'edition = "2021"\ndescription = "A planted crate"\nlicense = "MIT"\n'
+    'include = ["src/lib.rs", "Cargo.toml"]\n',
+)
 # A documented crates.io typosquat (of rust_decimal), built at run time.
 _CRATE_LOOK_ALIKE = "".join(("rust", "decimal"))
 
@@ -214,8 +220,9 @@ def _rust_base(root: Path) -> None:
 RUST = Matrix(
     language="rust",
     base=_rust_base,
-    tools={lane_id: ("cargo",) for lane_id in ("project_checks", "test_integrity", "test_strength")},
-    caught_at_least=16,
+    tools={lane_id: ("cargo",)
+           for lane_id in ("project_checks", "test_integrity", "test_strength", "install")},
+    caught_at_least=17,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -297,7 +304,13 @@ RUST = Matrix(
                uncommitted=True),
         _gap("order_dependent_test", "flakiness", "flakiness",
              "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)"),
-        _gap("broken_fresh_install", "install", "install", _INSTALL),
+        # src/lib.rs loads src/sum.rs, which `include` leaves out: the checkout's tests pass, the
+        # crate `cargo publish` uploads does not build.
+        Defect("broken_fresh_install", "install", "install",
+               lambda r: (_write(r, "Cargo.toml", _CARGO_PUBLISHED),
+                          _write(r, "src/sum.rs", "pub fn sum(a: i64, b: i64) -> i64 {\n    a + b\n}\n"),
+                          _write(r, "src/lib.rs", "mod sum;\n\n" + _RUST_LIB.replace("    a + b\n", "    sum::sum(a, b)\n")))[-1],
+               rule_prefix="install.build_fails"),
     ),
 )  # fmt: skip
 
