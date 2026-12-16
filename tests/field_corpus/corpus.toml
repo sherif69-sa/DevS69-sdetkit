@@ -16,7 +16,7 @@
 # expected record was made with.
 #
 # The expected files were recorded on Linux with Python 3.12, Node 22, Go 1.25 and
-# Rust 1.100.1, the toolchains .github/workflows/field-corpus.yml sets up.
+# Rust 1.100.1 with clippy, the toolchains .github/workflows/field-corpus.yml sets up.
 
 [[repository]]
 name = "click"

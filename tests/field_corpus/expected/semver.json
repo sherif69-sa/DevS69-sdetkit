@@ -84,6 +84,12 @@
         "status": "passed"
       },
       {
+        "cmd": "cargo clippy --all-targets",
+        "id": "lint:rust",
+        "status": "passed",
+        "working_directory": "."
+      },
+      {
         "cmd": "cargo test",
         "id": "tests:rust",
         "status": "passed",
