@@ -87,7 +87,8 @@ Each verdict was checked against the project's own tools when it was recorded. O
 gap rather than a goal: attrs' failures come from the one-commit clone, not from attrs.
 
 The expected files were recorded on Linux with the toolchains the workflow sets up: Python 3.12,
-Node 22, Go 1.25 and Rust 1.100.1. Changing one is an intended change (see below).
+Node 22, Go 1.25 and Rust 1.100.1 with clippy. Changing one is an intended change (see
+below).
 
 ## Run it
 
