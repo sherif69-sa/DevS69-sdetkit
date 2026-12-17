@@ -109,12 +109,14 @@ _WORD_PIECE = re.compile(r"[A-Z][a-z]{2,}[0-9]*")
 _ACRONYM = re.compile(r"[A-Z]{2,5}[0-9]*")
 # A password hash names its algorithm before a `$`: Django's `pbkdf2_sha256$...` (what dumpdata
 # writes for each user), Werkzeug's `pbkdf2:sha256:600000$...`, and the modular crypt format's
-# `$2b$...` (bcrypt), `$6$...` (sha512-crypt) and `$argon2id$...`.
+# `$2b$...` (bcrypt), `$6$...` (sha512-crypt) and `$argon2id$...`. The rest is base64, hex or
+# crypt's own alphabet, with `$`, `=` and `,` between the parameters: a random Django key that
+# starts as a hash does holds other symbols too (`!`, `@`, `#`, `%`).
 _PASSWORD_HASH = re.compile(
-    r"(?:pbkdf2_sha256|pbkdf2_sha1|argon2|bcrypt_sha256|bcrypt|scrypt|sha1|md5|unsalted_sha1"
-    r"|crypt|pbkdf2:sha(?:1|256|512):[0-9]+|scrypt:[0-9]+:[0-9]+:[0-9]+)\$\S+"
+    r"(?:(?:pbkdf2_sha256|pbkdf2_sha1|argon2|bcrypt_sha256|bcrypt|scrypt|sha1|md5|unsalted_sha1"
+    r"|crypt|pbkdf2:sha(?:1|256|512):[0-9]+|scrypt:[0-9]+:[0-9]+:[0-9]+)\$"
     r"|\$(?:1|2[abxy]?|5|6|7|y|gy|argon2(?:i|d|id)|pbkdf2(?:-sha(?:1|256|512))?|scrypt"
-    r"|sha1)\$\S+"
+    r"|sha1)\$)[./A-Za-z0-9$=,+\-]+"
 )
 
 

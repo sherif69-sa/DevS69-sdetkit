@@ -783,6 +783,10 @@ def test_django_secret_keys_read_as_secrets() -> None:
     rng = random.Random("django-keys")
     keys = ["".join(rng.choice(DJANGO) for _ in range(50)) for _ in range(1000)]
     keys += [f"django-insecure-{key}" for key in keys[:100]]
+    # A key that starts as a hash does, `$6$` or `md5$`: its other characters are no hash's.
+    keys += [
+        f"{start}{key[len(start) :]}" for start in ("$6$", "$1$", "md5$") for key in keys[:100]
+    ]
 
     assert [k for k in keys if not credential_values.secret_literal(k)] == []
 
