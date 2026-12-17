@@ -20,7 +20,7 @@ Use [Install](install.md), then verify:
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -U pip
-python -m pip install sdetkit==1.2.0
+python -m pip install sdetkit==2.0.0
 python -m sdetkit --help
 python -m sdetkit gate --help
 ```
