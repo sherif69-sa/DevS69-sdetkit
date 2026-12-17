@@ -393,6 +393,27 @@ def test_shell_rewrite_leaves_a_file_that_does_not_parse() -> None:
     assert sg._rewrite_subprocess_shell(text) == (text, [])
 
 
+def test_shell_rewrite_reads_a_subprocess_call_that_a_method_call_follows() -> None:
+    # `.check_returncode()` and `.decode()` start where the subprocess call starts: the call
+    # after it is not the one the scan reports, and has no `shell` of its own.
+    text = (
+        "import subprocess\n"
+        "subprocess.run(['git', 'status'], shell=True).check_returncode()\n"
+        "out = subprocess.check_output('ls -l', shell=True).decode()\n"
+        "subprocess.Popen(['make'], shell=True).communicate(timeout=5)\n"
+    )
+
+    out, left = sg._rewrite_subprocess_shell(text)
+
+    assert out == (
+        "import subprocess\n"
+        "subprocess.run(['git', 'status'], shell=False).check_returncode()\n"
+        "out = subprocess.check_output('ls -l', shell=True).decode()\n"
+        "subprocess.Popen(['make'], shell=False).communicate(timeout=5)\n"
+    )
+    assert left == [3]
+
+
 def test_yaml_safe_load_rewrite_leaves_calls_with_a_loader_alone() -> None:
     text = (
         "import yaml\n"

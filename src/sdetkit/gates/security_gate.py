@@ -1999,7 +1999,15 @@ def _rewrite_subprocess_shell(
     edits: list[tuple[int, int, bytes]] = []
     left: list[int] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or (node.lineno, node.col_offset) not in flagged:
+        # The call the scan reported, by the scan's own test (_RuleVisitor.visit_Call): a call
+        # chained after it starts at the same place, as `.decode()` does in
+        # `subprocess.check_output(cmd, shell=True).decode()`, and is not a subprocess call.
+        if (
+            not isinstance(node, ast.Call)
+            or (node.lineno, node.col_offset) not in flagged
+            or not _call_name(node).startswith("subprocess.")
+            or not _kw_bool(node, "shell", True)
+        ):
             continue
         shell = next(
             kw.value

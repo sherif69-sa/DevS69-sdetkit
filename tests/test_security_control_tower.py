@@ -129,6 +129,23 @@ def test_security_fix_leaves_a_string_command_to_a_person(tmp_path: Path, capsys
     assert "cmd.py:2" in apply_out
 
 
+def test_security_fix_reads_a_subprocess_call_that_a_method_call_follows(
+    tmp_path: Path, capsys
+) -> None:
+    source = "import subprocess\nout = subprocess.check_output('ls -l', shell=True).decode()\n"
+    target = tmp_path / "cmd.py"
+    target.write_text(source, encoding="utf-8")
+
+    assert _run(["fix", "--root", str(tmp_path)]) == 0
+    dry_out = capsys.readouterr().out
+    assert "needs a person" in dry_out
+    assert "cmd.py:2" in dry_out
+
+    assert _run(["fix", "--root", str(tmp_path), "--apply"]) == 0
+    assert "files changed: 0" in capsys.readouterr().out
+    assert target.read_text(encoding="utf-8") == source
+
+
 def test_security_fix_leaves_an_allowlisted_call_alone(tmp_path: Path, capsys) -> None:
     # A call kept on the shell on purpose (npm is npm.cmd on Windows, which only the shell finds).
     source = "import subprocess\nsubprocess.run(['npm', 'test'], shell=True)\n"
