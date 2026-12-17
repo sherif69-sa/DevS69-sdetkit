@@ -28,6 +28,7 @@ import ast
 import json
 import random
 import string
+import time
 import uuid
 from pathlib import Path
 
@@ -589,6 +590,16 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         f'{SECRET.upper()}_KEY = "/run/{SECRET}s/app_{SECRET}_2"\n',
         f'{TOKEN.upper()}_STORE = "myapp.auth.{TOKEN.title()}Backend2"\n',
         'PRIVATE_KEY = "/etc/ssl/private/server-2024.key"\n',
+        # A dotted path whose class name is long words in CamelCase, which read random alone.
+        f'{TOKEN.upper()}_AUTH = "rest_framework.authentication.{TOKEN.title()}AuthWithExpiry"\n',
+        f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}Authentication"\n',
+        # A word-like default of a settings lookup.
+        'SECRET_KEY = config("SECRET_KEY", default="change-me-in-production")\n',
+        'SECRET_KEY = env.str("SECRET_KEY", default="")\n',
+        f'{SECRET}_key: str = Field(default="change-me-in-production")\n',
+        # The alphabet a generator draws passwords or tokens from.
+        f'{PW.upper()}_CHARS = "{BASE62}"\n',
+        f'{TOKEN.upper()}_ALPHABET = "{string.ascii_lowercase + string.digits}"\n',
     ],
 )
 def test_a_lookup_a_name_or_a_word_like_value_is_not_a_credential(
@@ -693,6 +704,156 @@ def test_a_uuid_secret_reads_random(tmp_path: Path) -> None:
     root = _project(tmp_path / "p", {"app/heroku.py": f'HEROKU_SECRET_KEY = "{key}"\n'})
 
     assert [hit[0] for hit in _secrets(root)] == ["SEC_SECRET_PATTERN"]
+
+
+# --- the settings shapes a random key hides behind, and what is no credential -------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "line"),
+    [
+        # python-decouple and django-environ: the default is used when the environment has none.
+        (f'SECRET_KEY = config("SECRET_KEY", default="{_token(50, DJANGO)}")\n', "SECRET_KEY", 1),
+        (f'SECRET_KEY = env("DJANGO_SECRET_KEY", default="{_token(50, DJANGO)}")\n',
+         "SECRET_KEY", 1),
+        (f'SECRET_KEY = env.str("SECRET_KEY", default="{_token(40)}")\n', "SECRET_KEY", 1),
+        # pydantic: Field's default, by keyword or as its first argument.
+        (f'class Settings(BaseSettings):\n    {SECRET}_key: str = Field(default="{_token(40)}")\n',
+         f"{SECRET}_key", 2),
+        (f'class Settings(BaseSettings):\n    {SECRET}_key: str = Field("{_token(40)}", alias="K")\n',
+         f"{SECRET}_key", 2),
+        # A Vault token: a short prefix and a dot before the random part.
+        (f'VAULT_{TOKEN.upper()} = "hvs.CAES{_token(86)}"\n', f"VAULT_{TOKEN.upper()}", 1),
+    ],
+    ids=["decouple", "environ", "environ-str", "pydantic-default", "pydantic-first", "vault"],
+)  # fmt: skip
+def test_a_random_default_or_a_prefixed_token_in_the_settings_is_counted(
+    tmp_path: Path, text: str, name: str, line: int
+) -> None:
+    # Each read SHIP: the lookup was not one of get/getenv/setdefault, or the dot made the
+    # token read as a dotted name.
+    root = _project(tmp_path / "p", {"app/settings.py": text})
+
+    found = [hit for hit in _secrets(root) if hit[0] == "SEC_SECRET_PATTERN"]
+
+    message = f"Potential hardcoded credential: a random-looking value bound to {name}"
+    assert found == [("SEC_SECRET_PATTERN", "app/settings.py", line, message)]
+
+
+@pytest.mark.parametrize("prefix", ["hvs", "hvb", "app", "key"])
+@pytest.mark.parametrize("alphabet", ["base62", "base64url", "lowercase"])
+def test_a_random_token_after_a_prefix_and_a_dot_reads_as_a_secret(
+    prefix: str, alphabet: str
+) -> None:
+    """1,000 seeded tokens per prefix and alphabet. A dotted name is words; the random part of
+    `hvs.<random>` is no word, whatever letter it starts with."""
+
+    alphabets = {"base62": BASE62, "base64url": BASE62 + "-_",
+                 "lowercase": string.ascii_lowercase + string.digits}  # fmt: skip
+    rng = random.Random(f"dotted:{prefix}:{alphabet}")
+    tokens = [
+        f"{prefix}." + "".join(rng.choice(alphabets[alphabet]) for _ in range(32))
+        for _ in range(1000)
+    ]
+
+    assert [t for t in tokens if not credential_values.secret_literal(t)] == []
+
+
+def test_django_secret_keys_read_as_secrets() -> None:
+    # Django's alphabet holds `$`, the separator of a password hash: a key is still a key.
+    rng = random.Random("django-keys")
+    keys = ["".join(rng.choice(DJANGO) for _ in range(50)) for _ in range(1000)]
+    keys += [f"django-insecure-{key}" for key in keys[:100]]
+
+    assert [k for k in keys if not credential_values.secret_literal(k)] == []
+
+
+def _password_hashes() -> dict[str, str]:
+    """A password hash in each format a project's fixtures hold, assembled at run time."""
+
+    crypt64 = BASE62 + "./"
+    salt, digest = _token(22, seed="salt"), _token(43, seed="digest")
+    return {
+        "django pbkdf2": f"pbkdf2_sha256$870000${salt}${digest}=",
+        "django argon2": f"argon2$argon2id$v=19$m=102400,t=2,p=8${salt}${digest}",
+        "django bcrypt": f"bcrypt_sha256$$2b$12${_token(53, crypt64)}",
+        "werkzeug pbkdf2": f"pbkdf2:sha256:600000${salt[:16]}${_token(64, HEX)}",
+        "werkzeug scrypt": f"scrypt:32768:8:1${salt[:16]}${_token(128, HEX)}",
+        "bcrypt": f"$2b$12${_token(53, crypt64)}",
+        "sha512-crypt": f"$6$rounds=5000${salt[:16]}${_token(86, crypt64)}",
+        "argon2": f"$argon2id$v=19$m=65536,t=3,p=4${salt}${digest}",
+    }
+
+
+@pytest.mark.parametrize("kind", sorted(_password_hashes()))
+def test_a_password_hash_in_a_fixture_is_not_a_credential(tmp_path: Path, kind: str) -> None:
+    # Django's dumpdata writes each user's hash: a fixture of users read NO_SHIP. A hash does
+    # not log in; the password it was made from is not in the file.
+    value = _password_hashes()[kind]
+    files = {
+        "tests/test_users.py": "def test_users():\n    pass\n",
+        "tests/fixtures/users.json": (
+            '[{"model": "auth.user", "pk": 1,\n'
+            f'  "fields": {{"username": "admin", "{PW}": "{value}"}}}}]\n'
+        ),
+        "app/fixtures/users.json": f'[{{"fields": {{"{PW}": "{value}"}}}}]\n',
+        "app/seed.py": f'ADMIN = {{"username": "admin", "{PW}": "{value}"}}\n',
+    }
+    root = _project(tmp_path / "p", files)
+
+    assert _secrets(root) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'{{"Items": [], "Next{TOKEN.title()}": "{_token(40)}"}}\n',
+        f'{{"items": [], "nextPage{TOKEN.title()}": "{_token(40)}"}}\n',
+        f'{{"continuation{TOKEN.title()}": "{_token(40)}"}}\n',
+        f'{{"resume{TOKEN.title()}": "{_token(40)}"}}\n',
+        f'{{"csrfmiddleware{TOKEN}": "{_token(64)}"}}\n',
+        f'{{"XSRF-{TOKEN.upper()}": "{_token(40)}"}}\n',
+    ],
+    ids=["aws", "google", "continuation", "resume", "django-csrf", "xsrf"],
+)
+def test_a_page_cursor_or_an_anti_forgery_token_in_a_fixture_is_not_a_credential(
+    tmp_path: Path, text: str
+) -> None:
+    # Recorded API responses page with an opaque random cursor (AWS NextToken, Google's
+    # nextPageToken), and recorded forms carry a CSRF token: neither logs anyone in.
+    root = _project(
+        tmp_path / "p",
+        {"tests/test_api.py": "def test_api():\n    pass\n", "tests/fixtures/page.json": text},
+    )
+
+    assert _secrets(root) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"PAGE_{TOKEN.upper()}", f"PAGE_ACCESS_{TOKEN.upper()}", f"NEXT_PUBLIC_API_{TOKEN.upper()}",
+     f"WTF_CSRF_{SECRET.upper()}_KEY", f"next_page_{SECRET}"],
+)  # fmt: skip
+def test_a_token_named_next_to_page_or_csrf_words_is_still_a_credential(
+    tmp_path: Path, name: str
+) -> None:
+    # Only a cursor or an anti-forgery token is left out: a page access token and a CSRF
+    # signing key are credentials.
+    root = _project(tmp_path / "p", {"app/settings.py": f'{name} = "{_token(40)}"\n'})
+
+    assert [hit[0] for hit in _secrets(root)] == ["SEC_SECRET_PATTERN"]
+
+
+def test_a_long_run_of_digits_is_read_in_linear_time() -> None:
+    # Nested quantifiers over digits backtracked exponentially: a 30-digit run in a value bound
+    # to a credential name took half a minute, and each two more digits four times as long.
+    values = ["a1/" + "1" * 26 + "!", "1" * 30 + "a!"]
+
+    start = time.perf_counter()
+    for value in values:
+        credential_values.secret_literal(value)
+
+    assert time.perf_counter() - start < 1.0
 
 
 def test_a_file_with_a_byte_order_mark_is_read_by_every_rule(tmp_path: Path) -> None:

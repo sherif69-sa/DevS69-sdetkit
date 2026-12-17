@@ -93,15 +93,29 @@ def _random_word(word: str) -> bool:
 
 # Characters no key holds: space, template and pattern syntax, quotes.
 _NOT_IN_A_KEY = re.compile(r"[\s{}\[\]<>|\\`'\"]")
-_CAPITALIZED_WORDS = re.compile(r"(?:[A-Z][a-z]{2,}|[0-9]{1,4})+")
+# A run of digits is matched whole (`(?![0-9])`): split into shorter runs every way it can be,
+# a long one took the regex exponential time to give up on.
+_CAPITALIZED_WORDS = re.compile(r"(?:[A-Z][a-z]{2,}|[0-9]+(?![0-9]))+")
 _CAPITALIZED_WORD = re.compile(r"[A-Z][a-z]{2,}")
 _VOWEL = re.compile(r"[AEIOUYaeiouy]")
 # A part of a path or a dotted name: words in one case (`app_secret_2`, `reset2`, `SIGNING_KEY`)
 # or capitalized words (`TokenBackend2`). The pieces between the slashes of a random base64 token
 # mix the cases inside a word.
-_NAME_PART = re.compile(r"[a-z0-9_\-]+|[A-Z0-9_\-]+|(?:[A-Z][a-z]+|[0-9]+|[_\-])+")
+_NAME_PART = re.compile(r"[a-z0-9_\-]+|[A-Z0-9_\-]+|(?:[A-Z][a-z]+|[0-9]+(?![0-9])|[_\-])+")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LOWER_WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
+# The pieces of a class name besides numbers: a capitalized word and an acronym (`Token2`, `HTTP`).
+_WORD_PIECE = re.compile(r"[A-Z][a-z]{2,}[0-9]*")
+_ACRONYM = re.compile(r"[A-Z]{2,5}[0-9]*")
+# A password hash names its algorithm before a `$`: Django's `pbkdf2_sha256$...` (what dumpdata
+# writes for each user), Werkzeug's `pbkdf2:sha256:600000$...`, and the modular crypt format's
+# `$2b$...` (bcrypt), `$6$...` (sha512-crypt) and `$argon2id$...`.
+_PASSWORD_HASH = re.compile(
+    r"(?:pbkdf2_sha256|pbkdf2_sha1|argon2|bcrypt_sha256|bcrypt|scrypt|sha1|md5|unsalted_sha1"
+    r"|crypt|pbkdf2:sha(?:1|256|512):[0-9]+|scrypt:[0-9]+:[0-9]+:[0-9]+)\$\S+"
+    r"|\$(?:1|2[abxy]?|5|6|7|y|gy|argon2(?:i|d|id)|pbkdf2(?:-sha(?:1|256|512))?|scrypt"
+    r"|sha1)\$\S+"
+)
 
 
 def _capitalized_words(value: str) -> bool:
@@ -113,8 +127,31 @@ def _capitalized_words(value: str) -> bool:
     )
 
 
+def _class_name(name: str) -> bool:
+    """A name made as a class is named (`HTTPTokenAuthentication`, `OAuth2PasswordBearer`), which
+    reads random alone when it is long: capitalized words with a vowel, numbers, and at most two
+    acronyms, the words holding most of its letters. Random letters seldom make words."""
+
+    pieces = [piece for piece in _CAMEL.split(name) if piece]
+    if len(pieces) > 1 and len(pieces[0]) == 1 and pieces[0].isupper():
+        pieces = pieces[1:]  # OAuth: a capital before a word
+    acronyms = in_words = letters = 0
+    for piece in pieces:
+        count = sum(char.isalpha() for char in piece)
+        letters += count
+        if _WORD_PIECE.fullmatch(piece) and _VOWEL.search(piece):
+            in_words += count
+        elif _ACRONYM.fullmatch(piece):
+            acronyms += 1
+        elif not piece.isdigit():
+            return False
+    return bool(pieces) and acronyms <= 2 and in_words >= 0.6 * letters
+
+
 def _a_path_or_a_dotted_name(value: str) -> bool:
-    """`/run/secrets/app_secret_2`, `templates/reset2.html`, `myapp.auth.TokenBackend2`."""
+    """`/run/secrets/app_secret_2`, `templates/reset2.html`, `myapp.auth.TokenBackend2`. A name
+    of a dotted name that looks random must be a class name: the random part of a token behind
+    a prefix and a dot (Vault's `hvs.<random>`) is none."""
 
     parts = [part for part in re.split(r"[/.]", value) if part]
     if len(parts) < 2:
@@ -128,14 +165,18 @@ def _a_path_or_a_dotted_name(value: str) -> bool:
         "/" not in value
         and all(_IDENTIFIER.fullmatch(name) for name in names)
         and any(_LOWER_WORD.fullmatch(name) for name in names)
+        and all(not looks_random(name) or _class_name(name) for name in names)
     )
 
 
 def secret_literal(value: str) -> bool:
     """Whether a literal bound to a credential name is a credential: it looks random, it is one
-    token (no space, template or pattern syntax), and it is no URL, path or dotted name."""
+    token (no space, template or pattern syntax), and it is no URL, path, dotted name or
+    password hash (a hash does not log in: a fixture of users holds one per user)."""
 
     if "://" in value or _NOT_IN_A_KEY.search(value) or not looks_random(value):
+        return False
+    if _PASSWORD_HASH.fullmatch(value):
         return False
     return not (_capitalized_words(value) or _a_path_or_a_dotted_name(value))
 
@@ -161,9 +202,13 @@ _DESCRIPTORS = frozenset(
         "pattern", "regex", "template", "format", "length", "ttl", "expiry", "expires",
         "timeout", "version", "label", "hint", "help", "prompt", "message", "description",
         "hasher", "hashers", "validator", "validators", "backend", "serializer", "class",
-        "model", "view", "handler", "hash", "hashes", "digest",
+        "model", "view", "handler", "hash", "hashes", "digest", "chars", "characters",
+        "charset", "alphabet",
     }
 )  # fmt: skip
+# Tokens that log no one in: a page cursor (AWS's NextToken, Google's nextPageToken) and an
+# anti-forgery token (Django's csrfmiddlewaretoken, XSRF-TOKEN), by the word before `token`.
+_NOT_CREDENTIAL_TOKENS = frozenset({"next", "continuation", "pagination", "resume", "csrf", "xsrf"})
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _PRINTABLE_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,80}")
 
@@ -184,11 +229,25 @@ def credential_name(name: str) -> bool:
     if not words or words[-1] in _DESCRIPTORS or not _PRINTABLE_NAME.fullmatch(name):
         return False
     for index, word in enumerate(words):
+        if word.endswith("token") and _not_a_credential_token(words, index):
+            continue
         if word in _SHORT or word.endswith(_WORDS) or word.endswith(_PAIRS):
             return True
         if index + 1 < len(words) and word + words[index + 1] in _PAIRS:
             return True
     return False
+
+
+def _not_a_credential_token(words: Sequence[str], index: int) -> bool:
+    """Whether `words[index]`, a word ending in `token`, names a page cursor or an anti-forgery
+    token (see _NOT_CREDENTIAL_TOKENS): `NextToken`, `next_page_token`, `csrfmiddlewaretoken`.
+    `PAGE_TOKEN` and `page_access_token` stay credentials."""
+
+    word = words[index]
+    before = words[index - 1] if index else ""
+    if word.startswith(("csrf", "xsrf")) or before in _NOT_CREDENTIAL_TOKENS:
+        return True
+    return before == "page" and index > 1 and words[index - 2] == "next"
 
 
 # --- where values are made up ---------------------------------------------------------------
@@ -241,8 +300,9 @@ def literal_text(node: ast.AST) -> str | None:
     return None
 
 
-# Calls that hand back the literal they are given: `SecretStr("...")`, `bytes("...", "utf-8")`.
-_WRAPPERS = frozenset({"SecretStr", "SecretBytes", "Secret", "bytes", "str"})
+# Calls that hand back the literal they are given: `SecretStr("...")`, `bytes("...", "utf-8")`,
+# and pydantic's `Field("...")`, whose first argument is the field's default.
+_WRAPPERS = frozenset({"SecretStr", "SecretBytes", "Secret", "bytes", "str", "Field"})
 # Lookups whose second argument is the value used when the key is missing.
 _LOOKUPS = frozenset({"get", "getenv", "setdefault"})
 # Calls that set a key to a value: `os.environ.setdefault("SECRET_KEY", "...")`.
@@ -263,8 +323,10 @@ def _call_name(node: ast.Call) -> str:
 def literals(node: ast.AST) -> list[str]:
     """The literals a value can be: the literal itself (see literal_text), either branch of a
     conditional, each operand of `or` and `and`, a literal a method is called on
-    (`"...".encode()`) or a wrapper is given (`SecretStr("...")`), and the default of a lookup
-    (`os.getenv(NAME, "...")`, `config.get(KEY, "...")`), the value used when it finds nothing."""
+    (`"...".encode()`) or a wrapper is given (`SecretStr("...")`), and the default of a lookup,
+    the value used when it finds nothing: the second argument of `os.getenv(NAME, "...")` or
+    `config.get(KEY, "...")`, and the `default=` of any call (python-decouple's
+    `config(NAME, default="...")`, django-environ's `env.str(...)`, pydantic's `Field(...)`)."""
 
     if isinstance(node, ast.IfExp):
         return [*literals(node.body), *literals(node.orelse)]
@@ -278,12 +340,12 @@ def literals(node: ast.AST) -> list[str]:
     name = _call_name(node)
     if isinstance(node.func, ast.Attribute) and literal_text(node.func.value) is not None:
         return literals(node.func.value)  # "...".encode(), "...".strip()
+    values = [kw.value for kw in node.keywords if kw.arg == "default"]
     if name in _WRAPPERS and node.args:
-        return literals(node.args[0])
-    if name in _LOOKUPS:
-        defaults = [*node.args[1:2], *(kw.value for kw in node.keywords if kw.arg == "default")]
-        return literals(defaults[0]) if defaults else []
-    return []
+        values.insert(0, node.args[0])
+    elif name in _LOOKUPS:
+        values[:0] = node.args[1:2]
+    return [text for value in values for text in literals(value)]
 
 
 def _target_name(target: ast.AST) -> str | None:
