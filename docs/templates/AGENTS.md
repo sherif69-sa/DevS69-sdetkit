@@ -12,14 +12,14 @@ All AI coding assistants (Gemini, Claude, Cursor, Codex) working in this reposit
 2. **Verify Change Invariant:**
    Never remove, empty, or skip existing tests. Verify your working tree:
    ```bash
-   python -m sdetkit verify change
+   python -m sdetkit verify change --working-tree
    ```
 
-3. **Safe Auto-Fix:**
-   Do not introduce unasserted whitespace or formatting drift. Run:
+3. **No Drift After A Fix:**
+   Do not introduce whitespace, formatting or lint drift. After every fix, run the gate again:
    ```bash
-   python -m sdetkit auto-fix --apply
+   python -m sdetkit gate fast
    ```
 
 4. **MCP Super-Bridge:**
-   When connected via Model Context Protocol, utilize `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, and `auto_fix`.
+   When connected via Model Context Protocol, utilize `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, and `hunt_flakes`.

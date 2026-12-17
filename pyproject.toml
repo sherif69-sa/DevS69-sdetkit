@@ -48,7 +48,7 @@ dev = [
   "twine==7.0.0"
 ]
 test = [
-  "hypothesis==6.173.2",
+  "hypothesis==6.173.3",
   "pre-commit==4.7.0",
   "PyYAML",
   "pytest",
@@ -166,6 +166,10 @@ ignore_errors = false
 
 [[tool.mypy.overrides]]
 module = "sdetkit.change_verifier"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
+module = "sdetkit.ci_weakening"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
