@@ -82,7 +82,7 @@ A Go module tested with `go test`. Caught 15 of 19.
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | missed: go.mod and go.sum always pin an exact module version: Go has no unpinned form |
-| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks deps.dev) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | missed: a plain Go check is a comparison already (if got != want); a loosened testify assertion (Equal to NotNil) is caught, but planting one needs a testify download |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
@@ -108,7 +108,7 @@ A cargo crate tested with `cargo test`. Caught 17 of 19.
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
-| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks deps.dev) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
@@ -136,7 +136,7 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |
 | An unpinned dependency | dependencies | caught: `provenance.UNPINNED` |
-| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks OSV) |
+| A dependency under a GPL license | dependencies | caught: `provenance.LICENSE_RISK` (with `--online`: asks deps.dev) |
 | No CI workflow | repository health | caught: `doctor.ci_workflows` |
 | A test assertion loosened by the change | test integrity | caught: `verify_change.assertions_loosened` |
 | A test skipped by the change | test integrity | caught: `verify_change.skip_added` |
