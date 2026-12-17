@@ -1,0 +1,670 @@
+"""A credential guess by name needs a value (the field corpus run of attack, 2026-12-17).
+
+`sdetkit security scan` guesses at credentials by name as well as by shape: a line with
+`password = ...`, `API_TOKEN=...` or `api_key: ...`. The guess took any eight word characters
+after the name for the value, so in code it read a variable, a call, an annotation or prose:
+requests' `username, password = get_auth_from_url(proxy)` and `self.password = password`,
+httpx's `token = b64encode(userpass).decode()`, typer's `password: Annotated[...]` and an
+assertion's text. `sdetkit attack` counted 36 such blockers and read NO_SHIP on all three.
+
+In Python (a .py file, or a python block in a Markdown file) the guess now needs a value: a
+string literal bound to the name, by an assignment, an annotated assignment with a value, a
+keyword argument or a parameter default. A name, a call, an attribute, a subscript or a bare
+annotation is not one. Inside a comment or another string the guess stays when its value holds
+a digit or looks random; inside a docstring, when it looks random. Every other file type reads
+as before, because unquoted values are how a .env file, a shell script or YAML holds secrets.
+
+A credential-named variable bound to a random-looking literal (`SECRET_KEY`, `client_secret`,
+`private_key`, ...) is a credential too: since Q5 made SEC_HIGH_ENTROPY_STRING minor, a committed
+random SECRET_KEY read SHIP. And a .py file that does not parse, which no code rule can read, is
+listed as not read instead of passing in silence.
+
+Every credential-like line here is assembled at run time, so this file holds none.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import random
+import string
+import uuid
+from pathlib import Path
+
+import pytest
+
+import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
+from sdetkit import lanes as lane
+from sdetkit.front_door import attack, code_security
+from sdetkit.gates import credential_values, security_gate
+from sdetkit.repo_model import build_repo_model
+
+# The names the guesses read, assembled so this file holds no credential-like line.
+PW = "pass" + "word"
+TOKEN = "to" + "ken"
+SECRET = "sec" + "ret"
+API_KEY = "api" + "_key"
+GUESS = "Potential hardcoded credential"
+API_KEY_GUESS = "Potential hardcoded API key"
+BASE62 = string.ascii_letters + string.digits
+HEX = "0123456789abcdef"
+# Django's get_random_secret_key() alphabet.
+DJANGO = string.ascii_lowercase + string.digits + "!@#$%^&*(-_=+)"
+
+
+def _token(length: int, alphabet: str = BASE62, seed: str = "token") -> str:
+    """A random token (seeded), with a digit and, where the alphabet has them, both cases."""
+
+    rng = random.Random(f"{seed}:{length}:{alphabet}")
+    while True:
+        value = "".join(rng.choice(alphabet) for _ in range(length))
+        cased = not any(c.isupper() for c in alphabet) or (
+            any(c.isupper() for c in value) and any(c.islower() for c in value)
+        )
+        if any(c.isdigit() for c in value) and any(c.isalpha() for c in value) and cased:
+            return value
+
+
+def _project(root: Path, files: dict[str, str | bytes]) -> Path:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding="utf-8")
+    return root.resolve()
+
+
+def _secrets(root: Path) -> list[tuple[str, str, int, str]]:
+    """(rule, path, line, message) of every credential finding of the full scan."""
+
+    return [
+        (hit.rule_id, hit.path, hit.line, hit.message)
+        for hit in security_gate.scan_repo(root)
+        if hit.rule_id in {"SEC_SECRET_PATTERN", "SEC_TEST_FIXTURE_CREDENTIAL"}
+    ]
+
+
+def _lane(root: Path, tmp_path: Path) -> dict:
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    ctx = lane.LaneContext(root=root, evidence_dir=evidence)
+    return dict(code_security.LANE.run(build_repo_model(root), ctx))
+
+
+@pytest.fixture(autouse=True)
+def own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+
+
+# --- names, calls, attributes and annotations are not values ----------------------------------
+
+# The shapes of requests' and httpx's code that the guess read as credentials, each a value
+# the program reads at run time.
+REQUESTS_SHAPES = (
+    f"def basic(username, {PW}):\n"
+    f"    if isinstance({PW}, str):\n"
+    f'        {PW} = {PW}.encode("latin1")\n'
+    f"    return {PW}\n\n\n"
+    "class HTTPBasicAuth:\n"
+    f"    def __init__(self, username, {PW}):\n"
+    "        self.username = username\n"
+    f"        self.{PW} = {PW}\n\n\n"
+    "def socks(proxy):\n"
+    f"    username, {PW} = get_auth_from_url(proxy)\n"
+    f"    return SOCKSProxyManager(proxy, username=username, {PW}={PW})\n"
+)
+HTTPX_SHAPES = (
+    f"def header(username, {PW}):\n"
+    f'    userpass = b":".join((to_bytes(username), to_bytes({PW})))\n'
+    f"    {TOKEN} = b64encode(userpass).decode()\n"
+    f'    return f"Basic {{{TOKEN}}}"\n\n\n'
+    "class DigestAuth:\n"
+    f"    def __init__(self, username, {PW}):\n"
+    f"        self._{PW} = to_bytes({PW})\n\n\n"
+    "def netrc(auth_info):\n"
+    f"    return build(username=auth_info[0], {PW}=auth_info[2])\n\n\n"
+    "def from_url(request):\n"
+    f"    username, {PW} = request.url.username, request.url.{PW}\n"
+    f"    return BasicAuth(username=username, {PW}={PW})\n"
+)
+# typer's: a parameter annotated with its prompt, a settings field read from the environment,
+# example code in a docstring, and a test that asserts the typed text is not echoed.
+TYPER_SHAPES = (
+    "def main(\n"
+    "    name: str,\n"
+    f"    {PW}: Annotated[str, typer.Option(prompt=True, hide_input=True)],\n"
+    "):\n"
+    '    """Log in.\n\n'
+    "    **Example**\n\n"
+    "    def login(\n"
+    f"        {PW}: Annotated[str, typer.Option(prompt=True)],\n"
+    "    ): ...\n"
+    '    """\n\n\n'
+    "class Settings(BaseSettings):\n"
+    f"    github_{TOKEN}: SecretStr\n"
+)
+TYPER_TEST = (
+    "def test_prompt(runner):\n"
+    f'    result = runner.invoke(app, input="{SECRET}{PW}\\n")\n'
+    f'    assert "{PW.title()}: {SECRET}{PW}" not in result.output\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("src/requests_like/auth.py", REQUESTS_SHAPES),
+        ("httpx_like/_auth.py", HTTPX_SHAPES),
+        ("typer_like/params.py", TYPER_SHAPES),
+        ("tests/test_prompt.py", TYPER_TEST),
+    ],
+    ids=["requests", "httpx", "typer", "typer-test"],
+)
+def test_a_name_call_attribute_or_annotation_is_not_a_credential(
+    tmp_path: Path, rel: str, text: str
+) -> None:
+    root = _project(tmp_path / "p", {rel: text, "tests/test_x.py": "def test_x():\n    pass\n"})
+
+    # Each shape is a guess today: the regex still matches the line.
+    assert any(security_gate._scan_text_patterns(rel, line) for line in text.splitlines())
+    assert _secrets(root) == []
+
+
+def test_the_lane_passes_on_requests_and_httpx_shapes(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p", {"src/pkg/auth.py": REQUESTS_SHAPES, "src/pkg/digest.py": HTTPX_SHAPES}
+    )
+
+    record = _lane(root, tmp_path)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    assert record["status"] == lane.PASSED, record["findings"]
+    assert not [f for f in record["findings"] if "SECRET" in f["rule_id"]]
+
+
+def test_python_blocks_in_markdown_are_read_as_python(tmp_path: Path) -> None:
+    # httpx's docs: a python example whose names are parameters and calls, and a REPL example.
+    doc = (
+        "# Authentication\n\n"
+        "```python\n"
+        "class MyCustomAuth(httpx.Auth):\n"
+        "    def __init__(self, access_token, refresh_token, refresh_url):\n"
+        f"        self.access_{TOKEN} = access_{TOKEN}\n"
+        f"        self.refresh_{TOKEN} = refresh_{TOKEN}\n"
+        "\n"
+        "    def sync_auth_flow(self, request):\n"
+        f"        {TOKEN} = sync_only_library.get_{TOKEN}(...)\n"
+        "```\n\n"
+        "```pycon\n"
+        f">>> {PW} = keyring.get_{PW}('service', 'user')\n"
+        "```\n"
+    )
+    root = _project(tmp_path / "p", {"docs/advanced/authentication.md": doc})
+
+    assert security_gate._scan_text_patterns("docs/advanced/authentication.md", doc) != []
+    assert _secrets(root) == []
+
+
+def test_a_python_block_in_markdown_that_does_not_parse_keeps_a_quoted_value(
+    tmp_path: Path,
+) -> None:
+    doc = (
+        "```python\n"
+        f'{PW} = "{_token(16, seed="md")}"\n'
+        "if this is not python:\n"
+        f"{TOKEN} = get_the_{TOKEN}\n"
+        "```\n"
+    )
+    root = _project(tmp_path / "p", {"README.md": doc})
+
+    assert _secrets(root) == [("SEC_SECRET_PATTERN", "README.md", 2, GUESS)]
+
+
+# --- a literal bound to the name is a value, and stays counted ---------------------------------
+
+
+def test_a_literal_bound_to_a_credential_name_in_the_source_is_counted(tmp_path: Path) -> None:
+    token = _token(24, seed="source")
+    settings = (
+        f'API_{TOKEN.upper()} = "{token}"\n'
+        f'{PW} = "changeme1234"\n\n\n'
+        f'def connect(host, {PW}="hunter2hunter2"):\n'
+        "    return host\n\n\n"
+        f'connect("db", {PW}="hunter2hunter2")\n'
+        f'DB_{PW.upper()}: str = "Winter2024prod"\n'
+    )
+    root = _project(tmp_path / "p", {"src/pkg/settings.py": settings})
+
+    assert _secrets(root) == [
+        ("SEC_SECRET_PATTERN", "src/pkg/settings.py", line, GUESS) for line in (1, 2, 5, 9)
+    ]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"{v}" if DEBUG else os.environ["K"]',
+        'FROM_THE_ENVIRONMENT if PROD else "{v}"',
+        '"{v}".encode()',
+        'SecretStr("{v}")',
+    ],
+)
+def test_a_literal_in_a_conditional_or_a_call_on_it_is_still_a_value(
+    tmp_path: Path, expression: str
+) -> None:
+    root = _project(
+        tmp_path / "p", {"src/app/settings.py": f"{PW} = {expression.format(v='hunter2hunter2')}\n"}
+    )
+
+    assert _secrets(root) == [("SEC_SECRET_PATTERN", "src/app/settings.py", 1, GUESS)]
+
+
+def test_a_lane_with_a_literal_in_the_source_fails_and_attack_reads_no_ship(
+    tmp_path: Path,
+) -> None:
+    root = _project(
+        tmp_path / "p", {"src/pkg/settings.py": f'API_{TOKEN.upper()} = "{_token(24)}"\n'}
+    )
+
+    record = _lane(root, tmp_path)
+
+    assert record["status"] == lane.FAILED
+    [finding] = [f for f in record["findings"] if f["rule_id"] == "security.SEC_SECRET_PATTERN"]
+    assert (finding["severity"], finding["location"]) == (
+        "blocker",
+        {"file": "src/pkg/settings.py", "line": 1},
+    )
+    out = tmp_path / "attack.json"
+    rc = attack.main(["--root", str(root), "--lane", "code_security", "--format", "json",
+                      "--out", str(out)])  # fmt: skip
+    assert (rc, json.loads(out.read_text(encoding="utf-8"))["decision"]) == (2, "NO_SHIP")
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        # Unquoted values: how these files hold secrets. They read as they always did.
+        ("deploy/.env", f"DB_{PW.upper()}=Zq8vN3xWp4L7Rk2\n"),
+        ("deploy/prod.env", f"DB_{PW.upper()}=Zq8vN3xWp4L7Rk2\n"),
+        ("config.yaml", f"db:\n  {PW}: s3cretPassw0rd99\n"),
+        ("run.sh", f"export API_{TOKEN.upper()}=abcd1234efgh5678\n"),
+        ("setup.cfg", f"[db]\n{PW} = hunter2hunter2\n"),
+        ("docs/notes.txt", f"{API_KEY}: abcd1234efgh5678\n"),
+    ],
+)
+def test_other_file_types_read_unquoted_values_as_before(
+    tmp_path: Path, rel: str, text: str
+) -> None:
+    root = _project(tmp_path / "p", {rel: text})
+
+    found = _secrets(root)
+
+    line = len(text.splitlines())
+    message = API_KEY_GUESS if API_KEY in text else GUESS
+    assert found == [("SEC_SECRET_PATTERN", rel, line, message)]
+
+
+def test_a_random_token_in_a_docstring_or_a_comment_is_counted(tmp_path: Path) -> None:
+    source = (
+        '"""Settings.\n\n'
+        f"Example: {API_KEY}: {_token(24, seed='doc')}\n"
+        '"""\n'
+        f"# {API_KEY}: {_token(24, seed='comment')}\n"
+        "VALUE = 1\n"
+    )
+    root = _project(tmp_path / "p", {"src/app/settings.py": source})
+
+    assert _secrets(root) == [
+        ("SEC_SECRET_PATTERN", "src/app/settings.py", 3, API_KEY_GUESS),
+        ("SEC_SECRET_PATTERN", "src/app/settings.py", 5, API_KEY_GUESS),
+    ]
+
+
+def test_a_value_with_a_digit_inside_another_string_is_counted(tmp_path: Path) -> None:
+    # A configuration template held in a Python string: the value is short but has a digit.
+    source = f'DEFAULT_INI = "[db] {PW} = Winter2024prod"\n'
+    root = _project(tmp_path / "p", {"src/app/defaults.py": source})
+
+    assert _secrets(root) == [("SEC_SECRET_PATTERN", "src/app/defaults.py", 1, GUESS)]
+
+
+def test_a_word_in_a_comment_or_a_string_is_not_a_credential(tmp_path: Path) -> None:
+    source = (
+        f"# {PW} = get_{PW}_from_vault()\n"
+        f'HELP = "{PW}: Annotated text for the prompt"\n'
+        f'"""The {TOKEN}: supersecretvalue is read from the environment."""\n'
+    )
+    root = _project(tmp_path / "p", {"src/app/help.py": source})
+
+    assert _secrets(root) == []
+
+
+def test_a_file_that_does_not_parse_keeps_its_quoted_values_and_says_it_was_not_read(
+    tmp_path: Path,
+) -> None:
+    source = (
+        'print "Python 2"\n'
+        f'{PW} = "hunter2hunter2"\n'
+        f"{TOKEN} = get_{TOKEN}()\n"
+        f"# {API_KEY}: {_token(24, seed='py2')}\n"
+        "eval(raw_input())\n"
+    )
+    root = _project(tmp_path / "p", {"src/legacy/old.py": source})
+
+    hits = security_gate.scan_repo(root)
+
+    assert [(h.rule_id, h.line, h.severity, h.counted) for h in hits] == [
+        ("SEC_FILE_NOT_PARSED", 1, "info", False),
+        ("SEC_SECRET_PATTERN", 2, "error", True),
+        ("SEC_SECRET_PATTERN", 4, "error", True),
+    ]
+    assert "does not parse" in hits[0].message
+    assert "Python 3." in hits[0].suggestion
+
+
+def test_the_parsers_message_is_written_in_ascii(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"src/a.py": "NAME = 1 \u2192 2\n"})
+
+    [hit] = security_gate.scan_repo(root)
+
+    assert hit.rule_id == "SEC_FILE_NOT_PARSED"
+    assert hit.message.isascii(), hit.message
+
+
+def test_a_file_that_is_not_utf8_is_listed_as_not_read(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"src/legacy/latin.py": b"# coding: latin-1\nNAME = '\xe9'\n"})
+
+    hits = security_gate.scan_repo(root)
+
+    assert [(h.rule_id, h.path, h.severity, h.counted) for h in hits] == [
+        ("SEC_FILE_NOT_PARSED", "src/legacy/latin.py", "info", False)
+    ]
+    assert "not UTF-8" in hits[0].message
+
+
+def test_a_file_that_does_not_parse_is_one_minor_finding_and_fails_nothing(
+    tmp_path: Path,
+) -> None:
+    root = _project(
+        tmp_path / "p",
+        {"templates/{{name}}/app.py": "{% if x %}\nimport os\n", "lib/b.py": "def (:\n"},
+    )
+
+    record = _lane(root, tmp_path)
+
+    assert record["status"] == lane.PASSED
+    [finding] = record["findings"]
+    assert (finding["rule_id"], finding["severity"]) == ("security.SEC_FILE_NOT_PARSED", "minor")
+    assert finding["message"].startswith("2 info-level findings")
+    assert security_gate.main(["scan", "--root", str(root), "--fail-on", "low"]) == 0
+
+
+# --- the new guesses are today's guesses, fewer -------------------------------------------------
+
+CORPUS_SHAPES = {
+    "src/a/auth.py": REQUESTS_SHAPES,
+    "src/a/digest.py": HTTPX_SHAPES,
+    "src/a/params.py": TYPER_SHAPES,
+    "tests/test_prompt.py": TYPER_TEST,
+    "src/a/settings.py": (
+        f'API_{TOKEN.upper()} = "{_token(24)}"\n{PW} = "changeme1234"\n'
+        f'# {API_KEY}: {_token(24, seed="c")}\nX = "[db] {PW} = Winter2024prod"\n'
+    ),
+    "src/a/legacy.py": f'print "x"\n{PW} = "hunter2hunter2"\n{TOKEN} = get_{TOKEN}()\n',
+    "docs/auth.md": f"```python\nself.access_{TOKEN} = access_{TOKEN}\n```\n"
+    f"$ export API_{TOKEN.upper()}=abcd1234efgh5678\n",
+    "deploy/.env": f"DB_{PW.upper()}=Zq8vN3xWp4L7Rk2\n",
+    "config.yaml": f"{PW}: s3cretPassw0rd99\n",
+    "run.sh": f"export API_{TOKEN.upper()}=abcd1234efgh5678\n",
+}
+
+
+def test_the_guesses_are_a_subset_of_what_the_line_reading_found(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", CORPUS_SHAPES)
+    before = {
+        (rel, hit.line, hit.message)
+        for rel, text in CORPUS_SHAPES.items()
+        for hit in security_gate._scan_text_patterns(rel, text)
+        if hit.message in {GUESS, API_KEY_GUESS}
+    }
+
+    after = {
+        (path, line, message)
+        for _rule, path, line, message in _secrets(root)
+        if message in {GUESS, API_KEY_GUESS}
+    }
+
+    assert after < before
+    # What stays: the literals, the random comment, the digit in a string, the quoted literal of
+    # the file that does not parse, the console line in the docs and the three config files.
+    assert after == {
+        ("src/a/settings.py", 1, GUESS),
+        ("src/a/settings.py", 2, GUESS),
+        ("src/a/settings.py", 3, API_KEY_GUESS),
+        ("src/a/settings.py", 4, GUESS),
+        ("src/a/legacy.py", 2, GUESS),
+        ("docs/auth.md", 4, GUESS),
+        ("deploy/.env", 1, GUESS),
+        ("config.yaml", 1, GUESS),
+        ("run.sh", 1, GUESS),
+    }
+
+
+def test_the_controls_catch_a_reader_that_takes_a_name_for_a_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path / "p", {"src/pkg/auth.py": REQUESTS_SHAPES})
+    real = credential_values.literal_text
+
+    def takes_names(node: ast.AST) -> str | None:
+        return node.id if isinstance(node, ast.Name) else real(node)
+
+    monkeypatch.setattr(credential_values, "literal_text", takes_names)
+
+    # The mutant reads `self.password = password` as a literal: the negative control sees it.
+    assert ("SEC_SECRET_PATTERN", "src/pkg/auth.py", 10, GUESS) in _secrets(root)
+
+
+def test_the_controls_catch_a_scan_that_stops_guessing_in_configuration_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("deploy/.env", "config.yaml", "run.sh")
+    root = _project(tmp_path / "p", {name: CORPUS_SHAPES[name] for name in names})
+    assert [hit[1] for hit in _secrets(root)] == ["config.yaml", "deploy/.env", "run.sh"]
+    real = security_gate._should_scan_file
+
+    def skips_configuration(path: Path) -> bool:
+        return real(path) and path.suffix not in {".env", ".yaml", ".sh"} and path.name != ".env"
+
+    monkeypatch.setattr(security_gate, "_should_scan_file", skips_configuration)
+
+    # The unquoted values drop with the guess: the positive controls see the loss.
+    assert _secrets(root) == []
+
+
+# --- a credential-named variable bound to a random-looking literal ------------------------------
+
+
+def test_a_random_secret_key_in_settings_is_a_credential_and_attack_reads_no_ship(
+    tmp_path: Path,
+) -> None:
+    # SHIP on main since Q5: the guess never read SECRET_KEY, and the entropy guess is minor.
+    root = _project(tmp_path / "p", {"app/settings.py": f'SECRET_KEY = "{_token(32)}"\n'})
+
+    found = _secrets(root)
+
+    assert found == [
+        (
+            "SEC_SECRET_PATTERN",
+            "app/settings.py",
+            1,
+            "Potential hardcoded credential: a random-looking value bound to SECRET_KEY",
+        )
+    ]
+    out = tmp_path / "attack.json"
+    rc = attack.main(["--root", str(root), "--lane", "code_security", "--format", "json",
+                      "--out", str(out)])  # fmt: skip
+    assert (rc, json.loads(out.read_text(encoding="utf-8"))["decision"]) == (2, "NO_SHIP")
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "name", "line"),
+    [
+        ("app/settings.py", f'SECRET_KEY = "django-insecure-{_token(50, DJANGO)}"\n',
+         "SECRET_KEY", 1),
+        ("app/settings.py", f'SECRET_KEY = os.environ.get("K", "{_token(40)}")\n',
+         "SECRET_KEY", 1),
+        ("app/factory.py", f'app.config["SECRET_KEY"] = "{_token(32)}"\n', "SECRET_KEY", 1),
+        ("app/keys.py", f'PRIVATE_KEY_PEM_B64 = "{_token(40)}"\n', "PRIVATE_KEY_PEM_B64", 1),
+        ("app/aws.py", f'client(\n    access_key="{_token(40)}",\n)\n', "access_key", 2),
+        ("app/oauth.py", f'CLIENT_{SECRET.upper()}: str = "{_token(40)}"\n', "CLIENT_SECRET", 1),
+        ("app/db.py", f'def connect(passwd="{_token(20)}"): ...\n', "passwd", 1),
+        ("app/jwt.py", f'JWT_{SECRET.upper()}_KEY = b"{_token(32)}"\n', "JWT_SECRET_KEY", 1),
+        ("app/pair.py", f'client_id, client_{SECRET} = "app", "{_token(40)}"\n',
+         "client_secret", 1),
+        ("config.yaml", f"oauth:\n  signing_{SECRET}_key: {_token(40)}\n", "signing_secret_key",
+         2),
+        (".env", f'SECRET_KEY="{_token(32)}"\n', "SECRET_KEY", 1),
+        ("deploy/app.env", f"export PRIVATE_KEY={_token(32)}\n", "PRIVATE_KEY", 1),
+        ("config.toml", f'[auth]\nsecret_key = "{_token(32)}"\n', "secret_key", 2),
+        ("setup.cfg", f"[auth]\nprivate_key = {_token(32, HEX)}\n", "private_key", 2),
+        ("config.json", f'{{\n  "client_{SECRET}": "{_token(40)}"\n}}\n', "client_secret", 2),
+        ("deploy.ini", f"[db]\npwd = {_token(24)}\n", "pwd", 2),
+        # The literal behind `or`, a conditional, a lookup's default or a call on it.
+        ("app/settings.py", f'SECRET_KEY = os.environ.get("K") or "{_token(32)}"\n', "SECRET_KEY", 1),
+        ("app/settings.py", f'SECRET_KEY = "{_token(32)}" if DEBUG else os.environ["K"]\n',
+         "SECRET_KEY", 1),
+        ("app/settings.py", f'SECRET_KEY = os.getenv("K", default="{_token(32)}")\n', "SECRET_KEY", 1),
+        ("app/settings.py", f'SECRET_KEY = "{_token(32)}".encode()\n', "SECRET_KEY", 1),
+        ("app/models.py", f'GITHUB_{TOKEN.upper()}_V2: SecretStr = SecretStr("{_token(40)}")\n',
+         "GITHUB_TOKEN_V2", 1),
+        ("app/conf.py", f'CONFIG = {{\n    "SECRET_KEY": "{_token(32)}",\n}}\n', "SECRET_KEY", 2),
+        ("web/config.json", f'{{"apiKey": "{_token(32)}"}}\n', "apiKey", 1),
+        ("deploy/db.env", f"DB_PASS={_token(24)}\n", "DB_PASS", 1),
+        ("manage.py", f'os.environ.setdefault("DJANGO_SECRET_KEY", "{_token(50, DJANGO)}")\n',
+         "DJANGO_SECRET_KEY", 1),
+    ],
+)  # fmt: skip
+def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
+    tmp_path: Path, rel: str, text: str, name: str, line: int
+) -> None:
+    root = _project(tmp_path / "p", {rel: text})
+
+    found = [hit for hit in _secrets(root) if hit[0] == "SEC_SECRET_PATTERN"]
+
+    message = f"Potential hardcoded credential: a random-looking value bound to {name}"
+    assert found == [("SEC_SECRET_PATTERN", rel, line, message)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'SECRET_KEY = os.environ["SECRET_KEY"]\n',
+        'SECRET_KEY = os.environ.get("SECRET_KEY")\n',
+        'SECRET_KEY = os.getenv("SECRET_KEY", "change-me-in-production")\n',
+        'SECRET_KEY_NAME = "SECRET_KEY"\n',
+        'SECRET_KEY = "change-me-in-production"\n',
+        'SECRET_KEY = "not-a-real-key"\n',
+        f'{TOKEN.upper()}_URL = "https://oauth2.example2.com/{TOKEN}"\n',
+        f'{SECRET.upper()}_FILE = "/run/secrets/app_{SECRET}_2"\n',
+        f'{TOKEN.upper()}_SERIALIZER = "myapp.serializers.{TOKEN.title()}Serializer2"\n',
+        f'{PW.upper()}_RESET_TEMPLATE = "templates/emails/reset2.html"\n',
+        f'{TOKEN.upper()}_PATTERN = r"[A-Za-z0-9]{{32,}}"\n',
+        f'{TOKEN}_type = "Bearer"\n',
+        f'max_{TOKEN}s = "{_token(20)}"\n',
+        f'{TOKEN}izer = "{_token(20)}"\n',
+        f'SECRET_KEY = "{_token(12)}"\n',
+        f'bypass_cache = "{_token(20)}"\n',
+        # Words in CamelCase, not a key: a message id bound to a name with `password` in it.
+        f'{PW}_reset_done = "ResetPasswordConfirmationMessage2"\n',
+    ],
+)
+def test_a_lookup_a_name_or_a_word_like_value_is_not_a_credential(
+    tmp_path: Path, text: str
+) -> None:
+    root = _project(tmp_path / "p", {"app/settings.py": text})
+
+    assert _secrets(root) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["SECRET_KEY", f"client_{SECRET}", "private_key", "access_key", f"auth_{TOKEN}", "passwd",
+     "pwd", "DB_PASS", "dbPass", "SMTP_PW", "apiKey", f"GITHUB_{TOKEN.upper()}",
+     f"AWS_{SECRET.upper()}_ACCESS_KEY", "JWT_SECRET_KEY", "signingSecretKey"],
+)  # fmt: skip
+def test_a_credential_name_is_read_and_its_file_is_not_skipped(name: str) -> None:
+    # A file is read for bindings only when its text holds a hint of a credential name: every
+    # name the rule reads must be one, or its file would be skipped unread.
+    assert credential_values.credential_name(name)
+    assert credential_values._NAME_HINT.search(f"{name} = 1")
+
+
+def test_word_like_values_in_configuration_are_not_new_credentials(tmp_path: Path) -> None:
+    files = {
+        "config.yaml": "secret_key: change-me\nprivate_key_path: /etc/app/key.pem\n",
+        ".env": "SECRET_KEY=replace-with-your-own-secret\n",
+        "config.json": '{\n  "secret_key": "",\n  "token_url": "https://example.com/token2"\n}\n',
+    }
+    root = _project(tmp_path / "p", files)
+
+    assert _secrets(root) == []
+
+
+def test_a_random_django_key_in_test_settings_is_counted_with_a_fix_for_tests(
+    tmp_path: Path,
+) -> None:
+    # Policy (2026-12-17): sdetkit cannot tell a dummy random key from a leaked real one, so a
+    # random-looking credential in a test directory is counted; the fix says how to keep it.
+    root = _project(
+        tmp_path / "p",
+        {
+            "tests/settings.py": f'SECRET_KEY = "django-insecure-{_token(50, DJANGO)}"\n',
+            "tests/test_views.py": "def test_view():\n    pass\n",
+        },
+    )
+
+    [hit] = [h for h in security_gate.scan_repo(root) if h.rule_id == "SEC_SECRET_PATTERN"]
+    record = _lane(root, tmp_path)
+
+    assert (hit.path, hit.severity, hit.counted) == ("tests/settings.py", "error", True)
+    assert hit.suggestion == security_gate.RANDOM_IN_TESTS_FIX
+    [finding] = [f for f in record["findings"] if f["rule_id"] == "security.SEC_SECRET_PATTERN"]
+    assert finding["severity"] == "blocker"
+    assert finding["fix"] == security_gate.RANDOM_IN_TESTS_FIX
+    assert "word-like dummy" in finding["fix"]
+    assert "allow-security SEC_SECRET_PATTERN" in finding["fix"]
+    assert record["status"] == lane.FAILED
+
+
+def test_the_finding_names_the_variable_and_never_prints_the_value(tmp_path: Path) -> None:
+    value = _token(32)
+    root = _project(tmp_path / "p", {"app/settings.py": f'SECRET_KEY = "{value}"\n'})
+
+    hits = security_gate.scan_repo(root)
+    record = _lane(root, tmp_path)
+
+    assert all(value not in json.dumps(security_gate.asdict(hit)) for hit in hits)
+    assert value not in json.dumps(record)
+
+
+def test_a_line_the_guess_already_reads_is_reported_once(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"app/settings.py": f'API_{TOKEN.upper()} = "{_token(32)}"\n'})
+
+    assert _secrets(root) == [("SEC_SECRET_PATTERN", "app/settings.py", 1, GUESS)]
+
+
+def test_an_allow_comment_still_covers_a_random_secret_key(tmp_path: Path) -> None:
+    source = f'SECRET_KEY = "{_token(32)}"  # sdetkit: allow-security SEC_SECRET_PATTERN\n'
+    root = _project(tmp_path / "p", {"app/settings.py": source})
+
+    assert _secrets(root) == []
+
+
+def test_a_uuid_secret_reads_random(tmp_path: Path) -> None:
+    key = str(uuid.UUID(int=random.Random(5).getrandbits(128), version=4))
+    root = _project(tmp_path / "p", {"app/heroku.py": f'HEROKU_SECRET_KEY = "{key}"\n'})
+
+    assert [hit[0] for hit in _secrets(root)] == ["SEC_SECRET_PATTERN"]

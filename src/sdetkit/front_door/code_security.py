@@ -6,7 +6,9 @@ finding per rule, with a count, so hundreds of them do not bury the rest. Four w
 code smells, not risks a change ships, and are minor the same way (Q5): an empty `except`, a
 write to an absolute path, a path join with an input-like name and a high-entropy literal (the
 scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, an error).
-By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
+A finding the scan lists and does not count (`counted: false`: a test fixture key, a made-up
+credential in a test or docs file, a .py file that does not parse) is minor the same way,
+whatever its level. By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 """
 
 from __future__ import annotations
@@ -50,8 +52,10 @@ def _location(item: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _fix(item: Mapping[str, Any]) -> str:
+    # A credential's own fix when the scan gives one (one in a test or docs file says how to
+    # keep a value the tests made up); otherwise remove, rotate and load it.
     if str(item.get("rule_id")) == "SEC_SECRET_PATTERN":
-        return _SECRET_FIX
+        return str(item.get("suggestion") or _SECRET_FIX)
     return str(item.get("suggestion") or "Fix what the scan reports, then run the verify command.")
 
 
@@ -60,7 +64,12 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     minor: dict[str, list[Mapping[str, Any]]] = {}
     for item in items:
         severity = _SEVERITY.get(str(item.get("severity")).lower())
-        if severity is None or (severity == "major" and str(item.get("rule_id")) in _SMELLS):
+        listed = item.get("counted") is False  # listed by the scan, not counted
+        if (
+            severity is None
+            or listed
+            or (severity == "major" and str(item.get("rule_id")) in _SMELLS)
+        ):
             minor.setdefault(str(item.get("rule_id") or "info"), []).append(item)
             continue
         location = _location(item)

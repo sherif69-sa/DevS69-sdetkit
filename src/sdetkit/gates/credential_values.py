@@ -1,0 +1,630 @@
+"""What a credential value looks like, and where code and configuration bind a name to one.
+
+The security scan finds credentials two ways. A fixed shape (an AWS key, a GitHub token, a PEM
+private key) is a key wherever it is. A name (`password = ...`, `API_TOKEN=...`) is a guess,
+and this module reads what the guess found:
+
+- In Python (a .py file, or a python block of a Markdown file) a name is bound to a value by an
+  assignment, an annotated assignment with a value, a keyword argument or a parameter default.
+  Only a string literal is a value there: a name, a call, an attribute, a subscript or a bare
+  annotation is read when the program runs. In a comment or another string, the text after the
+  name is a value when it holds a digit or looks random; in a docstring, when it looks random.
+- In configuration (.env, .yaml, .toml, .ini, .cfg, .json) a key-value line binds its key, and
+  every other text file is read line by line, as before: unquoted values are how a .env file,
+  a shell script or YAML holds a secret.
+- A value looks random when a machine made it (see looks_random): a person's made-up password
+  (`password123`, `CircleOfLife`) does not.
+- Docs (docs_location) and tests (security_gate's TestDirectories) are where values are made
+  up, never a named env file (env_file).
+
+Nothing here runs the code it reads: Python is parsed with `ast` and `tokenize`.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import os
+import re
+import tokenize
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+# --- values ---------------------------------------------------------------------------------
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_HYPHENATED_HEX = re.compile(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)+")
+# sdetkit's slug: lower-case letters and digits in three or more hyphenated parts.
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){2,}")
+_LETTER = re.compile(r"[A-Za-z]")
+_DIGIT = re.compile(r"[0-9]")
+_UPPER = re.compile(r"[A-Z]")
+_LOWER = re.compile(r"[a-z]")
+
+
+def _hyphenated_hex(value: str) -> bool:
+    """Hex digits in hyphenated groups, 16 or more of them, with a digit and a letter."""
+
+    return (
+        _HYPHENATED_HEX.fullmatch(value) is not None
+        and len(value) - value.count("-") >= 16
+        and _DIGIT.search(value) is not None
+        and re.search(r"[a-fA-F]", value) is not None
+    )
+
+
+def _word_slug(value: str) -> bool:
+    """A slug of words: `pypi-wubalubadubdub-deadbeef1234`, `change-me-in-production`."""
+
+    return (
+        len(value) >= 20
+        and _SLUG.fullmatch(value) is not None
+        and sum(1 for part in value.split("-") if part.isalpha() and len(part) >= 4) >= 2
+    )
+
+
+def looks_random(value: str) -> bool:
+    """Whether a value looks made by a machine, not made up by a person: one of its words (the
+    parts between spaces) does.
+
+    A uuid anywhere in a word (`sdk-<uuid>`), or hex in hyphenated groups, is random. Otherwise
+    a word is random when it has 16 or more characters, a letter, and a digit or both cases: a
+    random token of 16 or more base62 or base64 characters almost always has both. Shorter
+    words (`password123`, `CircleOfLife`), words in one case with no digit (`secretpassword`)
+    and a slug with two words of four or more letters (typer's `pypi-...-deadbeef1234`
+    placeholder) are word-like, and so is prose (`Potential hardcoded API key`).
+    """
+
+    return any(_random_word(word) for word in value.split())
+
+
+def _random_word(word: str) -> bool:
+    if _UUID.search(word) or _hyphenated_hex(word):
+        return True
+    if len(word) < 16 or not _LETTER.search(word):
+        return False
+    if not (_DIGIT.search(word) or (_UPPER.search(word) and _LOWER.search(word))):
+        return False
+    return not _word_slug(word)
+
+
+# Characters no key holds: space, template and pattern syntax, quotes.
+_NOT_IN_A_KEY = re.compile(r"[\s{}\[\]<>|\\`'\"]")
+# Capitalized words and numbers, a name or a message id (`ResetPasswordConfirmation2`): random
+# tokens do not read as words.
+_CAPITALIZED_WORDS = re.compile(r"(?:[A-Z][a-z]{2,}|[0-9]{1,4})+")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_LOWER_WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
+
+
+def _a_path_or_a_dotted_name(value: str) -> bool:
+    """`/run/secrets/app_secret_2`, `templates/reset2.html`, `myapp.auth.TokenBackend2`."""
+
+    parts = [part for part in re.split(r"[/.]", value) if part]
+    if len(parts) < 2:
+        return False
+    if not any(looks_random(part) for part in parts):
+        return True
+    names = value.split(".")
+    return (
+        "/" not in value
+        and all(_IDENTIFIER.fullmatch(name) for name in names)
+        and any(_LOWER_WORD.fullmatch(name) for name in names)
+    )
+
+
+def secret_literal(value: str) -> bool:
+    """Whether a literal bound to a credential name is a credential: it looks random, it is one
+    token (no space, template or pattern syntax), and it is no URL, path or dotted name."""
+
+    if "://" in value or _NOT_IN_A_KEY.search(value) or not looks_random(value):
+        return False
+    return not (_CAPITALIZED_WORDS.fullmatch(value) or _a_path_or_a_dotted_name(value))
+
+
+def holds_a_digit(value: str) -> bool:
+    return _DIGIT.search(value) is not None
+
+
+# --- names ----------------------------------------------------------------------------------
+
+# A name is a credential's when one of its words is (or ends in) one of _WORDS, is one of _SHORT,
+# or two words in a row make one of _PAIRS: SECRET_KEY, client_secret, AUTH_TOKEN, apiKey,
+# PRIVATE_KEY, passwd, DB_PASS.
+_WORDS = ("token", "secret", "password", "passwd")
+_SHORT = frozenset({"pwd", "pw", "pass"})
+_PAIRS = ("apikey", "privatekey", "accesskey", "secretkey")
+# A last word that names something about the credential, not the credential: TOKEN_URL,
+# SECRET_KEY_NAME, PASSWORD_RESET_TEMPLATE, TOKEN_TYPE.
+_DESCRIPTORS = frozenset(
+    {
+        "name", "names", "id", "ids", "url", "uri", "urls", "endpoint", "host", "path", "file",
+        "filename", "dir", "type", "header", "field", "env", "var", "prefix", "suffix",
+        "pattern", "regex", "template", "format", "length", "ttl", "expiry", "expires",
+        "timeout", "version", "label", "hint", "help", "prompt", "message", "description",
+        "hasher", "hashers", "validator", "validators", "backend", "serializer", "class",
+        "model", "view", "handler", "hash", "hashes", "digest",
+    }
+)  # fmt: skip
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_PRINTABLE_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,80}")
+
+
+def _words(name: str) -> list[str]:
+    """`AWS_SECRET_ACCESS_KEY` -> aws, secret, access, key; `apiKey` -> api, key."""
+
+    words: list[str] = []
+    for chunk in re.split(r"[^A-Za-z0-9]+", name):
+        words.extend(word.lower() for word in _CAMEL.split(chunk) if word)
+    return words
+
+
+def credential_name(name: str) -> bool:
+    """Whether a variable, keyword or key names a credential (see _WORDS, _SHORT and _PAIRS)."""
+
+    words = _words(name)
+    if not words or words[-1] in _DESCRIPTORS or not _PRINTABLE_NAME.fullmatch(name):
+        return False
+    for index, word in enumerate(words):
+        if word in _SHORT or word.endswith(_WORDS) or word.endswith(_PAIRS):
+            return True
+        if index + 1 < len(words) and word + words[index + 1] in _PAIRS:
+            return True
+    return False
+
+
+# --- where values are made up ---------------------------------------------------------------
+
+DOCS_DIRECTORIES = frozenset({"docs", "doc", "docs_src", "examples"})
+DOCS_SUFFIXES = frozenset({".md", ".rst", ".adoc"})
+
+
+def env_file(rel_path: str) -> bool:
+    """`.env`, `.env.production`, `prod.env`: a file that holds a deployment's settings."""
+
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    return name == ".env" or name.startswith(".env.") or name.endswith(".env")
+
+
+def docs_location(rel_path: str) -> bool:
+    """A .md, .rst or .adoc file, or a file under a docs, doc, docs_src or examples directory
+    (any depth, any case)."""
+
+    parts = rel_path.lower().split("/")
+    return os.path.splitext(parts[-1])[1] in DOCS_SUFFIXES or any(
+        part in DOCS_DIRECTORIES for part in parts[:-1]
+    )
+
+
+# --- Python ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Binding:
+    """A name bound to a literal on one line: `line` counts from 1 in the file."""
+
+    line: int
+    name: str
+    value: str
+
+
+def literal_text(node: ast.AST) -> str | None:
+    """The text of a literal value: a str or bytes constant, or one that `+` or `%` extends
+    (`"abc" + suffix`). A name, call, attribute, subscript or f-string is no literal."""
+
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):
+            return node.value
+        if isinstance(node.value, bytes):
+            return node.value.decode("latin-1")
+        return None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return literal_text(node.left)
+    return None
+
+
+# Calls that hand back the literal they are given: `SecretStr("...")`, `bytes("...", "utf-8")`.
+_WRAPPERS = frozenset({"SecretStr", "SecretBytes", "Secret", "bytes", "str"})
+# Lookups whose second argument is the value used when the key is missing.
+_LOOKUPS = frozenset({"get", "getenv", "setdefault"})
+# Calls that set a key to a value: `os.environ.setdefault("SECRET_KEY", "...")`.
+_SETTERS = frozenset({"setdefault", "putenv"})
+
+
+def _call_name(node: ast.Call) -> str:
+    func = node.func
+    return (
+        func.id
+        if isinstance(func, ast.Name)
+        else func.attr
+        if isinstance(func, ast.Attribute)
+        else ""
+    )
+
+
+def literals(node: ast.AST) -> list[str]:
+    """The literals a value can be: the literal itself (see literal_text), either branch of a
+    conditional, each operand of `or` and `and`, a literal a method is called on
+    (`"...".encode()`) or a wrapper is given (`SecretStr("...")`), and the default of a lookup
+    (`os.getenv(NAME, "...")`, `config.get(KEY, "...")`), the value used when it finds nothing."""
+
+    if isinstance(node, ast.IfExp):
+        return [*literals(node.body), *literals(node.orelse)]
+    if isinstance(node, ast.BoolOp):
+        return [text for value in node.values for text in literals(value)]
+    text = literal_text(node)
+    if text is not None:
+        return [text]
+    if not isinstance(node, ast.Call):
+        return []
+    name = _call_name(node)
+    if isinstance(node.func, ast.Attribute) and literal_text(node.func.value) is not None:
+        return literals(node.func.value)  # "...".encode(), "...".strip()
+    if name in _WRAPPERS and node.args:
+        return literals(node.args[0])
+    if name in _LOOKUPS:
+        defaults = [*node.args[1:2], *(kw.value for kw in node.keywords if kw.arg == "default")]
+        return literals(defaults[0]) if defaults else []
+    return []
+
+
+def _target_name(target: ast.AST) -> str | None:
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    if (
+        isinstance(target, ast.Subscript)
+        and isinstance(target.slice, ast.Constant)
+        and isinstance(target.slice.value, str)
+    ):
+        return target.slice.value  # app.config["SECRET_KEY"] = ...
+    return None
+
+
+def _bound(name: str | None, value: ast.AST, line: int) -> list[Binding]:
+    return [] if name is None else [Binding(line, name, text) for text in literals(value)]
+
+
+def _pairs(target: ast.AST, value: ast.AST) -> list[Binding]:
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+            return [b for t, v in zip(target.elts, value.elts, strict=True) for b in _pairs(t, v)]
+        return []
+    return _bound(_target_name(target), value, getattr(target, "lineno", 0))
+
+
+def python_bindings(tree: ast.AST) -> list[Binding]:
+    """Every name the code binds to a literal (see literals): assignments (to names, attributes
+    and `x["KEY"]`), annotated assignments with a value, keyword arguments, parameter defaults,
+    the string keys of a dict and `os.environ.setdefault(KEY, ...)`. Lines count from 1 in the
+    source the tree was parsed from."""
+
+    found: list[Binding] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    found.extend(_bound(key.value, value, key.lineno))
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                found.extend(_pairs(target, node.value))
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            found.extend(_pairs(node.target, node.value))
+        elif isinstance(node, ast.keyword) and node.arg:
+            found.extend(_bound(node.arg, node.value, node.lineno))
+        elif isinstance(node, ast.Call) and _call_name(node) in _SETTERS and len(node.args) > 1:
+            key = node.args[0]
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                found.extend(_bound(key.value, node.args[1], key.lineno))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            args = node.args
+            positional = [*args.posonlyargs, *args.args]
+            with_defaults = positional[len(positional) - len(args.defaults) :]
+            for arg, default in zip(with_defaults, args.defaults, strict=True):
+                found.extend(_bound(arg.arg, default, arg.lineno))
+            for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+                if kw_default is not None:
+                    found.extend(_bound(arg.arg, kw_default, arg.lineno))
+    return found
+
+
+# A file names a credential only if its text holds one of these (every guess and every name of
+# credential_name does): a file without them is not parsed or walked for bindings.
+_NAME_HINT = re.compile(
+    r"(?i)token|secret|passw|pwd|api[_.\-]*key|private[_.\-]*key|access[_.\-]*key"
+    # `pass` and `pw` as a word of a name (DB_PASS, dbPass, pw:), not Python's `pass`.
+    r"|[_.\-](?:pass|pw)\b|\b(?:pass|pw)[_.\-]|(?-i:[a-z0-9](?:Pass|Pw)\b)"
+    r"|\b(?:pass|pw)[\"']?\s*[:=]"
+)
+
+CODE, STRING, DOCSTRING, COMMENT = "code", "string", "docstring", "comment"
+# Python 3.12 reads an f-string as tokens from FSTRING_START to FSTRING_END, with the code in its
+# braces between them (3.14's t-strings the same way); earlier versions as one STRING token.
+_OPENING = frozenset(
+    int(getattr(tokenize, name)) for name in ("FSTRING_START", "TSTRING_START")
+    if hasattr(tokenize, name)
+)  # fmt: skip
+_CLOSING = frozenset(
+    int(getattr(tokenize, name)) for name in ("FSTRING_END", "TSTRING_END")
+    if hasattr(tokenize, name)
+)  # fmt: skip
+_END = 1 << 30
+
+
+def _docstrings(tree: ast.AST, lines: Sequence[str]) -> set[tuple[int, int]]:
+    """(row, column) where each docstring starts, the column counted in characters."""
+
+    starts: set[tuple[int, int]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        first = node.body[0] if node.body else None
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+        ):
+            row, offset = first.value.lineno, first.value.col_offset  # offset counts bytes
+            text = lines[row - 1] if 0 < row <= len(lines) else ""
+            starts.add((row, len(text.encode("utf-8")[:offset].decode("utf-8", "replace"))))
+    return starts
+
+
+def _spans(source: str, docstrings: set[tuple[int, int]]) -> dict[int, list[tuple[int, int, str]]]:
+    """Per row, the (start, end, kind) columns of the strings and comments; raises when the
+    source does not tokenize."""
+
+    spans: dict[int, list[tuple[int, int, str]]] = {}
+
+    def add(start: tuple[int, int], end: tuple[int, int], kind: str) -> None:
+        (first, first_col), (last, last_col) = start, end
+        for row in range(first, last + 1):
+            spans.setdefault(row, []).append(
+                (first_col if row == first else 0, last_col if row == last else _END, kind)
+            )
+
+    opened: list[tuple[int, int]] = []  # where each open f-string starts (they nest)
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type in _OPENING:
+            opened.append(tok.start)
+        elif tok.type in _CLOSING and opened:
+            start = opened.pop()
+            if not opened:
+                add(start, tok.end, STRING)
+        elif opened:
+            continue  # inside an f-string: read with it
+        elif tok.type == tokenize.COMMENT:
+            add(tok.start, (tok.start[0], _END), COMMENT)
+        elif tok.type == tokenize.STRING:
+            add(tok.start, tok.end, DOCSTRING if tok.start in docstrings else STRING)
+    return spans
+
+
+# Line breaks str.splitlines() counts and Python does not: with one of these, the lines the scan
+# numbers and the lines Python numbers differ, so the file is read line by line, as text.
+_OTHER_LINE_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+class PythonBlock:
+    """Python source in a file: a whole .py file, or a python block of a Markdown file.
+
+    `first` is the file line (from 1) of the block's first row; `code` holds one string per row,
+    with Markdown indentation and REPL prompts removed and REPL output blanked."""
+
+    def __init__(self, first: int, code: list[str], tree: ast.Module | None = None) -> None:
+        self.first = first
+        self.code = code
+        self.source = "\n".join(code) + "\n"
+        self.tree = tree
+        self.parsed = tree is not None
+        if tree is None:
+            try:
+                self.tree = ast.parse(self.source)
+                self.parsed = True
+            except (SyntaxError, ValueError, RecursionError):
+                self.parsed = False
+        self._spans: dict[int, list[tuple[int, int, str]]] | None = None
+        self._read_spans = False
+        self._bindings: dict[int, list[Binding]] | None = None
+
+    def bindings(self) -> dict[int, list[Binding]]:
+        """The literals the block binds, by row."""
+
+        if self._bindings is None:
+            self._bindings = {}
+            if self.tree is not None:
+                for binding in python_bindings(self.tree):
+                    self._bindings.setdefault(binding.line, []).append(binding)
+        return self._bindings
+
+    def spans(self) -> dict[int, list[tuple[int, int, str]]] | None:
+        """The block's strings and comments by row, or None when it does not tokenize."""
+
+        if not self._read_spans:
+            self._read_spans = True
+            if self.tree is not None:
+                try:
+                    self._spans = _spans(self.source, _docstrings(self.tree, self.code))
+                except (tokenize.TokenError, SyntaxError, ValueError):
+                    self._spans = None
+        return self._spans
+
+    def kept(self, row: int, match: re.Match[str], value: str) -> list[str]:
+        """The values a guess on `row` reads (see the module's docstring), none when it reads
+        no value. In code, they are the literals bound to the guessed name."""
+
+        if not self.parsed:
+            # Python that does not parse: no binding can be read, so a quoted value, or one
+            # with a digit or that looks random.
+            keep = bool(match.group("quote")) or holds_a_digit(value) or looks_random(value)
+            return [value] if keep else []
+        spans = self.spans()
+        if spans is None:
+            return [value]  # no reading: the line counts as it always did
+        kind = next(
+            (kind for start, end, kind in spans.get(row, ()) if start <= match.start() < end),
+            CODE,
+        )
+        if kind == CODE:
+            # The literals the row binds to the guessed name (`password` in `self._password`).
+            guessed = _normal(match.string[match.start() : match.start("quote")])
+            return [b.value for b in self.bindings().get(row, ()) if guessed in _normal(b.name)]
+        if kind == DOCSTRING:
+            return [value] if looks_random(value) else []
+        return [value] if holds_a_digit(value) or looks_random(value) else []
+
+
+_FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})[ \t]*\{?\.?(?P<info>[\w+-]*)")
+_PYTHON_INFO = frozenset({"python", "py", "python3", "py3", "pycon"})
+_PROMPT = re.compile(r"^(?:>>>|\.\.\.)(?: |$)")
+
+
+def _markdown_blocks(lines: Sequence[str]) -> list[tuple[int, list[str], set[int]]]:
+    """(first line, code rows, the file lines read as code) for each python block."""
+
+    blocks: list[tuple[int, list[str], set[int]]] = []
+    index = 0
+    while index < len(lines):
+        opening = _FENCE.match(lines[index])
+        if opening is None:
+            index += 1
+            continue
+        fence, indent = opening.group("fence"), len(opening.group("indent"))
+        end = index + 1
+        while end < len(lines) and not (
+            lines[end].strip().startswith(fence[0] * len(fence))
+            and lines[end].strip().strip(fence[0]) == ""
+        ):
+            end += 1
+        if opening.group("info").lower() in _PYTHON_INFO:
+            body = [
+                line[min(indent, len(line) - len(line.lstrip())) :]
+                for line in lines[index + 1 : end]
+            ]
+            repl = any(_PROMPT.match(line) for line in body)
+            code: list[str] = []
+            read: set[int] = set()
+            for offset, line in enumerate(body):
+                prompt = _PROMPT.match(line)
+                if repl and prompt is None:
+                    code.append("")  # REPL output: read as text
+                    continue
+                code.append(line[prompt.end() :] if prompt else line)
+                read.add(index + 2 + offset)
+            blocks.append((index + 2, code, read))
+        index = end + 1
+    return blocks
+
+
+def reads_as_python(rel_path: str) -> bool:
+    return rel_path.endswith(".py")
+
+
+class FileReading:
+    """How the credential guess reads one file: which lines are Python, and what they bind."""
+
+    def __init__(self, rel_path: str, text: str, tree: ast.Module | None = None) -> None:
+        self.rel_path = rel_path
+        self.lines = text.splitlines()
+        self._block_of: dict[int, PythonBlock] = {}
+        self.blocks: list[PythonBlock] = []
+        self.hinted = _NAME_HINT.search(text) is not None
+        if not self.hinted:
+            return  # names no credential: nothing to read
+        if _OTHER_LINE_BREAKS.search(text):
+            return  # read as text
+        if reads_as_python(rel_path):
+            block = PythonBlock(1, self.lines, tree)
+            self._add(block, range(1, len(self.lines) + 1))
+        elif rel_path.lower().endswith(".md"):
+            for first, code, read in _markdown_blocks(self.lines):
+                self._add(PythonBlock(first, code), sorted(read))
+
+    def _add(self, block: PythonBlock, lines: Sequence[int]) -> None:
+        self.blocks.append(block)
+        for line in lines:
+            self._block_of[line] = block
+
+    def kept_values(self, line_no: int, pattern: re.Pattern[str]) -> list[str]:
+        """The values of the guesses `pattern` makes on a line that the reading keeps: every one
+        on a line of text; in Python, the literals the code binds to the name, and the values a
+        comment or string holds (see PythonBlock.kept)."""
+
+        block = self._block_of.get(line_no)
+        if block is None:
+            line = self.lines[line_no - 1]
+            return [_value(line, match) for match in pattern.finditer(line)]
+        row = line_no - block.first + 1
+        code = block.code[row - 1]
+        return [
+            value
+            for match in pattern.finditer(code)
+            for value in block.kept(row, match, _value(code, match))
+        ]
+
+    def bindings(self) -> list[Binding]:
+        """Every name bound to a literal in the file's Python, and every key-value pair of a
+        configuration file, with file lines."""
+
+        found = [
+            Binding(block.first + row - 1, b.name, b.value)
+            for block in self.blocks
+            for row, bound in sorted(block.bindings().items())
+            for b in bound
+        ]
+        if self.hinted and _configuration(self.rel_path):
+            json = self.rel_path.lower().endswith(".json")
+            for line_no, line in enumerate(self.lines, start=1):
+                found.extend(Binding(line_no, key, value) for key, value in _key_values(line, json))
+        return found
+
+
+# Where a value written after a name ends: a space, a quote, or the punctuation of code around it
+# (a call written after the name, `b64encode(userpass).decode()`, holds the value `b64encode`).
+_VALUE_ENDS = frozenset("'\"`()[]{}<>,;")
+
+
+def _value(line: str, match: re.Match[str]) -> str:
+    start = end = match.start("value")
+    while end < len(line) and not line[end].isspace() and line[end] not in _VALUE_ENDS:
+        end += 1
+    return line[start:end]
+
+
+def _normal(name: str) -> str:
+    """A name as the guess compares it: lower case, without `_`, `-`, spaces, `:` or `=`."""
+
+    return re.sub(r"[\s:=_\-]", "", name).lower()
+
+
+# --- configuration ---------------------------------------------------------------------------
+
+CONFIGURATION_SUFFIXES = frozenset({".env", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".json"})
+_KEY_VALUE = re.compile(
+    r"""^\s*(?:export\s+|-\s+)?(?P<q>["']?)(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,99})(?P=q)"""
+    r"""\s*[:=]\s*(?P<rest>.*)$"""
+)
+_JSON_PAIR = re.compile(r'"(?P<key>[^"\\\n]{1,100})"\s*:\s*"(?P<value>[^"\\\n]{0,2000})"')
+
+
+def _configuration(rel_path: str) -> bool:
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    return env_file(name) or os.path.splitext(name)[1] in CONFIGURATION_SUFFIXES
+
+
+def _key_values(line: str, json: bool) -> list[tuple[str, str]]:
+    """The key-value pairs of a configuration line: `KEY=value`, `export KEY="value"`,
+    `key: value` (YAML, list items too), `key = "value"` (TOML, INI) or `"key": "value"`."""
+
+    if json:
+        return [(m.group("key"), m.group("value")) for m in _JSON_PAIR.finditer(line)]
+    match = _KEY_VALUE.match(line)
+    if match is None:
+        return []
+    rest = match.group("rest").strip()
+    if rest[:1] in {'"', "'"}:
+        closing = rest.find(rest[0], 1)
+        return [(match.group("key"), rest[1:closing])] if closing > 0 else []
+    words = rest.split()
+    return [(match.group("key"), words[0])] if words else []

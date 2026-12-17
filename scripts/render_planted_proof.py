@@ -25,6 +25,8 @@ PROBLEMS = {
     "lint_error": "A lint error",
     "type_error": "A type error",
     "secret_in_a_file": "A credential in a source file",
+    "credential_literal_in_source": "A random token bound to a credential name in the source",
+    "secret_key_in_settings": "A random secret key in the settings",
     "dangerous_call": "A dangerous call (a shell command, eval)",
     "vulnerable_pin": "A dependency pinned to a vulnerable version",
     "look_alike_package": "A look-alike (typosquatted) package",

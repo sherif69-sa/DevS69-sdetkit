@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tests.planted_matrix import _AWS_KEY, Defect, _remove, _write
+from tests.planted_matrix import _AWS_KEY, _RANDOM_KEY, Defect, _remove, _write
 
 _COMMUNITY = ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE")
 
@@ -44,6 +44,11 @@ _NO_DEPS_LANE = "the dependencies lane does not read {files}"
 # A documented Go typosquat (of github.com/boltdb/bolt), built at run time.
 _GO_LOOK_ALIKE = "/".join(("github.com", "boltdb-go", "bolt"))
 _INSTALL = "the install lane installs Python and npm packages and packages Rust crates only"
+_SOURCE_GAP = (
+    "the name-based credential guess reads Python, configuration and text files; in {language} "
+    "source it finds a credential with a fixed shape only"
+)
+_SECRET = "sec" + "ret_key"
 
 
 @dataclass(frozen=True)
@@ -102,7 +107,7 @@ GO = Matrix(
     base=_go_base,
     tools={lane_id: ("go",) for lane_id in ("project_checks", "test_integrity", "test_strength",
                                             "flakiness")},
-    caught_at_least=15,
+    caught_at_least=16,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "add_test.go", _GO_TEST.replace("!= 4", "!= 5")),
@@ -121,6 +126,11 @@ GO = Matrix(
                rule_prefix="gate_fast.tests:go"),
         Defect("secret_in_a_file", "code security", "code_security",
                lambda r: _write(r, "config.go", f'package planted\n\nconst key = "{_AWS_KEY}"\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("credential_literal_in_source", "code security", "code_security",
+             _SOURCE_GAP.format(language="Go")),
+        Defect("secret_key_in_settings", "code security", "code_security",
+               lambda r: _write(r, "config.yaml", f"server:\n  {_SECRET}: {_RANDOM_KEY}\n"),
                rule_prefix="security.SEC_SECRET_PATTERN"),
         Defect("dangerous_call", "code security", "code_security",
                lambda r: _write(r, "run.go", 'package planted\n\nimport "os/exec"\n\n'
@@ -222,7 +232,7 @@ RUST = Matrix(
     base=_rust_base,
     tools={lane_id: ("cargo",)
            for lane_id in ("project_checks", "test_integrity", "test_strength", "install")},
-    caught_at_least=17,
+    caught_at_least=18,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
@@ -242,6 +252,11 @@ RUST = Matrix(
                rule_prefix="gate_fast.tests:rust"),
         Defect("secret_in_a_file", "code security", "code_security",
                lambda r: _write(r, "src/config.rs", f'pub const KEY: &str = "{_AWS_KEY}";\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("credential_literal_in_source", "code security", "code_security",
+             _SOURCE_GAP.format(language="Rust")),
+        Defect("secret_key_in_settings", "code security", "code_security",
+               lambda r: _write(r, "config.toml", f'[server]\n{_SECRET} = "{_RANDOM_KEY}"\n'),
                rule_prefix="security.SEC_SECRET_PATTERN"),
         Defect("dangerous_call", "code security", "code_security",
                lambda r: _write(r, "src/run.rs", "use std::process::Command;\n\n"
@@ -415,7 +430,7 @@ JAVA = Matrix(
     tools={lane_id: ("mvn", "java") for lane_id in
            ("project_checks", "test_integrity", "test_strength", "flakiness")},
     network=frozenset({"project_checks", "test_integrity", "test_strength", "flakiness"}),
-    caught_at_least=16,
+    caught_at_least=17,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace("assertEquals(4,", "assertEquals(5,")),
@@ -433,6 +448,13 @@ JAVA = Matrix(
         Defect("secret_in_a_file", "code security", "code_security",
                lambda r: _write(r, "src/main/java/planted/Config.java",
                                 f'package planted;\n\nfinal class Config {{\n    static final String KEY = "{_AWS_KEY}";\n}}\n'),
+               rule_prefix="security.SEC_SECRET_PATTERN"),
+        _gap("credential_literal_in_source", "code security", "code_security",
+             _SOURCE_GAP.format(language="Java")),
+        # Spring Boot's settings file, with a random signing key.
+        Defect("secret_key_in_settings", "code security", "code_security",
+               lambda r: _write(r, "src/main/resources/application.yml",
+                                f"jwt:\n  {_SECRET.replace('_', '-')}: {_RANDOM_KEY}\n"),
                rule_prefix="security.SEC_SECRET_PATTERN"),
         Defect("dangerous_call", "code security", "code_security",
                lambda r: _write(r, "src/main/java/planted/Run.java",
