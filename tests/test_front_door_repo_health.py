@@ -2,8 +2,11 @@
 
 It runs `doctor --checkup --ci --deps --clean-tree --release` on the project and reads its
 report. Each failed check is a finding, at doctor's own severity (high a blocker, medium major,
-low minor), except an uncommitted working tree, which is major at most: the front door often
-runs mid-change. By plan 3.3, a blocker fails the lane and a major finding makes it `review`.
+low minor), with three caps: an uncommitted working tree is major at most, since the front door
+often runs mid-change; a CI that lacks a linter or a security scanner, and missing governance
+files, are minor at most, since a healthy project whose CI runs its tests is no reason to stop
+a change; no CI at all is major at most. By plan 3.3, a blocker fails the lane and a major
+finding makes it `review`.
 """
 
 from __future__ import annotations
@@ -21,19 +24,31 @@ from sdetkit.repo_model import build_repo_model
 GIT = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
 
 
-def _project(root: Path, *, ci: bool, commit: bool = True) -> Path:
+# A CI that tests, lints and scans; and one that runs the project's tests and nothing else.
+FULL_CI = ("python -m pytest", "ruff check .", "pip-audit")
+TESTS_ONLY_CI = ("python -m pytest -q",)
+GOVERNANCE = ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE")
+
+
+def _project(
+    root: Path,
+    *,
+    ci: tuple[str, ...] | None = FULL_CI,
+    governance: tuple[str, ...] = GOVERNANCE,
+    commit: bool = True,
+) -> Path:
     (root / "tests").mkdir(parents=True)
     (root / "tests" / "test_math.py").write_text(
         "def test_add():\n    assert 1 + 1 == 2\n", encoding="utf-8"
     )
-    for name in ("SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE"):
+    for name in governance:
         (root / name).write_text(f"# {name}\n", encoding="utf-8")
-    if ci:
+    if ci is not None:
         workflows = root / ".github" / "workflows"
         workflows.mkdir(parents=True)
+        steps = "".join(f"      - run: {step}\n" for step in ci)
         (workflows / "ci.yml").write_text(
-            "on: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: python -m pytest\n      - run: ruff check .\n      - run: pip-audit\n",
+            "on: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n" + steps,
             encoding="utf-8",
         )
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -60,7 +75,7 @@ def test_it_is_registered_as_repo_health() -> None:
 
 
 def test_a_healthy_committed_project_reads_passed(tmp_path: Path) -> None:
-    root = _project(tmp_path / "project", ci=True)
+    root = _project(tmp_path / "project")
 
     record = _run(root, tmp_path)
 
@@ -69,21 +84,56 @@ def test_a_healthy_committed_project_reads_passed(tmp_path: Path) -> None:
     assert record["tool_runs"][0]["command"][2:4] == ["sdetkit", "doctor"]
 
 
-def test_missing_ci_is_a_blocker_and_fails_the_lane(tmp_path: Path) -> None:
-    root = _project(tmp_path / "project", ci=False)
+def test_no_ci_at_all_is_a_review_point_not_a_blocker(tmp_path: Path) -> None:
+    # Nothing runs the tests before a merge: a person should look, but the change itself is
+    # not broken (Q5).
+    root = _project(tmp_path / "project", ci=None)
 
     record = _run(root, tmp_path)
 
     assert lane.validate_lane(record, project_root=root) == []
-    assert record["status"] == lane.FAILED
+    assert record["status"] == lane.LANE_REVIEW
     finding = next(f for f in record["findings"] if f["rule_id"] == "doctor.ci_workflows")
-    assert finding["severity"] == "blocker"
-    assert "workflow group" in finding["evidence"]
+    assert finding["severity"] == "major"
+    assert "workflow group: ci" in finding["evidence"]
+    assert finding["fix"] == "Add minimal CI workflow"
     assert finding["verify"].startswith("python -m sdetkit doctor --checkup")
 
 
+def test_ci_that_runs_only_the_tests_is_a_minor_point_and_the_lane_passes(tmp_path: Path) -> None:
+    # click, google/uuid and commander run their tests in CI and no linter or scanner that
+    # doctor knows; they read NO_SHIP before Q5.
+    root = _project(tmp_path / "project", ci=TESTS_ONLY_CI)
+
+    record = _run(root, tmp_path)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    finding = next(f for f in record["findings"] if f["rule_id"] == "doctor.ci_workflows")
+    assert finding["severity"] == "minor"
+    assert "quality, security" in finding["message"]
+    # The project has CI: the fix names what it lacks, not "add a CI workflow".
+    assert "minimal CI" not in finding["fix"]
+    assert "linter" in finding["fix"]
+    assert record["status"] == lane.PASSED, record["findings"]
+
+
+def test_missing_governance_files_are_a_minor_point_and_the_lane_passes(tmp_path: Path) -> None:
+    # commander has SECURITY.md and LICENSE, and no CODE_OF_CONDUCT.md.
+    root = _project(tmp_path / "project", governance=("SECURITY.md", "LICENSE"))
+
+    record = _run(root, tmp_path)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    finding = next(f for f in record["findings"] if f["rule_id"] == "doctor.security_files")
+    assert finding["severity"] == "minor"
+    assert "CONTRIBUTING.md, CODE_OF_CONDUCT.md" in finding["message"]
+    # The fix names a file that is missing, not the first of the list.
+    assert finding["fix"] == "Add CONTRIBUTING.md"
+    assert record["status"] == lane.PASSED, record["findings"]
+
+
 def test_an_uncommitted_tree_is_a_review_point_not_a_blocker(tmp_path: Path) -> None:
-    root = _project(tmp_path / "project", ci=True, commit=False)
+    root = _project(tmp_path / "project", commit=False)
 
     record = _run(root, tmp_path)
 
@@ -95,7 +145,7 @@ def test_an_uncommitted_tree_is_a_review_point_not_a_blocker(tmp_path: Path) -> 
 def test_doctor_that_writes_no_report_reads_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _project(tmp_path / "project", ci=True)
+    root = _project(tmp_path / "project")
     real = lane.run_tool
     monkeypatch.setattr(
         lane, "run_tool", lambda command, **kwargs: real(["git", "--version"], **kwargs)
@@ -109,7 +159,7 @@ def test_doctor_that_writes_no_report_reads_not_run(
 
 
 def test_both_lanes_run_together(tmp_path: Path) -> None:
-    root = _project(tmp_path / "project", ci=False)
+    root = _project(tmp_path / "project", ci=None)
 
     result = lane.run_lanes(root)
 

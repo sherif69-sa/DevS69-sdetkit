@@ -152,7 +152,7 @@ DEFECTS: tuple[Defect, ...] = (
     ),
     Defect(
         "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
-        rule_prefix="doctor.ci_workflows",
+        caught_as=("review",), rule_prefix="doctor.ci_workflows",
     ),
     Defect(
         # strictEqual(x, 4) became ok(x): one assertion still, no comparison.
