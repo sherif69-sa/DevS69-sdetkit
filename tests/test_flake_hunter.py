@@ -562,6 +562,25 @@ def test_a_flaky_marker_that_reruns_a_failing_test_does_not_hide_it(
     assert "hidden_by_rerun" not in result["runs"][0]
 
 
+def test_an_expected_failure_is_not_counted_as_a_hidden_failure(tmp_path: Path) -> None:
+    # A failed report that pytest then reads as an expected failure is no failure: only a
+    # failure a rerun plugin hid is.
+    root = _project(
+        tmp_path,
+        {
+            "test_known.py": "import pytest\n\n\n"
+            "@pytest.mark.xfail(reason='known')\n"
+            "def test_known_bug():\n    raise AssertionError('still broken')\n\n\n"
+            "def test_ok():\n    pass\n",
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "deterministic", result["reasons"]
+    assert all("hidden_by_rerun" not in run for run in result["runs"])
+
+
 def test_a_plugin_that_shuffles_the_tests_in_every_run_makes_the_order_unknown(
     tmp_path: Path,
 ) -> None:
