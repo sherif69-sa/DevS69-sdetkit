@@ -260,6 +260,7 @@ module = [
   "sdetkit.front_door.dependencies",
   "sdetkit.front_door.flakiness",
   "sdetkit.front_door.install",
+  "sdetkit.front_door.install_cargo",
   "sdetkit.front_door.install_npm",
   "sdetkit.front_door.integrity",
   "sdetkit.front_door.project_checks",
