@@ -2,13 +2,17 @@
 
 It runs the scan on the project and reads its findings: an error is a blocker, a warning major,
 and info-level findings (debug prints and the like) one minor finding per rule, with a count.
-By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
+Four warn rules are code smells, not risks a change ships (Q5): an empty `except`, a write to
+an absolute path, a path join with an input-like name and a high-entropy literal are minor too,
+one finding per rule. By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 
 The planted credential is assembled at run time, so this file holds none.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -98,6 +102,15 @@ def test_info_findings_are_one_minor_finding_per_rule(tmp_path: Path) -> None:
     assert record["status"] == lane.PASSED
 
 
+def test_one_info_finding_reads_in_the_singular(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"src/pkg/mod.py": "def f():\n    print(1)\n"})
+
+    record = _run(root, tmp_path)
+
+    [info] = record["findings"]
+    assert info["message"].startswith("1 info-level finding: ")
+
+
 def test_a_scan_that_writes_no_report_reads_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -112,3 +125,81 @@ def test_a_scan_that_writes_no_report_reads_not_run(
     assert record["status"] == lane.LANE_NOT_RUN
     assert "no report" in record["not_run_reason"]
     assert lane.validate_lane(record, project_root=root) == []
+
+
+# One file per code-smell rule, each the shape the scan reports (Q5).
+SMELLS = {
+    "SEC_EMPTY_EXCEPT": "def f(g):\n    try:\n        g()\n    except Exception:\n        pass\n",
+    "SEC_POTENTIAL_UNSAFE_WRITE": "def f():\n    with open('/srv/out.txt', 'w') as h:\n"
+    "        h.write('x')\n",
+    "SEC_POTENTIAL_PATH_TRAVERSAL": "import os\n\n\ndef f(base, filename):\n"
+    "    return os.path.join(base, filename)\n",
+    "SEC_HIGH_ENTROPY_STRING": 'CHECKSUM = "q8Xv2LmZ4pR7tN1kW9bC3yH6"\n',
+}
+
+
+@pytest.mark.parametrize("rule", sorted(SMELLS))
+def test_a_code_smell_is_one_minor_finding_and_the_lane_passes(rule: str, tmp_path: Path) -> None:
+    # Three of a kind, as on a real project: one minor finding with the count, not three majors.
+    body = "\n\n".join(SMELLS[rule] for _ in range(3))
+    root = _project(tmp_path / "p", {"lib/mod.py": SMELLS[rule], "lib/more.py": body})
+
+    record = _run(root, tmp_path)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    [finding] = record["findings"]
+    assert finding["rule_id"] == f"security.{rule}"
+    assert finding["severity"] == "minor"
+    assert finding["message"].startswith("4 warn-level findings")
+    assert record["status"] == lane.PASSED
+
+
+def _sri(algorithm: str, data: bytes) -> str:
+    return f"{algorithm}-" + base64.b64encode(hashlib.new(algorithm, data).digest()).decode()
+
+
+def test_lockfile_integrity_values_are_not_secrets(tmp_path: Path) -> None:
+    # commander's package-lock.json gave 216 high-entropy findings, one per `integrity`.
+    sha512 = [_sri("sha512", f"package-{i}".encode()) for i in range(3)]
+    sha1 = _sri("sha1", b"old-package")
+    lock = "".join(
+        f'    "node_modules/p{i}": {{\n      "integrity": "{value}"\n    }},\n'
+        for i, value in enumerate([*sha512, sha1])
+    )
+    root = _project(
+        tmp_path / "p",
+        {
+            "package-lock.json": '{\n  "packages": {\n' + lock + "  }\n}\n",
+            "yarn.lock": f'p0@^1.0.0:\n  version "1.0.0"\n  integrity {sha512[0]}\n',
+            "pnpm-lock.yaml": f"packages:\n  p0@1.0.0:\n    resolution: {{integrity: {sha512[1]}}}\n",
+        },
+    )
+
+    record = _run(root, tmp_path)
+
+    assert record["findings"] == []
+    assert record["status"] == lane.PASSED
+
+
+def test_a_known_vulnerable_pin_stays_a_blocker(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"requirements.txt": "pyyaml==5.3.1\n"})
+
+    record = _run(root, tmp_path)
+
+    finding = next(f for f in record["findings"] if f["rule_id"] == "security.SEC_DEP_VULN")
+    assert finding["severity"] == "blocker"
+    assert record["status"] == lane.FAILED
+
+
+def test_a_warn_rule_that_is_not_a_code_smell_stays_major(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {"lib/digest.py": "import hashlib\n\n\ndef f(b):\n    return hashlib.md5(b)\n"},
+    )
+
+    record = _run(root, tmp_path)
+
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "security.SEC_WEAK_HASH"
+    assert finding["severity"] == "major"
+    assert record["status"] == lane.LANE_REVIEW

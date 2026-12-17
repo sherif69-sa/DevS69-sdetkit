@@ -978,6 +978,23 @@ def _looks_like_hex_digest(token: str) -> bool:
     return re.fullmatch(r"[0-9a-f]+", token) is not None
 
 
+# The base64 length of each digest a Subresource Integrity value names, padding included.
+_SRI_LENGTHS = {"sha1": 28, "sha256": 44, "sha384": 64, "sha512": 88}
+
+
+def _looks_like_sri_digest(token: str) -> bool:
+    """An `integrity` value such as ``sha512-<base64>``: npm, yarn and pnpm lockfiles hold one
+    per package, and HTML pins scripts with them. A digest of a published file, not a secret."""
+
+    algorithm, _, digest = token.partition("-")
+    length = _SRI_LENGTHS.get(algorithm)
+    return (
+        length is not None
+        and len(digest) == length
+        and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", digest) is not None
+    )
+
+
 def _looks_like_boolean_assignment(token: str) -> bool:
     return re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=(?:true|false)", token, re.IGNORECASE) is not None
 
@@ -1288,7 +1305,7 @@ def _scan_text_patterns(
                 continue
             if _looks_like_uuid(token):
                 continue
-            if _looks_like_hex_digest(token):
+            if _looks_like_hex_digest(token) or _looks_like_sri_digest(token):
                 continue
             if _looks_like_boolean_assignment(token) or _looks_like_word_assignment(token):
                 continue
