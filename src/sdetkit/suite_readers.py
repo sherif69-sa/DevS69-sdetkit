@@ -26,6 +26,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from ._toml import loads as _toml_loads
 from .findings import Comparison, Finding, relative_path, source_line
 from .repo_model import TestSuite
 
@@ -125,9 +126,20 @@ _GO_DOWNLOAD = re.compile(
 )
 _CARGO_VERSION = re.compile(r"Cargo \((?P<version>[\d.]+)\)|cargo (?P<v2>[\d.]+)")
 # A flag the CI passes that this toolchain refuses: rustc names it under the error it gives (an
-# unknown or renamed lint, an unknown lint tool). Under a warning it refused nothing.
+# unknown, renamed or removed lint, an unknown lint tool). Under a warning it refused nothing, and
+# rustc names the flag the same way under an error of the code that breaks the lint it sets
+# (`-D clippy::unwrap_used`): only an error about the lint name itself is a refusal.
 _RUST_DIAGNOSTIC = re.compile(r"^(?P<level>error|warning)(?:\[E\d+\])?: (?P<message>.+)$")
 _FROM_COMMAND_LINE = re.compile(r"^\s*= note: requested on the command line with `(?P<flag>[^`]+)`")
+_REFUSED_LINT = re.compile(
+    r"^(?:unknown lint(?: tool)?: |lint `[^`]+` has been (?:renamed|removed))"
+)
+# What cargo and rustc print after the errors: not errors of their own.
+_RUST_SUMMARY = re.compile(r"^(?:aborting due to|could not compile|test failed|build failed)")
+# The tests ran, so the build took every flag: what they printed is about the code.
+_RUST_TESTS_RAN = re.compile(r"^(?:running \d+ tests?$|test result: )", re.M)
+# cargo's usage line, which it prints under an argument it does not take.
+_CARGO_USAGE = re.compile(r"^Usage: cargo ", re.M)
 # Code, or a flag, that only a nightly toolchain takes.
 _NIGHTLY_ONLY = re.compile(
     r"`#!\[feature\]` may not be used on the \w+ release channel|"
@@ -262,7 +274,7 @@ def suite_environment_problem(
             next_command=f"install {exe}, then: {rerun}",
         )
     if suite.ecosystem == "rust":
-        refused = rust_toolchain_refusal(output, suite, rerun=rerun)
+        refused = rust_toolchain_refusal(output, suite, rerun=rerun, root=root)
         if refused is not None:
             return refused
         if _CARGO_TOO_OLD.search(output):
@@ -309,39 +321,103 @@ def suite_environment_problem(
 
 
 def rust_toolchain_refusal(
-    output: str, suite: TestSuite, *, rerun: str = "python -m sdetkit doctor"
+    output: str,
+    suite: TestSuite,
+    *,
+    rerun: str = "python -m sdetkit doctor",
+    root: Path | None = None,
+    cargo_arguments: bool = False,
 ) -> SetupProblem | None:
     """Why a failed Rust run says nothing about the code: this toolchain refused a flag the CI
-    passes (a lint it does not know, under `-D warnings`), or code or a flag that only a nightly
-    toolchain builds (the CI runs it there). The next command gets the CI's toolchain."""
+    passes (a lint name it does not know, under `-D warnings`), code or a flag that only a
+    nightly toolchain builds where the CI builds it on nightly (or the project pins nightly in
+    `root`), or, when the command carries the CI's own arguments (`cargo_arguments`), one that
+    this cargo does not take. The next command gets the CI's toolchain.
 
-    level = message = ""
-    for line in output.splitlines():
-        header = _RUST_DIAGNOSTIC.match(line)
-        if header:
-            level, message = header.group("level"), header.group("message")
-            continue
-        flag = _FROM_COMMAND_LINE.match(line)
-        if flag and level == "error":
-            return SetupProblem(
-                reason=f"this Rust toolchain refuses the CI's flag `{flag.group('flag')}` "
-                f"({message})",
-                next_command=_ci_toolchain(suite, rerun),
-            )
-    if _NIGHTLY_ONLY.search(output):
+    A failure of the code is never one: tests that ran, an error of the code beside a refused
+    flag, and a lint the CI's flag names that the code breaks all fail the check."""
+
+    if _RUST_TESTS_RAN.search(output):
+        return None
+    refused = _refused_lint_flag(output)
+    if refused is not None:
+        flag, message = refused
+        return SetupProblem(
+            reason=f"this Rust toolchain refuses the CI's flag `{flag}` ({message})",
+            next_command=_ci_toolchain(suite, rerun),
+        )
+    if _NIGHTLY_ONLY.search(output) and _built_on_nightly(suite, root):
         return SetupProblem(
             reason="it needs a nightly Rust toolchain: "
             + _first_line_matching(output, _NIGHTLY_ONLY),
             next_command=_ci_toolchain(suite, rerun, "nightly"),
         )
-    unexpected = _CARGO_UNEXPECTED.search(output)
-    if unexpected:
+    unexpected = _CARGO_UNEXPECTED.search(output) if cargo_arguments else None
+    if unexpected and _CARGO_USAGE.search(output):
         argument = unexpected.group("arg") or unexpected.group("old")
         return SetupProblem(
             reason=f"this cargo does not take the CI's argument `{argument}`",
             next_command=_ci_toolchain(suite, rerun),
         )
     return None
+
+
+def _refused_lint_flag(output: str) -> tuple[str, str] | None:
+    """The command-line lint flag rustc refused, and its message, when each error it gave is
+    such a refusal (an unknown, renamed or removed lint or lint tool); None when any error is
+    the code's own, such as a lint the flag sets that the code breaks."""
+
+    errors: list[list[str]] = []  # [message, the flag named under it]
+    current: list[str] | None = None
+    for line in output.splitlines():
+        header = _RUST_DIAGNOSTIC.match(line)
+        if header:
+            message = header.group("message")
+            current = None
+            if header.group("level") == "error" and not _RUST_SUMMARY.match(message):
+                current = [message, ""]
+                errors.append(current)
+            continue
+        flag = _FROM_COMMAND_LINE.match(line)
+        if flag and current is not None and not current[1]:
+            current[1] = flag.group("flag")
+    refused = [(flag, message) for message, flag in errors if flag and _REFUSED_LINT.match(message)]
+    return refused[0] if refused and len(refused) == len(errors) else None
+
+
+def _built_on_nightly(suite: TestSuite, root: Path | None) -> bool:
+    """Whether the CI builds the suite on nightly toolchains only, or the project pins one in a
+    `rust-toolchain` file (rustup's, which a toolchain without rustup does not read). Otherwise
+    code that only nightly builds fails the CI too: the code's problem."""
+
+    toolchains = suite.toolchains
+    if toolchains and all(name.strip().lower().startswith("nightly") for name in toolchains):
+        return True
+    if root is None:
+        return False
+    folder = root / suite.working_directory
+    for parent in (folder, *folder.parents):
+        for name in ("rust-toolchain", "rust-toolchain.toml"):  # rustup: the old name first
+            try:
+                text = (parent / name).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            return _toolchain_file_channel(text).startswith("nightly")
+        if parent == root:
+            break
+    return False
+
+
+def _toolchain_file_channel(text: str) -> str:
+    """The channel a `rust-toolchain(.toml)` file pins: its `[toolchain] channel`, or the old
+    file's one line."""
+
+    try:
+        toolchain = _toml_loads(text).get("toolchain")
+    except ValueError:
+        return text.strip().lower()
+    channel = toolchain.get("channel") if isinstance(toolchain, dict) else None
+    return channel.strip().lower() if isinstance(channel, str) else ""
 
 
 def _ci_toolchain(suite: TestSuite, rerun: str, wanted: str = "") -> str:

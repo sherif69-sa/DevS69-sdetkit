@@ -254,17 +254,18 @@ def _check_step(root: Path, check: CheckScript) -> dict[str, Any]:
     return step
 
 
-def _mark_toolchain_refusal(step: dict[str, Any], check: CheckScript) -> None:
-    """A Rust check that failed on what this toolchain refuses (a flag the CI passes, code only
-    a nightly toolchain builds) checked nothing: NOT_RUN, with the command that gets the CI's
-    toolchain."""
+def _mark_toolchain_refusal(step: dict[str, Any], check: CheckScript, root: Path) -> None:
+    """A Rust check that failed on what this toolchain refuses (a flag or an argument the CI
+    passes, code only a nightly toolchain builds where the CI builds it there) checked nothing:
+    NOT_RUN, with the command that gets the CI's toolchain."""
 
     if step.get("ok") or check.ecosystem != "rust":
         return
     as_suite = TestSuite(check.ecosystem, check.working_directory, (check.command,),
                          env=check.env, env_from=check.env_from, toolchains=check.toolchains)  # fmt: skip
     output = f"{step.get('stdout', '')}\n{step.get('stderr', '')}"
-    refused = rust_toolchain_refusal(output, as_suite, rerun="python -m sdetkit gate fast")
+    refused = rust_toolchain_refusal(output, as_suite, rerun="python -m sdetkit gate fast",
+                                     root=root, cargo_arguments=True)  # fmt: skip
     if refused is not None:
         _mark_environment_problem(step, refused.reason, refused.next_command)
 
@@ -291,9 +292,9 @@ def _run_check(root: Path, check: CheckScript) -> dict[str, Any]:
         if here is None or not any(toolchain_matches(name, *here) for name in check.toolchains):
             retried = _check_step(root, blocking)
             if not retried["ok"]:
-                _mark_toolchain_refusal(retried, blocking)
+                _mark_toolchain_refusal(retried, blocking, root)
                 return retried
-            _mark_toolchain_refusal(step, check)
+            _mark_toolchain_refusal(step, check, root)
             if step.get("environment_problem"):
                 return step
             shown_here = f"{here[0]} {here[1]}" if here else "a version rustc did not name"
@@ -304,7 +305,7 @@ def _run_check(root: Path, check: CheckScript) -> dict[str, Any]:
                 "one does not, so look before shipping"
             )
             return step
-    _mark_toolchain_refusal(step, check)
+    _mark_toolchain_refusal(step, check, root)
     return step
 
 

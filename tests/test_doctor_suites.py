@@ -874,6 +874,111 @@ def test_a_warning_the_ci_denies_is_the_code_s_problem_not_the_toolchain_s(
     assert suite_environment_problem(output, RUST_DENYING, 101, tmp_path) is None
 
 
+# rustc 1.75 when the CI's RUSTFLAGS deny one lint by name (`-D unused_variables`) and the code
+# breaks it: rustc names the flag under the error, as it does under a lint name it refuses.
+CARGO_NAMED_LINT_BROKEN = """error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: requested on the command line with `-D unused-variables`
+
+error: could not compile `probe` (lib) due to previous error
+"""
+# cargo 1.75 with `RUSTFLAGS=-Dwarnings -D no_such_lint`: the flag this rustc refuses, and beside
+# it a warning in the code that fails on any toolchain.
+CARGO_REFUSED_AND_DENIED = """   Compiling probe v0.1.0 (/work/probe)
+error[E0602]: unknown lint: `no_such_lint`
+  |
+  = note: requested on the command line with `-D no_such_lint`
+  = note: `-D unknown-lints` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unknown_lints)]`
+
+error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `-D unused-variables` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+For more information about this error, try `rustc --explain E0602`.
+error: could not compile `probe` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `probe` (lib test) due to 2 previous errors
+"""
+# cargo 1.75: a test of a command-line tool ran and failed, and printed the tool's own error,
+# in the words cargo uses for an argument it does not take.
+CARGO_CLI_TEST_FAILED = """    Finished test [unoptimized + debuginfo] target(s) in 0.43s
+     Running unittests src/lib.rs (target/debug/deps/probe-015e71e9df1b4c12)
+
+running 1 test
+test tests::adds ... FAILED
+
+failures:
+
+---- tests::adds stdout ----
+error: unexpected argument '--colour' found
+thread 'tests::adds' panicked at src/lib.rs:13:9:
+the CLI refused --colour
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::adds
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`
+"""
+
+
+@pytest.mark.parametrize(
+    ("suite", "output"),
+    [
+        (
+            Suite("rust", ".", ("cargo test",), env=(("RUSTFLAGS", "-D unused_variables"),)),
+            CARGO_NAMED_LINT_BROKEN,
+        ),
+        (RUST_DENYING, CARGO_REFUSED_AND_DENIED),
+        (RUST, CARGO_CLI_TEST_FAILED),
+        (Suite("rust", ".", ("cargo test",), toolchains=("stable",)), CARGO_NIGHTLY_ONLY),
+        (RUST, CARGO_NIGHTLY_ONLY),
+    ],
+    ids=[
+        "a-lint-the-flag-names",
+        "an-error-beside-a-refused-flag",
+        "a-test-that-printed-cargo-s-words",
+        "nightly-code-on-a-stable-ci",
+        "nightly-code-on-the-ci-s-default",
+    ],
+)
+def test_a_failure_of_the_code_is_never_read_as_the_toolchain_refusing(
+    tmp_path: Path, suite: Suite, output: str
+) -> None:
+    assert suite_environment_problem(output, suite, 101, tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("rust-toolchain.toml", '[toolchain]\nchannel = "nightly-2026-11-30"\n'),
+        ("rust-toolchain", "nightly\n"),
+    ],
+)
+def test_code_only_a_nightly_toolchain_builds_is_not_run_where_the_project_pins_nightly(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    problem = suite_environment_problem(CARGO_NIGHTLY_ONLY, RUST, 101, tmp_path)
+
+    assert problem is not None
+    assert problem.reason.startswith("it needs a nightly Rust toolchain")
+
+
 def test_the_verify_command_carries_the_flags_the_ci_runs_the_suite_with(tmp_path: Path) -> None:
     [finding] = _read(CARGO_DENIED_WARNING, RUST_DENYING, tmp_path, exit_code=101).findings
 

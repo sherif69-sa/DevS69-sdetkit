@@ -351,6 +351,31 @@ def test_semver_s_ci_carries_its_rustflags_and_its_clippy_denies(tmp_path: Path)
     assert suite.toolchains == ("nightly", "beta", "stable", "1.31.0")
 
 
+@pytest.mark.parametrize(
+    ("jobs", "toolchains"),
+    [
+        ("      - uses: dtolnay/rust-toolchain@nightly\n      - run: cargo test\n", ("nightly",)),
+        (
+            "      - uses: dtolnay/rust-toolchain@nightly\n      - run: cargo test\n"
+            "  default:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n",
+            (),
+        ),
+    ],
+    ids=["nightly-only", "nightly-and-the-default"],
+)
+def test_the_tests_know_the_toolchains_the_ci_runs_them_on_without_rustflags_too(
+    tmp_path: Path, jobs: str, toolchains: tuple[str, ...]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n" + jobs,
+    )
+
+    suite = _suite(tmp_path)
+
+    assert (suite.toolchains, suite.environment) == (toolchains, {})
+
+
 def test_without_the_lints_of_another_toolchain_only_what_blocks_everywhere_is_left(
     tmp_path: Path,
 ) -> None:
@@ -744,6 +769,70 @@ def test_a_flag_this_toolchain_refuses_reads_not_run_not_no_ship(
     assert step["next_command"] == "rustup update && python -m sdetkit gate fast"
 
 
+# What clippy prints when the code breaks a lint the CI names on the command line: rustc names
+# the flag under the error, as it does under a lint name it refuses.
+NAMED_LINT_OUTPUT = """\
+error: used `unwrap()` on an `Option` value
+ --> src/lib.rs:2:5
+  |
+2 |     v.first().unwrap()
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = help: if this value is `None`, it will panic
+  = note: requested on the command line with `-D clippy::unwrap-used`
+
+error: could not compile `app` (lib) due to 1 previous error
+"""
+# What cargo 1.75 printed for an argument of the CI's that it does not take.
+UNEXPECTED_ARGUMENT_OUTPUT = """\
+error: unexpected argument '--no-such-flag' found
+
+Usage: cargo check --all-targets
+
+For more information, try '--help'.
+"""
+
+
+def test_a_lint_the_ci_names_and_the_code_breaks_blocks_and_is_not_read_as_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: dtolnay/rust-toolchain@stable\n"
+        "      - run: cargo clippy -- -D clippy::unwrap_used\n",
+    )
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: NAMED_LINT_OUTPUT if "clippy" in cmd else "",
+    )
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    step = _steps(payload)["lint:rust"]
+    assert step["ok"] is False and "environment_problem" not in step
+
+
+def test_an_argument_of_the_ci_s_this_cargo_does_not_take_reads_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ci(_rust(tmp_path), "cargo clippy --all-targets --no-such-flag -- -D warnings")
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNEXPECTED_ARGUMENT_OUTPUT if "clippy" in cmd else "",
+    )
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+    assert _steps(payload)["lint:rust"]["environment_problem"] == (
+        "this cargo does not take the CI's argument `--no-such-flag`"
+    )
+
+
 def test_a_flag_only_another_toolchain_s_job_passes_and_this_one_refuses_reads_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -808,6 +897,59 @@ def test_on_cargo_the_same_warning_passes_when_the_ci_does_not_deny_it(tmp_path:
 
     assert (code, payload["verdict"]["decision"]) == (0, "SHIP")
     assert _steps(payload)["tests:rust"]["ok"] is True
+
+
+@_NEEDS_CARGO
+def test_on_cargo_a_lint_the_ci_names_and_the_code_breaks_fails_with_its_file_and_line(
+    tmp_path: Path,
+) -> None:
+    root = _rust(tmp_path / "app", _WARNING)
+    _workflow(root, "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D unused_variables\njobs:\n"
+                    "  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    step = _steps(payload)["tests:rust"]
+    assert step["ok"] is False and "environment_problem" not in step
+    assert "src/lib.rs:2:9" in step["stderr"]
+
+
+@_NEEDS_CARGO
+def test_on_cargo_a_test_that_fails_after_printing_cargo_s_words_fails_the_suite(
+    tmp_path: Path,
+) -> None:
+    lib = (
+        "#[test]\nfn refuses_colour() {\n"
+        "    let out = \"error: unexpected argument '--colour' found\";\n"
+        '    println!("{out}");\n    assert!(out.is_empty());\n}\n'
+    )
+    root = _rust(tmp_path / "app", lib)
+    _workflow(root, "name: ci\non: [push]\njobs:\n  test:\n"
+                    "    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    assert "environment_problem" not in _steps(payload)["tests:rust"]
+
+
+@_NEEDS_CARGO
+def test_on_cargo_code_only_a_nightly_toolchain_builds_fails_a_project_built_on_stable(
+    tmp_path: Path,
+) -> None:
+    if "nightly" in subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout:
+        pytest.skip("this toolchain is nightly")
+    root = _rust(tmp_path / "app", "#![feature(test)]\npub fn f() {}\n")
+    _workflow(root, "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                    "    steps:\n      - uses: dtolnay/rust-toolchain@stable\n"
+                    "      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    assert "environment_problem" not in _steps(payload)["tests:rust"]
 
 
 @_NEEDS_CARGO

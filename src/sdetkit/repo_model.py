@@ -578,21 +578,26 @@ def _clippy_check(root: Path, runs: Sequence[CargoRun]) -> CheckScript | None:
 def _with_ci_rustflags(
     suites: tuple[TestSuite, ...], runs: Sequence[CargoRun]
 ) -> tuple[TestSuite, ...]:
-    """Each Rust suite with the RUSTFLAGS of the CI's strictest test run in its folder."""
+    """Each Rust suite with the RUSTFLAGS of the CI's strictest test run in its folder, and the
+    toolchains the CI's test runs there run on (none when one runs on the CI's default)."""
 
     if not runs:
         return suites
-    from .rust_ci import CargoRun
+    from .rust_ci import CargoRun, merged_toolchains
 
-    tests = [run for run in runs if run.subcommand == "test" and run.rustflags]
+    tests = [run for run in runs if run.subcommand == "test"]
     out: list[TestSuite] = []
     for suite in suites:
         mine = [run for run in tests if run.folder == suite.working_directory]
         if suite.ecosystem != "rust" or not mine:
             out.append(suite)
             continue
-        run = max(mine, key=CargoRun.strictness)
-        out.append(replace(suite, env=run.env(), env_from=run.source, toolchains=run.toolchains))
+        suite = replace(suite, toolchains=merged_toolchains(run.toolchains for run in mine))
+        flagged = [run for run in mine if run.rustflags]
+        if flagged:
+            run = max(flagged, key=CargoRun.strictness)
+            suite = replace(suite, env=run.env(), env_from=run.source)
+        out.append(suite)
     return tuple(out)
 
 

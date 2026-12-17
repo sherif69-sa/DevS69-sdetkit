@@ -176,6 +176,18 @@ class CargoRun:
         return ((self.variable, variable_value(self.variable, self.rustflags)),)
 
 
+def merged_toolchains(each: Iterable[tuple[str, ...]]) -> tuple[str, ...]:
+    """The toolchains several runs of the CI run on, in order; none when one of them names
+    none (it runs on the CI's default toolchain, which is not known here)."""
+
+    merged: dict[str, None] = {}
+    for toolchains in each:
+        if not toolchains:
+            return ()
+        merged.update(dict.fromkeys(toolchains))
+    return tuple(merged)
+
+
 def _rustflags(env: Mapping[str, str]) -> tuple[str, tuple[LintFlag, ...]]:
     for name in RUSTFLAGS_VARIABLES:
         if name in env:
