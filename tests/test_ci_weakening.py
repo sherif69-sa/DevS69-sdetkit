@@ -1456,6 +1456,107 @@ def test_a_cd_turned_into_a_working_directory_is_quiet() -> None:
     assert _found(GHA, MONOREPO, after) == []
 
 
+@pytest.mark.parametrize(
+    "step",
+    [
+        "        working-directory: .\n        run: python -m pytest -q\n",
+        "        working-directory: ./\n        run: python -m pytest -q\n",
+        "        working-directory: ${{ github.workspace }}\n        run: python -m pytest -q\n",
+        '        run: cd "$GITHUB_WORKSPACE" && python -m pytest -q\n',
+        "        run: cd ${GITHUB_WORKSPACE}/ && python -m pytest -q\n",
+    ],
+)
+def test_the_folder_ci_starts_in_named_another_way_is_the_same_folder(step: str) -> None:
+    assert _found(GHA, WORKFLOW, _swap(WORKFLOW, TEST_RUN, step)) == []
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "pushd web >/dev/null\nnpm ci\npopd >/dev/null\npython -m pytest -q",
+        "cd web\nnpm ci\ncd -\npython -m pytest -q",
+        "cd web && npm ci && cd ..\npython -m pytest -q",
+    ],
+)
+def test_a_script_that_comes_back_to_its_folder_runs_its_checks_there(script: str) -> None:
+    lines = "".join(f"          {line}\n" for line in script.split("\n"))
+
+    assert _found(GHA, WORKFLOW, _swap(WORKFLOW, TEST_RUN, "        run: |\n" + lines)) == []
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ['"$(git rev-parse --show-toplevel)"', '"$APP_DIR"', "~", "/srv/app", ""],
+)
+def test_a_folder_only_ci_knows_is_never_called_another_folder(folder: str) -> None:
+    script = f"        run: |\n          cd {folder}\n          python -m pytest -q\n"
+
+    assert _found(GHA, WORKFLOW, _swap(WORKFLOW, TEST_RUN, script)) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after"),
+    [
+        (
+            ".gitlab-ci.yml",
+            "test:\n  script:\n    - pytest -q\n",
+            "test:\n  script:\n    - cd $CI_PROJECT_DIR\n    - pytest -q\n",
+        ),
+        (
+            "Jenkinsfile",
+            "node {\n  stage('Test') {\n    sh 'pytest -q'\n  }\n}\n",
+            "node {\n  stage('Test') {\n    dir(\"${env.WORKSPACE}\") {\n"
+            "      sh 'cd $WORKSPACE && pytest -q'\n    }\n  }\n}\n",
+        ),
+    ],
+)
+def test_the_folder_ci_starts_in_is_the_same_folder_in_gitlab_and_jenkins(
+    path: str, before: str, after: str
+) -> None:
+    assert _found(path, before, after) == []
+
+
+def test_folders_named_from_the_workspace_are_still_two_checks() -> None:
+    rooted = _swap(
+        MONOREPO, "working-directory: web", "working-directory: ${{ github.workspace }}/web"
+    )
+    rooted = _swap(rooted, "run: cd api && npm test", 'run: cd "$GITHUB_WORKSPACE/api" && npm test')
+    web_step = _swap(
+        WEB_STEP, "working-directory: web", "working-directory: ${{ github.workspace }}/web"
+    )
+    api_step = _swap(API_STEP, "cd api", 'cd "$GITHUB_WORKSPACE/api"')
+
+    [web] = _evidence(_found(GHA, rooted, _swap(rooted, web_step, "")), "ci_check_removed")
+    [api] = _evidence(_found(GHA, rooted, _swap(rooted, api_step, "")), "ci_check_removed")
+
+    assert web["line"] == 10
+    assert api["line"] == 12
+
+
+def test_a_check_moved_to_another_folder_names_where_it_runs_now() -> None:
+    after = _swap(WORKFLOW, TEST_RUN, "        working-directory: backend\n" + TEST_RUN)
+
+    [evidence] = _evidence(_found(GHA, WORKFLOW, after), "ci_check_removed")
+
+    assert evidence == {
+        "path": GHA,
+        "line": 18,
+        "what": "tests no longer run in . (job test, step Test)",
+        "before": "python -m pytest -q",
+        "after": "python -m pytest -q (in backend)",
+    }
+
+
+def test_a_test_step_pointed_at_other_tests_names_what_it_runs_now() -> None:
+    before = _swap(WORKFLOW, TEST_RUN, "        run: python -m pytest -q tests/integration\n")
+    after = _swap(WORKFLOW, TEST_RUN, "        run: python -m pytest -q tests/smoke\n")
+
+    [evidence] = _evidence(_found(GHA, before, after), "ci_check_removed")
+
+    assert evidence["what"] == "tests no longer run on tests/integration (job test, step Test)"
+    assert evidence["after"] == "python -m pytest -q tests/smoke"
+
+
 ACTIONS_FOR_GITLAB = """\
 name: CI
 on: [pull_request]
@@ -1722,11 +1823,11 @@ def test_a_byte_that_is_not_utf8_reaches_the_finding_as_a_replacement_character(
     [finding] = _found("Makefile", before, after)
 
     assert finding["items"] == [
-        "Makefile:2: tests now ignore failure (|| true); before: pytest -q -k caf�; "
-        "after: pytest -q -k caf� || true"
+        "Makefile:2: tests now ignore failure (|| true); before: pytest -q -k caf\ufffd; "
+        "after: pytest -q -k caf\ufffd || true"
     ]
-    assert finding["evidence"][0]["before"] == "pytest -q -k caf�"
-    assert finding["evidence"][0]["after"] == "pytest -q -k caf� || true"
+    assert finding["evidence"][0]["before"] == "pytest -q -k caf\ufffd"
+    assert finding["evidence"][0]["after"] == "pytest -q -k caf\ufffd || true"
 
 
 def test_each_rule_reports_under_its_own_code_in_a_fixed_order() -> None:

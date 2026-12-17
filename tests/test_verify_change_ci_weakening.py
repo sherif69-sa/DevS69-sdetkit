@@ -276,7 +276,7 @@ def test_a_weakened_line_that_is_not_utf8_still_reads_review_with_its_report(
     [finding] = [f for f in report["findings"] if f["code"] == "ci_failure_ignored"]  # type: ignore[attr-defined]
     assert finding["items"] == [
         "Makefile:2: tests now ignore failure (|| true); before: python -m pytest -q -k "
-        "caf�; after: python -m pytest -q -k caf� || true"
+        "caf\ufffd; after: python -m pytest -q -k caf\ufffd || true"
     ]
     markdown = (tmp_path / "out" / "change-verification.md").read_text(encoding="utf-8")
     assert "Makefile:2: tests now ignore failure (|| true)" in markdown

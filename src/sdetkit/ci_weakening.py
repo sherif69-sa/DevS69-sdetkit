@@ -1339,16 +1339,54 @@ class _Hit(NamedTuple):
     directory: str = ""
 
 
+# The folder CI starts in, by the name each CI gives it: GitHub's workspace, GitLab's project
+# folder, Jenkins' workspace.
+_WORKSPACE = re.compile(
+    r"(?:\$\{\{\s*github\.workspace\s*\}\}|\$\{env\.WORKSPACE\}"
+    r"|\$(?:GITHUB_WORKSPACE|CI_PROJECT_DIR|WORKSPACE)(?![A-Za-z0-9_])"
+    r"|\$\{(?:GITHUB_WORKSPACE|CI_PROJECT_DIR|WORKSPACE)\})(?=/|$)"
+)
+# A folder named from there (`$GITHUB_WORKSPACE/web`), not from where a script started.
+_ROOT = "//"
+# A folder only CI knows when it runs (`$OLDPWD` before any `cd`, a stack that is empty).
+_SOMEWHERE = "$PWD"
+
+
+def _unknown(folder: str) -> bool:
+    """Whether `folder` is one only CI knows: named by a variable or a command, from the root
+    of the machine or from the home folder. It may be any folder."""
+
+    return (
+        "$" in folder
+        or "`" in folder
+        or (folder.startswith(("/", "~")) and not folder.startswith(_ROOT))
+    )
+
+
 def _join(base: str, path: str) -> str:
-    """The folder `cd path` goes to from `base` ("" for the folder the script started in); a
-    folder named by a variable or from the root stays as it is written."""
+    """The folder `cd path` goes to from `base` ("" for the folder the script started in). The
+    folder CI starts in, by its variable, is `//`; a folder only CI knows stays as it is
+    written, and so does one joined to it."""
 
     if not path:
         return base
-    if path.startswith(("/", "~", "$")) or "${{" in path:
+    root = _WORKSPACE.match(path)
+    if root:
+        base, path = _ROOT, path[root.end() :].lstrip("/") or "."
+    elif path.startswith(_ROOT) or _unknown(path):
         return path
+    if _unknown(base):
+        return f"{base}/{path}"
     joined = posixpath.normpath(posixpath.join(base or ".", path))
     return "" if joined == "." else joined
+
+
+def _folder(base: str, path: str) -> str:
+    """The folder of the repository a command runs in: `path` (where its script went) from
+    `base` (where the script started); "" for where the file's commands start."""
+
+    joined = _join(_join("", base), path)
+    return joined[len(_ROOT) :] if joined.startswith(_ROOT) else joined
 
 
 class _Shell:
@@ -1374,6 +1412,8 @@ class _Shell:
         self.operators = operators
         self.unset_line = 0  # where `set +e` switched errexit off
         self.directory = ""  # where the script's `cd`s went
+        self.previous = _SOMEWHERE  # where `cd -` goes
+        self.stack: list[str] = []  # what `pushd` kept for `popd`
         self.guarded = 0  # inside the test of an `if` or a loop
         self.tail: _AndOr | None = None
         self.hits: list[_Hit] = []
@@ -1462,13 +1502,15 @@ class _Shell:
         for test in command.tests:
             self.walk(test, False, ())
         self.guarded -= 1
-        saved = (self.errexit, self.pipefail, self.unset_line, self.directory)
+        saved = (self.errexit, self.pipefail, self.unset_line, self.directory, self.previous)
+        stack = list(self.stack)
         for body in command.bodies:
             # The body's last command gives the compound its status, which the script reads
             # the way it reads a plain command there.
             self.walk(body, True, causes)
         if command.kind == "subshell":
-            self.errexit, self.pipefail, self.unset_line, self.directory = saved
+            self.errexit, self.pipefail, self.unset_line, self.directory, self.previous = saved
+            self.stack = stack
 
     def simple(self, words: Sequence[str], text: str, line: int, causes: _Causes) -> None:
         """Record what the command `words` is: a check, a script of its own, or neither."""
@@ -1500,10 +1542,14 @@ class _Shell:
                 self.hits.append(_Hit(found, text, line, mine, self.directory))
 
     def track(self, words: Sequence[str], line: int) -> None:
-        """Follow `cd`, and in a POSIX shell `set -e`, `set +e` and `set -o pipefail`."""
+        """Follow `cd`, `pushd` and `popd`, and in a POSIX shell `set -e`, `set +e` and
+        `set -o pipefail`."""
 
-        if words[0] in ("cd", "pushd") and len(words) == 2:
-            self.directory = _join(self.directory, words[1])
+        if words[0] in ("cd", "pushd", "popd"):
+            options = [
+                word for word in words[1:] if word == "--" or re.fullmatch(r"-[LPe@]+", word)
+            ]
+            self.move(words[0], [word for word in words[1:] if word not in options])
             return
         if words[0] != "set" or not self.operators:
             return
@@ -1524,6 +1570,28 @@ class _Shell:
                     self.errexit = on
                     self.unset_line = 0 if on else line
                 index += 1
+
+    def move(self, command: str, args: Sequence[str]) -> None:
+        """Where `cd`, `pushd` or `popd` with `args` (options left out) goes. `cd` alone goes
+        home; `cd -` back to where the last move left; `popd` to what `pushd` kept. A move this
+        does not follow (`pushd +1`, `popd` with nothing kept) goes where only CI knows."""
+
+        here = self.directory
+        if command == "popd":
+            self.directory = self.stack.pop() if self.stack and not args else _SOMEWHERE
+        elif command == "pushd" and not args:
+            self.directory = self.stack.pop() if self.stack else _SOMEWHERE
+            self.stack.append(here)
+        elif command == "pushd":
+            self.stack.append(here)
+            self.directory = (
+                _SOMEWHERE if re.fullmatch(r"[+-]\d+", args[0]) else _join(here, args[0])
+            )
+        elif args[:1] == ["-"]:
+            self.directory = self.previous
+        else:
+            self.directory = _join(here, args[0] if args else "~")
+        self.previous = here
 
 
 # --- which commands are checks ----------------------------------------------------------
@@ -3149,7 +3217,7 @@ def _check(
         text=text,
         causes=causes,
         conditions=conditions,
-        directory=_join(where.directory, directory),
+        directory=_folder(where.directory, directory),
     )
 
 
@@ -4503,9 +4571,12 @@ def _group(kind: str) -> str:
 
 
 def _same_place(new: _Check, old: _Check) -> bool:
-    """Whether `new` runs where `old` ran: in the same kind of CI, in the same folder."""
+    """Whether `new` runs where `old` ran: in the same kind of CI, in the same folder. A folder
+    only CI knows (`cd "$DIR"`) may be any, so it is never called another one."""
 
-    return (_group(new.file_kind), new.directory) == (_group(old.file_kind), old.directory)
+    if _group(new.file_kind) != _group(old.file_kind):
+        return False
+    return new.directory == old.directory or _unknown(new.directory) or _unknown(old.directory)
 
 
 def _match(old: _Check, new: _Check) -> int:
@@ -4733,16 +4804,23 @@ def _removed(
         ):
             continue
         subject, _ignores, runs = _SUBJECTS[check.kind]
+        what, after = f"{subject} no longer {runs} ({check.place})", side.gone
+        # The same tool still runs there, in another folder or on other paths: say where.
+        moved = [
+            new
+            for new in loose_new
+            if (new.path, new.container, new.family)
+            == (side.file.path, check.container, check.family)
+        ]
+        if moved and moved[0].directory != check.directory:
+            what = f"{subject} no longer {runs} in {check.directory or '.'} ({check.place})"
+            after = f"{moved[0].text} (in {moved[0].directory or '.'})"
+        elif moved:
+            where = ", ".join(check.scope or ())
+            what = f"{subject} no longer {runs} on {where} ({check.place})"
+            after = moved[0].text
         out.append(
-            _Evidence(
-                CHECK_REMOVED,
-                check.path,
-                check.line,
-                f"{subject} no longer {runs} ({check.place})",
-                check.text,
-                side.gone,
-                check.line,
-            )
+            _Evidence(CHECK_REMOVED, check.path, check.line, what, check.text, after, check.line)
         )
     return out
 
@@ -4898,7 +4976,7 @@ def _utf8(text: str) -> str:
     """`text` as UTF-8 can hold it: git's text keeps a byte that is not UTF-8 as a lone
     surrogate, which the report, written as UTF-8, would refuse."""
 
-    return _SURROGATE.sub("�", text)
+    return _SURROGATE.sub("\ufffd", text)
 
 
 def _findings(evidence: Iterable[_Evidence], verify: str) -> list[JsonObject]:

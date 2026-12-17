@@ -351,6 +351,15 @@ action, an action whose name says it tests or lints, a file GitLab's `include` b
 Jenkins shared library. A Makefile target or a `package.json` script deleted outright is
 left to the CI that calls it: `make test` and `npm test` fail when it is gone.
 
+The folder a check runs in counts: the same command in `web/` and in `api/` is two checks.
+The folder CI starts in is one folder however it is named (`working-directory: .`,
+`${{ github.workspace }}`, `$GITHUB_WORKSPACE`, `$CI_PROJECT_DIR`, `$WORKSPACE`), a script
+that comes back with `cd ..`, `cd -` or `popd` runs its next checks where it started, and a
+folder only CI knows (`cd "$DIR"`, `cd "$(git rev-parse --show-toplevel)"`) is never called
+another one. A check that its step now runs in another folder, or on other test paths, reads
+as removed from where it ran, and the item says where it runs now: whether the old folder or
+paths still hold anything to check is not read.
+
 Each item names the file and the line, with the text before and after the change, and the
 finding says how to fix it and the command that verifies again. There is no option to
 accept such a change: the `REVIEW` stays until the check is restored, or a maintainer
@@ -359,8 +368,8 @@ reviews the change and accepts it.
 Not read: PowerShell and `cmd` scripts (`shell: pwsh`, the default shell of a Windows
 runner, Jenkins' `bat`), what a reusable workflow or a local action runs, GitLab's
 `include`, `workflow: rules` and `!reference`, Jenkins' `try`/`catch` and scripted `if`,
-and how CI calls tox, nox or make (which environments a bare `tox` runs, a target's
-prerequisites).
+a noxfile's `try`/`except` and `if`, and how CI calls tox, nox or make (which environments
+a bare `tox` runs, a target's prerequisites).
 
 ## Without the network
 
