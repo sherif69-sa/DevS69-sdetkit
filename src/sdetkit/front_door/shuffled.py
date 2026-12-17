@@ -12,10 +12,12 @@ flake-hunter reorders pytest runs; Go, Maven and the JavaScript runners can reor
 The first run keeps the runner's order and the others use fixed seeds, so every finding can be
 run again exactly. A test that fails in some runs and not in the others is flaky; one that fails
 in every run, the first included, is a failing test. The first run is what every other order is
-compared with: when it does not finish with test results, the runs stop there. A later run that
-did not get through the suite the first one got through (it timed out, exited non-zero with no
-failing test, or left out tests the first one ran) failed in its order: it is never a clean run.
-Each run is timed, and its command and output are kept under the evidence directory.
+compared with: when it does not finish with a test that ran (every test skipped is none), the
+runs stop there. A later run that did not get through the suite the first one got through (it
+timed out, exited non-zero with no failing test, or left out tests the first one ran) failed in
+its order: it is never a clean run. When not one later run reports a test, the runner refused
+its shuffle options and no order was compared. Each run is timed, and its command and the tail
+of its output are kept under the evidence directory.
 """
 
 from __future__ import annotations
@@ -67,12 +69,25 @@ def first_run_problem(run: Mapping[str, Any]) -> str:
 
     if run.get("timed_out"):
         return f"did not finish within {RUN_TIMEOUT} s"
-    if not run.get("outcomes"):
+    outcomes = run.get("outcomes") or {}
+    if not outcomes:
         return "reported no test result"
     code = run.get("exit_code", 0)
     if code and not _failed(run):
         return f"exited with code {code} and no failing test"
+    if "passed" not in outcomes.values() and not _failed(run):
+        # Every test skipped itself (it needs a database, say): no order of them was run.
+        return "ran no test: every test it reported was skipped"
     return ""
+
+
+def no_other_order_ran(result: ShuffledRuns) -> bool:
+    """Not one run after the first reported a test or ran to the time limit: the runner refused
+    its shuffle options (jest before 29.2 has no --randomize, go before 1.17 no -shuffle), so no
+    order was compared with the first. One such run among others is `unfinished`."""
+
+    later = result.runs[1:]
+    return bool(later) and not any(run.get("outcomes") or run.get("timed_out") for run in later)
 
 
 def shuffle_args(runner: str, seed: int | None) -> list[str]:
@@ -233,7 +248,13 @@ def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
     if not result.runs:
         return []
     first, *later = result.runs
-    expected = set(first.get("outcomes") or {})
+    # A package or file that failed with no failing test (`::<name>`) is no test: a run it did
+    # not fail in leaves it out because that run got through, so it is `classify`'s to read.
+    expected = {
+        test
+        for test, outcome in (first.get("outcomes") or {}).items()
+        if not (test.startswith("::") and outcome == "failed")
+    }
     found: list[tuple[JsonObject, str]] = []
     for run in later:
         if run.get("timed_out"):

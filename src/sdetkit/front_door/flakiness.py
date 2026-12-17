@@ -8,8 +8,10 @@ A suite that fails in every run, as collected too, is a blocker. Runs that do no
 their order while the first one did (stopped at the time limit; with a runner's own shuffle
 also a non-zero exit with no failing test, or tests the first run ran left out) are one major
 finding (`flakiness.does_not_finish`), with the command that replays the first of them. When
-the first run, as collected, does not finish, no other order can be compared with it: the lane
-is `not_run`. It passes only when every planned run finished and passed. A test suite
+the first run, as collected, does not finish (with a runner's own shuffle also when every test
+it reported skipped itself), or not one other order reports a test (the runner refused its
+shuffle options), no order can be compared: the lane is `not_run`. It passes only when every
+planned run finished and passed. A test suite
 flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven,
 Vitest, Jest and node --test (Node 26.1 and later) suites are reordered by their own runner
 instead (shuffled.py), each run one tool run of the lane.
@@ -188,6 +190,16 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
         else:
             why = f"No run finished with test results ({runner}); see the output: {tail}"
         return common.not_run(LANE_ID, ctx, engine, why, setup=as_collected, runs=runs)
+    if shuffled.no_other_order_ran(result):
+        second = result.runs[1]
+        command = shuffled.reproduce(runner, second.get("seed"), "")
+        others = len(result.runs) - 2
+        tail = str(second.get("output_tail") or "").strip()[-400:]
+        why = (f"No run in another order reported a test result ({command} exited with code "
+               f"{second.get('exit_code')}"
+               + (f", and the other {others} orders reported none either" if others else "")
+               + f"), so no order could be compared with run 1; see the output: {tail}")  # fmt: skip
+        return common.not_run(LANE_ID, ctx, engine, why, setup=command, runs=runs)
     finished = result.finished
     flaky, always = shuffled.classify(result)
     findings: list[dict[str, Any]] = []

@@ -393,6 +393,106 @@ def test_a_run_1_that_exits_non_zero_with_no_failing_test_reads_not_run(
     assert len(record["tool_runs"]) == 1
 
 
+def test_a_suite_whose_every_test_was_skipped_is_not_tested(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every test skips itself (it needs a database, say): no test ran in any order, so no order
+    # was checked. Before the runs were tool runs, only the contract kept this from passing.
+    def skips(_seed: int | None) -> Run:
+        return {"outcomes": {".::TestAdd": "skipped"}}
+
+    record = _lane(monkeypatch, go_project, _go_runs(skips))
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    assert record["not_run_reason"].startswith(
+        "Run 1 (go test -count=1 ./..., as collected) ran no test: every test it reported was "
+        "skipped, so no other order could be compared with it; see the output: "
+    )
+    assert record["setup_command"] == "go test -count=1 ./..."
+    assert len(record["tool_runs"]) == 1
+
+
+def test_a_suite_with_skipped_tests_and_one_that_ran_passes(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def some_skip(_seed: int | None) -> Run:
+        return {"outcomes": {".::TestAdd": "passed", ".::TestAgainstTheDatabase": "skipped"}}
+
+    record = _lane(monkeypatch, go_project, _go_runs(some_skip))
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
+
+
+def test_a_package_failure_as_collected_is_no_test_the_other_orders_left_out(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As collected, TestMain's leak check fails after every test passed (`::.`); in the other
+    # orders it does not. Those runs got through every test: the package failure is the finding,
+    # never "a test run 1 ran did not run", whose command would pass.
+    def leaks_as_collected(seed: int | None) -> Run:
+        events = _TESTMAIN_EXIT if seed is None else _CLEAN
+        return {"outcomes": go_tests.read_go_json(_go_json(events), "example.com/planted"),
+                "exit_code": 1 if seed is None else 0}  # fmt: skip
+
+    record = _lane(monkeypatch, go_project, _go_runs(leaks_as_collected))
+
+    assert record["status"] == "review"
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.flaky_test"]
+    assert record["findings"][0]["message"] == "::. failed in 1 of 7 runs"
+    assert record["findings"][0]["location"] == {"command": "go test -count=1 ./..."}
+
+
+def test_a_runner_that_ran_no_test_in_any_other_order_is_not_tested(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The runner refused its shuffle options (jest before 29.2 has no --randomize, go before 1.17
+    # no -shuffle): every other order ends before any test. No order was compared with run 1,
+    # so nothing is known about the tests' order: not tested, and no finding about them.
+    def refuses(seed: int | None) -> Run:
+        if seed is None:
+            return _passing(seed)
+        return {"outcomes": {}, "exit_code": 2,
+                "output_tail": "flag provided but not defined: -shuffle"}  # fmt: skip
+
+    record = _lane(monkeypatch, go_project, _go_runs(refuses))
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    first = shuffled.SEEDS[0]
+    assert record["not_run_reason"] == (
+        f"No run in another order reported a test result (go test -count=1 -shuffle={first} "
+        "./... exited with code 2, and the other 5 orders reported none either), so no order "
+        "could be compared with run 1; see the output: flag provided but not defined: -shuffle"
+    )
+    assert record["setup_command"] == f"go test -count=1 -shuffle={first} ./..."
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        # One order ends before any test result, the others pass: that order is the finding.
+        {shuffled.SEEDS[2]: {"outcomes": {}, "exit_code": 1}},
+        # Every other order exits non-zero with only passing tests (a leak check, TestMain).
+        {seed: {**_passing(seed), "exit_code": 1} for seed in shuffled.SEEDS},
+        # Every other order ends before any test, one of them at the time limit.
+        {seed: {"outcomes": {}, "exit_code": 1, "timed_out": seed == shuffled.SEEDS[0]}
+         for seed in shuffled.SEEDS},
+    ],
+    ids=["one-order-reports-nothing", "every-order-exits-1", "one-of-them-times-out"],
+)  # fmt: skip
+def test_other_orders_that_did_not_get_through_the_suite_still_read_review(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch, later: dict[int, Run]
+) -> None:
+    def runs(seed: int | None) -> Run:
+        return later.get(seed, _passing(seed)) if seed is not None else _passing(seed)
+
+    record = _lane(monkeypatch, go_project, _go_runs(runs))
+
+    assert record["status"] == "review"
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.does_not_finish"]
+
+
 def test_the_order_dependent_pair_still_reads_review(
     go_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
