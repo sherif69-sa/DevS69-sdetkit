@@ -122,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
         bad.extend(root_violations(tracked))
 
     if bad:
-        sys.stderr.write("Repo layout invariant violations:\n" + "\n".join(bad) + "\n")
+        # One line per violation, each naming its entry: doctor --repo (which gate fast runs)
+        # keeps only the first line as its evidence.
+        sys.stderr.write("".join(f"Repo layout invariant violation: {item}\n" for item in bad))
         return 1
     print("ok: repo layout invariants hold")
     return 0

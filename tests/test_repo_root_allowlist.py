@@ -133,6 +133,31 @@ def test_a_listed_entry_that_is_gone_fails_and_is_named(
 
 
 @needs_git
+def test_doctor_repo_names_the_entry_that_is_not_on_the_allowlist(tmp_path: Path) -> None:
+    """doctor --repo, which gate fast runs, keeps the script's first line as its evidence."""
+
+    from sdetkit import doctor
+
+    repo = _repo_like_sdetkit(tmp_path)
+    (repo / "scripts" / "check_repo_layout.py").write_text(
+        SCRIPT.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (repo / "scripts" / "bootstrap.sh").write_text("", encoding="utf-8")
+    (repo / ".pre-commit-config.yaml").write_text(
+        "- id: ruff\n- id: ruff-format\n- id: mypy\n", encoding="utf-8"
+    )
+    (repo / "notes.txt").write_text("scratch\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+
+    evidence, missing = doctor._check_repo_readiness(repo)
+
+    assert missing == ["scripts/check_repo_layout.py:failed"]
+    messages = [item["message"] for item in evidence if item["type"] == "repo_layout"]
+    assert len(messages) == 1
+    assert "not on the root allowlist: notes.txt " in messages[0]
+
+
+@needs_git
 def test_an_untracked_root_file_is_not_counted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
