@@ -272,8 +272,9 @@ def test_the_command_for_a_refused_folder_with_a_space_in_its_path_makes_it_read
 
     setup = _report(root, capsys)["history"]["setup_command"]
     # Run as a shell reads it. git quotes such a folder itself: quoted twice, the command names a
-    # folder that does not exist, and git goes on refusing the repository.
-    subprocess.run(shlex.split(setup), check=True, capture_output=True)
+    # folder that does not exist, and git goes on refusing the repository. It runs outside any
+    # repository: with this test's switch on, git 2.34 refuses `git config` in one.
+    subprocess.run(shlex.split(setup), cwd=tmp_path, check=True, capture_output=True)
     payload = _report(root, capsys)
 
     assert payload["history"]["status"] == "read"
