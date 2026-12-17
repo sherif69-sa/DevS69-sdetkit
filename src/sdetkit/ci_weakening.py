@@ -45,6 +45,7 @@ import warnings
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple, NoReturn
 
@@ -1416,6 +1417,10 @@ class _Shell:
         self.stack: list[str] = []  # what `pushd` kept for `popd`
         self.guarded = 0  # inside the test of an `if` or a loop
         self.tail: _AndOr | None = None
+        # Where the script last reads a status (`$?`) or a pipeline's (`PIPESTATUS`): a
+        # statement before it may have its failure read there.
+        self.reads_status = max(self.source.rfind("$?"), self.source.rfind("${?}"))
+        self.reads_pipe = max(self.source.rfind("PIPESTATUS"), self.source.rfind("pipestatus"))
         self.hits: list[_Hit] = []
         self.opaque: list[str] = []
         tree = _ShellParser(self.source).parse()
@@ -1445,8 +1450,7 @@ class _Shell:
                     and claims
                     and place < width - 1
                     and not self.pipefail
-                    and "PIPESTATUS" not in self.source[statement.end :]
-                    and "pipestatus" not in self.source[statement.end :]
+                    and self.reads_pipe < statement.end
                 ):
                     reader = pipeline.commands[-1]
                     name = (
@@ -1467,8 +1471,7 @@ class _Shell:
                     return ()  # a handler decides: not known
                 shown = _short(_one_line(self.source[handler.start : handler.end]))
                 return ((self.line(handler.start), f"|| {shown}"),)
-        rest = self.source[statement.end :]
-        if final or "$?" in rest or "${?}" in rest:
+        if final or self.reads_status >= statement.end:
             return ()
         if index < len(statement.pipelines) - 1:
             following = statement.pipelines[index + 1]
@@ -3149,7 +3152,7 @@ class _Check:
     # push of it, 0 for neither (a schedule, a manual run). Only a workflow says.
     reach: int = 2
 
-    @property
+    @cached_property
     def scope(self) -> tuple[str, ...] | None:
         return _scope(self.runner, self.args)
 
@@ -4594,6 +4597,19 @@ def _match(old: _Check, new: _Check) -> int:
     return 0  # both name the tests they run, and they are other tests
 
 
+def _identity(check: _Check, same: bool) -> tuple[str, ...]:
+    """What makes two checks the same check outright: the command, its folder, the kind of CI
+    file and, when `same`, its job, target or script."""
+
+    return (
+        check.container if same else "",
+        _group(check.file_kind),
+        check.directory,
+        check.family,
+        *check.key,
+    )
+
+
 def _pair(
     old: list[_Check], new: list[_Check], *, by_container: bool
 ) -> tuple[list[tuple[_Check, _Check]], list[_Check], list[_Check]]:
@@ -4602,17 +4618,31 @@ def _pair(
 
     pairs: list[tuple[_Check, _Check]] = []
     for same in (True, False) if by_container else (False,):
+        taken_old: set[int] = set()
+        taken_new: set[int] = set()
+        # The same command in the same place first, found without comparing every check with
+        # every other: most of a file is what it was, and a file may run thousands of checks.
+        identical: dict[tuple[str, ...], list[int]] = {}
+        for j, after in enumerate(new):
+            identical.setdefault(_identity(after, same), []).append(j)
+        for i, before in enumerate(old):
+            for j in identical.get(_identity(before, same), []):
+                # A check moved to another file is the same check only where it runs as often.
+                if j not in taken_new and (by_container or new[j].reach >= before.reach):
+                    taken_old.add(i)
+                    taken_new.add(j)
+                    pairs.append((before, new[j]))
+                    break
         scored = sorted(
             (-score, i, j)
             for i, before in enumerate(old)
+            if i not in taken_old
             for j, after in enumerate(new)
-            if (not same or after.container == before.container)
-            # A check moved to another file is the same check only where it runs as often.
+            if j not in taken_new
+            and (not same or after.container == before.container)
             and (by_container or after.reach >= before.reach)
             and (score := _match(before, after))
         )
-        taken_old: set[int] = set()
-        taken_new: set[int] = set()
         for _score, i, j in scored:
             if i not in taken_old and j not in taken_new:
                 taken_old.add(i)
@@ -4780,6 +4810,11 @@ def _removed(
                         continue
         return cached
 
+    # The checks the change adds, by file, job (target, script) and tool: where a check that
+    # is gone may run now.
+    added: dict[tuple[str, str, str], list[_Check]] = {}
+    for new in loose_new:
+        added.setdefault((new.path, new.container, new.family), []).append(new)
     out: list[_Evidence] = []
     for check in candidates:
         side = by_path[check.path]
@@ -4806,12 +4841,7 @@ def _removed(
         subject, _ignores, runs = _SUBJECTS[check.kind]
         what, after = f"{subject} no longer {runs} ({check.place})", side.gone
         # The same tool still runs there, in another folder or on other paths: say where.
-        moved = [
-            new
-            for new in loose_new
-            if (new.path, new.container, new.family)
-            == (side.file.path, check.container, check.family)
-        ]
+        moved = added.get((side.file.path, check.container, check.family), [])
         if moved and moved[0].directory != check.directory:
             what = f"{subject} no longer {runs} in {check.directory or '.'} ({check.place})"
             after = f"{moved[0].text} (in {moved[0].directory or '.'})"

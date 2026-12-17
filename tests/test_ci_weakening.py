@@ -1830,6 +1830,29 @@ def test_a_byte_that_is_not_utf8_reaches_the_finding_as_a_replacement_character(
     assert finding["evidence"][0]["after"] == "pytest -q -k caf\ufffd || true"
 
 
+def test_the_checks_a_change_leaves_alone_are_paired_without_comparing_every_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One step of 2,000 test commands, one of them changed: scoring every pair of them took
+    # minutes; the unchanged ones are the same check outright.
+    script = "".join(f"          python -m pytest -q tests/t{i}\n" for i in range(2000))
+    before = _swap(WORKFLOW, TEST_RUN, "        run: |\n" + script)
+    after = _swap(before, "tests/t1000\n", "tests/t1000 || true\n")
+    scored: list[int] = []
+    match = ci_weakening._match
+
+    def counted(old: Any, new: Any) -> int:
+        scored.append(1)
+        return match(old, new)
+
+    monkeypatch.setattr(ci_weakening, "_match", counted)
+
+    [evidence] = _evidence(_found(GHA, before, after), "ci_failure_ignored")
+
+    assert evidence["line"] == 1019
+    assert len(scored) < 10
+
+
 def test_each_rule_reports_under_its_own_code_in_a_fixed_order() -> None:
     after = _swap(WORKFLOW, "  pull_request:\n", "")
     after = _swap(after, LINT_STEP, "")
