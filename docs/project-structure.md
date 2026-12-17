@@ -39,8 +39,8 @@ The repository root should stay reserved for **project-wide entrypoints and poli
 
 ### Keep at the root
 
-- concise entrypoints and policy files such as `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `RELEASE.md`, and `ROADMAP.md`
-- short compatibility pointers such as `ARCHITECTURE.md`, `WORKFLOW.md`, `QUALITY_PLAYBOOK.md`, and `ENTERPRISE_OFFERINGS.md` while existing checks or external links still expect them
+- concise entrypoints and policy files such as `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` and `CHANGELOG.md`
+- short pointers that something still reads at the root: `RELEASE.md` and `QUALITY_PLAYBOOK.md` (`sdetkit readiness`) and `WORKFLOW.md` (old links)
 - package/build configuration such as `pyproject.toml`, `mkdocs.yml` and `uv.lock`
 - top-level workflow runners such as `quality.sh`, `ci.sh` and `security.sh`
 
