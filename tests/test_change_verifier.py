@@ -1120,21 +1120,26 @@ def _fix_uncommitted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[P
     return repo, reports, _git(repo, "status", "--short", "--ignored")
 
 
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["in_the_project", "with_repo_root"])
 def test_a_run_without_out_dir_leaves_the_project_as_it_was_and_says_where_the_reports_are(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elsewhere: bool
 ) -> None:
     repo, reports, before = _fix_uncommitted(tmp_path, monkeypatch)
     summary = tmp_path / "summary.md"
+    # Run from another folder, --repo-root names the project: its folder in the cache is the
+    # one that holds the reports, not the folder the command ran from.
+    where = ("--repo-root", str(repo)) if elsewhere else ()
 
     result = run_cli(
         "verify",
         "change",
         "--working-tree",
+        *where,
         "--python",
         sys.executable,
         "--summary-out",
         str(summary),
-        cwd=repo,
+        cwd=tmp_path if elsewhere else repo,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
