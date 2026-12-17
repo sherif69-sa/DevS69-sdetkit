@@ -342,6 +342,22 @@ def test_a_word_in_a_comment_or_a_string_is_not_a_credential(tmp_path: Path) -> 
     assert _secrets(root) == []
 
 
+def test_an_example_value_with_a_digit_in_a_docstring_is_not_a_credential(tmp_path: Path) -> None:
+    # A docstring documents, and its examples are made up: there only a random-looking value
+    # counts. A comment or another string also keeps a value with a digit.
+    source = (
+        "def connect(host):\n"
+        '    """Connect to the database.\n\n'
+        f"    Example: connect(host, {PW}=hunter2hunter2)\n"
+        '    """\n'
+        "    return host\n"
+    )
+    root = _project(tmp_path / "p", {"src/app/db.py": source})
+
+    assert security_gate._scan_text_patterns("src/app/db.py", source) != []
+    assert _secrets(root) == []
+
+
 def test_a_file_that_does_not_parse_keeps_its_quoted_values_and_says_it_was_not_read(
     tmp_path: Path,
 ) -> None:
@@ -597,6 +613,9 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         'SECRET_KEY = config("SECRET_KEY", default="change-me-in-production")\n',
         'SECRET_KEY = env.str("SECRET_KEY", default="")\n',
         f'{SECRET}_key: str = Field(default="change-me-in-production")\n',
+        # A name that describes the credential, bound to a random-looking value.
+        f'{SECRET.upper()}_KEY_ID = "{uuid.UUID(int=random.Random(7).getrandbits(128))}"\n',
+        f'{TOKEN.upper()}_HASH = "{_token(64, HEX)}"\n',
         # The alphabet a generator draws passwords or tokens from.
         f'{PW.upper()}_CHARS = "{BASE62}"\n',
         f'{TOKEN.upper()}_ALPHABET = "{string.ascii_lowercase + string.digits}"\n',

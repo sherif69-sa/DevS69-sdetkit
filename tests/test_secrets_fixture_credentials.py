@@ -309,6 +309,9 @@ def test_uuids_and_hyphenated_hex_read_random() -> None:
     values = [str(uuid.UUID(int=rng.getrandbits(128), version=4)) for _ in range(1000)]
     values += [f"sdk-{value}" for value in values[:100]] + [v.upper() for v in values[:100]]
     values.append("1f3a" + "-9c2b" * 3)
+    # Hex groups that spell words would read as a slug of words: a uuid is random all the same.
+    values += ["-".join(("deadbeef", "cafe", "4fed", "bead", "0123456789ab")),
+               "-".join(("dead", "beef", "cafe", "1234"))]  # fmt: skip
 
     assert [v for v in values if not credential_values.looks_random(v)] == []
 
