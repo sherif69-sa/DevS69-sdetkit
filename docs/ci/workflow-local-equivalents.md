@@ -120,6 +120,34 @@ diff). Python entries install with `tests/field_corpus/constraints/<name>.txt` a
 `--from-raw --out-dir <artifact>` makes them from a workflow run's artifact. See
 `docs/field-corpus.md`.
 
+The workflow runs weekly, by hand, and on a pull request that changes what decides a verdict:
+
+- the commands: `src/sdetkit/gates/`, `src/sdetkit/front_door/` and `src/sdetkit/doctor*`;
+- what they share to reach a verdict: `src/sdetkit/verdict.py`, `src/sdetkit/lanes.py`,
+  `src/sdetkit/repo_model.py`, `src/sdetkit/suite_readers.py`, `src/sdetkit/tool_readers.py`
+  and `src/sdetkit/lockfiles.py`;
+- the corpus: `scripts/field_corpus.py`, `tests/field_corpus/` and the workflow file.
+
+A newer push to a pull request cancels that pull request's older run, and a newer run started
+by hand cancels the older one on the same branch. No other run cancels the weekly run.
+
+The job `Field corpus` is the one check for a whole run. It fails unless every matrix job
+succeeded: a job that failed, was cancelled or did not run is not a pass. It is not a required
+check, and cannot be one as it is: a pull request outside those paths skips the workflow, a
+skipped workflow reports no check, and a required check that never reports blocks the merge.
+
+On the weekly run only, the job `Report the weekly run in an issue` (the one job with
+`issues: write`) keeps one issue, "Field corpus is red on main":
+
+- **Red, no such issue open:** it opens the issue, with the run's URL and the entries whose job
+  did not succeed.
+- **Red, the issue already open:** it comments on it. It never opens a second.
+- **Green:** it comments on the open issue and closes it; with none open it does nothing.
+
+A run started by hand, or on a pull request, neither opens nor closes the issue. The check and
+the issue read the results of the run's own jobs, so they have no local equivalent;
+`tests/test_field_corpus_workflow.py` runs both scripts with a stand-in for `gh`.
+
 ## `.github/workflows/first-proof.yml`
 
 Local equivalent command:
