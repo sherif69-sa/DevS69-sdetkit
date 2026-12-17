@@ -62,7 +62,7 @@ A value looks random when one of its words has 16 or more characters, a letter, 
 
 **Made-up values in tests and docs.** Tests log in to mock servers with passwords they make up, and docs show placeholder tokens. A guess in a test directory (as above) or a docs location (a `.md`, `.rst` or `.adoc` file, or a file under a `docs`, `doc`, `docs_src` or `examples` directory) whose value is word-like is `SEC_TEST_FIXTURE_CREDENTIAL` at info level: listed, not counted, with the fix "Nothing, if the value was made up for the tests or docs; if it is real, remove it, rotate it, and load it from the environment." A named env file (`.env`, `.env.*`, `*.env`) is never a test or docs location. A random-looking value stays a counted error anywhere; in a test or docs file its fix says how to keep a value the tests made up: replace it with a word-like dummy, or accept it with `# sdetkit: allow-security SEC_SECRET_PATTERN` on its line or an entry in `tools/security_allowlist.json`. An allow comment or allowlist entry made for a guess as `SEC_SECRET_PATTERN` still covers it as `SEC_TEST_FIXTURE_CREDENTIAL`.
 
-What this leaves open: a real password that is word-like (shorter than 16 characters, or one case without a digit), committed in a test or docs file, is listed with its file and line, not counted.
+What this leaves open: a real password that is word-like (shorter than 16 characters, one case without a digit, or words joined by hyphens or underscores in one case), committed in a test or docs file, is listed with its file and line, not counted.
 
 ## Python files the code rules cannot read
 
@@ -74,7 +74,7 @@ A finding the scan lists and does not count has `"counted": false` in the JSON o
 
 - `security scan --fail-on` and `security check --fail-on` fail on counted findings only. The text output lists the counted findings first and marks the others `(not counted)`.
 - `security enforce` counts only counted findings against its budgets (`--max-info` defaults to 0) and reports the others as `not_counted`.
-- `policy snapshot` leaves them out, and `sdetkit attack`'s code security lane reports them as one minor finding per rule.
+- `policy snapshot` and the ops `security.check` action leave them out (`security.scan` reports `total` and `counted`), and `sdetkit attack`'s code security lane reports them as one minor finding per rule.
 - A scan JSON written before the flag existed (`security enforce --scan-json`, `security check --scan-json`) counts every finding, as it did then.
 
 ## Offline vs online
