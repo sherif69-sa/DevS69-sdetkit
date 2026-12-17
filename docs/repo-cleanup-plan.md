@@ -18,7 +18,6 @@ This page defines a practical structure standard for keeping the repository easy
 | `docs/` | user/operator/maintainer documentation | generated runtime outputs |
 | `examples/` | sample payloads and walkthrough artifacts | CI logs, one-off debug files |
 | `scripts/` | reusable local automation helpers | product business logic |
-| `templates/` | reusable document/code templates | ad hoc one-time notes |
 | `.sdetkit/` | local generated outputs for workflows | hand-authored docs or code |
 
 ## Root-level policy

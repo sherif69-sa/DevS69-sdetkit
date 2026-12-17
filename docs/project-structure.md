@@ -11,7 +11,6 @@ This page is the quickest way to understand **where things are**, **where new fi
 ├── examples/                # sample inputs, outputs, and runnable examples
 ├── scripts/                 # developer shell/check/bootstrap helpers
 ├── src/sdetkit/             # application + library code
-├── templates/               # reusable templates and scaffolds
 ├── tests/                   # automated tests
 ├── tools/                   # extra tooling helpers
 ├── pyproject.toml           # package metadata + tool configuration
@@ -50,8 +49,7 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 | Runtime Python code | `src/sdetkit/` |
 | Tests and fixtures | `tests/` |
 | Long-form documentation | `docs/` |
-| Examples and sample payloads | `examples/` |
-| Reusable templates | `templates/` |
+| Examples, sample payloads and reference CI templates | `examples/` (CI templates in `examples/ci/`) |
 | Generated outputs/evidence | `.sdetkit/out/` or `build/` (both ignored by git) |
 | One-off helper scripts | `scripts/` or `tools/` |
 
@@ -61,7 +59,7 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 2. Add **new code** under `src/sdetkit/` and mirror its coverage in `tests/`.
 3. Add **deep explanations** under `docs/` and link from `README.md` instead of expanding root docs forever.
 4. Put **generated content** in `.sdetkit/out/` or `build/`, not beside hand-maintained source files.
-5. Put **templates/examples** in `templates/` and `examples/`, not mixed with production code.
+5. Put **templates/examples** in `examples/`, not mixed with production code.
 
 ## Key source modules (`src/sdetkit/`)
 
@@ -83,7 +81,6 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 - `scripts/` — maintainer scripts such as `bootstrap.sh` (create the local environment and install dependencies), `release_preflight.py` and the `check_*.py` contract checks
 - `docs/` — user and maintainer documentation published via MkDocs
 - `examples/` — sample profiles, example payloads, and walkthrough data
-- `templates/` — reusable scaffolding and authoring helpers
 - `tools/` — additional helper scripts for local development
 - `.github/` — Actions workflows, templates, and GitHub automation policy
 
@@ -94,7 +91,7 @@ Use this before introducing a new file or folder:
 - Is this file **project-wide**? If not, keep it out of the root.
 - Is this file **written by humans**? If not, prefer `.sdetkit/out/` or `build/`.
 - Is this content **documentation**? If yes, prefer `docs/`.
-- Is this content **an example/template**? If yes, prefer `examples/` or `templates/`.
+- Is this content **an example/template**? If yes, prefer `examples/`.
 - Can the change be explained by linking from an existing page instead of adding another root file?
 
 

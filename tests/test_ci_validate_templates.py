@@ -72,6 +72,42 @@ def test_ci_validate_templates_missing_file_fails(tmp_path: Path) -> None:
     assert any("templates/ci/tekton/tekton-self-hosted-reference.yaml" in m for m in missing)
 
 
+def test_ci_validate_templates_finds_the_reference_templates_under_examples_ci(
+    tmp_path: Path,
+) -> None:
+    """sdetkit's own repository keeps them in examples/ci; templates/ci stays the first place."""
+
+    repo_root = Path(__file__).resolve().parents[1]
+    from sdetkit import ci
+
+    for spec in ci._TEMPLATE_SPECS.values():
+        rel = str(spec["path"]).replace("templates/ci/", "examples/ci/", 1)
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(str(m) for m in spec["markers"]) + "\n", encoding="utf-8")
+
+    proc = _run_sdetkit(
+        repo_root,
+        tmp_path,
+        "ci",
+        "validate-templates",
+        "--root",
+        str(tmp_path),
+        "--format",
+        "json",
+        "--strict",
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["ok"] is True
+    assert data["missing"] == []
+    assert sorted(item["path"] for item in data["checked"]) == [
+        "examples/ci/gitlab/gitlab-advanced-reference.yml",
+        "examples/ci/jenkins/jenkins-advanced-reference.Jenkinsfile",
+        "examples/ci/tekton/tekton-self-hosted-reference.yaml",
+    ]
+
+
 def test_ci_validate_templates_detects_missing_required_markers(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     (tmp_path / "templates" / "ci" / "gitlab").mkdir(parents=True)
