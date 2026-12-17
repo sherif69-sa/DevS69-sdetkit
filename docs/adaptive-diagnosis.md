@@ -174,7 +174,7 @@ detect -> diagnose -> recommend -> plan -> prove -> classify -> trend -> candida
 
 ## Scenario packs and layered intelligence
 
-The seeded adaptive scenario catalog is now a versioned data pack instead of an embedded Python-only table. The built-in pack lives at `src/sdetkit/data/adaptive_scenarios.json` and follows `schemas/adaptive-scenario-pack.schema.json`.
+The seeded adaptive scenario catalog is now a versioned data pack instead of an embedded Python-only table. The built-in pack lives at `src/sdetkit/data/adaptive_scenarios.json` and follows `docs/contracts/adaptive-scenario-pack.schema.json`.
 
 Each scenario must declare stable review fields: `code`, `title`, `signals`, `keywords`, `checks`, `commands`, `risk_band`, and `prior_weight`. Optional `odds` and `tags` fields let teams add confidence hints and governance labels without changing the diagnosis output contract.
 
