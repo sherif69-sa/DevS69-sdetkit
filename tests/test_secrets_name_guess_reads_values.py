@@ -609,6 +609,7 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         # A dotted path whose class name is long words in CamelCase, which read random alone.
         f'{TOKEN.upper()}_AUTH = "rest_framework.authentication.{TOKEN.title()}AuthWithExpiry"\n',
         f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}Authentication"\n',
+        f'{TOKEN.upper()}_GETTER = "myapp.auth.get{TOKEN.title()}FromRequestHeader"\n',
         # A word-like default of a settings lookup.
         'SECRET_KEY = config("SECRET_KEY", default="change-me-in-production")\n',
         'SECRET_KEY = env.str("SECRET_KEY", default="")\n',

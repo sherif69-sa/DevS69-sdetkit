@@ -104,9 +104,11 @@ _VOWEL = re.compile(r"[AEIOUYaeiouy]")
 _NAME_PART = re.compile(r"[a-z0-9_\-]+|[A-Z0-9_\-]+|(?:[A-Z][a-z]+|[0-9]+(?![0-9])|[_\-])+")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LOWER_WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
-# The pieces of a class name besides numbers: a capitalized word and an acronym (`Token2`, `HTTP`).
+# The pieces of a class or function name besides numbers: a capitalized word and an acronym
+# (`Token2`, `HTTP`), and a function's first word (`get` in `getTokenFromHeader`).
 _WORD_PIECE = re.compile(r"[A-Z][a-z]{2,}[0-9]*")
 _ACRONYM = re.compile(r"[A-Z]{2,5}[0-9]*")
+_FIRST_WORD = re.compile(r"[a-z]{2,}[0-9]*")
 # A password hash names its algorithm before a `$`: Django's `pbkdf2_sha256$...` (what dumpdata
 # writes for each user), Werkzeug's `pbkdf2:sha256:600000$...`, and the modular crypt format's
 # `$2b$...` (bcrypt), `$6$...` (sha512-crypt) and `$argon2id$...`. The rest is base64, hex or
@@ -130,18 +132,20 @@ def _capitalized_words(value: str) -> bool:
 
 
 def _class_name(name: str) -> bool:
-    """A name made as a class is named (`HTTPTokenAuthentication`, `OAuth2PasswordBearer`), which
-    reads random alone when it is long: capitalized words with a vowel, numbers, and at most two
-    acronyms, the words holding most of its letters. Random letters seldom make words."""
+    """A name made as a class or a function is named (`HTTPTokenAuthentication`,
+    `OAuth2PasswordBearer`, `getTokenFromHeader`), which reads random alone when it is long:
+    words with a vowel, capitalized but the first, numbers, and at most two acronyms, the words
+    holding most of its letters. Random letters seldom make words."""
 
     pieces = [piece for piece in _CAMEL.split(name) if piece]
     if len(pieces) > 1 and len(pieces[0]) == 1 and pieces[0].isupper():
         pieces = pieces[1:]  # OAuth: a capital before a word
     acronyms = in_words = letters = 0
-    for piece in pieces:
+    for index, piece in enumerate(pieces):
         count = sum(char.isalpha() for char in piece)
         letters += count
-        if _WORD_PIECE.fullmatch(piece) and _VOWEL.search(piece):
+        word = _WORD_PIECE.fullmatch(piece) or (index == 0 and _FIRST_WORD.fullmatch(piece))
+        if word and _VOWEL.search(piece):
             in_words += count
         elif _ACRONYM.fullmatch(piece):
             acronyms += 1
