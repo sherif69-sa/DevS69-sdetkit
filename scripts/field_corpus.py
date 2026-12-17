@@ -7,11 +7,13 @@ project installs its development environment. For each entry this script:
 1. fetches that one commit into a work directory (no history);
 2. installs the project the way it documents (a ``.venv`` of its own for Python, ``npm ci``
    for Node, nothing for Rust and Go);
-3. runs ``sdetkit gate fast --format json --stable-json`` and ``sdetkit doctor --format json``
-   in the clone, with the sdetkit of the interpreter that runs this script;
-4. reduces both reports to a small record: each verdict's decision and exit code, the steps
-   and tools with their status, the skipped steps and the NOT_RUN reasons, and doctor's
-   findings counted by tool, kind and file;
+3. runs ``sdetkit gate fast --format json --stable-json``, ``sdetkit doctor --format json``,
+   ``sdetkit attack --format json`` and ``sdetkit attack --profile release --format json``
+   in the clone, in that order, with the sdetkit of the interpreter that runs this script;
+4. reduces the four reports to a small record: each verdict's decision and exit code, the
+   steps and tools with their status, the skipped steps and the NOT_RUN reasons, doctor's
+   findings counted by tool, kind and file, and for each attack every lane's status, why it
+   did not run, and the rule ids of its findings;
 5. compares the record with tests/field_corpus/expected/<name>.json.
 
 A Python project installs with tests/field_corpus/constraints/<name>.txt as PIP_CONSTRAINT: the
@@ -46,7 +48,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "sdetkit.field_corpus.record.v1"
+# v2: the record holds the front door too (`attack` and `attack_release`).
+SCHEMA_VERSION = "sdetkit.field_corpus.record.v2"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "tests" / "field_corpus" / "corpus.toml"
 DEFAULT_OUT_DIR = ROOT / "build" / "field-corpus"
@@ -498,7 +501,59 @@ def reduce_doctor(
     }
 
 
-def make_record(entry: Entry, gate: dict[str, Any], doctor: dict[str, Any]) -> dict[str, Any]:
+# Worst first, as the front door ranks them (sdetkit.lanes.SEVERITIES).
+_SEVERITIES = ("blocker", "major", "minor")
+
+
+def _severity_rank(severity: str) -> int:
+    return _SEVERITIES.index(severity) if severity in _SEVERITIES else len(_SEVERITIES)
+
+
+def reduce_attack(
+    payload: Mapping[str, Any] | None, exit_code: int | None, normalize: Callable[[str], str]
+) -> dict[str, Any]:
+    """Decision, exit code and profile; each lane that ran or could not run, with its status,
+    why it did not run, and the rule ids of its findings, each at the worst severity any of
+    its findings has; and the lanes that did not apply.
+
+    How many findings a rule has, what they say and where, and how long a lane took are left
+    out: they change without the verdict changing, and the raw report keeps them."""
+
+    if payload is None:
+        return {"exit_code": exit_code, "decision": "NO_REPORT"}
+    lanes = []
+    for raw_lane in _sequence(payload.get("lanes")):
+        lane = _mapping(raw_lane)
+        worst: dict[str, str] = {}
+        for raw_finding in _sequence(lane.get("findings")):
+            finding = _mapping(raw_finding)
+            rule, severity = str(finding.get("rule_id", "")), str(finding.get("severity", ""))
+            if rule not in worst or _severity_rank(severity) < _severity_rank(worst[rule]):
+                worst[rule] = severity
+        item: dict[str, Any] = {
+            "lane": str(lane.get("lane", "")),
+            "status": str(lane.get("status", "")),
+        }
+        if lane.get("status") == "not_run":
+            item["not_run_reason"] = normalize(str(lane.get("not_run_reason") or ""))
+        item["findings"] = [{"rule_id": rule, "severity": worst[rule]} for rule in sorted(worst)]
+        lanes.append(item)
+    return {
+        "exit_code": exit_code,
+        "decision": str(payload.get("decision") or "NO_VERDICT"),
+        "profile": str(payload.get("profile") or ""),
+        "lanes": lanes,
+        "not_applicable": [str(lane) for lane in _sequence(payload.get("not_applicable"))],
+    }
+
+
+def make_record(
+    entry: Entry,
+    gate: dict[str, Any],
+    doctor: dict[str, Any],
+    attack: dict[str, Any],
+    attack_release: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "name": entry.name,
@@ -506,6 +561,8 @@ def make_record(entry: Entry, gate: dict[str, Any], doctor: dict[str, Any]) -> d
         "commit": entry.commit,
         "gate_fast": gate,
         "doctor": doctor,
+        "attack": attack,
+        "attack_release": attack_release,
     }
 
 
@@ -539,9 +596,12 @@ def _read_report(path: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+# In this order: the front door runs on the clone as gate fast and doctor left it.
 SDETKIT_RUNS = (
     ("gate-fast", ("gate", "fast", "--format", "json", "--stable-json")),
     ("doctor", ("doctor", "--format", "json")),
+    ("attack", ("attack", "--format", "json")),
+    ("attack-release", ("attack", "--profile", "release", "--format", "json")),
 )
 
 
@@ -556,9 +616,9 @@ def run_entry(
 ) -> None:
     """Fetch, install and run sdetkit on one entry, leaving the raw reports in out_dir/raw.
 
-    Beside them, raw/<name>.run.json keeps each exit code and the paths the reports may quote,
-    so the record can be made again (``--from-raw``) on another machine. A Python project's
-    installed versions go to out_dir/constraints/<name>.txt.
+    Beside them, raw/<name>.run.json keeps each exit code, how long each run took and the
+    paths the reports may quote, so the record can be made again (``--from-raw``) on another
+    machine. A Python project's installed versions go to out_dir/constraints/<name>.txt.
     """
 
     clone = workdir / entry.name
@@ -584,6 +644,7 @@ def run_entry(
         write_text(frozen_file, frozen)
 
     exit_codes: dict[str, int | None] = {}
+    seconds: dict[str, float] = {}
     for label, args in SDETKIT_RUNS:
         raw_path = raw_dir / f"{entry.name}.{label}.json"
         raw_path.unlink(missing_ok=True)
@@ -596,9 +657,10 @@ def run_entry(
         if not raw_path.is_file() and result.stdout.strip():
             write_text(raw_path, result.stdout)
         exit_codes[label] = result.exit_code
+        seconds[label] = round(result.seconds, 1)
         print(f"[{entry.name}]   exit {result.exit_code} in {result.seconds:.0f}s", flush=True)
 
-    run = {"exit_codes": exit_codes, "paths": machine_paths(clone, python)}
+    run = {"exit_codes": exit_codes, "seconds": seconds, "paths": machine_paths(clone, python)}
     write_text(run_file, json.dumps(run, indent=2) + "\n")
 
 
@@ -624,27 +686,38 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
         entry,
         reduce_gate_fast(reports["gate-fast"], exit_codes.get("gate-fast"), normalize),
         reduce_doctor(reports["doctor"], exit_codes.get("doctor"), normalize),
+        reduce_attack(reports["attack"], exit_codes.get("attack"), normalize),
+        reduce_attack(reports["attack-release"], exit_codes.get("attack-release"), normalize),
     )
 
 
 # --- the command line -------------------------------------------------------------------------
 
 
+# The record's verdict blocks, and the command each one is the verdict of.
+VERDICT_BLOCKS = (
+    ("gate_fast", "gate fast"),
+    ("doctor", "doctor"),
+    ("attack", "attack"),
+    ("attack_release", "attack --profile release"),
+)
+
+
 def _summary_row(name: str, record: Mapping[str, Any] | None, outcome: str) -> str:
     if record is None:
-        return f"| {name} | | | {outcome} |"
-    gate, doctor = _mapping(record.get("gate_fast")), _mapping(record.get("doctor"))
-    return (
-        f"| {name} | {gate.get('decision')} (exit {gate.get('exit_code')}) "
-        f"| {doctor.get('decision')} (exit {doctor.get('exit_code')}) | {outcome} |"
-    )
+        return f"| {name} |{' |' * len(VERDICT_BLOCKS)} {outcome} |"
+    cells = []
+    for block, _command in VERDICT_BLOCKS:
+        verdict = _mapping(record.get(block))
+        cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')})")
+    return f"| {name} | {' | '.join(cells)} | {outcome} |"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="field_corpus.py",
-        description="Run sdetkit gate fast and doctor on the field corpus and compare the "
-        "reduced results with the expected files.",
+        description="Run sdetkit gate fast, doctor, attack and attack --profile release on the "
+        "field corpus and compare the reduced results with the expected files.",
     )
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument(
@@ -777,8 +850,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         [
             "### SDETKit field corpus",
             "",
-            "| Repository | gate fast | doctor | Result |",
-            "| --- | --- | --- | --- |",
+            f"| Repository | {' | '.join(command for _block, command in VERDICT_BLOCKS)} "
+            "| Result |",
+            f"| --- |{' --- |' * len(VERDICT_BLOCKS)} --- |",
             *rows,
             "",
         ]

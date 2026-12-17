@@ -320,6 +320,121 @@ def test_doctor_reduces_to_tools_checks_and_findings_by_file() -> None:
     }
 
 
+def _attack_finding(rule: str, severity: str, **location: Any) -> dict[str, Any]:
+    return {
+        "schema_version": "sdetkit.finding.v1",
+        "rule_id": rule,
+        "severity": severity,
+        "location": location,
+        "message": f"3 findings of {rule} in /work/repo",
+        "evidence": "/work/repo/src/a.py:3",
+        "fix": "fix it",
+        "verify": "python -m sdetkit attack",
+    }
+
+
+def _attack_lane(lane: str, status: str, **more: Any) -> dict[str, Any]:
+    return {
+        "schema_version": "sdetkit.lane.v1",
+        "lane": lane,
+        "status": status,
+        "not_run_reason": None,
+        "setup_command": None,
+        "tool_runs": [{"command": ["/work/repo/.venv/bin/python"], "duration": 12.345, "rc": 0}],
+        "findings": [],
+        "evidence_dir": f"/home/me/.cache/sdetkit/projects/repo-0a1b2c/lanes/{lane}",
+        "engine": {"name": "sdetkit", "version": "2.0.0", "installed": True},
+        **more,
+    }
+
+
+def _attack_payload(profile: str = "default") -> dict[str, Any]:
+    return {
+        "schema_version": "sdetkit.verdict.v1",
+        "source": "attack",
+        "decision": "NO_SHIP",
+        "reasons": ["lane:project_checks: NOT_RUN", "lane:code_security: NO_SHIP"],
+        "next_action": "python -m pip install ruff",
+        "profile": profile,
+        "root": "/work/repo",
+        "lanes": [
+            _attack_lane(
+                "project_checks",
+                "not_run",
+                not_run_reason="sdetkit gate fast read NOT_RUN: ruff is not installed in "
+                "/work/repo/.venv/bin/python",
+                setup_command="python -m pip install ruff",
+            ),
+            _attack_lane(
+                "code_security",
+                "failed",
+                findings=[
+                    _attack_finding("security.SEC_EVAL", "major", file="src/b.py", line=9),
+                    _attack_finding("security.SEC_DEBUG_PRINT", "minor", file="src/a.py", line=3),
+                    _attack_finding("security.SEC_SECRET_PATTERN", "blocker", file="k.pem", line=1),
+                    _attack_finding("security.SEC_EVAL", "blocker", file="src/a.py", line=7),
+                    _attack_finding("security.SEC_EVAL", "major", file="src/c.py", line=2),
+                ],
+            ),
+            _attack_lane("repo_health", "passed"),
+        ],
+        "not_tested": [{"lane": "project_checks", "reason": "...", "setup_command": "..."}],
+        "not_applicable": ["test_strength", "test_integrity"],
+        "skipped": [],
+        "surviving_mutants": [],
+    }
+
+
+def test_attack_reduces_to_decision_lanes_and_rule_ids() -> None:
+    normalize = fc.normalizer({"repo": ["/work/repo"], "home": ["/home/me"]})
+
+    record = fc.reduce_attack(_attack_payload("release"), 2, normalize)
+
+    assert record == {
+        "exit_code": 2,
+        "decision": "NO_SHIP",
+        "profile": "release",
+        "lanes": [
+            {
+                "lane": "project_checks",
+                "status": "not_run",
+                "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff is not installed in "
+                "<repo>/.venv/bin/python",
+                "findings": [],
+            },
+            {
+                "lane": "code_security",
+                "status": "failed",
+                # One line per rule, at the worst severity any of its findings has, sorted by
+                # rule id: how many there are and what they say changes without the verdict.
+                "findings": [
+                    {"rule_id": "security.SEC_DEBUG_PRINT", "severity": "minor"},
+                    {"rule_id": "security.SEC_EVAL", "severity": "blocker"},
+                    {"rule_id": "security.SEC_SECRET_PATTERN", "severity": "blocker"},
+                ],
+            },
+            {"lane": "repo_health", "status": "passed", "findings": []},
+        ],
+        "not_applicable": ["test_strength", "test_integrity"],
+    }
+    # Nothing of the machine or the run is left: no path, no duration, no evidence folder.
+    assert not re.search(r"/work/|/home/|12\.345|0a1b2c", json.dumps(record))
+
+
+def test_an_attack_that_wrote_no_report_is_its_own_decision() -> None:
+    assert fc.reduce_attack(None, 2, _plain) == {"exit_code": 2, "decision": "NO_REPORT"}
+    # A report without a decision is not a verdict either.
+    assert fc.reduce_attack({"lanes": []}, 0, _plain)["decision"] == "NO_VERDICT"
+
+
+def test_the_runner_runs_the_front_door_after_gate_fast_and_doctor() -> None:
+    runs = dict(fc.SDETKIT_RUNS)
+
+    assert list(runs) == ["gate-fast", "doctor", "attack", "attack-release"]
+    assert runs["attack"] == ("attack", "--format", "json")
+    assert runs["attack-release"] == ("attack", "--profile", "release", "--format", "json")
+
+
 def test_the_longest_path_is_replaced_first() -> None:
     normalize = fc.normalizer({"home": ["/home/me"], "repo": ["/home/me/work/click"]})
 
@@ -394,7 +509,14 @@ def _corpus_with_raw(tmp_path: Path) -> tuple[Path, Path]:
     raw.mkdir(parents=True)
     (raw / "x.gate-fast.json").write_text(json.dumps(_gate_payload()), encoding="utf-8")
     (raw / "x.doctor.json").write_text(json.dumps(_doctor_payload()), encoding="utf-8")
-    run = {"exit_codes": {"gate-fast": 2, "doctor": 2}, "paths": {"repo": ["/work/repo"]}}
+    (raw / "x.attack.json").write_text(json.dumps(_attack_payload()), encoding="utf-8")
+    (raw / "x.attack-release.json").write_text(
+        json.dumps(_attack_payload("release")), encoding="utf-8"
+    )
+    run = {
+        "exit_codes": {"gate-fast": 2, "doctor": 2, "attack": 2, "attack-release": 2},
+        "paths": {"repo": ["/work/repo"]},
+    }
     (raw / "x.run.json").write_text(json.dumps(run), encoding="utf-8")
     return corpus, tmp_path / "out"
 
@@ -414,10 +536,19 @@ def test_update_then_compare_from_raw_reports(
     assert record["doctor"]["tool_runs"][2]["reason"] == (
         "pytest is not installed in <repo>/.venv/bin/python"
     )
+    assert record["schema_version"] == "sdetkit.field_corpus.record.v2"
+    assert (record["attack"]["decision"], record["attack"]["profile"]) == ("NO_SHIP", "default")
+    assert record["attack_release"] == fc.reduce_attack(
+        _attack_payload("release"), 2, fc.normalizer({"repo": ["/work/repo"]})
+    )
     assert (out / "records" / "x.json").read_text(encoding="utf-8") == fc.render(record)
 
     assert fc.main(args) == 0
-    assert "matches" in (out / "summary.md").read_text(encoding="utf-8")
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert (
+        "| NO_SHIP (exit 2) | NOT_RUN (exit 2) | NO_SHIP (exit 2) | NO_SHIP (exit 2) | matches |"
+        in summary
+    )
 
     record["gate_fast"]["decision"] = "SHIP"
     expected.write_text(fc.render(record), encoding="utf-8")
@@ -494,6 +625,74 @@ def test_install_holds_a_python_project_at_its_constraints(
     go = fc.Entry("g", "https://example.invalid/g", "a" * 40, "go")
     assert fc.install(go, tmp_path, {"PATH": "/bin"}, "python3", log, constraints) == ""
     assert calls == []
+
+
+def test_a_run_without_the_attack_reports_makes_a_record_that_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An artifact of a run made before the corpus ran the front door.
+    corpus, out = _corpus_with_raw(tmp_path)
+    (out / "raw" / "x.attack.json").unlink()
+    (out / "raw" / "x.attack-release.json").unlink()
+    run = {"exit_codes": {"gate-fast": 2, "doctor": 2}, "paths": {"repo": ["/work/repo"]}}
+    (out / "raw" / "x.run.json").write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(fc, "ROOT", tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    assert fc.main(["--corpus", str(corpus), "--out-dir", str(out), "--from-raw"]) == 1
+
+    record = json.loads((out / "records" / "x.json").read_text(encoding="utf-8"))
+    assert record["attack"] == {"exit_code": None, "decision": "NO_REPORT"}
+    assert record["attack_release"] == {"exit_code": None, "decision": "NO_REPORT"}
+
+
+def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[list[str]] = []
+    codes = {"gate": 0, "doctor": 0, "attack": 1}
+
+    def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> Any:
+        calls.append(list(argv))
+        out = Path(argv[argv.index("--out") + 1])
+        profile = "release" if "release" in argv else "default"
+        out.write_text(json.dumps({"decision": "REVIEW", "profile": profile}), encoding="utf-8")
+        return fc.CommandResult(codes[argv[3]], "", "", 7.4)
+
+    monkeypatch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
+    monkeypatch.setattr(fc, "install", lambda *args, **kwargs: "")
+    monkeypatch.setattr(fc, "run_command", fake_run)
+    entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "go")
+    out_dir = tmp_path / "out"
+
+    fc.run_entry(
+        entry, workdir=tmp_path / "work", out_dir=out_dir, sdetkit_python="py", python="py"
+    )
+
+    assert [argv[:4] for argv in calls] == [
+        ["py", "-m", "sdetkit", "gate"],
+        ["py", "-m", "sdetkit", "doctor"],
+        ["py", "-m", "sdetkit", "attack"],
+        ["py", "-m", "sdetkit", "attack"],
+    ]
+    raw = out_dir / "raw"
+    assert calls[2][3:] == ["attack", "--format", "json", "--out", str(raw / "x.attack.json")]
+    assert calls[3][3:-1] == ["attack", "--profile", "release", "--format", "json", "--out"]
+    assert calls[3][-1] == str(raw / "x.attack-release.json")
+    run = json.loads((raw / "x.run.json").read_text(encoding="utf-8"))
+    assert run["exit_codes"] == {"gate-fast": 0, "doctor": 0, "attack": 1, "attack-release": 1}
+    # How long each run took: beside the record, never in it.
+    assert run["seconds"] == {"gate-fast": 7.4, "doctor": 7.4, "attack": 7.4, "attack-release": 7.4}
+    assert "[x]   exit 1 in 7s" in capsys.readouterr().out
+    record = fc.reduce_entry(entry, out_dir)
+    assert record["attack_release"] == {
+        "exit_code": 1,
+        "decision": "REVIEW",
+        "profile": "release",
+        "lanes": [],
+        "not_applicable": [],
+    }
+    assert "seconds" not in json.dumps(record) and "7.4" not in json.dumps(record)
 
 
 def test_a_run_that_left_nothing_to_reduce_is_an_error(
