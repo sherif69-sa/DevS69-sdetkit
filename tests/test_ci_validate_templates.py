@@ -108,6 +108,46 @@ def test_ci_validate_templates_finds_the_reference_templates_under_examples_ci(
     ]
 
 
+def test_ci_validate_templates_checks_templates_ci_before_examples_ci(tmp_path: Path) -> None:
+    """templates/ci stays the first place: a good copy under examples/ci hides no broken one."""
+
+    repo_root = Path(__file__).resolve().parents[1]
+    from sdetkit import ci
+
+    for spec in ci._TEMPLATE_SPECS.values():
+        documented = str(spec["path"])
+        good = "\n".join(str(m) for m in spec["markers"]) + "\n"
+        for rel, text in (
+            (documented, "x: 1\n"),
+            (documented.replace("templates/ci/", "examples/ci/", 1), good),
+        ):
+            path = tmp_path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    proc = _run_sdetkit(
+        repo_root,
+        tmp_path,
+        "ci",
+        "validate-templates",
+        "--root",
+        str(tmp_path),
+        "--format",
+        "json",
+        "--strict",
+    )
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["ok"] is False
+    assert data["missing"] == []
+    assert sorted(item["path"] for item in data["checked"]) == [
+        "templates/ci/gitlab/gitlab-advanced-reference.yml",
+        "templates/ci/jenkins/jenkins-advanced-reference.Jenkinsfile",
+        "templates/ci/tekton/tekton-self-hosted-reference.yaml",
+    ]
+    assert all(item["ok"] is False and item["errors"] for item in data["checked"])
+
+
 def test_ci_validate_templates_detects_missing_required_markers(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     (tmp_path / "templates" / "ci" / "gitlab").mkdir(parents=True)
