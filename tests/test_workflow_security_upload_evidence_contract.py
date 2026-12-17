@@ -3,15 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+# A frozen workflow-governance-report run (June 2026) and the permission evidence built from it.
+EVIDENCE = Path(__file__).resolve().parent / "fixtures" / "workflow_permission_evidence"
+
 
 def test_security_upload_permission_evidence_matches_governance_summary() -> None:
-    report = json.loads(
-        Path("build/sdetkit/workflow-governance-report.json").read_text(encoding="utf-8")
-    )
+    report = json.loads((EVIDENCE / "workflow-governance-report.json").read_text(encoding="utf-8"))
     evidence = json.loads(
-        Path("build/sdetkit/workflow-permission-security-upload-evidence.json").read_text(
-            encoding="utf-8"
-        )
+        (EVIDENCE / "workflow-permission-security-upload-evidence.json").read_text(encoding="utf-8")
     )
 
     groups = {group["kind"]: group for group in report["permission_review_summary"]["groups"]}
@@ -34,9 +33,7 @@ def test_security_upload_permission_evidence_matches_governance_summary() -> Non
 
 def test_security_upload_permission_evidence_keeps_other_groups_separate() -> None:
     evidence = json.loads(
-        Path("build/sdetkit/workflow-permission-security-upload-evidence.json").read_text(
-            encoding="utf-8"
-        )
+        (EVIDENCE / "workflow-permission-security-upload-evidence.json").read_text(encoding="utf-8")
     )
 
     assert ".github/workflows/release.yml" not in evidence["workflows"]
