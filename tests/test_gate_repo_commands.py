@@ -19,11 +19,14 @@ import pytest
 
 from sdetkit import gate
 from sdetkit.gates.gate_config import GateConfig, plan_mypy, plan_ruff
-from sdetkit.gates.project_env import setup_command
+from sdetkit.gates.project_env import ProjectPython, setup_command, tool_setup_command
 from sdetkit.gates.repo_commands import (
     entry_args,
+    mirror_pin,
     pre_commit_files,
     pre_commit_hook,
+    read_pre_commit,
+    tox_env_installs,
     tox_mypy_commands,
 )
 
@@ -364,15 +367,30 @@ repos:
 """
 
 
+_HOOK_KEYS = (
+    "id",
+    "entry",
+    "files",
+    "exclude",
+    "args",
+    "pass_filenames",
+    "additional_dependencies",
+)
+
+
 def _yaml_view(text: str) -> dict[str, Any]:
     yaml = pytest.importorskip("yaml")
     data = yaml.safe_load(text)
     view: dict[str, Any] = {key: data[key] for key in ("files", "exclude") if key in data}
     view["hooks"] = [
         {
-            key: str(hook[key]).lower() if key == "pass_filenames" else hook[key]
-            for key in ("id", "entry", "files", "exclude", "args", "pass_filenames")
-            if key in hook
+            # Each hook carries the repository it comes from and that repository's rev.
+            **{key: str(repo[key]) for key in ("repo", "rev") if key in repo},
+            **{
+                key: str(hook[key]).lower() if key == "pass_filenames" else hook[key]
+                for key in _HOOK_KEYS
+                if key in hook
+            },
         }
         for repo in data.get("repos") or []
         for hook in repo.get("hooks") or []
@@ -435,3 +453,450 @@ def test_a_hook_that_takes_no_filenames_runs_its_arguments_as_is(tmp_path: Path)
 
     assert (mypy.args, mypy.source) == (("src",), "pre-commit mypy hook")
     assert (fmt.args, fmt.source) == ((".",), "")
+
+
+# --- where a tool that is not installed comes from --------------------------------------------
+#
+# A missing tool used to get the project's generic setup (`uv sync`, or `pip install -e .`
+# with the development requirements). On psf/requests that reinstalls requirements-dev.txt,
+# which has no ruff; on python-attrs/attrs `uv sync` installs the dev group, which has no mypy.
+# Following the command came back to the same NOT_RUN.
+
+FROZEN_SHA = "0f9d6a5ea4a2f0c5b2d1a4bd2f1b5b7f1c4d5e6f"
+
+
+def _files(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_the_pre_commit_reader_keeps_each_hooks_repository_and_rev() -> None:
+    text = (
+        "repos:\n"
+        "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+        f"    rev: {FROZEN_SHA}  # frozen: v0.15.9\n"
+        "    hooks:\n"
+        "      - id: ruff-check\n"
+        "      - id: ruff-format\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: pylint\n"
+        "        entry: pylint\n"
+    )
+
+    hooks = read_pre_commit(text)["hooks"]
+
+    ruff = "https://github.com/astral-sh/ruff-pre-commit"
+    assert [(h["id"], h["repo"], h.get("rev"), h.get("frozen")) for h in hooks] == [
+        ("ruff-check", ruff, FROZEN_SHA, "v0.15.9"),
+        ("ruff-format", ruff, FROZEN_SHA, "v0.15.9"),
+        ("pylint", "local", None, None),
+    ]
+
+
+def _pre_commit(repo: str, rev: str, hook: str = "ruff-check", extra: str = "") -> str:
+    return f"repos:\n  - repo: {repo}\n    rev: {rev}\n    hooks:\n      - id: {hook}\n{extra}"
+
+
+@pytest.mark.parametrize(
+    ("repo", "rev", "version"),
+    [
+        ("https://github.com/astral-sh/ruff-pre-commit", "v0.16.4", "0.16.4"),
+        # `pre-commit autoupdate --freeze` pins a commit and keeps the tag in a comment.
+        (
+            "https://github.com/astral-sh/ruff-pre-commit",
+            f"{FROZEN_SHA}  # frozen: v0.15.9",
+            "0.15.9",
+        ),
+        # The mirror's earlier home, which GitHub still redirects to.
+        ("https://github.com/charliermarsh/ruff-pre-commit.git", "'v0.1.6'", "0.1.6"),
+    ],
+    ids=["tag", "frozen-sha", "old-name"],
+)
+def test_the_mirror_rev_is_the_ruff_version_the_project_pins(
+    tmp_path: Path, repo: str, rev: str, version: str
+) -> None:
+    _files(tmp_path, {".pre-commit-config.yaml": _pre_commit(repo, rev)})
+
+    pin = mirror_pin(tmp_path, "ruff")
+
+    assert pin is not None and (pin.version, pin.stubs) == (version, ())
+
+
+@pytest.mark.parametrize(
+    ("repo", "rev"),
+    [
+        # A commit with no tag beside it: the version is unknown, so none is invented.
+        ("https://github.com/astral-sh/ruff-pre-commit", FROZEN_SHA),
+        # Another repository's hook that happens to run ruff pins nothing about ruff.
+        ("https://github.com/someone/ruff-hooks", "v0.16.4"),
+        ("local", ""),
+    ],
+    ids=["sha-without-tag", "not-the-mirror", "local"],
+)
+def test_no_version_is_read_where_the_config_pins_none(tmp_path: Path, repo: str, rev: str) -> None:
+    _files(tmp_path, {".pre-commit-config.yaml": _pre_commit(repo, rev)})
+
+    assert mirror_pin(tmp_path, "ruff") is None
+
+
+def test_a_mirrors_mypy_hook_pins_mypy_and_the_stub_packages_it_adds(tmp_path: Path) -> None:
+    deps = (
+        "        additional_dependencies:\n"
+        "          - types-requests\n"
+        "          - pydantic>=2\n"
+        "          - django-stubs==5.0.4\n"
+    )
+    _files(
+        tmp_path,
+        {
+            ".pre-commit-config.yaml": _pre_commit(
+                "https://github.com/pre-commit/mirrors-mypy", "v1.13.0", "mypy", deps
+            )
+        },
+    )
+
+    pin = mirror_pin(tmp_path, "mypy")
+
+    # The stubs only: the project's environment already has its own runtime packages, and
+    # installing the hook's copy of one (pydantic here) could change them.
+    assert pin is not None and (pin.version, pin.stubs) == (
+        "1.13.0",
+        ("types-requests", "django-stubs==5.0.4"),
+    )
+    assert mirror_pin(tmp_path, "ruff") is None
+
+
+# python-attrs/attrs at cfc9a33b: mypy runs only in tox's `mypy` factor, from the `mypy`
+# dependency group (through pytest-mypy-plugins). The default `dev` group has no mypy.
+ATTRS_PYPROJECT = """\
+[project]
+name = "attrs"
+dynamic = ["version"]
+
+[dependency-groups]
+tests = ["pytest", "hypothesis"]
+mypy = [{ include-group = "tests" }, "pytest-mypy-plugins; python_implementation == 'CPython'"]
+lint = ["ruff"]
+dev = [{ include-group = "tests" }, { include-group = "lint" }, "tox"]
+"""
+
+ATTRS_TOX_INI = """\
+[tox]
+min_version = 4
+env_list = 3.1{0-5}-tests, 3.1{0-5}-mypy
+
+[testenv]
+package = wheel
+dependency_groups =
+    tests: tests
+    mypy: mypy
+commands =
+    tests: pytest {posargs:-n auto}
+    mypy: mypy typing_tests
+    mypy: pytest tests/test_mypy.yml
+"""
+
+ATTRS_TOOL_TOX = """
+[tool.tox]
+env_list = ["3.12-tests", "mypy"]
+
+[tool.tox.env_run_base]
+dependency_groups = ["tests"]
+commands = [["pytest", { replace = "posargs", default = ["-n", "auto"], extend = true }]]
+
+[tool.tox.env.mypy]
+dependency_groups = ["mypy"]
+commands = [["mypy", "typing_tests"], ["pytest", "tests/test_mypy.yml"]]
+"""
+
+ATTRS_TOX_TOML = """\
+env_list = ["3.12-tests", "mypy"]
+
+[env_run_base]
+dependency_groups = ["tests"]
+commands = [["pytest"]]
+
+[env.mypy]
+dependency_groups = ["mypy"]
+commands = [["mypy", "typing_tests"]]
+"""
+
+ATTRS_LEGACY_TOX = '''
+[tool.tox]
+legacy_tox_ini = """
+[testenv]
+dependency_groups =
+    mypy: mypy
+commands =
+    mypy: mypy typing_tests
+"""
+'''
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"tox.ini": ATTRS_TOX_INI, "pyproject.toml": ATTRS_PYPROJECT},
+        {"pyproject.toml": ATTRS_PYPROJECT + ATTRS_TOOL_TOX},
+        {"tox.toml": ATTRS_TOX_TOML, "pyproject.toml": ATTRS_PYPROJECT},
+        {"pyproject.toml": ATTRS_PYPROJECT + ATTRS_LEGACY_TOX},
+    ],
+    ids=["tox.ini", "pyproject-tool-tox", "tox.toml", "legacy_tox_ini"],
+)
+def test_a_tool_a_tox_env_installs_through_a_dependency_group_names_that_group(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    _files(tmp_path, {**files, "uv.lock": "version = 1\n"})
+
+    assert tool_setup_command(tmp_path, "mypy") == "uv sync --group mypy"
+    assert tox_env_installs(tmp_path, "mypy") is not None
+    # pytest and ruff come with the default dev group (through include-group): today's command.
+    assert tool_setup_command(tmp_path, "pytest") == "uv sync"
+    assert tool_setup_command(tmp_path, "ruff") == "uv sync"
+
+
+def test_without_uv_the_tox_group_installs_with_pip(tmp_path: Path) -> None:
+    _files(tmp_path, {"tox.ini": ATTRS_TOX_INI, "pyproject.toml": ATTRS_PYPROJECT})
+
+    assert tool_setup_command(tmp_path, "mypy") == ".venv/bin/python -m pip install --group mypy"
+
+
+def test_the_tox_env_is_the_one_whose_factor_runs_the_tool(tmp_path: Path) -> None:
+    _files(tmp_path, {"tox.ini": ATTRS_TOX_INI})
+
+    mypy = tox_env_installs(tmp_path, "mypy")
+    pytest_env = tox_env_installs(tmp_path, "pytest")
+
+    assert mypy is not None and (mypy.env, mypy.dependency_groups) == ("mypy", ("mypy",))
+    assert pytest_env is not None and pytest_env.dependency_groups == ("tests",)
+    assert tox_env_installs(tmp_path, "ruff") is None
+
+
+TOX_DEPS_AND_EXTRAS = """\
+[testenv:typing]
+deps =
+    mypy==1.13.0
+    -r {toxinidir}/requirements/typing.txt
+commands = {envpython} -m mypy src
+
+[testenv:lint]
+extras = lint
+commands = - ruff check .
+"""
+
+
+@pytest.mark.parametrize(
+    ("lockfile", "mypy", "ruff"),
+    [
+        (
+            "",
+            ".venv/bin/python -m pip install mypy==1.13.0 -r ./requirements/typing.txt",
+            ".venv/bin/python -m pip install -e '.[lint]'",
+        ),
+        (
+            "uv.lock",
+            "uv pip install mypy==1.13.0 -r ./requirements/typing.txt",
+            "uv sync --extra lint",
+        ),
+    ],
+    ids=["pip", "uv"],
+)
+def test_a_tox_env_that_installs_the_tool_through_deps_or_extras_names_them(
+    tmp_path: Path, lockfile: str, mypy: str, ruff: str
+) -> None:
+    files = {"tox.ini": TOX_DEPS_AND_EXTRAS, "pyproject.toml": '[project]\nname = "pkg"\n'}
+    _files(tmp_path, {**files, **({lockfile: "version = 1\n"} if lockfile else {})})
+
+    assert tool_setup_command(tmp_path, "mypy") == mypy
+    assert tool_setup_command(tmp_path, "ruff") == ruff
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"setup.py": "", "requirements-dev.txt": "pytest\nruff>=0.5  # the linter\n"},
+        {
+            "setup.py": "",
+            "requirements-dev.txt": "-r requirements/lint.txt\n",
+            "requirements/lint.txt": "ruff==0.16.4\n",
+        },
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n\n'
+            '[project.optional-dependencies]\ntest = ["pytest", "ruff"]\n',
+        },
+        # The requirements file installs the project itself with an extra that lists ruff.
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n\n'
+            '[project.optional-dependencies]\nlint = ["ruff"]\n',
+            "requirements-dev.txt": "pytest\n-e .[lint]\n",
+        },
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n\n'
+            '[project.optional-dependencies]\nlint = ["ruff"]\n',
+            "requirements-dev.txt": ".[lint]\n",
+        },
+        {
+            "pyproject.toml": ATTRS_PYPROJECT,
+            "uv.lock": "version = 1\n",
+        },
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n\n[dependency-groups]\nlint = ["ruff"]\n\n'
+            '[tool.uv]\ndefault-groups = ["lint"]\n',
+            "uv.lock": "version = 1\n",
+        },
+        {
+            "pyproject.toml": '[tool.poetry]\nname = "pkg"\n\n'
+            '[tool.poetry.group.dev.dependencies]\nruff = "^0.5"\n',
+            "poetry.lock": "",
+        },
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n\n[tool.pdm.dev-dependencies]\n'
+            'lint = ["ruff"]\n',
+            "pdm.lock": "",
+        },
+        {"Pipfile": '[dev-packages]\nruff = "*"\n', "Pipfile.lock": "{}"},
+        # The environment's own declaration wins over a pre-commit pin: that setup is what
+        # the developers run, and it installs everything else too.
+        {
+            "setup.py": "",
+            "requirements-dev.txt": "ruff\n",
+            ".pre-commit-config.yaml": PRE_COMMIT,
+        },
+    ],
+    ids=[
+        "requirements-dev",
+        "requirements-include",
+        "test-extra",
+        "requirements-editable-extra",
+        "requirements-project-extra",
+        "uv-dev-group",
+        "uv-default-groups",
+        "poetry-group",
+        "pdm-dev-dependencies",
+        "pipenv",
+        "requirements-and-pre-commit",
+    ],
+)
+def test_a_tool_the_environment_setup_already_installs_keeps_todays_command(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    _files(tmp_path, files)
+
+    assert tool_setup_command(tmp_path, "ruff") == setup_command(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"pyproject.toml": '[project]\nname = "pkg"\n'}, ".venv/bin/python -m pip install ruff"),
+        (
+            {
+                "pyproject.toml": '[project]\nname = "pkg"\n\n[dependency-groups]\ndev = ["pytest"]\n',
+                "uv.lock": "version = 1\n",
+            },
+            "uv pip install ruff",
+        ),
+        (
+            {"pyproject.toml": '[tool.poetry]\nname = "pkg"\n', "poetry.lock": ""},
+            "poetry run python -m pip install ruff",
+        ),
+    ],
+    ids=["pip", "uv", "poetry"],
+)
+def test_a_tool_nothing_declares_is_installed_by_name_with_no_invented_group(
+    tmp_path: Path, files: dict[str, str], expected: str
+) -> None:
+    _files(tmp_path, files)
+
+    assert tool_setup_command(tmp_path, "ruff") == expected
+
+
+TYPING_GROUP = '[project]\nname = "pkg"\n\n[dependency-groups]\ndev = ["pytest"]\n'
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (
+            {
+                "pyproject.toml": TYPING_GROUP + 'typing = ["mypy>=1"]\n',
+                "uv.lock": "version = 1\n",
+            },
+            "uv sync --group typing",
+        ),
+        (
+            {"pyproject.toml": TYPING_GROUP + 'typing = ["mypy>=1"]\n'},
+            ".venv/bin/python -m pip install --group typing",
+        ),
+        (
+            # A group that includes the lister is not the lister: the smaller one installs.
+            {
+                "pyproject.toml": TYPING_GROUP
+                + 'ci = [{ include-group = "typing" }, "coverage"]\ntyping = ["mypy"]\n',
+                "uv.lock": "version = 1\n",
+            },
+            "uv sync --group typing",
+        ),
+        (
+            {
+                "pyproject.toml": '[project]\nname = "pkg"\n\n'
+                '[project.optional-dependencies]\ntyping = ["mypy"]\n',
+                "uv.lock": "version = 1\n",
+            },
+            "uv sync --extra typing",
+        ),
+        (
+            {
+                "pyproject.toml": '[project]\nname = "pkg"\n\n'
+                '[project.optional-dependencies]\ntyping = ["mypy"]\n',
+            },
+            ".venv/bin/python -m pip install -e '.[typing]'",
+        ),
+        (
+            {
+                "pyproject.toml": '[tool.poetry]\nname = "pkg"\n\n'
+                "[tool.poetry.group.typing]\noptional = true\n\n"
+                '[tool.poetry.group.typing.dependencies]\nmypy = "^1"\n',
+                "poetry.lock": "",
+            },
+            "poetry install --with typing",
+        ),
+    ],
+    ids=["uv-group", "pip-group", "direct-lister", "uv-extra", "pip-extra", "poetry-optional"],
+)
+def test_a_group_or_extra_that_lists_the_tool_is_the_one_installed(
+    tmp_path: Path, files: dict[str, str], expected: str
+) -> None:
+    _files(tmp_path, files)
+
+    assert tool_setup_command(tmp_path, "mypy") == expected
+
+
+def test_the_install_goes_to_the_environment_gate_fast_found(tmp_path: Path) -> None:
+    _files(
+        tmp_path,
+        {
+            "pyproject.toml": '[project]\nname = "pkg"\n',
+            ".pre-commit-config.yaml": PRE_COMMIT,
+        },
+    )
+
+    def command(executable: str, source: str) -> str:
+        return tool_setup_command(tmp_path, "ruff", ProjectPython(executable, source))
+
+    assert command(str(tmp_path / ".venv/bin/python"), ".venv") == (
+        ".venv/bin/python -m pip install ruff==0.16.4"
+    )
+    assert command(str(tmp_path / "venv/bin/python"), "venv") == (
+        "venv/bin/python -m pip install ruff==0.16.4"
+    )
+    # An activated environment, or the developer's interpreter inside a pre-commit hook.
+    assert command("/home/me/envs/x/bin/python", "VIRTUAL_ENV") == (
+        "python -m pip install ruff==0.16.4"
+    )
+    assert command("/opt/py 3/bin/python3", "--python") == (
+        "'/opt/py 3/bin/python3' -m pip install ruff==0.16.4"
+    )

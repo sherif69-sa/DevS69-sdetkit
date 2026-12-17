@@ -32,6 +32,7 @@ from sdetkit.gates.project_env import (
     pytest_environment_problem,
     resolve_project_python,
     setup_command,
+    tool_setup_command,
 )
 
 NO_ENV: dict[str, str] = {}
@@ -264,6 +265,79 @@ def test_which_missing_modules_are_the_environment(tmp_path: Path) -> None:
     # A missing tool is missing_tool_problem's to report.
     assert problem("pytest", sdetkit_env) is None
     assert pytest_environment_problem("1 failed, 3 passed\n", tmp_path, sdetkit_env) is None
+
+
+def _collection_error(importer: str, module: str) -> str:
+    """What pytest prints when ``importer`` fails to import ``module`` while collecting."""
+
+    return (
+        "_____________________ ERROR collecting tests/test_demo.py ______________________\n"
+        "ImportError while importing test module 'tests/test_demo.py'.\n"
+        "Traceback:\n"
+        "/usr/lib/python3.12/importlib/__init__.py:90: in import_module\n"
+        "    return _bootstrap._gcd_import(name[level:], package, level)\n"
+        f"{importer}:1: in <module>\n"
+        f"    import {module}\n"
+        f"E   ModuleNotFoundError: No module named '{module}'\n"
+        "ERROR tests/test_demo.py\n"
+    )
+
+
+def test_a_test_that_imports_a_module_its_package_lacks_is_a_code_failure(
+    tmp_path: Path,
+) -> None:
+    """The planted `test_loading_error`: a test imports `demo.missing_module`. Python names the
+    submodule only once `demo` itself loaded, and the checkout has no such module: the test's
+    import is wrong. It read "the project is not installed" (NOT_RUN), and was counted as a
+    failure only because the project_checks lane made a blocker of every failed step."""
+
+    _src_layout_repo(tmp_path)
+    # A comment is no pattern, and an ignored directory is not the module.
+    (tmp_path / ".gitignore").write_text("# see docs/missing_module.py\nbuild/\n.venv/\n")
+    output = _collection_error("tests/test_demo.py", "demo.missing_module")
+
+    for env in (
+        ProjectPython(sys.executable, SDETKIT_SOURCE),
+        ProjectPython("/p/.venv/bin/python", ".venv", frozenset({"pytest"})),
+    ):
+        assert pytest_environment_problem(output, tmp_path, env) is None
+
+
+@pytest.mark.parametrize(
+    ("files", "importer"),
+    [
+        # A compiled extension the install builds from its source beside the package.
+        ({"src/demo/missing_module.pyx": ""}, "tests/test_demo.py"),
+        ({"src/demo/missing_module/__init__.pyi": ""}, "tests/test_demo.py"),
+        # A module the build writes: a version file, or anything the repository ignores.
+        (
+            {
+                "pyproject.toml": '[tool.setuptools_scm]\nversion_file = "src/demo/missing_module.py"\n'
+            },
+            "tests/test_demo.py",
+        ),
+        ({".gitignore": "build/\n*_module.py\n"}, "tests/test_demo.py"),
+        # The package's own code imports it: the install may provide it.
+        ({}, "src/demo/__init__.py"),
+    ],
+    ids=["extension-source", "stub-package", "version-file", "ignored", "package-import"],
+)
+def test_a_module_the_install_may_provide_is_still_the_environment(
+    tmp_path: Path, files: dict[str, str], importer: str
+) -> None:
+    _src_layout_repo(tmp_path)
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    output = _collection_error(importer, "demo.missing_module")
+    env = ProjectPython(sys.executable, SDETKIT_SOURCE)
+
+    assert pytest_environment_problem(output, tmp_path, env) == (
+        "pytest could not import this project's own package 'demo': the project is not "
+        f"installed in SDETKit's own interpreter ({sys.executable}), which ran the tests "
+        "because no environment of the project's own was found; create the project's "
+        "environment and install the project in it"
+    )
 
 
 def test_a_tool_the_interpreter_does_not_have_is_the_environment() -> None:
@@ -547,3 +621,156 @@ def test_the_project_identity_follows_pyproject(tmp_path: Path) -> None:
     assert project_env.project_identity(tmp_path) == ("a", None)
     pyproject.write_text('[tool.poetry]\nname = "b"\nversion = "2.0"\n')
     assert project_env.project_identity(tmp_path) == ("b", "2.0")
+
+
+# psf/requests at 76dfda3d: ruff runs only from pre-commit (ruff-pre-commit v0.16.4), and
+# requirements-dev.txt has no ruff. gate fast read NOT_RUN and told the user to reinstall
+# requirements-dev.txt, which came back to the same NOT_RUN.
+REQUESTS_PRE_COMMIT = """\
+exclude: 'docs/|ext/'
+repos:
+-   repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.4.0
+    hooks:
+    -   id: check-yaml
+-   repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.4
+    hooks:
+    -   id: ruff-check
+        args: [--fix]
+    -   id: ruff-format
+        exclude: tests/test_lowlevel.py
+"""
+PIN_RUFF = ".venv/bin/python -m pip install ruff==0.16.4"
+
+
+def _requests_like(root: Path, *, code: str = "__version__ = '2.33.0'\n") -> Path:
+    (root / "src/requests").mkdir(parents=True)
+    (root / "src/requests/__init__.py").write_text(code, encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests/test_requests.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n")
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "requests"\nversion = "2.33.0"\n\n[tool.ruff]\nline-length = 88\n',
+        encoding="utf-8",
+    )
+    (root / "requirements-dev.txt").write_text(
+        "-e .[socks]\npytest>=2.8.0,<9\npytest-cov\npytest-httpbin==2.1.0\nwheel\n",
+        encoding="utf-8",
+    )
+    (root / ".pre-commit-config.yaml").write_text(REQUESTS_PRE_COMMIT, encoding="utf-8")
+    return root
+
+
+def _ruff_is_missing(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> None:
+    """Every `python -m ruff` says what Python says when ruff is not installed; every command
+    gate fast runs is kept in ``calls``."""
+
+    real = gate._run
+
+    def fake_run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
+        calls.append([str(part) for part in cmd])
+        if cmd[1:3] == ["-m", "ruff"]:
+            return {
+                "cmd": cmd,
+                "rc": 1,
+                "ok": False,
+                "duration_ms": 1,
+                "stdout": "",
+                "stderr": f"{cmd[0]}: No module named ruff\n",
+            }
+        return real(cmd, cwd, env)
+
+    monkeypatch.setattr(gate, "_run", fake_run)
+
+
+def _project_env(monkeypatch: pytest.MonkeyPatch, env: ProjectPython) -> None:
+    monkeypatch.setattr(gate, "resolve_project_python", lambda root, explicit=None: env)
+
+
+def test_a_ruff_pinned_only_by_pre_commit_names_the_pinned_version(tmp_path: Path) -> None:
+    root = _requests_like(tmp_path)
+
+    assert tool_setup_command(root, "ruff") == PIN_RUFF
+
+
+def test_a_missing_ruff_reads_not_run_with_the_command_that_installs_the_pinned_ruff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _requests_like(tmp_path)
+    venv = str(root / ".venv/bin/python")
+    _project_env(monkeypatch, ProjectPython(venv, ".venv", frozenset({"pytest"})))
+    calls: list[list[str]] = []
+    _ruff_is_missing(monkeypatch, calls)
+
+    rc, payload = _gate(root, "ruff,ruff_format", capsys=capsys)
+
+    assert rc == 2
+    verdict = payload["verdict"]
+    assert verdict["decision"] == "NOT_RUN"
+    assert verdict["next_action"] == f"{PIN_RUFF} && python -m sdetkit gate fast"
+    assert payload["next_action"]["next_command"] == verdict["next_action"]
+    assert verdict["reasons"] == [
+        f"{step} did not run against this repository: ruff is not installed in the project's "
+        f"environment ({venv}) or in SDETKit's own interpreter ({sys.executable}), which ran it "
+        f"instead; install ruff in the project's environment: {PIN_RUFF}"
+        for step in ("ruff", "ruff_format")
+    ]
+    # The command is printed, never run: gate fast installs nothing, so a ruff other than the
+    # pinned one can never make this project read SHIP.
+    assert calls and not any("install" in cmd or "sync" in cmd for cmd in calls)
+
+
+def test_without_a_project_environment_the_command_creates_it_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _requests_like(tmp_path)
+    monkeypatch.delenv("PRE_COMMIT", raising=False)
+    _ruff_is_missing(monkeypatch, [])
+
+    rc, payload = _gate(root, "ruff", capsys=capsys)
+
+    assert (rc, payload["environment"]["source"]) == (2, SDETKIT_SOURCE)
+    assert payload["verdict"]["next_action"] == (
+        "python -m venv .venv && .venv/bin/python -m pip install -e . -r requirements-dev.txt"
+        f" && {PIN_RUFF} && python -m sdetkit gate fast"
+    )
+
+
+def test_once_the_printed_ruff_is_installed_the_planted_unused_import_reads_no_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _requests_like(tmp_path, code="import os\n\n__version__ = '2.33.0'\n")
+    venv = str(root / ".venv/bin/python")
+    _project_env(monkeypatch, ProjectPython(venv, ".venv", frozenset({"pytest"})))
+    real_run = gate._run
+    _ruff_is_missing(monkeypatch, [])
+
+    rc, missing = _gate(root, "ruff", capsys=capsys)
+
+    assert (rc, missing["verdict"]["decision"]) == (2, "NOT_RUN")
+    # The user runs the printed command. Installing needs the network, so the test stands in
+    # for it: ruff is now in the project's environment (this interpreter has it).
+    monkeypatch.setattr(gate, "_run", real_run)
+    _project_env(monkeypatch, ProjectPython(sys.executable, ".venv", frozenset(project_env.TOOLS)))
+
+    rc, payload = _gate(root, "ruff", capsys=capsys)
+
+    assert (rc, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    [step] = payload["steps"]
+    assert step["id"] == "ruff" and not step.get("environment_problem")
+    output = step["stdout"].replace("\\", "/")
+    assert "F401" in output and "src/requests/__init__.py:1:8" in output
+
+
+def test_a_missing_tools_reason_ends_with_the_command_that_installs_it() -> None:
+    python = "/p/.venv/bin/python"
+    venv = ProjectPython(python, ".venv", frozenset({"pytest"}))
+
+    problem = missing_tool_problem(
+        "No module named 'mypy'\n", "mypy", python, venv, install="uv sync --group mypy"
+    )
+
+    assert problem == (
+        f"mypy is not installed in the project's environment ({python}), which ran it; "
+        "install mypy in the project's environment: uv sync --group mypy"
+    )

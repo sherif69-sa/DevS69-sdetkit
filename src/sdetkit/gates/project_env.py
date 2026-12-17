@@ -15,9 +15,11 @@ the command that sets the environment up.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,7 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from .._toml import loads as _toml_loads
-from ..lockfiles import python_lockfiles
+from ..lockfiles import normalize_name, python_lockfiles
+from .repo_commands import mirror_pin, requirement_name, tox_env_installs
 
 SDETKIT_SOURCE = "sdetkit"
 TOOLS = ("ruff", "mypy", "pytest")
@@ -276,6 +279,417 @@ def _test_extras(root: Path) -> str:
     return f"[{','.join(names)}]" if names else ""
 
 
+# --- the command that installs a tool that is not installed ----------------------------------
+#
+# A missing tool used to get `setup_command`, which installs what the project's environment
+# declares. On psf/requests that is requirements-dev.txt, with no ruff (ruff comes from a
+# pre-commit mirror pinned at v0.16.4); on python-attrs/attrs it is `uv sync`, whose default
+# dev group has no mypy (mypy comes from the dependency group of tox's mypy environment).
+# Following the command came back to the same NOT_RUN. sdetkit prints the command; it installs
+# nothing, so a check stays NOT_RUN until its tool really runs.
+
+# How a package is added to the project's environment, by the tool that manages it: uv's
+# environments have no pip, and Poetry's, PDM's and Pipenv's can live outside the repository.
+_PIP_INSTALLS = {
+    "uv.lock": "uv pip install",
+    "poetry.lock": "poetry run python -m pip install",
+    "pdm.lock": "pdm run python -m pip install",
+    "Pipfile.lock": "pipenv run python -m pip install",
+}
+# A pip environment gate fast found, and the interpreter that installs into it: the active
+# one is `python` (PATH: the developer's own, when SDETKit runs inside a pre-commit hook).
+_SOURCE_PYTHONS = {
+    ".venv": ".venv/bin/python",
+    "venv": "venv/bin/python",
+    "VIRTUAL_ENV": "python",
+    "PATH": "python",
+}
+
+
+def _setup_lockfile(root: Path) -> str | None:
+    """The lockfile `setup_command` follows, or None for a pip project."""
+
+    return next((rel for rel in python_lockfiles(root) if rel in _SETUP_COMMANDS), None)
+
+
+def _pip_install(root: Path, env: ProjectPython | None) -> str:
+    lockfile = _setup_lockfile(root)
+    if lockfile is not None:
+        return _PIP_INSTALLS[lockfile]
+    if env is not None and env.source == "--python":
+        return f"{shlex.quote(env.executable)} -m pip install"
+    python = _SOURCE_PYTHONS.get(env.source if env is not None else "", ".venv/bin/python")
+    return f"{python} -m pip install"
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        loaded = _toml_loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _table(parent: object, key: str) -> dict[str, Any]:
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _names(specs: object) -> set[str]:
+    """The normalized names a list of requirement strings installs."""
+
+    if not isinstance(specs, list):
+        return set()
+    found = (requirement_name(spec) for spec in specs if isinstance(spec, str))
+    return {name for name in found if name}
+
+
+def _group_names(groups: Mapping[str, Any], group: str, seen: set[str] | None = None) -> set[str]:
+    """What a PEP 735 dependency group installs, following its ``include-group`` entries."""
+
+    seen = set() if seen is None else seen
+    key = normalize_name(group)
+    if key in seen:
+        return set()
+    seen.add(key)
+    entries = next((v for k, v in groups.items() if normalize_name(k) == key), None)
+    names = _names(entries)
+    for entry in entries if isinstance(entries, list) else []:
+        included = entry.get("include-group") if isinstance(entry, dict) else None
+        if isinstance(included, str):
+            names |= _group_names(groups, included, seen)
+    return names
+
+
+_REQUIREMENT_INCLUDE = re.compile(r"^(?:-r|--requirement)(?:\s*=\s*|\s+|(?=\S))(?P<path>\S+)$")
+# The project itself, with its extras: `-e .[test]`, `.[dev]`.
+_THE_PROJECT = re.compile(r"^(?:(?:-e|--editable)\s+)?\.(?:\[(?P<extras>[^\]]*)\])?$")
+
+
+def _requirement_file_names(
+    path: Path, extras: Mapping[str, Any], seen: set[Path] | None = None
+) -> set[str]:
+    """What a pip requirements file installs by name, through its ``-r`` includes, and the
+    extras of an ``-e .[extra]`` line."""
+
+    seen = set() if seen is None else seen
+    if path in seen:
+        return set()
+    seen.add(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
+    names: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        include = _REQUIREMENT_INCLUDE.match(line)
+        if include is not None:
+            names |= _requirement_file_names(path.parent / include["path"], extras, seen)
+            continue
+        project = _THE_PROJECT.match(line)
+        if project is not None:
+            for extra in (project["extras"] or "").split(","):
+                names |= _names(extras.get(extra.strip()))
+            continue
+        if not line.startswith("-"):
+            names |= _names([line])
+    return names
+
+
+def _setup_installs(root: Path, pyproject: Mapping[str, Any]) -> set[str]:
+    """The packages `setup_command(root)` installs by name: the project's dependencies, the
+    groups its lockfile tool installs by default, or the development requirement files and
+    test extras its pip command names."""
+
+    project = _table(pyproject, "project")
+    extras = _table(project, "optional-dependencies")
+    groups = _table(pyproject, "dependency-groups")
+    tool = _table(pyproject, "tool")
+    names = _names(project.get("dependencies"))
+    lockfile = _setup_lockfile(root)
+    if lockfile == "uv.lock":
+        uv = _table(tool, "uv")
+        default = uv.get("default-groups", ["dev"])
+        selected = list(groups) if default == "all" else default
+        for group in selected if isinstance(selected, list) else []:
+            if isinstance(group, str):
+                names |= _group_names(groups, group)
+        names |= _names(uv.get("dev-dependencies"))
+    elif lockfile == "poetry.lock":
+        poetry = _table(tool, "poetry")
+        tables = [_table(poetry, "dependencies"), _table(poetry, "dev-dependencies")]
+        tables += [
+            _table(group, "dependencies")
+            for group in _table(poetry, "group").values()
+            if isinstance(group, dict) and not group.get("optional")
+        ]
+        names |= {normalize_name(name) for table in tables for name in table if name != "python"}
+    elif lockfile == "pdm.lock":
+        for specs in _table(_table(tool, "pdm"), "dev-dependencies").values():
+            names |= _names(specs)
+        for group in groups:
+            names |= _group_names(groups, group)
+    elif lockfile == "Pipfile.lock":
+        pipfile = _read_toml(root / "Pipfile")
+        for key in ("packages", "dev-packages"):
+            names |= {normalize_name(name) for name in _table(pipfile, key)}
+    else:
+        dev = [root / rel for rel in _DEV_REQUIREMENTS if (root / rel).is_file()]
+        has_project = (root / "pyproject.toml").is_file() or (root / "setup.py").is_file()
+        if not has_project and (root / "requirements.txt").is_file():
+            dev.insert(0, root / "requirements.txt")
+        for path in dev:
+            names |= _requirement_file_names(path, extras)
+        if has_project and not dev:
+            for extra in _TEST_EXTRAS:
+                names |= _names(extras.get(extra))
+    return names
+
+
+def _install_command(
+    root: Path,
+    env: ProjectPython | None,
+    *,
+    groups: Sequence[str] = (),
+    extras: Sequence[str] = (),
+    deps: Sequence[str] = (),
+) -> str:
+    """Install dependency groups, extras and requirement lines into the project's environment."""
+
+    pip = _pip_install(root, env)
+    parts: list[str] = []
+    if _setup_lockfile(root) == "uv.lock" and (groups or extras):
+        options = [*(("--group", g) for g in groups), *(("--extra", e) for e in extras)]
+        parts.append(shlex.join(["uv", "sync", *(word for pair in options for word in pair)]))
+    else:
+        if groups:
+            parts.append(" ".join([pip, *(f"--group {shlex.quote(g)}" for g in groups)]))
+        if extras:
+            parts.append(f"{pip} -e {shlex.quote('.[' + ','.join(extras) + ']')}")
+    if deps:
+        words = [
+            " ".join(map(shlex.quote, dep.split())) if dep.startswith("-") else shlex.quote(dep)
+            for dep in deps
+        ]
+        parts.append(" ".join([pip, *words]))
+    return " && ".join(parts)
+
+
+def _first_lister(tables: Mapping[str, Any], name: str) -> str | None:
+    """The first group or extra whose own entries name the package (not through another group)."""
+
+    return next((str(key) for key, specs in tables.items() if name in _names(specs)), None)
+
+
+def tool_setup_command(root: Path, tool: str, env: ProjectPython | None = None) -> str:
+    """The command that installs ``tool`` into the project's environment, from where the
+    project declares it. In this order:
+
+    1. the project's own environment setup, when it installs the tool already
+       (`setup_command`: its development requirements, default dependency groups, test extras);
+    2. the version the tool's pre-commit mirror pins: ``pip install ruff==0.16.4`` for
+       astral-sh/ruff-pre-commit at v0.16.4, or the tag of a frozen commit rev; for
+       mirrors-mypy also the stub packages the hook adds;
+    3. what the tox environment that runs the tool installs: ``uv sync --group mypy`` for a
+       tox env with ``dependency_groups = mypy``, its extras or its deps;
+    4. the first dependency group, extra or optional Poetry group that lists the tool;
+    5. otherwise the tool by name, unpinned.
+
+    ``env`` is the environment gate fast found: a pip install goes into that one. sdetkit
+    prints this command and never runs it.
+    """
+
+    pyproject = _read_toml(root / "pyproject.toml")
+    name = normalize_name(tool)
+    if name in _setup_installs(root, pyproject):
+        return setup_command(root)
+    pip = _pip_install(root, env)
+    pin = mirror_pin(root, tool)
+    if pin is not None:
+        return " ".join([pip, shlex.quote(f"{tool}=={pin.version}"), *map(shlex.quote, pin.stubs)])
+    tox = tox_env_installs(root, tool)
+    if tox is not None:
+        return _install_command(
+            root, env, groups=tox.dependency_groups, extras=tox.extras, deps=tox.deps
+        )
+    group = _first_lister(_table(pyproject, "dependency-groups"), name)
+    if group is not None:
+        return _install_command(root, env, groups=(group,))
+    extra = _first_lister(_table(_table(pyproject, "project"), "optional-dependencies"), name)
+    if extra is not None:
+        return _install_command(root, env, extras=(extra,))
+    if _setup_lockfile(root) == "poetry.lock":
+        optional = {
+            key: list(_table(group, "dependencies"))
+            for key, group in _table(_table(_table(pyproject, "tool"), "poetry"), "group").items()
+            if isinstance(group, dict) and group.get("optional")
+        }
+        poetry_group = _first_lister(optional, name)
+        if poetry_group is not None:
+            return shlex.join(["poetry", "install", "--with", poetry_group])
+    return f"{pip} {shlex.quote(tool)}"
+
+
+def missing_tool_setup(root: Path, tool: str, env: ProjectPython) -> str:
+    """What makes ``tool`` run here: the project's environment first when there is none
+    (SDETKit's own interpreter ran the tool), then the tool, from `tool_setup_command`."""
+
+    install = tool_setup_command(root, tool, env)
+    if not env.is_sdetkit:
+        return install
+    return merge_setup_commands([setup_command(root), install])
+
+
+def reinstall_project_command(root: Path) -> str:
+    """`setup_command`, rebuilding the project itself: after the git tags are fetched, the
+    project's version must be computed again.
+
+    pip rebuilds a local project on every install. uv keeps an editable build until one of its
+    cache keys changes (pyproject.toml, setup.py and setup.cfg by default, not the git tags),
+    so it needs ``--reinstall-package``.
+    """
+
+    command = setup_command(root)
+    identity = project_identity(root)
+    if command == _SETUP_COMMANDS["uv.lock"] and identity is not None:
+        return shlex.join(["uv", "sync", "--reinstall-package", identity[0]])
+    return command
+
+
+# --- one command for several checks that could not run ---------------------------------------
+
+_THEN = ", then: "
+# Commands that bring the environment to what the project declares. A second one of a kind
+# would undo the first (`uv sync` removes what an earlier `uv sync --group mypy` installed),
+# so their options are merged into one.
+_SYNCS = (("uv", "sync"), ("poetry", "install"), ("pdm", "install"), ("pipenv", "install"))
+
+
+def _words(command: str) -> list[str]:
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return command.split()
+
+
+def _chain(command: str) -> list[str]:
+    """The ``&&``-joined parts of a shell command, keeping a ``( ... )`` subshell and quotes whole."""
+
+    parts: list[str] = []
+    current: list[str] = []
+    depth, quote, index = 0, "", 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and command.startswith("&&", index):
+            parts.append("".join(current).strip())
+            current = []
+            index += 2
+            continue
+        current.append(char)
+        index += 1
+    parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
+def _setup_rank(part: str) -> int:
+    """0 changes the checkout (git fetch), 1 creates the environment, 2 syncs it or installs
+    the project into it, 3 adds a package to it."""
+
+    words = _words(part)
+    if words[:1] == ["git"]:
+        return 0
+    if words[1:3] == ["-m", "venv"]:
+        return 1
+    syncs = tuple(words[:2]) in _SYNCS or ("pip" in words and "-e" in words)
+    return 2 if syncs else 3
+
+
+def _option_groups(words: Sequence[str]) -> list[tuple[str, ...]]:
+    groups: list[tuple[str, ...]] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        takes_value = word.startswith("-") and "=" not in word and index + 1 < len(words)
+        if takes_value and not words[index + 1].startswith("-"):
+            groups.append((word, words[index + 1]))
+            index += 2
+        else:
+            groups.append((word,))
+            index += 1
+    return groups
+
+
+def _merge_syncs(parts: Sequence[str]) -> list[str]:
+    """One ``uv sync`` (``poetry install``...) with the options of each, where the first was."""
+
+    merged: list[str | tuple[str, ...]] = []
+    options: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    for part in parts:
+        words = _words(part)
+        family = tuple(words[:2])
+        if family not in _SYNCS:
+            merged.append(part)
+            continue
+        if family not in options:
+            options[family] = []
+            merged.append(family)
+        for group in _option_groups(words[2:]):
+            if group not in options[family]:
+                options[family].append(group)
+    return [
+        part
+        if isinstance(part, str)
+        else shlex.join([*part, *(word for group in options[part] for word in group)])
+        for part in merged
+    ]
+
+
+def merge_setup_commands(commands: Sequence[str], *, rerun: str = "") -> str:
+    """One command that sets up what each of ``commands`` sets up, then runs the check again.
+
+    Each command is its setup steps joined by ``&&``, ending with the rerun
+    (``python -m sdetkit gate fast``); a manual step reads ``install go 1.23 or newer, then:
+    ...``. Each setup step is kept once: steps that change the checkout first (the git fetch of
+    a tagless clone, before any install builds the project), then the ones that create the
+    environment, sync it (one ``uv sync`` with every option) or install the project, then the
+    ones that add to it. The rerun comes once, at the end: ``rerun`` when given, else the
+    commands' own. One command is returned as it is.
+    """
+
+    unique = list(dict.fromkeys(command.strip() for command in commands if command.strip()))
+    if len(unique) <= 1:
+        return unique[0] if unique else ""
+    manual: list[str] = []
+    steps: list[str] = []
+    found_rerun = ""
+    for command in unique:
+        head, then, chain = command.rpartition(_THEN)
+        if then and head not in manual:
+            manual.append(head)
+        parts = _chain(chain)
+        if parts and parts[-1].startswith("python -m sdetkit "):
+            own_rerun = parts.pop()
+            found_rerun = found_rerun or own_rerun
+        steps += [part for part in parts if part not in steps]
+    ordered = sorted(_merge_syncs(steps), key=_setup_rank)
+    final = rerun or found_rerun
+    chain = " && ".join([*ordered, final] if final else ordered)
+    if manual:
+        return f"{', '.join(manual)}{_THEN}{chain}" if chain else ", ".join(manual)
+    return chain
+
+
 def own_import_names(root: Path) -> set[str]:
     """Top-level import names this repository defines (src layout and flat layout)."""
 
@@ -293,31 +707,44 @@ def own_import_names(root: Path) -> set[str]:
     return names
 
 
-def missing_tool_problem(output: str, tool: str, executable: str, env: ProjectPython) -> str | None:
+def missing_tool_problem(
+    output: str, tool: str, executable: str, env: ProjectPython, install: str = ""
+) -> str | None:
     """`python -m <tool>` failing because that interpreter does not have the tool.
 
     The reason names the interpreter that ran the tool, why that one ran it, and what
-    installing the tool there would take.
+    installing the tool there would take: ``install``, the command (`missing_tool_setup`),
+    when the caller has it.
     """
 
     if not re.search(rf"No module named '?{re.escape(tool)}'?\s*$", output, re.MULTILINE):
         return None
+    command = f": {install}" if install else ""
     if env.is_sdetkit:
         return (
             f"{tool} is not installed in SDETKit's own interpreter ({executable}), which ran it "
             "because no environment of the project's own was found; create the project's "
-            f"environment and install {tool} in it"
+            f"environment and install {tool} in it{command}"
         )
     if executable != env.executable:
         # The project has an environment without this tool, so SDETKit's own copy ran instead.
         return (
             f"{tool} is not installed in the project's environment ({env.executable}) or in "
             f"SDETKit's own interpreter ({executable}), which ran it instead; install {tool} in "
-            "the project's environment"
+            f"the project's environment{command}"
         )
     return (
         f"{tool} is not installed in the project's environment ({executable}), which ran it; "
-        f"install {tool} in the project's environment"
+        f"install {tool} in the project's environment{command}"
+    )
+
+
+def uninstalled_tool_problem(tool: str, env: ProjectPython, install: str) -> str:
+    """The project's environment was probed and has no ``tool``, so nothing ran it."""
+
+    return (
+        f"{tool} is not installed in the project environment ({env.executable}); "
+        f"install {tool} in the project's environment: {install}"
     )
 
 
@@ -338,6 +765,70 @@ def code_failures(output: str) -> list[str]:
     ]
 
 
+# A frame of a traceback pytest prints: `tests/test_add.py:1: in <module>`.
+_FRAME = re.compile(r"^(?P<path>\S[^\n]*?):\d+: in \S+", re.MULTILINE)
+# Files that can say a module is written by the build (a setuptools-scm `version_file`).
+_BUILD_FILES = ("pyproject.toml", "setup.cfg", "setup.py", "meson.build")
+
+
+def _generated(root: Path, filename: str) -> bool:
+    """The build or the repository's .gitignore names ``filename``: the install writes it."""
+
+    for rel in _BUILD_FILES:
+        try:
+            if filename in (root / rel).read_text(encoding="utf-8"):
+                return True
+        except (OSError, UnicodeDecodeError):
+            continue
+    try:
+        ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    for line in (line.strip() for line in ignored):
+        if not line or line.startswith(("#", "!")):
+            continue
+        # `src/demo/_version.py`, `*_pb2.py`: the name part is what a module file matches.
+        if fnmatch.fnmatch(filename, line.rstrip("/").rsplit("/", 1)[-1]):
+            return True
+    return False
+
+
+def _test_imports_what_the_project_lacks(output: str, root: Path, name: str) -> bool:
+    """A test file imports ``name``, a module of the project's own package that nothing provides.
+
+    Python names a submodule only once its package loaded, so the project was importable; the
+    checkout has no source of the module of any kind beside the package (``.py``, ``.pyx``,
+    ``.c``, a directory), and no build file or .gitignore names it as written by the install (a
+    ``_version.py``). The import is in a test file: when the package's own code imports the
+    module, the install may build it. Then the test's import is wrong: a code failure.
+    """
+
+    parent, _, last = name.rpartition(".")
+    if not parent:
+        return False
+    candidates = [base.joinpath(*parent.split(".")) for base in (root / "src", root)]
+    package = next((path for path in candidates if path.is_dir()), None)
+    if package is None or (package / last).exists() or any(package.glob(f"{last}.*")):
+        return False
+    if _generated(root, f"{last}.py"):
+        return False
+    error = output.find(f"No module named '{name}'")
+    frames = list(_FRAME.finditer(output, 0, max(error, 0)))
+    if not frames:
+        return False
+    importer = Path(frames[-1]["path"])
+    if not importer.is_absolute():
+        importer = root / importer
+    try:
+        importer.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    # pytest's own names for the files it collects.
+    return importer.name == "conftest.py" or any(
+        fnmatch.fnmatch(importer.name, pattern) for pattern in ("test_*.py", "*_test.py")
+    )
+
+
 def pytest_environment_problem(output: str, root: Path, env: ProjectPython) -> str | None:
     """Why pytest failing here says nothing about the code, or None when it might."""
 
@@ -347,6 +838,8 @@ def pytest_environment_problem(output: str, root: Path, env: ProjectPython) -> s
     for name in _MISSING_MODULE.findall(output):
         top = name.split(".", 1)[0]
         if top in own:
+            if _test_imports_what_the_project_lacks(output, root, name):
+                continue  # the test's own import is wrong: that is the code's failure
             if env.is_sdetkit:
                 return (
                     f"pytest could not import this project's own package '{top}': the project "
