@@ -9,10 +9,10 @@ scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, 
 By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 
 The scan also reads the git history, and says what it read. A history it could not read in
-full (a shallow clone, a git that fails, no git) is one minor finding, with the command that
-makes it readable, and never reads as "no secrets in history". The release profile needs the
-history read: there the lane reads `not_run` instead of passing (plan 3.9, rule 2), unless a
-blocker already failed it.
+full (a shallow clone, a git that fails, no git) is one minor finding, with what makes it
+readable, and never reads as "no secrets in history". The release profile needs the
+history read: there a lane that would pass or read `review` reads `not_run` (plan 3.9,
+rule 2); a blocker still fails it.
 """
 
 from __future__ import annotations
