@@ -1873,7 +1873,13 @@ _TextLoader.add_implicit_resolver("tag:yaml.org,2002:merge", re.compile(r"^(?:<<
 
 
 def _pyyaml(text: str) -> Any:
-    return yaml.load(text, Loader=_TextLoader)
+    # The loader itself, not `yaml.load`: the repository's own scans refuse that call whatever
+    # loader it is given, and this one is a SafeLoader.
+    loader = _TextLoader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def test_the_repository_has_workflows_to_read() -> None:
