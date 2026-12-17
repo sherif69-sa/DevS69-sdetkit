@@ -3432,10 +3432,11 @@ def _read_workflow(path: str, text: str) -> _Model:
         return model
     shell = _text(_get(root, "defaults", "run", "shell"))
     folder = _text(_get(root, "defaults", "run", "working-directory"))
+    addopts = _get(root, "env", "PYTEST_ADDOPTS")
     for job_id, _line, job in jobs.items:
         model.containers.add(job_id)
         if isinstance(job, _Map):
-            _read_job(model, path, job_id, job, shell, folder)
+            _read_job(model, path, job_id, job, shell, folder, addopts)
     reach = _reach(model.on)
     model.checks = [replace(check, reach=reach) for check in model.checks]
     return model
@@ -3451,7 +3452,34 @@ def _reach(on: _Node | None) -> int:
     return 1 if "push" in events else 0
 
 
-def _read_job(model: _Model, path: str, job_id: str, job: _Map, shell: str, folder: str) -> None:
+def _with_addopts(model: _Model, start: int, node: _Node | None) -> None:
+    """`PYTEST_ADDOPTS` from the `env` of a workflow, a job or a step: pytest reads it as
+    options of its command line, so the pytest commands the step runs (from `start` on) get
+    them as theirs. A value CI knows only when it runs is not read."""
+
+    value = _text(node) if isinstance(node, _Scalar) and not node.opaque else ""
+    if not value or "${{" in value:
+        return
+    for index in range(start, len(model.checks)):
+        check = model.checks[index]
+        # One in front of the command is the shell's, and wins.
+        if check.runner == "pytest" and "PYTEST_ADDOPTS=" not in check.text:
+            model.checks[index] = replace(
+                check,
+                args=(*check.args, *_words(value)),
+                text=f"{check.text} (PYTEST_ADDOPTS: {value})",
+            )
+
+
+def _read_job(
+    model: _Model,
+    path: str,
+    job_id: str,
+    job: _Map,
+    shell: str,
+    folder: str,
+    addopts: _Node | None = None,
+) -> None:
     called = _text(job.get("uses"))
     if called:
         # A reusable workflow: what it runs is in another file.
@@ -3464,6 +3492,7 @@ def _read_job(model: _Model, path: str, job_id: str, job: _Map, shell: str, fold
     windows = _on_windows(job.get("runs-on"))
     shell = _text(_get(job, "defaults", "run", "shell")) or shell
     folder = _text(_get(job, "defaults", "run", "working-directory")) or folder
+    addopts = _get(job, "env", "PYTEST_ADDOPTS") or addopts
     steps = job.get("steps")
     for step in steps.items if isinstance(steps, _Seq) else ():
         if not isinstance(step, _Map):
@@ -3493,6 +3522,7 @@ def _read_job(model: _Model, path: str, job_id: str, job: _Map, shell: str, fold
             model.opaque.append(f"run in job {job_id}")
             continue
         errexit, pipefail, operators = semantics
+        start = len(model.checks)
         _add_script(
             model,
             _rows(run),
@@ -3503,6 +3533,7 @@ def _read_job(model: _Model, path: str, job_id: str, job: _Map, shell: str, fold
             causes=step_causes,
             conditions=step_conditions,
         )
+        _with_addopts(model, start, _get(step, "env", "PYTEST_ADDOPTS") or addopts)
 
 
 def _read_action(

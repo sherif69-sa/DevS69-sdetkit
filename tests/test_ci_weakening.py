@@ -933,6 +933,46 @@ def test_a_makefile_variable_that_gains_a_deselection_is_flagged_where_it_is_use
     assert (evidence["line"], evidence["what"]) == (10, 'the test command gained -k "not slow"')
 
 
+@pytest.mark.parametrize(
+    ("where", "text"),
+    [
+        ("step", "        env:\n          PYTEST_ADDOPTS: -k 'not slow'\n" + TEST_RUN),
+        ("job", "    runs-on: ubuntu-latest\n    env:\n      PYTEST_ADDOPTS: -k 'not slow'\n"),
+        ("workflow", "env:\n  PYTEST_ADDOPTS: -k 'not slow'\njobs:\n"),
+    ],
+)
+def test_pytest_options_set_in_the_workflow_env_that_deselect_are_flagged(
+    where: str, text: str
+) -> None:
+    old = {"step": TEST_RUN, "job": "    runs-on: ubuntu-latest\n", "workflow": "jobs:\n"}[where]
+    after = WORKFLOW.replace(old, text, 1)
+
+    [evidence] = _evidence(_found(GHA, WORKFLOW, after), "ci_tests_deselected")
+
+    assert evidence["what"] == 'the test command gained -k "not slow"'
+    assert evidence["before"] == "python -m pytest -q"
+    assert evidence["after"] == "python -m pytest -q (PYTEST_ADDOPTS: -k 'not slow')"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["-v --tb=short", "${{ matrix.pytest-options }}", "-p no:cacheprovider"],
+)
+def test_pytest_options_in_the_workflow_env_that_deselect_nothing_are_quiet(value: str) -> None:
+    after = _swap(
+        WORKFLOW, TEST_RUN, f"        env:\n          PYTEST_ADDOPTS: {value}\n" + TEST_RUN
+    )
+
+    assert _found(GHA, WORKFLOW, after) == []
+
+
+def test_a_deselection_already_in_the_workflow_env_is_not_blamed_on_the_change() -> None:
+    before = _swap(WORKFLOW, "jobs:\n", "env:\n  PYTEST_ADDOPTS: -k 'not slow'\njobs:\n")
+    after = _swap(before, TEST_RUN, TEST_RUN.replace("-q", "-q --tb=short"))
+
+    assert _found(GHA, before, after) == []
+
+
 # --- what must stay quiet ---------------------------------------------------------------
 
 CACHE_STEP = """\

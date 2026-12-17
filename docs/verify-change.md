@@ -353,6 +353,10 @@ A check now ignores its failure when:
 - the tool is told to: `--exit-zero`, golangci-lint's `--issues-exit-code 0`, Maven's
   `-fn` or `-Dmaven.test.failure.ignore=true`.
 
+A test command's options count wherever pytest takes them from: its command line, a
+`PYTEST_ADDOPTS=` in front of it, or `PYTEST_ADDOPTS` in the `env` of the workflow, the job
+or the step.
+
 Left alone: an action version bump, a changed cache key, an added job or workflow, a
 renamed or reordered step, `continue-on-error` on an upload or a notification, `|| true`
 after a command that checks nothing (`docker rm`, `mkdir`, `pip install`), `|| true` in a
@@ -380,8 +384,9 @@ reviews the change and accepts it.
 Not read: PowerShell and `cmd` scripts (`shell: pwsh`, the default shell of a Windows
 runner, Jenkins' `bat`), what a reusable workflow or a local action runs, GitLab's
 `include`, `workflow: rules` and `!reference`, Jenkins' `try`/`catch` and scripted `if`,
-a noxfile's `try`/`except` and `if`, and how CI calls tox, nox or make (which environments
-a bare `tox` runs, a target's prerequisites).
+a noxfile's `try`/`except` and `if`, `PYTEST_ADDOPTS` set by GitLab's `variables`,
+Jenkins' `environment` or tox's `setenv`, and how CI calls tox, nox or make (which
+environments a bare `tox` runs, a target's prerequisites).
 
 ## Without the network
 
