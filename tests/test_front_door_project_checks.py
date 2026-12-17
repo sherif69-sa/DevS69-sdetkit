@@ -15,8 +15,9 @@ import pytest
 
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
-from sdetkit.front_door import project_checks
+from sdetkit.front_door import attack, project_checks
 from sdetkit.repo_model import build_repo_model
+from sdetkit.verdict import SHIP, build_verdict
 
 
 def _project(root: Path, test_body: str) -> Path:
@@ -129,3 +130,43 @@ def test_the_evidence_keeps_the_failure_past_long_warnings() -> None:
     assert "1 failed" in evidence
     assert "DeprecationWarning" not in evidence
     assert len(evidence) <= 2100
+
+
+# What `gate fast` reports when ruff fails: its next action is the command that shows it again.
+_RUFF_FAILED = {
+    "verdict": {"decision": "NO_SHIP", "next_action": "cd /repo && python -m ruff check ."},
+    "steps": [
+        {
+            "id": "ruff",
+            "ok": False,
+            "rc": 1,
+            "cmd": ["python", "-m", "ruff", "check", "."],
+            "stdout": "E501 line too long",
+        },
+        {"id": "pytest", "ok": True, "rc": 0, "cmd": ["python", "-m", "pytest", "-q"]},
+    ],
+}
+
+
+def test_the_fix_names_the_failed_step_in_plain_words() -> None:
+    [finding] = project_checks._findings(_RUFF_FAILED)
+
+    assert finding["fix"] == "Fix what ruff reports, then run the verify command."
+    assert finding["verify"] == "cd /repo && python -m ruff check ."
+    assert finding["location"] == {"command": "python -m ruff check ."}
+
+
+def test_the_attack_report_reads_the_fix_as_a_sentence_and_the_commands_as_code() -> None:
+    record = {
+        "lane": "project_checks",
+        "status": lane.FAILED,
+        "findings": project_checks._findings(_RUFF_FAILED),
+    }
+    base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
+
+    lines = attack.render_markdown(lane.extend_verdict(base, [record])).splitlines()
+
+    assert "- next: Fix what ruff reports, then run the verify command." in lines
+    assert "- **project_checks**: ruff failed (exit code 1) (`python -m ruff check .`)" in lines
+    assert "  - fix: Fix what ruff reports, then run the verify command." in lines
+    assert "  - verify: `cd /repo && python -m ruff check .`" in lines

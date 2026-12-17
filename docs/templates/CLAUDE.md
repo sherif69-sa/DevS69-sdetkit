@@ -5,7 +5,7 @@ Before committing code or opening a pull request, run the native SDETKit verific
 
 1. **Verify Change (Zero Test Regression):**
    ```bash
-   python -m sdetkit verify change
+   python -m sdetkit verify change --working-tree
    ```
    Or invoke the MCP tool `verify_change`. Ensure status is `VERIFIED`.
 
@@ -17,17 +17,12 @@ Before committing code or opening a pull request, run the native SDETKit verific
 
 3. **Assertion Mutation Coverage:**
    ```bash
-   python -m sdetkit verify mutation
+   python -m sdetkit verify change --working-tree --mutate
    ```
-   Or invoke the MCP tool `run_mutation` to ensure new logic has strong assertions.
+   Or invoke the MCP tool `verify_change` with `mutate` set. A mutant that survives is a changed line no test checks: write the test that checks it.
 
-4. **Safe Automated Remediation:**
+4. **After Every Fix:**
    ```bash
-   python -m sdetkit auto-fix --apply
+   python -m sdetkit gate fast
    ```
-   If formatting drift or ruff-fixable lint is detected.
-
-5. **360-Degree Quality Cockpit:**
-   ```bash
-   python -m sdetkit cockpit
-   ```
+   Run the gate again after you fix what it reports (formatting, lint, types, tests). Only `SHIP` is a pass: `NOT_RUN` means a check did not run.

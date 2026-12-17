@@ -1,8 +1,8 @@
 """Commands that judge a repository leave it as they found it (PRODUCT_PLAN.md 1.6, finding #8).
 
 What they keep about a project (the latest gate run, doctor's history, trends, review evidence,
-the code-scanning SARIF) goes to the project's folder in the user's cache
-(`sdetkit.state_dir`), never into the checkout. Only the caches of the project's own tools
+the code-scanning SARIF, verify change's reports) goes to the project's folder in the user's
+cache (`sdetkit.state_dir`), never into the checkout. Only the caches of the project's own tools
 (pytest, ruff, mypy, Python bytecode) may appear, as they do when a person runs those tools.
 """
 
@@ -29,6 +29,8 @@ COMMANDS = {
     "ship": ["ship"],
     "review": ["review", "."],
     "mission-control": ["mission-control", "run", "--execute"],
+    # The commit itself as the change: its tests run in a clone, and the reports are written.
+    "verify change": ["verify", "change", "--head", "HEAD"],
 }
 # Written by the project's own tools when they run, as when a person runs them.
 _TOOL_CACHES = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache")
@@ -89,6 +91,33 @@ def test_the_command_leaves_the_checkout_as_committed(tmp_path: Path, name: str)
     )
 
     assert _left_behind(root) == [], proc.stdout[-2000:] + proc.stderr[-2000:]
+
+
+def test_ship_on_an_uncommitted_change_keeps_verify_changes_reports_out_of_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a committed checkout ship has no change to verify. With one, it runs
+    # `verify change --working-tree`, which names no folder for its reports.
+    root = _project(tmp_path / "project")
+    (root / "src" / "calc" / "__init__.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return b + a\n", encoding="utf-8"
+    )
+    env = {**clean_env(), "SDETKIT_CACHE_DIR": str(tmp_path / "cache")}
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "sdetkit", "ship"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+    assert _left_behind(root) == ["src/calc/__init__.py"], proc.stdout[-2000:] + proc.stderr[-2000:]
+    reports = project_state_dir(root) / "change-verification"
+    assert reports.is_relative_to(tmp_path / "cache")
+    assert (reports / "change-verification.json").is_file(), proc.stdout[-2000:]
 
 
 def test_the_latest_gate_run_is_kept_where_diagnose_reads_it(
