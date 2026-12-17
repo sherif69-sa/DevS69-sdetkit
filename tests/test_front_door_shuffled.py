@@ -1,17 +1,25 @@
 """The flakiness lane for Go and Maven: their own shuffle, as collected first, then fixed seeds.
 
 A fake runner stands in for `go test` and `mvn test`, so the classification and the reproduce
-commands are tested without either; the planted-defect matrices run the real ones in CI.
+commands are tested without either; the planted-defect matrices run the real ones in CI, and one
+case here runs a real Go module where `go` is installed.
 """
 
 from __future__ import annotations
 
+import json
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from sdetkit.front_door import shuffled
+from sdetkit import go_tests
+from sdetkit import lanes as lane
+from sdetkit.front_door import flakiness, shuffled
+from tests.planted_matrix import build
+from tests.planted_matrix_langs import GO
 
 
 def _fake(
@@ -79,7 +87,7 @@ def test_a_test_that_fails_in_every_run_is_a_failing_test(tmp_path: Path) -> Non
     assert shuffled.reproduce("go", None, "svc::TestX") == "go test -count=1 -run '^TestX$' ./svc"
 
 
-def test_a_run_that_timed_out_tells_nothing(tmp_path: Path) -> None:
+def test_a_run_that_timed_out_has_no_test_outcome_and_did_not_finish(tmp_path: Path) -> None:
     run_tests, _ = _fake({None: {".::TestA": "passed"}}, timed_out={9})
 
     result = shuffled.run_shuffled(
@@ -88,6 +96,365 @@ def test_a_run_that_timed_out_tells_nothing(tmp_path: Path) -> None:
 
     assert [r["seed"] for r in result.finished] == [None, 5]
     assert shuffled.classify(result) == ({}, [])
+    # It is no test's outcome, and no pass either: the suite did not finish in that order.
+    assert [(run["seed"], why) for run, why in shuffled.unfinished(result)] == [
+        (9, f"stopped at the {shuffled.RUN_TIMEOUT}-s limit")
+    ]
+
+
+def test_a_run_1_that_does_not_finish_ends_the_runs(tmp_path: Path) -> None:
+    run_tests, calls = _fake({None: {".::TestA": "passed"}}, timed_out={None})
+
+    result = shuffled.run_shuffled(
+        "go", tmp_path, tmp_path / "ev", run_tests=run_tests, seeds=(5, 9)
+    )
+
+    # Nothing to compare another order with, so no other order runs.
+    assert calls == [["-count=1", "./..."]]
+    assert [run["run"] for run in result.runs] == [1]
+
+
+def test_a_test_missing_from_some_runs_that_fails_in_others_is_flaky(tmp_path: Path) -> None:
+    # A package failure (`::.`) appears only in the runs it happened in: absent is not passed.
+    clean = {".::TestA": "passed"}
+    leaked = {".::TestA": "passed", "::.": "failed"}
+    run_tests, _ = _fake({None: clean, 5: clean, 9: leaked})
+
+    flaky, always = shuffled.classify(
+        shuffled.run_shuffled("go", tmp_path, tmp_path / "ev", run_tests=run_tests, seeds=(5, 9))
+    )
+
+    assert (list(flaky), always) == (["::."], [])
+    # The package again, in that order: a package failure has no test to narrow it to.
+    assert shuffled.reproduce("go", 9, "::.") == "go test -count=1 -shuffle=9 ./..."
+    assert shuffled.reproduce("go", 9, "::svc") == "go test -count=1 -shuffle=9 ./svc"
+
+
+# What `go test -json` (Go 1.25) printed for a package whose TestMain exits 1 after every test
+# passed (a leak check), and for a test that go test's own -timeout stopped: neither has a
+# failing test event, only the package's.
+_PASS_ADD = [
+    {"Action": "run", "Package": "example.com/planted", "Test": "TestAdd"},
+    {"Action": "output", "Package": "example.com/planted", "Test": "TestAdd",
+     "Output": "--- PASS: TestAdd (0.00s)\n"},
+    {"Action": "pass", "Package": "example.com/planted", "Test": "TestAdd", "Elapsed": 0},
+]  # fmt: skip
+_TESTMAIN_EXIT = [
+    {"Action": "start", "Package": "example.com/planted"},
+    *_PASS_ADD,
+    {"Action": "output", "Package": "example.com/planted", "Output": "PASS\n"},
+    {"Action": "output", "Package": "example.com/planted",
+     "Output": "leak: 1 goroutine still running after the tests\n"},
+    {"Action": "output", "Package": "example.com/planted",
+     "Output": "FAIL\texample.com/planted\t0.006s\n"},
+    {"Action": "fail", "Package": "example.com/planted", "Elapsed": 0.007},
+]  # fmt: skip
+_TIMEOUT_PANIC = [
+    {"Action": "start", "Package": "example.com/planted"},
+    *_PASS_ADD,
+    {"Action": "run", "Package": "example.com/planted", "Test": "TestHangs"},
+    {"Action": "output", "Package": "example.com/planted", "Test": "TestHangs",
+     "Output": "panic: test timed out after 2s\n"},
+    {"Action": "output", "Package": "example.com/planted",
+     "Output": "FAIL\texample.com/planted\t2.021s\n"},
+    {"Action": "fail", "Package": "example.com/planted", "Elapsed": 2.022},
+]  # fmt: skip
+_CLEAN = [
+    {"Action": "start", "Package": "example.com/planted"},
+    *_PASS_ADD,
+    {"Action": "pass", "Package": "example.com/planted", "Elapsed": 0.005},
+]
+
+
+def _go_json(events: list[dict[str, Any]]) -> str:
+    return "\n".join(json.dumps(event) for event in events)
+
+
+@pytest.mark.parametrize("events", [_TESTMAIN_EXIT, _TIMEOUT_PANIC], ids=["testmain", "timeout"])
+def test_a_go_package_failure_after_its_tests_ran_reads_failed(
+    events: list[dict[str, Any]],
+) -> None:
+    outcomes = go_tests.read_go_json(_go_json(events), "example.com/planted")
+
+    assert outcomes == {".::TestAdd": "passed", "::.": "failed"}
+
+
+def test_a_go_package_failure_a_failing_test_explains_adds_no_package_id() -> None:
+    failing = [
+        {"Action": "run", "Package": "example.com/planted", "Test": "TestAdd"},
+        {"Action": "fail", "Package": "example.com/planted", "Test": "TestAdd"},
+        {"Action": "fail", "Package": "example.com/planted"},
+    ]
+
+    assert go_tests.read_go_json(_go_json(failing), "example.com/planted") == {
+        ".::TestAdd": "failed"
+    }
+    assert go_tests.read_go_json(_go_json(_CLEAN), "example.com/planted") == {
+        ".::TestAdd": "passed"
+    }
+
+
+# --- the lane, through lanes.run_lanes -------------------------------------------------------
+
+Run = dict[str, Any]
+
+
+@pytest.fixture
+def go_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The planted clean Go module, with the flakiness lane alone and `go` found."""
+
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(lane, "LANES", {flakiness.LANE_ID: flakiness.LANE})
+    found = lane.find_tool
+    monkeypatch.setattr(lane, "find_tool", lambda name: "go" if name == "go" else found(name))
+    return build(tmp_path / "module", None, base=GO.base)
+
+
+def _go_runs(run_for: Callable[[int | None], Run]) -> Callable[..., Run]:
+    """A fake `go test` whose run for each seed (None: as collected) `run_for` gives."""
+
+    def run_tests(**kwargs: Any) -> Run:
+        args = kwargs["test_args"]
+        seed = next((int(a.split("=")[-1]) for a in args if a.startswith("-shuffle=")), None)
+        return {"command": " ".join(["go", "test", *args]), "exit_code": 0, "timed_out": False,
+                "output_tail": f"ok  \texample.com/planted\t0.01s (seed {seed})",
+                **run_for(seed)}  # fmt: skip
+
+    return run_tests
+
+
+def _passing(_seed: int | None) -> Run:
+    return {"outcomes": {".::TestAdd": "passed"}}
+
+
+def _lane(
+    monkeypatch: pytest.MonkeyPatch, root: Path, run_tests: Callable[..., Run]
+) -> dict[str, Any]:
+    real = shuffled.run_shuffled
+    monkeypatch.setattr(shuffled, "run_shuffled",
+                        lambda runner, r, ev: real(runner, r, ev, run_tests=run_tests))  # fmt: skip
+    [record] = lane.run_lanes(root).records
+    return dict(record)
+
+
+def test_a_clean_shuffled_suite_passes_with_one_tool_run_per_run(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Before, the lane recorded no tool run, so the contract turned this pass into not_run.
+    record = _lane(monkeypatch, go_project, _go_runs(_passing))
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+    assert lane.validate_lane(record, project_root=go_project) == []
+    runs = record["tool_runs"]
+    assert [run["command"] for run in runs] == [
+        ["go", "test", "-count=1", "./..."],
+        *(["go", "test", "-count=1", f"-shuffle={seed}", "./..."] for seed in shuffled.SEEDS),
+    ]
+    assert {(run["rc"], run["cwd"], run["interpreter"]) for run in runs} == {
+        (0, str(go_project), None)
+    }
+    assert all(isinstance(run["duration"], float) and run["duration"] >= 0 for run in runs)
+    # Each run's command and output are kept under the lane's evidence directory.
+    log = Path(runs[1]["stdout"])
+    assert log.parent.parent == Path(record["evidence_dir"])
+    assert runs[1]["stderr"] == runs[1]["stdout"]
+    assert log.read_text(encoding="utf-8") == (
+        f"$ go test -count=1 -shuffle={shuffled.SEEDS[0]} ./...\n\n"
+        f"ok  \texample.com/planted\t0.01s (seed {shuffled.SEEDS[0]})\n"
+    )
+
+
+def test_shuffled_runs_that_do_not_finish_after_run_1_did_read_review(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The planned control (every run times out) missed this: run 1 finishes and every other
+    # order hangs. Only the "a passed lane ran no tool" rule kept it from reading passed.
+    def hangs_shuffled(seed: int | None) -> Run:
+        if seed is None:
+            return _passing(seed)
+        return {"outcomes": {}, "timed_out": True, "exit_code": -1}
+
+    record = _lane(monkeypatch, go_project, _go_runs(hangs_shuffled))
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert (finding["rule_id"], finding["severity"]) == ("flakiness.does_not_finish", "major")
+    first = shuffled.SEEDS[0]
+    assert finding["message"].startswith(
+        f"The tests did not finish in 6 of 7 runs: run 2 (shuffled, seed {first}), "
+    )
+    assert finding["location"] == {"command": f"go test -count=1 -shuffle={first} ./..."}
+    assert finding["verify"] == f"go test -count=1 -shuffle={first} ./..."
+    assert f"run 2 (shuffled, seed {first}): stopped at the 600-s limit" in finding["evidence"]
+    # The tool runs are the real runs: the six that timed out have no exit code.
+    assert [run["rc"] for run in record["tool_runs"]] == [0, *[None] * 6]
+
+
+def test_a_shuffled_run_that_exits_non_zero_with_no_failing_test_is_not_clean(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A TestMain exit or a leak check after every test passed: go test exits 1, and today's
+    # reader saw only the passing test events.
+    bad = shuffled.SEEDS[2]
+
+    def exits(seed: int | None) -> Run:
+        return {**_passing(seed), "exit_code": 1} if seed == bad else _passing(seed)
+
+    record = _lane(monkeypatch, go_project, _go_runs(exits))
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.does_not_finish"
+    assert f"run 4 (shuffled, seed {bad}): exit code 1 and no failing test" in finding["evidence"]
+    assert finding["location"] == {"command": f"go test -count=1 -shuffle={bad} ./..."}
+
+
+def test_a_shuffled_run_that_left_out_tests_run_1_ran_is_not_clean(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = shuffled.SEEDS[1]
+
+    def leaves_out(seed: int | None) -> Run:
+        both = {".::TestAdd": "passed", ".::TestSub": "passed"}
+        return {"outcomes": {".::TestAdd": "passed"} if seed == bad else both}
+
+    record = _lane(monkeypatch, go_project, _go_runs(leaves_out))
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    missing = f"run 3 (shuffled, seed {bad}): 1 test run 1 ran did not run (.::TestSub)"
+    assert missing in finding["evidence"]
+
+
+def test_a_go_package_that_fails_after_its_tests_in_some_orders_reads_review(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = shuffled.SEEDS[3]
+
+    def leaks(seed: int | None) -> Run:
+        events = _TESTMAIN_EXIT if seed == bad else _CLEAN
+        return {"outcomes": go_tests.read_go_json(_go_json(events), "example.com/planted"),
+                "exit_code": 1 if seed == bad else 0}  # fmt: skip
+
+    record = _lane(monkeypatch, go_project, _go_runs(leaks))
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.flaky_test"
+    assert finding["message"] == "::. failed in 1 of 7 runs"
+    assert finding["location"] == {"command": f"go test -count=1 -shuffle={bad} ./..."}
+
+
+def test_a_go_package_that_fails_after_its_tests_in_every_run_reads_failed(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def leaks(_seed: int | None) -> Run:
+        return {"outcomes": go_tests.read_go_json(_go_json(_TESTMAIN_EXIT), "example.com/planted"),
+                "exit_code": 1}  # fmt: skip
+
+    record = _lane(monkeypatch, go_project, _go_runs(leaks))
+
+    assert record["status"] == "failed"
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.always_fails"]
+
+
+def test_every_run_timing_out_reads_not_run_with_the_runs_recorded(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def hangs(_seed: int | None) -> Run:
+        return {"outcomes": {}, "timed_out": True, "exit_code": -1}
+
+    record = _lane(monkeypatch, go_project, _go_runs(hangs))
+
+    assert record["status"] == "not_run"
+    assert record["not_run_reason"] == (
+        "The tests did not finish as collected within 600 s: go test -count=1 ./... was stopped "
+        "at that limit, so no other order could be compared with them."
+    )
+    assert record["setup_command"] == "go test -count=1 ./..."
+    # The run that was made, recorded; it stopped there, with nothing to compare another order with.
+    assert [(run["command"], run["rc"]) for run in record["tool_runs"]] == [
+        (["go", "test", "-count=1", "./..."], None)
+    ]
+
+
+def test_a_run_1_that_exits_non_zero_with_no_failing_test_reads_not_run(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def exits(seed: int | None) -> Run:
+        return {**_passing(seed), "exit_code": 2}
+
+    record = _lane(monkeypatch, go_project, _go_runs(exits))
+
+    assert record["status"] == "not_run"
+    assert record["not_run_reason"].startswith(
+        "Run 1 (go test -count=1 ./..., as collected) exited with code 2 and no failing test"
+    )
+    assert len(record["tool_runs"]) == 1
+
+
+def test_the_order_dependent_pair_still_reads_review(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = shuffled.SEEDS[1]
+
+    def pair(seed: int | None) -> Run:
+        failed = "failed" if seed == bad else "passed"
+        return {"outcomes": {".::TestSetup": "passed", ".::TestUsesSetup": failed},
+                "exit_code": 1 if seed == bad else 0}  # fmt: skip
+
+    record = _lane(monkeypatch, go_project, _go_runs(pair))
+
+    assert record["status"] == "review"
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.flaky_test"]
+    assert record["findings"][0]["message"] == (
+        ".::TestUsesSetup failed in 1 of 7 runs and passed in the rest"
+    )
+
+
+# A real Go module: TestStarts starts a worker that TestStops stops. As collected (file order)
+# the worker is stopped; in an order that runs TestStops first, it is left running and TestMain
+# exits 1 after every test passed, as goleak does.
+_GO_LEAK_TEST = """package planted
+
+import (
+\t"fmt"
+\t"os"
+\t"testing"
+)
+
+var running bool
+
+func TestStarts(t *testing.T) { running = true }
+
+func TestStops(t *testing.T) { running = false }
+
+func TestMain(m *testing.M) {
+\tcode := m.Run()
+\tif code == 0 && running {
+\t\tfmt.Println("leak: the worker TestStarts started is still running")
+\t\tos.Exit(1)
+\t}
+\tos.Exit(code)
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="needs go (GitHub's Ubuntu runners have it)")
+def test_a_real_go_package_that_leaks_in_some_orders_reads_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(lane, "LANES", {flakiness.LANE_ID: flakiness.LANE})
+    root = build(tmp_path / "module", None, base=GO.base)
+    (root / "leak_test.go").write_text(_GO_LEAK_TEST, encoding="utf-8")
+
+    [record] = lane.run_lanes(root).records
+
+    assert record["status"] == "review", record.get("not_run_reason")
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.flaky_test"]
+    assert record["findings"][0]["message"].startswith("::. failed in ")
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
 
 
 @pytest.mark.parametrize(

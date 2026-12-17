@@ -4,9 +4,15 @@ It adds no checks of its own: it runs `sdetkit flake-hunter`, which runs the pyt
 several times, the first as collected, the second reversed and the rest shuffled, each with
 another hash seed. A test that fails in some runs and passes in others is one major finding
 (`flakiness.flaky_test`), with the order of each run it failed in, so the lane reads `review`.
-A suite that fails in every run, as collected too, is a blocker. A test suite flake-hunter
-cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven, Vitest, Jest
-and node --test (Node 26.1 and later) suites are reordered by their own runner instead (shuffled.py).
+A suite that fails in every run, as collected too, is a blocker. Runs that do not finish in
+their order while the first one did (stopped at the time limit; with a runner's own shuffle
+also a non-zero exit with no failing test, or tests the first run ran left out) are one major
+finding (`flakiness.does_not_finish`), with the command that replays the first of them. When
+the first run, as collected, does not finish, no other order can be compared with it: the lane
+is `not_run`. It passes only when every planned run finished and passed. A test suite
+flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven,
+Vitest, Jest and node --test (Node 26.1 and later) suites are reordered by their own runner
+instead (shuffled.py), each run one tool run of the lane.
 """
 
 from __future__ import annotations
@@ -31,6 +37,42 @@ _FIX = (
     "Make the test set up what it needs itself, with a fixture, instead of relying on a test "
     "that ran before it or on state another test left behind."
 )
+_UNFINISHED_FIX = (
+    "Run the location command to replay that order and see where it stops: a test waits for "
+    "something only another test sets up, or one leaves something behind (a thread, a lock, a "
+    "server, a goroutine) that stops a later test or the run. Make each test set up and release "
+    "what it needs itself."
+)
+
+
+def _hunt_command(runs: int) -> str:
+    """flake-hunter as the lane runs it, from the project root: its first `runs` runs are the
+    lane's first `runs`, in the same orders (the order seeds come from one fixed generator)."""
+
+    return f"python -m sdetkit flake-hunter --repo-root . --runs {runs} --timeout {RUN_TIMEOUT}"
+
+
+def _does_not_finish(
+    unfinished: list[tuple[int, str, str]],
+    total: int,
+    first_seconds: float,
+    command: str,
+    verify: str,
+) -> dict[str, Any]:
+    """One major finding for the runs after the first that did not finish in their order, given
+    as (run number, order, why); `command` replays the first of them."""
+
+    named = ", ".join(f"run {number} ({order})" for number, order, _ in unfinished)
+    return lanes.build_finding(
+        severity="major",
+        location={"command": command},
+        message=f"The tests did not finish in {len(unfinished)} of {total} runs: {named}; "
+        f"as collected they finished in {first_seconds:.1f} s",
+        evidence="; ".join(f"run {number} ({order}): {why}" for number, order, why in unfinished),
+        fix=_UNFINISHED_FIX,
+        verify=verify,
+        rule_id=f"{LANE_ID}.does_not_finish",
+    )
 
 
 def applies(model: RepoModel) -> bool:
@@ -130,22 +172,38 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
 
     engine = common.engine(_ENGINES[runner])
     result = shuffled.run_shuffled(runner, ctx.root, ctx.evidence_dir / "runs")
+    runs = result.tool_runs
+    as_collected = shuffled.reproduce(runner, None, "")
+    first = result.runs[0] if result.runs else {}
+    problem = shuffled.first_run_problem(first) if first else "did not run"
+    if problem:
+        tail = str(first.get("output_tail") or "").strip()[-400:]
+        if first.get("timed_out"):
+            why = (f"The tests did not finish as collected within {shuffled.RUN_TIMEOUT} s: "
+                   f"{as_collected} was stopped at that limit, so no other order could be "
+                   "compared with them.")  # fmt: skip
+        elif first.get("outcomes"):
+            why = (f"Run 1 ({as_collected}, as collected) {problem}, so no other order could be "
+                   f"compared with it; see the output: {tail}")  # fmt: skip
+        else:
+            why = f"No run finished with test results ({runner}); see the output: {tail}"
+        return common.not_run(LANE_ID, ctx, engine, why, setup=as_collected, runs=runs)
     finished = result.finished
-    if not finished:
-        tail = (result.runs[0].get("output_tail") or "").strip()[-400:] if result.runs else ""
-        return common.not_run(LANE_ID, ctx, engine,
-                              f"No run finished with test results ({runner}); see the output: {tail}")  # fmt: skip
     flaky, always = shuffled.classify(result)
     findings: list[dict[str, Any]] = []
     for test, failed in flaky.items():
-        first = failed[0]
+        command = shuffled.reproduce(runner, failed[0].get("seed"), test)
+        failed_in = {run["run"] for run in failed}
+        passed_in_rest = all(run["outcomes"].get(test) == "passed"
+                             for run in finished if run["run"] not in failed_in)  # fmt: skip
         findings.append(lanes.build_finding(
             severity="major",
-            location={"command": shuffled.reproduce(runner, first.get("seed"), test)},
-            message=f"{test} failed in {len(failed)} of {len(finished)} runs and passed in the rest",
+            location={"command": command},
+            message=f"{test} failed in {len(failed)} of {len(finished)} runs"
+            + (" and passed in the rest" if passed_in_rest else ""),
             evidence="failed in " + ", ".join(f"run {r['run']} ({shuffled.order(r)})" for r in failed),
             fix=_FIX,
-            verify=shuffled.reproduce(runner, first.get("seed"), test),
+            verify=command,
             rule_id=f"{LANE_ID}.flaky_test",
         ))  # fmt: skip
     if always:
@@ -158,9 +216,19 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
             verify=shuffled.reproduce(runner, None, always[0]),
             rule_id=f"{LANE_ID}.always_fails",
         ))  # fmt: skip
-    status = lanes.FAILED if always else lanes.LANE_REVIEW if flaky else lanes.PASSED
+    unfinished = shuffled.unfinished(result)
+    if unfinished:
+        command = shuffled.reproduce(runner, unfinished[0][0].get("seed"), "")
+        named = [(int(run["run"]), shuffled.order(run), why) for run, why in unfinished]
+        findings.append(_does_not_finish(named, len(result.runs),
+                                         float(first.get("duration") or 0), command, command))  # fmt: skip
+    if not findings and len(result.runs) < result.planned:
+        return common.not_run(LANE_ID, ctx, engine,
+                              f"Only {len(result.runs)} of the {result.planned} planned runs ran.",
+                              setup=as_collected, runs=runs)  # fmt: skip
+    status = lanes.FAILED if always else lanes.LANE_REVIEW if findings else lanes.PASSED
     return lanes.build_lane(lane=LANE_ID, status=status, engine=engine,
-                            evidence_dir=ctx.evidence_dir, tool_runs=[], findings=findings)  # fmt: skip
+                            evidence_dir=ctx.evidence_dir, tool_runs=runs, findings=findings)  # fmt: skip
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -215,10 +283,23 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             runs=[tool_run],
         )
     verdict = str(report.get("verdict"))
+    runs = [run for run in report.get("runs") or [] if isinstance(run, Mapping)]
+    check = _hunt_command(RUNS)
+    if runs and runs[0].get("timed_out"):
+        # The baseline: with no as-collected run, no other order can be judged.
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"The tests did not finish as collected within {RUN_TIMEOUT} s: run 1 was stopped "
+            "at that limit, so no other order could be compared with them.",
+            setup=check,
+            runs=[tool_run],
+        )
+    findings: list[dict[str, Any]] = []
     if verdict == "flaky":
-        status, findings = lanes.LANE_REVIEW, _findings(ctx.root, report)
+        findings = _findings(ctx.root, report)
     elif verdict == "broken":
-        status = lanes.FAILED
         findings = [
             lanes.build_finding(
                 severity="blocker",
@@ -231,27 +312,47 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 rule_id=f"{LANE_ID}.always_fails",
             )
         ]
-    elif verdict == "deterministic":
-        status, findings = lanes.PASSED, []
-    else:
+    elif verdict != "deterministic":
         reason = "; ".join(str(r) for r in report.get("reasons") or []) or verdict
         return common.not_run(
-            LANE_ID, ctx, engine, f"flake-hunter did not finish a run: {reason}", runs=[tool_run]
+            LANE_ID,
+            ctx,
+            engine,
+            f"flake-hunter did not finish its runs: {reason}",
+            setup=check,
+            runs=[tool_run],
         )
-    timed_out = int(report.get("timed_out_runs") or 0)
-    if timed_out:
+    # A run that did not finish after run 1 did hangs in its order: never "not counted".
+    hung = [
+        (int(run.get("run") or 0), str(run.get("order") or "as collected"),
+         f"stopped at the {RUN_TIMEOUT}-s limit")
+        for run in runs[1:]
+        if run.get("timed_out")
+    ]  # fmt: skip
+    if hung:
         findings.append(
-            lanes.build_finding(
-                severity="minor",
-                location={"command": VERIFY},
-                message=f"{timed_out} of {RUNS} runs did not finish within {RUN_TIMEOUT} s and "
-                "were not counted",
-                evidence="; ".join(str(r) for r in report.get("reasons") or []),
-                fix="Run the verify command with a longer --timeout.",
-                verify=VERIFY,
-                rule_id=f"{LANE_ID}.time_limit",
+            _does_not_finish(
+                hung,
+                len(runs),
+                float(runs[0].get("duration") or 0),
+                _hunt_command(max(2, hung[0][0])),
+                check,
             )
         )
+    planned = int(report.get("runs_planned") or RUNS)
+    if not findings and (verdict != "deterministic" or len(runs) < planned):
+        reason = "; ".join(str(r) for r in report.get("reasons") or []) or verdict
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"flake-hunter ran {len(runs)} of its {planned} runs: {reason}",
+            setup=check,
+            runs=[tool_run],
+        )
+    status = (
+        lanes.FAILED if verdict == "broken" else lanes.LANE_REVIEW if findings else lanes.PASSED
+    )
     return lanes.build_lane(
         lane=LANE_ID,
         status=status,

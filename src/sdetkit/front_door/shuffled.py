@@ -10,9 +10,12 @@ flake-hunter reorders pytest runs; Go, Maven and the JavaScript runners can reor
 - node --test: `--test-random-seed=<seed>` (files and the tests in each file; Node 26.1 and later).
 
 The first run keeps the runner's order and the others use fixed seeds, so every finding can be
-run again exactly. A test that fails in some runs and passes in others is flaky; one that fails
-in every run, the first included, is a failing test; a run that timed out or ran no test says
-nothing either way.
+run again exactly. A test that fails in some runs and not in the others is flaky; one that fails
+in every run, the first included, is a failing test. The first run is what every other order is
+compared with: when it does not finish with test results, the runs stop there. A later run that
+did not get through the suite the first one got through (it timed out, exited non-zero with no
+failing test, or left out tests the first one ran) failed in its order: it is never a clean run.
+Each run is timed, and its command and output are kept under the evidence directory.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,10 +41,38 @@ Runner = Callable[..., JsonObject]
 class ShuffledRuns:
     runner: str
     runs: list[JsonObject] = field(default_factory=list)
+    # The runs planned: as collected, then one per seed.
+    planned: int = 0
 
     @property
     def finished(self) -> list[JsonObject]:
+        """The runs that ended in time with test results."""
+
         return [r for r in self.runs if not r.get("timed_out") and r.get("outcomes")]
+
+    @property
+    def tool_runs(self) -> list[JsonObject]:
+        """One `sdetkit.lane.v1` tool run per run made, as it ran."""
+
+        return [dict(run["tool_run"]) for run in self.runs if "tool_run" in run]
+
+
+def _failed(run: Mapping[str, Any]) -> bool:
+    return "failed" in (run.get("outcomes") or {}).values()
+
+
+def first_run_problem(run: Mapping[str, Any]) -> str:
+    """Why the first run, as collected, cannot be what other orders are compared with; empty
+    when it can."""
+
+    if run.get("timed_out"):
+        return f"did not finish within {RUN_TIMEOUT} s"
+    if not run.get("outcomes"):
+        return "reported no test result"
+    code = run.get("exit_code", 0)
+    if code and not _failed(run):
+        return f"exited with code {code} and no failing test"
+    return ""
 
 
 def shuffle_args(runner: str, seed: int | None) -> list[str]:
@@ -83,7 +115,8 @@ def node_cannot_shuffle() -> str:
 
 
 def reproduce(runner: str, seed: int | None, test: str) -> str:
-    """The command that runs `test` again in the order of the run it failed in."""
+    """The command that runs `test` again in the order of the run it failed in ("": the whole
+    suite in that order)."""
 
     if runner in JS_COMMANDS:
         # The whole suite: the seed draws the order of every file and test, so only the same
@@ -91,9 +124,14 @@ def reproduce(runner: str, seed: int | None, test: str) -> str:
         return " ".join([JS_COMMANDS[runner], *shuffle_args(runner, seed)])
     if runner == "go":
         directory, _, name = test.partition("::")
+        if not directory:
+            # `::<package dir>`: the package failed with no failing test, so the whole package
+            # runs again; and "" is the whole suite.
+            directory, name = name, ""
         package = "./..." if directory in ("", ".") else f"./{directory}"
         shuffle = f" -shuffle={seed}" if seed is not None else ""
-        return f"go test -count=1{shuffle} -run '^{name}$' {package}"
+        only = f" -run '^{name}$'" if name else ""
+        return f"go test -count=1{shuffle}{only} {package}"
     order = f" -Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed={seed}" if seed else ""
     return f"mvn -B{order} test"
 
@@ -106,7 +144,12 @@ def run_shuffled(
     run_tests: Runner | None = None,
     seeds: Sequence[int] = SEEDS,
 ) -> ShuffledRuns:
-    """Run the suite as collected, then once per seed, in place."""
+    """Run the suite as collected, then once per seed, in place.
+
+    Each run is timed, and its command and output go to `run-<n>.log` under ``evidence_dir``
+    (the runners return stdout and stderr together, so the log is both). When the first run
+    cannot be compared with (see `first_run_problem`), no other order runs.
+    """
 
     if run_tests is None:
         if runner == "go":
@@ -127,8 +170,9 @@ def run_shuffled(
                 return run_java_tests(kwargs.pop("runner_name"), **kwargs)
 
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    result = ShuffledRuns(runner)
+    result = ShuffledRuns(runner, planned=1 + len(seeds))
     for index, seed in enumerate([None, *seeds], start=1):
+        started = time.monotonic()
         run = run_tests(
             runner_name=runner,
             workspace=root,
@@ -138,27 +182,76 @@ def run_shuffled(
             environment=dict(os.environ),
             output_tail_chars=4000,
         )
-        run["run"], run["seed"] = index, seed
+        duration = round(time.monotonic() - started, 3)
+        run["run"], run["seed"], run["duration"] = index, seed, duration
+        command = str(run.get("command") or reproduce(runner, seed, ""))
+        log = evidence_dir / f"run-{index}.log"
+        output = str(run.get("output_tail") or "").strip()
+        log.write_text(f"$ {command}\n\n{output}\n", encoding="utf-8")
+        run["tool_run"] = {
+            "command": command.split(),
+            "cwd": str(root),
+            "rc": None if run.get("timed_out") else run.get("exit_code", 0),
+            "duration": duration,
+            "stdout": str(log),
+            "stderr": str(log),
+            "interpreter": None,
+        }
         result.runs.append(run)
+        if index == 1 and first_run_problem(run):
+            break
     return result
 
 
 def classify(result: ShuffledRuns) -> tuple[dict[str, list[JsonObject]], list[str]]:
-    """({flaky test: the runs it failed in}, [tests that failed in every finished run])."""
+    """({flaky test: the runs it failed in}, [tests that failed in every finished run]).
+
+    A test that failed in some finished runs and not in the others is flaky, whether it passed
+    in them or is missing from them: a package that failed outside its tests (`::<package>`)
+    appears only in the runs it failed in.
+    """
 
     finished = result.finished
     tests = {test for run in finished for test in run["outcomes"]}
     flaky: dict[str, list[JsonObject]] = {}
     always: list[str] = []
     for test in sorted(tests):
-        seen = [run for run in finished if test in run["outcomes"]]
-        failed = [run for run in seen if run["outcomes"][test] == "failed"]
-        passed = [run for run in seen if run["outcomes"][test] == "passed"]
-        if failed and passed:
-            flaky[test] = failed
-        elif failed and len(failed) == len(seen) == len(finished):
+        failed = [run for run in finished if run["outcomes"].get(test) == "failed"]
+        if failed and len(failed) == len(finished):
             always.append(test)
+        elif failed:
+            flaky[test] = failed
     return flaky, always
+
+
+def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
+    """The runs after the first that did not get through the suite the first one got through,
+    each with why: it timed out, exited non-zero with no failing test, or left out tests the
+    first run ran. Each failed in its order and is never a clean run; a run with a failing test
+    is `classify`'s to read."""
+
+    if not result.runs:
+        return []
+    first, *later = result.runs
+    expected = set(first.get("outcomes") or {})
+    found: list[tuple[JsonObject, str]] = []
+    for run in later:
+        if run.get("timed_out"):
+            found.append((run, f"stopped at the {RUN_TIMEOUT}-s limit"))
+            continue
+        if _failed(run):
+            continue
+        why = []
+        if run.get("exit_code", 0):
+            why.append(f"exit code {run.get('exit_code')} and no failing test")
+        missing = sorted(expected - set(run.get("outcomes") or {}))
+        if missing:
+            shown = ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
+            tests = "test" if len(missing) == 1 else "tests"
+            why.append(f"{len(missing)} {tests} run 1 ran did not run ({shown})")
+        if why:
+            found.append((run, ", and ".join(why)))
+    return found
 
 
 def order(run: Mapping[str, Any]) -> str:
