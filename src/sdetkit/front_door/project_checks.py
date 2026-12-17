@@ -2,11 +2,13 @@
 
 It adds no checks of its own (plan 2.2): it runs `gate fast` on the project, the way a person
 would, and reads the report it writes. SHIP is `passed`, NO_SHIP `failed` with one finding per
-failed step, REVIEW `review`, and NOT_RUN, or no report at all, `not_run` with the reason.
+failed step, REVIEW `review` with a major finding per step gate fast passed with a review, and
+NOT_RUN, or no report at all, `not_run` with the reason.
 """
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
@@ -57,13 +59,46 @@ def _evidence(step: Mapping[str, Any]) -> str:
 
 
 def _command(step: Mapping[str, Any]) -> str:
+    """The step's command, with the variables it ran with (the CI's RUSTFLAGS): without them a
+    warning the CI denies passes the verify command."""
+
     cmd = step.get("cmd")
-    return " ".join(str(part) for part in cmd) if isinstance(cmd, list) else str(cmd or "")
+    text = " ".join(str(part) for part in cmd) if isinstance(cmd, list) else str(cmd or "")
+    env = step.get("env")
+    if not text or not isinstance(env, Mapping) or not env:
+        return text
+    assignments = " ".join(shlex.quote(f"{name}={value}") for name, value in env.items())
+    return f"env {assignments} {text}"
 
 
 def _verdict(report: Mapping[str, Any]) -> Mapping[str, Any]:
     verdict = report.get("verdict")
     return verdict if isinstance(verdict, Mapping) else {}
+
+
+def _review_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A major finding for each step gate fast passed with a review: clippy that fails here only
+    on lints the CI denies on another toolchain, and passes without them."""
+
+    findings = []
+    for step in report.get("steps") or []:
+        if not isinstance(step, Mapping) or step.get("ok") is not True or not step.get("review"):
+            continue
+        step_id = str(step.get("id") or "step")
+        command = _command(step)
+        findings.append(
+            lanes.build_finding(
+                severity="major",
+                location={"command": command or step_id},
+                message=f"{step_id}: {step['review']}",
+                evidence=_evidence(step),
+                fix="Run the verify command on the toolchain the CI runs it on; fix what it "
+                "reports there, or allow the lint in the code.",
+                verify=command,
+                rule_id=f"gate_fast.{step_id}",
+            )
+        )
+    return findings
 
 
 def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -118,7 +153,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             setup=str(verdict.get("next_action") or common.INSTALL),
             runs=[tool_run],
         )
-    findings = _findings(report) if status != lanes.PASSED else []
+    findings = [*_findings(report), *_review_findings(report)] if status != lanes.PASSED else []
     if status != lanes.PASSED and not findings:
         # A failing verdict whose failed step is not in the report still needs a finding.
         findings = [

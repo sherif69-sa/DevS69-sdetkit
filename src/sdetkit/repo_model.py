@@ -16,14 +16,17 @@ import fnmatch
 import json
 import re
 import shlex
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._toml import loads as _toml_loads
 from .adoption_surface import discover_adoption_surface
 from .adoption_surface.core import shared_walk, walk_files
+
+if TYPE_CHECKING:
+    from .rust_ci import CargoRun
 
 SCHEMA_VERSION = "sdetkit.repo_model.v1"
 
@@ -129,18 +132,31 @@ _LOCKFILES = (
 
 @dataclass(frozen=True)
 class TestSuite:
-    """One workspace's own test command chain (configure, build, test)."""
+    """One workspace's own test command chain (configure, build, test).
+
+    A Rust suite runs with the RUSTFLAGS of the CI's own test job (`env`, read from `env_from`),
+    which runs on `toolchains` (none named: the CI's default toolchain).
+    """
 
     ecosystem: str
     working_directory: str
     commands: tuple[str, ...]
     evidence: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    env_from: str = ""
+    toolchains: tuple[str, ...] = ()
 
     @property
     def step_id(self) -> str:
         if self.working_directory == ".":
             return f"tests:{self.ecosystem}"
         return f"tests:{self.ecosystem}:{self.working_directory}"
+
+    @property
+    def environment(self) -> dict[str, str]:
+        """The variables the suite runs with, besides the caller's own."""
+
+        return dict(self.env)
 
     def argv(self) -> list[list[str]]:
         return [shlex.split(command) for command in self.commands]
@@ -152,12 +168,19 @@ class TestSuite:
             "working_directory": self.working_directory,
             "commands": list(self.commands),
             "evidence": list(self.evidence),
+            **_ci_dict(self.env, self.env_from, self.toolchains),
         }
 
 
 @dataclass(frozen=True)
 class CheckScript:
-    """A check a workspace defines for its own code, such as the `lint` script of package.json."""
+    """A check a workspace defines for its own code, such as the `lint` script of package.json.
+
+    Clippy runs as the CI runs it, one check for each distinct clippy run of the CI: its targets
+    and lint flags in `command`, the RUSTFLAGS of that run in `env` (read from `env_from`), and
+    the toolchains the CI runs it on in `toolchains` (none named: the CI's default toolchain).
+    The second and later checks of one folder are told apart by `variant` (`lint:rust#2`).
+    """
 
     kind: str  # lint, format or types
     ecosystem: str
@@ -165,15 +188,55 @@ class CheckScript:
     script: str
     command: str
     evidence: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    env_from: str = ""
+    toolchains: tuple[str, ...] = ()
+    variant: int = 1
 
     @property
     def step_id(self) -> str:
         if self.working_directory == ".":
-            return f"{self.kind}:{self.ecosystem}"
-        return f"{self.kind}:{self.ecosystem}:{self.working_directory}"
+            base = f"{self.kind}:{self.ecosystem}"
+        else:
+            base = f"{self.kind}:{self.ecosystem}:{self.working_directory}"
+        return base if self.variant <= 1 else f"{base}#{self.variant}"
+
+    @property
+    def environment(self) -> dict[str, str]:
+        """The variables the check runs with, besides the caller's own."""
+
+        return dict(self.env)
 
     def argv(self) -> list[str]:
         return shlex.split(self.command)
+
+    def without_toolchain_lints(self) -> CheckScript:
+        """This check without the lints and lint groups that a toolchain decides on: what fails
+        it on any toolchain (`-D warnings`), with the lints the CI allows. Lints differ between
+        clippy versions, so a lint that the CI denies on another toolchain than this one, and
+        only this one reports, does not prove the CI would fail."""
+
+        from .rust_ci import (
+            RUSTFLAGS_VARIABLES,
+            variable_value,
+            variable_words,
+            without_toolchain_lints,
+        )
+
+        words = self.argv()
+        if "--" in words:
+            cut = words.index("--")
+            kept = without_toolchain_lints(words[cut + 1 :])
+            words = [*words[:cut], *(["--", *kept] if kept else [])]
+        env: list[tuple[str, str]] = []
+        for name, value in self.env:
+            if name not in RUSTFLAGS_VARIABLES:
+                env.append((name, value))
+                continue
+            flags = without_toolchain_lints(variable_words(name, value))
+            if flags:
+                env.append((name, variable_value(name, flags)))
+        return replace(self, command=shlex.join(words), env=tuple(env))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -184,7 +247,19 @@ class CheckScript:
             "script": self.script,
             "command": self.command,
             "evidence": list(self.evidence),
+            **_ci_dict(self.env, self.env_from, self.toolchains),
         }
+
+
+def _ci_dict(
+    env: tuple[tuple[str, str], ...], env_from: str, toolchains: tuple[str, ...]
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if env:
+        out["env"], out["env_from"] = dict(env), env_from
+    if toolchains:
+        out["toolchains"] = list(toolchains)
+    return out
 
 
 @dataclass(frozen=True)
@@ -467,8 +542,74 @@ def _check_scripts(root: Path, surface: Mapping[str, Any]) -> tuple[CheckScript,
 
 
 _GOLANGCI_CONFIGS = (".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
-# `cargo clippy ...` on one line of a CI file, with what follows it.
-_CLIPPY = re.compile(r"cargo\s+(?:\+\S+\s+)?clippy(?P<args>[^\n]*)")
+
+
+def _clippy_checks(root: Path, runs: Sequence[CargoRun]) -> tuple[CheckScript, ...]:
+    """clippy as the CI runs it: one check for each distinct clippy run of the CI (its folder,
+    its targets, its lint flags and its RUSTFLAGS), on every toolchain the CI runs it on. Each
+    run lints code another may not (the tests, another crate, the code behind a feature), and
+    the CI fails when any of them does. Without one, a `clippy.toml` asks for
+    `cargo clippy --all-targets` (warnings then fail nothing)."""
+
+    from .rust_ci import flag_words, merged_toolchains
+
+    clippy = [run for run in runs if run.subcommand == "clippy"]
+    if not clippy:
+        if (root / "clippy.toml").is_file() or (root / ".clippy.toml").is_file():
+            return (CheckScript(kind="lint", ecosystem="rust", working_directory=".",
+                                script="cargo clippy", command="cargo clippy --all-targets",
+                                evidence=("clippy.toml",)),)  # fmt: skip
+        return ()
+    same: dict[tuple[str, str, tuple[tuple[str, str], ...]], list[CargoRun]] = {}
+    for run in clippy:
+        words = ["cargo", "clippy", *run.args]
+        if run.lints:
+            words += ["--", *flag_words(run.lints)]
+        folder = run.folder if run.folder and (root / run.folder).is_dir() else "."
+        same.setdefault((folder, shlex.join(words), run.env()), []).append(run)
+    checks: list[CheckScript] = []
+    for (folder, command, env), found in same.items():
+        checks.append(
+            CheckScript(
+                kind="lint",
+                ecosystem="rust",
+                working_directory=folder,
+                script="cargo clippy",
+                command=command,
+                evidence=tuple(dict.fromkeys(run.source for run in found)),
+                env=env,
+                env_from=found[0].source if env else "",
+                toolchains=merged_toolchains(run.toolchains for run in found),
+                variant=1 + sum(check.working_directory == folder for check in checks),
+            )
+        )
+    return tuple(checks)
+
+
+def _with_ci_rustflags(
+    suites: tuple[TestSuite, ...], runs: Sequence[CargoRun]
+) -> tuple[TestSuite, ...]:
+    """Each Rust suite with the RUSTFLAGS of the CI's strictest test run in its folder, and the
+    toolchains the CI's test runs there run on (none when one runs on the CI's default)."""
+
+    if not runs:
+        return suites
+    from .rust_ci import CargoRun, merged_toolchains
+
+    tests = [run for run in runs if run.subcommand == "test"]
+    out: list[TestSuite] = []
+    for suite in suites:
+        mine = [run for run in tests if run.folder == suite.working_directory]
+        if suite.ecosystem != "rust" or not mine:
+            out.append(suite)
+            continue
+        suite = replace(suite, toolchains=merged_toolchains(run.toolchains for run in mine))
+        flagged = [run for run in mine if run.rustflags]
+        if flagged:
+            run = max(flagged, key=CargoRun.strictness)
+            suite = replace(suite, env=run.env(), env_from=run.source)
+        out.append(suite)
+    return tuple(out)
 
 
 def _ci_text(root: Path, ci_files: tuple[str, ...]) -> str:
@@ -482,15 +623,19 @@ def _ci_text(root: Path, ci_files: tuple[str, ...]) -> str:
 
 
 def _native_lint_checks(
-    root: Path, languages: tuple[str, ...], ci_files: tuple[str, ...]
+    root: Path,
+    languages: tuple[str, ...],
+    ci_files: tuple[str, ...],
+    rust_runs: Sequence[CargoRun] = (),
 ) -> tuple[CheckScript, ...]:
     """Go's and Rust's linters, when the project lints with them (gate fast runs the
     repository's own checks, never one it did not choose).
 
     Go: `go vet ./...` when a CI file runs `go vet` or `golangci-lint`, or a `.golangci.*`
-    config exists; go vet ships with Go, and golangci-lint runs it by default. Rust:
-    `cargo clippy --all-targets` when a CI file runs clippy or `clippy.toml` exists, with
-    `-- -D warnings` when the CI makes warnings errors."""
+    config exists; go vet ships with Go, and golangci-lint runs it by default. Rust: clippy as
+    the CI runs it (`_clippy_checks`, one check per distinct clippy run of the CI), with its
+    targets, its lint flags (`-- -D warnings`, `-Dclippy::pedantic`) and its RUSTFLAGS, or
+    `cargo clippy --all-targets` when only a `clippy.toml` asks for clippy."""
 
     text = _ci_text(root, ci_files)
     checks: list[CheckScript] = []
@@ -501,14 +646,7 @@ def _native_lint_checks(
                                       script="go vet", command="go vet ./...",
                                       evidence=tuple(configs) or ci_files))  # fmt: skip
     if "rust" in languages and (root / "Cargo.toml").is_file():
-        clippy = _CLIPPY.search(text)
-        config = (root / "clippy.toml").is_file() or (root / ".clippy.toml").is_file()
-        if clippy or config:
-            deny = clippy is not None and "-d warnings" in clippy.group("args")
-            command = "cargo clippy --all-targets" + (" -- -D warnings" if deny else "")
-            checks.append(CheckScript(kind="lint", ecosystem="rust", working_directory=".",
-                                      script="cargo clippy", command=command,
-                                      evidence=ci_files if clippy else ("clippy.toml",)))  # fmt: skip
+        checks.extend(_clippy_checks(root, rust_runs))
     return tuple(checks)
 
 
@@ -541,6 +679,13 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         )
     )
     ci_files = _files_of(surface.get("ci_systems"))
+    # What the CI asks of rustc and clippy: its RUSTFLAGS and its clippy lint flags (read only
+    # for a Rust project, so no other one pays for loading the reader).
+    rust_runs: tuple[CargoRun, ...] = ()
+    if "rust" in languages:
+        from .rust_ci import ci_runs
+
+        rust_runs = ci_runs(repo_root, ci_files)
     return RepoModel(
         root=repo_root,
         languages=languages,
@@ -550,12 +695,14 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         security_tools=_names(surface.get("security_tools")),
         ci_security_evidence=_ci_security_tools(surface.get("security_tools"), ci_files),
         quality_commands=quality,
-        test_suites=_without_placeholders(repo_root, _test_suites(command_items, languages)),
+        test_suites=_with_ci_rustflags(
+            _without_placeholders(repo_root, _test_suites(command_items, languages)), rust_runs
+        ),
         file_count=len(files),
         python_sources=_python_sources(files),
         surface=surface,
         check_scripts=(
             *_check_scripts(repo_root, surface),
-            *_native_lint_checks(repo_root, languages, ci_files),
+            *_native_lint_checks(repo_root, languages, ci_files, rust_runs),
         ),
     )
