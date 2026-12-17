@@ -4,6 +4,7 @@ the state the project was already in is never blamed on it."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -375,10 +376,10 @@ def test_a_build_that_now_ignores_failure_is_flagged() -> None:
         (
             "tox.ini",
             TOX,
-            "[testenv]\ndeps = pytest\n",
-            "[testenv]\ndeps = pytest\nignore_outcome = true\n",
-            "tests now ignore failure (ignore_outcome = true)",
-            6,
+            "[testenv:lint]\ndeps = ruff\n",
+            "[testenv:lint]\ndeps = ruff\nignore_outcome = true\n",
+            "the linter now ignores failure (ignore_outcome = true)",
+            11,
         ),
         (
             "noxfile.py",
@@ -396,6 +397,31 @@ def test_a_check_that_now_ignores_failure_is_flagged_in_each_file_type(
     [evidence] = _evidence(_found(path, before, _swap(before, old, new)), "ci_failure_ignored")
 
     assert (evidence["path"], evidence["line"], evidence["what"]) == (path, line, what)
+
+
+def test_ignore_outcome_in_the_base_env_reaches_every_env_that_inherits_it() -> None:
+    after = _swap(
+        TOX, "[testenv]\ndeps = pytest\n", "[testenv]\ndeps = pytest\nignore_outcome = true\n"
+    )
+
+    evidence = _evidence(_found("tox.ini", TOX, after), "ci_failure_ignored")
+
+    assert [(item["line"], item["what"]) for item in evidence] == [
+        (6, "tests now ignore failure (ignore_outcome = true)"),
+        (6, "the linter now ignores failure (ignore_outcome = true)"),
+    ]
+
+
+def test_a_dash_prefix_shows_in_the_makefile_evidence() -> None:
+    after = _swap(MAKEFILE, "\t$(PYTHON) -m pytest -q\n", "\t-$(PYTHON) -m pytest -q\n")
+
+    [evidence] = _evidence(_found("Makefile", MAKEFILE, after), "ci_failure_ignored")
+
+    # The recipe as make runs it: its variables expanded.
+    assert (evidence["before"], evidence["after"]) == (
+        "python3 -m pytest -q",
+        "-python3 -m pytest -q",
+    )
 
 
 # --- ci_check_removed -------------------------------------------------------------------
@@ -462,16 +488,16 @@ def test_a_check_that_now_ignores_failure_is_flagged_in_each_file_type(
             "Makefile",
             MAKEFILE,
             "test:\n\t$(PYTHON) -m pytest -q\n",
-            "",
+            'test:\n\t@echo "tests are skipped for now"\n',
             "tests no longer run (target test)",
             9,
-            "$(PYTHON) -m pytest -q",
+            "python3 -m pytest -q",
         ),
         (
             "package.json",
             PACKAGE,
-            '    "test": "jest",\n',
-            "",
+            '"test": "jest"',
+            '"test": "echo skip"',
             "tests no longer run (script test)",
             7,
             "jest",
@@ -488,9 +514,8 @@ def test_a_check_that_now_ignores_failure_is_flagged_in_each_file_type(
         (
             "noxfile.py",
             NOXFILE,
-            '@nox.session\ndef tests(session):\n    session.install("-e", ".[test]")\n'
             '    session.run("pytest", "-q", *session.posargs)\n',
-            "",
+            '    session.log("tests are skipped for now")\n',
             "tests no longer run (session tests)",
             7,
             'session.run("pytest", "-q", *session.posargs)',
@@ -510,6 +535,20 @@ def test_a_removed_check_that_nothing_replaces_is_flagged_in_each_file_type(
         "before": text,
         "after": "(removed)",
     }
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "old"),
+    [
+        ("Makefile", MAKEFILE, "test:\n\t$(PYTHON) -m pytest -q\n"),
+        ("package.json", PACKAGE, '    "test": "jest",\n'),
+    ],
+)
+def test_a_deleted_target_or_script_is_left_to_the_ci_that_calls_it(
+    path: str, before: str, old: str
+) -> None:
+    # CI that runs `make test` or `npm test` fails when the target or the script is gone.
+    assert _found(path, before, _swap(before, old, "")) == []
 
 
 def test_a_deleted_workflow_takes_its_checks_with_it() -> None:
@@ -582,6 +621,24 @@ def test_a_deleted_job_takes_its_checks_with_it() -> None:
             8,
             "only: [tags]",
         ),
+        (
+            ".gitlab-ci.yml",
+            GITLAB,
+            "test:\n  stage: test\n",
+            "test:\n  stage: test\n  when: manual\n",
+            "tests can now be skipped (when: manual on the job)",
+            8,
+            "when: manual",
+        ),
+        (
+            "Jenkinsfile",
+            JENKINS,
+            "        stage('Test') {\n",
+            "        stage('Test') {\n            when { branch 'main' }\n",
+            "tests can now be skipped (when on the stage)",
+            10,
+            "when { branch 'main' }",
+        ),
     ],
 )
 def test_a_condition_added_to_a_check_is_flagged(
@@ -609,9 +666,7 @@ def test_a_condition_added_to_a_job_is_flagged_for_each_check_it_runs() -> None:
 
 
 def test_a_condition_that_gains_a_further_term_is_flagged() -> None:
-    before = _swap(
-        WORKFLOW, TEST_STEP, TEST_STEP + "        if: github.event_name != 'schedule'\n"
-    )
+    before = _swap(WORKFLOW, TEST_STEP, TEST_STEP + "        if: github.event_name != 'schedule'\n")
     after = _swap(
         before,
         "if: github.event_name != 'schedule'\n",
@@ -670,9 +725,7 @@ def test_a_condition_that_gains_a_further_term_is_flagged() -> None:
 def test_a_narrowed_trigger_of_a_workflow_that_runs_checks_is_flagged(
     old: str, new: str, what: str, line: int
 ) -> None:
-    [evidence] = _evidence(
-        _found(GHA, WORKFLOW, _swap(WORKFLOW, old, new)), "ci_trigger_narrowed"
-    )
+    [evidence] = _evidence(_found(GHA, WORKFLOW, _swap(WORKFLOW, old, new)), "ci_trigger_narrowed")
 
     assert (evidence["path"], evidence["line"], evidence["what"]) == (GHA, line, what)
 
@@ -999,7 +1052,9 @@ QUIET_WORKFLOW_CHANGES = {
     "push limited to main while pull requests stay": _swap(
         WORKFLOW, "    branches: [main]\n", "    branches: [main]\n    paths: [src/**]\n"
     ),
-    "a cache step": _swap(WORKFLOW, "      - name: Install\n", CACHE_STEP + "      - name: Install\n"),
+    "a cache step": _swap(
+        WORKFLOW, "      - name: Install\n", CACHE_STEP + "      - name: Install\n"
+    ),
     "a moved check": _swap(
         _swap(WORKFLOW, TEST_STEP, ""),
         "  deploy:\n",
@@ -1119,7 +1174,11 @@ QUIET_OTHER_CHANGES = {
     "gitlab: allow_failure on the deploy job": (
         ".gitlab-ci.yml",
         GITLAB,
-        _swap(GITLAB, "deploy:\n  stage: deploy\n", "deploy:\n  stage: deploy\n  allow_failure: true\n"),
+        _swap(
+            GITLAB,
+            "deploy:\n  stage: deploy\n",
+            "deploy:\n  stage: deploy\n  allow_failure: true\n",
+        ),
     ),
     "gitlab: rules on the deploy job": (
         ".gitlab-ci.yml",
@@ -1143,12 +1202,17 @@ QUIET_OTHER_CHANGES = {
     "gitlab: a new job": (
         ".gitlab-ci.yml",
         GITLAB,
-        GITLAB + "nightly:\n  stage: test\n  allow_failure: true\n  script:\n    - pytest -q tests/slow\n",
+        GITLAB
+        + "nightly:\n  stage: test\n  allow_failure: true\n  script:\n    - pytest -q tests/slow\n",
     ),
     "jenkins: || true after docker rm": (
         "Jenkinsfile",
         JENKINS,
-        _swap(JENKINS, "sh './deploy.sh'", "sh 'docker rm -f app || true'\n                sh './deploy.sh'"),
+        _swap(
+            JENKINS,
+            "sh './deploy.sh'",
+            "sh 'docker rm -f app || true'\n                sh './deploy.sh'",
+        ),
     ),
     "jenkins: a comment with || true": (
         "Jenkinsfile",
@@ -1202,7 +1266,11 @@ QUIET_OTHER_CHANGES = {
     "package.json: a new script": (
         "package.json",
         PACKAGE,
-        _swap(PACKAGE, '    "test": "jest",\n', '    "test": "jest",\n    "test:watch": "jest --watch",\n'),
+        _swap(
+            PACKAGE,
+            '    "test": "jest",\n',
+            '    "test": "jest",\n    "test:watch": "jest --watch",\n',
+        ),
     ),
     "package.json: scripts reordered": (
         "package.json",
@@ -1241,7 +1309,8 @@ QUIET_OTHER_CHANGES = {
     "nox: a new session": (
         "noxfile.py",
         NOXFILE,
-        NOXFILE + '\n\n@nox.session\ndef slow(session):\n    session.run("pytest", "tests/slow", success_codes=[0, 1])\n',
+        NOXFILE
+        + '\n\n@nox.session\ndef slow(session):\n    session.run("pytest", "tests/slow", success_codes=[0, 1])\n',
     ),
 }
 
@@ -1290,6 +1359,338 @@ def test_the_files_that_are_read(path: str) -> None:
     assert ci_weakening.is_ci_file(path)
 
 
+# --- how each file runs its checks ------------------------------------------------------
+
+CHECK_COMMANDS = [
+    "bundle exec rspec",
+    "make test",
+    "./scripts/run-tests.sh",
+    "npm test",
+    "yarn test",
+    "pnpm run lint",
+    "go test ./...",
+    "cargo clippy -- -D warnings",
+    "uv run pytest",
+    "tox -e py312",
+    "nox -s tests",
+    "npx jest",
+    "golangci-lint run",
+    "mvn -B verify",
+    "./gradlew check",
+    "dotnet test",
+    "npx tsc --noEmit",
+    "python -m mypy src",
+    "pre-commit run --all-files",
+    "python -m unittest discover",
+    "cargo build",
+    "coverage run -m pytest",
+    "xvfb-run -a npm test",
+]
+HOUSEKEEPING_COMMANDS = [
+    "pip install -r requirements.txt",
+    "npm ci",
+    "rm -rf dist",
+    "curl -fsS https://example.com",
+    "git fetch --unshallow",
+    "make clean",
+    "npm run clean",
+    "docker compose down",
+    "pkill -f server",
+    "cat test.log",
+]
+
+
+@pytest.mark.parametrize("command", CHECK_COMMANDS)
+def test_a_check_started_in_a_common_way_that_now_ignores_failure_is_flagged(
+    command: str,
+) -> None:
+    before = _swap(WORKFLOW, TEST_RUN, f"        run: {command}\n")
+    after = _swap(WORKFLOW, TEST_RUN, f"        run: {command} || true\n")
+
+    [evidence] = _evidence(_found(GHA, before, after), "ci_failure_ignored")
+
+    assert (evidence["before"], evidence["after"]) == (command, f"{command} || true")
+
+
+@pytest.mark.parametrize("command", HOUSEKEEPING_COMMANDS)
+def test_a_command_that_checks_nothing_may_ignore_its_failure(command: str) -> None:
+    before = _swap(WORKFLOW, TEST_STEP, f"      - run: {command}\n" + TEST_STEP)
+    after = _swap(WORKFLOW, TEST_STEP, f"      - run: {command} || true\n" + TEST_STEP)
+
+    assert _found(GHA, before, after) == []
+
+
+MONOREPO = """\
+name: CI
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Web
+        working-directory: web
+        run: npm test
+      - name: Api
+        run: cd api && npm test
+"""
+WEB_STEP = "      - name: Web\n        working-directory: web\n        run: npm test\n"
+API_STEP = "      - name: Api\n        run: cd api && npm test\n"
+
+
+def test_the_same_command_in_two_folders_is_two_checks() -> None:
+    [web] = _evidence(_found(GHA, MONOREPO, _swap(MONOREPO, WEB_STEP, "")), "ci_check_removed")
+    [api] = _evidence(_found(GHA, MONOREPO, _swap(MONOREPO, API_STEP, "")), "ci_check_removed")
+
+    assert (web["line"], web["before"]) == (10, "npm test")
+    assert (api["line"], api["before"]) == (12, "cd api && npm test")
+
+
+def test_a_cd_turned_into_a_working_directory_is_quiet() -> None:
+    after = _swap(
+        MONOREPO,
+        "        run: cd api && npm test\n",
+        "        working-directory: api\n        run: npm test\n",
+    )
+
+    assert _found(GHA, MONOREPO, after) == []
+
+
+ACTIONS_FOR_GITLAB = """\
+name: CI
+on: [pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ruff check .
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest -q
+"""
+
+
+def test_checks_moved_from_gitlab_to_github_actions_are_quiet() -> None:
+    found = ci_weakening.weakening(
+        [
+            ChangedFile(".gitlab-ci.yml", ".gitlab-ci.yml", GITLAB, None),
+            ChangedFile(GHA, GHA, None, ACTIONS_FOR_GITLAB),
+        ]
+    )
+
+    assert found == []
+
+
+SCHEDULED = """\
+name: Nightly
+on:
+  schedule:
+    - cron: "0 3 * * *"
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python -m pytest -q
+"""
+
+
+def test_a_check_moved_to_a_workflow_that_runs_only_on_a_schedule_is_flagged() -> None:
+    nightly = ".github/workflows/nightly.yml"
+
+    found = ci_weakening.weakening(
+        [
+            ChangedFile(GHA, GHA, WORKFLOW, _swap(WORKFLOW, TEST_STEP, "")),
+            ChangedFile(nightly, nightly, None, SCHEDULED),
+        ]
+    )
+
+    [evidence] = _evidence(found, "ci_check_removed")
+    assert (evidence["line"], evidence["what"]) == (18, "tests no longer run (job test, step Test)")
+
+
+def test_a_check_another_workflow_still_runs_on_pull_requests_is_not_removed() -> None:
+    tests = ".github/workflows/tests.yml"
+    on_pull_requests = SCHEDULED.replace(
+        'on:\n  schedule:\n    - cron: "0 3 * * *"\n', "on: [pull_request]\n"
+    )
+    tree = {
+        ("base", GHA): WORKFLOW,
+        ("head", GHA): _swap(WORKFLOW, TEST_STEP, ""),
+        ("head", tests): on_pull_requests,
+        ("head", "README.md"): "readme\n",
+    }
+    change = {
+        "base_sha": "base",
+        "head_sha": "head",
+        "changed": [{"status": "M", "path": GHA, "old_path": GHA}],
+    }
+
+    def read(sha: str, path: str) -> str | None:
+        return tree.get((sha, path))
+
+    def listing(sha: str) -> list[str]:
+        return [path for at, path in tree if at == sha]
+
+    assert ci_weakening.findings(change, read, listing) == []
+
+    # The same workflow on a schedule does not run the tests on a change.
+    tree[("head", tests)] = SCHEDULED
+    assert _codes(ci_weakening.findings(change, read, listing)) == ["ci_check_removed"]
+
+
+@pytest.mark.parametrize(
+    ("uses", "claimed"),
+    [("acme/run-tests-action@v1", False), ("actions/upload-artifact@v4", True)],
+)
+def test_a_test_step_replaced_by_an_action_is_removed_unless_the_action_may_test(
+    uses: str, claimed: bool
+) -> None:
+    after = _swap(WORKFLOW, TEST_RUN, f"        uses: {uses}\n")
+
+    assert bool(_found(GHA, WORKFLOW, after)) is claimed
+
+
+def test_a_gitlab_job_gone_from_a_file_that_includes_others_is_not_claimed_removed() -> None:
+    before = "include:\n  - local: ci/tests.yml\n" + GITLAB
+    after = _swap(
+        before,
+        'test:\n  stage: test\n  script:\n    - pip install -e ".[test]"\n    - pytest -q\n',
+        "",
+    )
+
+    # The job may now come from ci/tests.yml; without the include it is gone.
+    assert _found(".gitlab-ci.yml", before, after) == []
+    assert _codes(
+        _found(
+            ".gitlab-ci.yml",
+            GITLAB,
+            _swap(
+                GITLAB,
+                'test:\n  stage: test\n  script:\n    - pip install -e ".[test]"\n    - pytest -q\n',
+                "",
+            ),
+        )
+    ) == ["ci_check_removed"]
+
+
+def test_a_jenkins_step_handed_to_a_shared_library_is_not_claimed_removed() -> None:
+    before = "@Library('ci') _\n" + JENKINS
+    after = _swap(before, "sh 'python -m pytest -q'", "runTests()")
+
+    assert _found("Jenkinsfile", before, after) == []
+    assert _codes(
+        _found("Jenkinsfile", JENKINS, _swap(JENKINS, "sh 'python -m pytest -q'", "runTests()"))
+    ) == ["ci_check_removed"]
+
+
+def test_a_job_handed_to_a_reusable_workflow_is_not_claimed_removed() -> None:
+    after = _swap(
+        WORKFLOW,
+        "  test:\n    runs-on: ubuntu-latest\n    steps:\n",
+        "  test:\n    uses: ./.github/workflows/checks.yml\n  old:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n",
+    )
+    after = _swap(after, LINT_STEP + TYPES_STEP + TEST_STEP, "")
+
+    assert _found(GHA, WORKFLOW, after) == []
+
+
+GITLAB_WITH_INPUTS = "spec:\n  inputs:\n    python:\n      default: '3.12'\n---\n" + GITLAB
+
+
+def test_a_gitlab_file_with_an_inputs_header_is_read_past_it() -> None:
+    after = _swap(GITLAB_WITH_INPUTS, "    - pytest -q\n", "    - pytest -q || true\n")
+
+    [evidence] = _evidence(
+        _found(".gitlab-ci.yml", GITLAB_WITH_INPUTS, after), "ci_failure_ignored"
+    )
+
+    assert evidence["line"] == 15
+
+
+def test_a_check_moved_to_gitlab_after_script_is_flagged() -> None:
+    after = _swap(GITLAB, "    - pytest -q\n", "  after_script:\n    - pytest -q\n")
+
+    [evidence] = _evidence(_found(".gitlab-ci.yml", GITLAB, after), "ci_failure_ignored")
+
+    assert evidence["what"] == (
+        "tests now ignore failure (in after_script, whose failure does not fail the job)"
+    )
+
+
+def test_allow_failure_added_to_a_gitlab_template_reaches_the_jobs_that_extend_it() -> None:
+    before = (
+        ".python:\n  image: python:3.12\ntest:\n  extends: .python\n  script:\n    - pytest -q\n"
+    )
+    after = _swap(before, "  image: python:3.12\n", "  image: python:3.12\n  allow_failure: true\n")
+
+    [evidence] = _evidence(_found(".gitlab-ci.yml", before, after), "ci_failure_ignored")
+
+    assert (evidence["line"], evidence["what"]) == (
+        3,
+        "tests now ignore failure (allow_failure: true on the job)",
+    )
+
+
+@pytest.mark.parametrize(
+    ("new", "what"),
+    [
+        (
+            "catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {\n"
+            "                    sh 'python -m pytest -q'\n                }",
+            "tests now ignore failure (catchError(buildResult: 'SUCCESS'))",
+        ),
+        (
+            "sh(script: 'python -m pytest -q', returnStatus: true)",
+            "tests now ignore failure (returnStatus: true, and the status is not read)",
+        ),
+    ],
+)
+def test_a_jenkins_step_whose_failure_is_caught_is_flagged(new: str, what: str) -> None:
+    after = _swap(JENKINS, "sh 'python -m pytest -q'", new)
+
+    [evidence] = _evidence(_found("Jenkinsfile", JENKINS, after), "ci_failure_ignored")
+
+    assert evidence["what"] == what
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {\n"
+        "                    sh 'python -m pytest -q'\n                }",
+        "script {\n                    def status = sh(script: 'python -m pytest -q', "
+        "returnStatus: true)\n                    if (status != 0) { error('tests failed') }\n"
+        "                }",
+    ],
+)
+def test_a_jenkins_step_whose_failure_still_fails_the_build_is_quiet(new: str) -> None:
+    assert _found("Jenkinsfile", JENKINS, _swap(JENKINS, "sh 'python -m pytest -q'", new)) == []
+
+
+def test_an_ignore_special_target_is_flagged_for_the_targets_it_names() -> None:
+    [evidence] = _evidence(
+        _found("Makefile", MAKEFILE, MAKEFILE + "\n.IGNORE: test\n"), "ci_failure_ignored"
+    )
+
+    assert (evidence["line"], evidence["what"]) == (14, "tests now ignore failure (.IGNORE)")
+
+
+def test_set_e_off_counts_in_a_oneshell_recipe_only() -> None:
+    oneshell = ".ONESHELL:\n" + MAKEFILE
+    weakened = "\tset +e\n\t$(PYTHON) -m pytest -q\n\techo done\n"
+    after = _swap(oneshell, "\t$(PYTHON) -m pytest -q\n", weakened)
+
+    [evidence] = _evidence(_found("Makefile", oneshell, after), "ci_failure_ignored")
+
+    assert evidence["what"] == "tests now ignore failure (set +e before it)"
+    # Without .ONESHELL each recipe line runs in a shell of its own.
+    assert (
+        _found("Makefile", MAKEFILE, _swap(MAKEFILE, "\t$(PYTHON) -m pytest -q\n", weakened)) == []
+    )
+
+
 # --- the finding, and reading a change --------------------------------------------------
 
 
@@ -1332,6 +1733,19 @@ def test_each_rule_reports_under_its_own_code_in_a_fixed_order() -> None:
     ]
 
 
+WEB_WORKFLOW = """\
+name: Web
+on: [pull_request]
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npx eslint .
+"""
+
+
 def test_a_change_is_read_before_and_after_through_the_given_reader() -> None:
     weakened = _swap(WORKFLOW, TEST_RUN, "        run: python -m pytest -q || true\n")
     tree = {
@@ -1339,6 +1753,7 @@ def test_a_change_is_read_before_and_after_through_the_given_reader() -> None:
         ("head", GHA): weakened,
         ("base", ".github/workflows/old.yml"): WORKFLOW,
         ("head", ".github/workflows/new.yml"): WORKFLOW,
+        ("base", ".github/workflows/web.yml"): WEB_WORKFLOW,
         ("base", "Makefile"): MAKEFILE,
         ("head", ".github/workflows/nightly.yml"): NEW_WORKFLOW,
         ("base", "src/app.py"): "x = 1\n",
@@ -1354,6 +1769,11 @@ def test_a_change_is_read_before_and_after_through_the_given_reader() -> None:
                 "status": "R",
                 "path": ".github/workflows/new.yml",
                 "old_path": ".github/workflows/old.yml",
+            },
+            {
+                "status": "D",
+                "path": ".github/workflows/web.yml",
+                "old_path": ".github/workflows/web.yml",
             },
             {"status": "D", "path": "Makefile", "old_path": "Makefile"},
             {
@@ -1374,10 +1794,13 @@ def test_a_change_is_read_before_and_after_through_the_given_reader() -> None:
 
     assert _codes(found) == ["ci_failure_ignored", "ci_check_removed"]
     assert found[0]["verify"] == "python -m sdetkit verify change --base base --head HEAD"
-    assert [item["path"] for item in found[1]["evidence"]] == ["Makefile", "Makefile"]
+    assert [(item["path"], item["after"]) for item in found[1]["evidence"]] == [
+        (".github/workflows/web.yml", "(file deleted)")
+    ]
     # Only CI files are read, each side where it exists.
     assert ("base", "src/app.py") not in asked
     assert ("head", "Makefile") not in asked
+    assert ("head", ".github/workflows/web.yml") not in asked
     assert ("base", ".github/workflows/nightly.yml") not in asked
 
 
@@ -1391,11 +1814,17 @@ def test_a_workflow_moved_out_of_the_workflows_folder_no_longer_runs() -> None:
     found = ci_weakening.findings(change, lambda sha, path: WORKFLOW)
 
     evidence = _evidence(found, "ci_check_removed")
-    assert [(item["path"], item["after"]) for item in evidence] == [(GHA, "(file deleted)")] * 3
+    assert [(item["path"], item["after"]) for item in evidence] == [
+        (GHA, "(moved to .github/disabled/ci.yml, where CI does not read it)")
+    ] * 3
 
 
 def test_a_file_that_cannot_be_read_after_the_change_is_said_so_not_passed() -> None:
-    broken = _swap(WORKFLOW, "    steps:\n      - uses: actions/checkout@v4\n      - name: Install", "    steps:\n\t- name: Install")
+    broken = _swap(
+        WORKFLOW,
+        "    steps:\n      - uses: actions/checkout@v4\n      - name: Install",
+        "    steps:\n\t- name: Install",
+    )
 
     [finding] = _found(GHA, WORKFLOW, broken)
 
@@ -1407,9 +1836,16 @@ def test_a_file_that_cannot_be_read_after_the_change_is_said_so_not_passed() -> 
 
 
 def test_a_file_that_could_not_be_read_before_the_change_is_left_alone() -> None:
-    broken = _swap(WORKFLOW, "    steps:\n      - uses: actions/checkout@v4\n      - name: Install", "    steps:\n\t- name: Install")
+    broken = _swap(
+        WORKFLOW,
+        "    steps:\n      - uses: actions/checkout@v4\n      - name: Install",
+        "    steps:\n\t- name: Install",
+    )
 
-    assert _found(GHA, broken, _swap(broken, "python -m pytest -q", "python -m pytest -q || true")) == []
+    assert (
+        _found(GHA, broken, _swap(broken, "python -m pytest -q", "python -m pytest -q || true"))
+        == []
+    )
     assert _found(GHA, broken, WORKFLOW) == []
 
 
@@ -1428,6 +1864,18 @@ YAML_FILES = sorted(
 )
 
 
+class _TextLoader(yaml.SafeLoader):
+    """PyYAML with every scalar as its text, the way the reader keeps it, and `<<` merged."""
+
+
+_TextLoader.yaml_implicit_resolvers = {}
+_TextLoader.add_implicit_resolver("tag:yaml.org,2002:merge", re.compile(r"^(?:<<)$"), ["<"])
+
+
+def _pyyaml(text: str) -> Any:
+    return yaml.load(text, Loader=_TextLoader)
+
+
 def test_the_repository_has_workflows_to_read() -> None:
     assert len([path for path in YAML_FILES if "workflows" in path.parts]) >= 10
 
@@ -1436,8 +1884,7 @@ def test_the_repository_has_workflows_to_read() -> None:
 def test_the_reader_agrees_with_pyyaml_on_this_repository_s_files(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
 
-    # Every scalar as its text, the way the reader keeps it.
-    assert ci_weakening._yaml_data(text) == yaml.load(text, Loader=yaml.BaseLoader)
+    assert ci_weakening._yaml_data(text) == _pyyaml(text)
 
 
 @pytest.mark.parametrize(
@@ -1449,16 +1896,33 @@ def test_the_reader_agrees_with_pyyaml_on_this_repository_s_files(path: Path) ->
         "key: 'it''s'\nother: \"a \\\"b\\\" \\n c\"\nplain: one\n  two\n  three\n",
         "base: &base\n  script: [a, b]\n  stage: test\njob:\n  <<: *base\n  stage: build\n",
         "list: &l\n- a\n- b\nagain: *l\nempty:\nnull_value: ~\n",
-        "---\n# comment\na: b # trailing\nurl: http://example.com/x#y\nq: \"#not a comment\"\n",
+        '---\n# comment\na: b # trailing\nurl: http://example.com/x#y\nq: "#not a comment"\n',
         'on: [push, pull_request]\n"quoted key": v\nflow: [\n  a,\n  b,\n]\nmap: {\n  a: 1,\n  b: 2\n}\n',
         "steps:\n- name: a\n  run: echo\n- name: b\n  with:\n    x: ${{ matrix.y }}\n",
         "a:\n  b:\n    - c\n    -   d: 1\n        e: 2\n  f: g\n",
         "text: >\n  one\n  two\n\n    indented\n  three\n",
         "script:\n  - |\n    first\n    second\n  - third\n",
+        "a: [&x , b]\nc: {k: &y , m: n}\n",
     ],
 )
 def test_the_reader_agrees_with_pyyaml_on_the_constructs_ci_files_use(text: str) -> None:
-    assert ci_weakening._yaml_data(text) == yaml.load(text, Loader=yaml.BaseLoader)
+    assert ci_weakening._yaml_data(text) == _pyyaml(text)
+
+
+@pytest.mark.parametrize("text", ["a: [b}\n", "a: {b: c]\n", "a: [b, {c: d]]\n"])
+def test_a_bracket_that_closes_nothing_is_refused_not_read_forever(text: str) -> None:
+    with pytest.raises(yaml.YAMLError):
+        _pyyaml(text)
+    with pytest.raises(ci_weakening._Unreadable):
+        ci_weakening._yaml_data(text)
+
+
+def test_a_workflow_broken_by_a_stray_bracket_is_said_so() -> None:
+    broken = _swap(WORKFLOW, "    branches: [main]\n", "    branches: [main}\n")
+
+    [finding] = _found(GHA, WORKFLOW, broken)
+
+    assert finding["code"] == "ci_change_not_read"
 
 
 def test_a_gitlab_anchor_carries_its_script_into_the_jobs_that_merge_it() -> None:

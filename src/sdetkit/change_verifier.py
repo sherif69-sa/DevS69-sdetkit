@@ -35,6 +35,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from sdetkit import ci_weakening
 from sdetkit.changed_coverage import (
     changed_lines,
     coverage_line,
@@ -2612,6 +2613,13 @@ def _verify_project(
         workspace = clone / project if project else clone
         change = within(whole_change, project)
         findings = static_findings(workspace, change)
+        # What the change weakens in CI, read in the whole repository: a project's run still
+        # sees the workflows at the root, and these paths stay the repository's.
+        ci_findings = ci_weakening.findings(
+            whole_change,
+            lambda sha, path: _file_at(clone, sha, path),
+            lambda sha: _git(clone, "ls-tree", "-r", "--name-only", sha).splitlines(),
+        )
         environment = _execution_environment()
         base_run: JsonObject | None = None
         proof_run: JsonObject | None = None
@@ -2970,6 +2978,7 @@ def _verify_project(
             item["path"] = _in_project(project, item["path"])
         for item in (mutation or {}).get("mutants") or []:
             item["path"] = _in_project(project, item["path"])
+    findings += ci_findings
     if not_tested:
         findings.append(
             _finding(

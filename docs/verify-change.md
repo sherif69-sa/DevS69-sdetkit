@@ -61,6 +61,12 @@ example files are created in a temporary directory and removed on exit.
 | A test in the changed test files fails on the code before the change and passes with it | proving test (the change does what its test checks) | shown as **Proof** |
 | No test in the changed test files fails on the code before the change | `tests_do_not_prove_the_change` | note only (right for a refactor) |
 | `conftest.py`, `noxfile.py` or a CI workflow changed | `test_harness_changed` | note only |
+| A check that CI runs (tests, a linter, a type checker or a build) now ignores its failure, in a workflow, `.gitlab-ci.yml`, `Jenkinsfile`, `Makefile`, `noxfile.py`, `tox.ini` or the scripts of `package.json` (see [A change that weakens CI](#a-change-that-weakens-ci)) | `ci_failure_ignored` | `REVIEW` |
+| A job, step, stage or command that ran tests, a linter or a type checker is gone, and nothing in CI runs it instead | `ci_check_removed` | `REVIEW` |
+| Such a check can now be skipped: an `if:` added to its step or job, GitLab `rules`, `only`, `except` or `when: manual`, a Jenkins `when` | `ci_condition_added` | `REVIEW` |
+| The workflow that runs such checks no longer runs on pull requests, or its `branches`, `paths` or `types` filters now leave runs out | `ci_trigger_narrowed` | `REVIEW` |
+| The test command that CI runs now leaves tests out: `-k "not ..."`, `--deselect`, `--ignore`, `-m "not ..."`, `--passWithNoTests`, `--testPathIgnorePatterns`, `go test` on fewer packages | `ci_tests_deselected` | `REVIEW` |
+| A CI file that ran checks can no longer be read | `ci_change_not_read` | `REVIEW` |
 | Changed lines of code that no test runs (pytest, go test, jest, vitest, `node --test`, Maven, Gradle; see [Changed lines no test runs](#changed-lines-no-test-runs)) | `changed_lines_not_run` | note only; `REVIEW` below `--min-changed-coverage` |
 | With `--mutate`: changed lines that can be altered while every test still passes (see [Changed lines no test checks](#changed-lines-no-test-checks)) | `changed_lines_not_checked` | note only; `REVIEW` below `--min-mutation-score` |
 | pytest is missing, the run timed out, no test ran, or the tests would import the changed package from outside the clone (an editable install of another checkout) | | `NOT_RUN` |
@@ -310,6 +316,51 @@ Here the tests check a low and a high score, but neither edge: `grade(50)` and `
 - A survivor is a line to read, not always a missing test: some edits change nothing the code does (an "equivalent mutant", such as `>` to `>=` where the two sides are never equal). Run on its own change, this feature's tests caught 21 of 25 mutants; three survivors were real gaps in its tests, and one was equivalent.
 - By default the survivors are reported only. `--min-mutation-score 80` (action input `min-mutation-score`, MCP argument `min_mutation_score`) makes a change whose tests catch less than 80% of its mutants `REVIEW`, and turns `--mutate` on.
 - The report holds every mutant under `mutation` (the line before and after, the outcome and the test that caught it), the MCP result lists the survivors with their lines, and the attestation records the counts and the score under `mutation`.
+
+## A change that weakens CI
+
+A change can pass every test and still switch off the check that would have caught it.
+`verify change` reads the CI files the change touches as they were before it and as they
+are after it, and reports only what the change itself does: a check that already ignored
+its failure, or a deselection that was already there, is not blamed on the change.
+
+It reads `.github/workflows/*.yml` and `*.yaml`, `.gitlab-ci.yml` and `Jenkinsfile`, and
+the task files CI runs: `Makefile`, `noxfile.py`, `tox.ini` and the scripts of
+`package.json` (not those under `node_modules`, examples or test fixtures).
+
+A check now ignores its failure when:
+
+- a shell operator swallows it: `|| true`, `|| :`, `|| exit 0`, `; true` or `; exit 0`
+  where the shell does not stop at the first failure, `set +e` before it, or a pipe into
+  another command without `pipefail`;
+- CI is told to: `continue-on-error: true` on the step or the job, GitLab's
+  `allow_failure: true` or a move to `after_script`, Jenkins' `catchError(buildResult:
+  'SUCCESS')` or a `returnStatus: true` whose status is not read;
+- the task file is told to: a `-` prefix or `.IGNORE` in a Makefile, a `-` prefix or
+  `ignore_outcome = true` in `tox.ini`, `success_codes` that hold 1 in `noxfile.py`;
+- the tool is told to: `--exit-zero`, golangci-lint's `--issues-exit-code 0`, Maven's
+  `-fn` or `-Dmaven.test.failure.ignore=true`.
+
+Left alone: an action version bump, a changed cache key, an added job or workflow, a
+renamed or reordered step, `continue-on-error` on an upload or a notification, `|| true`
+after a command that checks nothing (`docker rm`, `mkdir`, `pip install`), `|| true` in a
+comment, an `if:` on a deploy job, white space and quoting, a check moved to another job or
+workflow that still runs on pull requests, a check another workflow still runs, and a check
+that may now run from somewhere this reader does not follow: a script, a local or reusable
+action, an action whose name says it tests or lints, a file GitLab's `include` brings in, a
+Jenkins shared library. A Makefile target or a `package.json` script deleted outright is
+left to the CI that calls it: `make test` and `npm test` fail when it is gone.
+
+Each item names the file and the line, with the text before and after the change, and the
+finding says how to fix it and the command that verifies again. There is no option to
+accept such a change: the `REVIEW` stays until the check is restored, or a maintainer
+reviews the change and accepts it.
+
+Not read: PowerShell and `cmd` scripts (`shell: pwsh`, the default shell of a Windows
+runner, Jenkins' `bat`), what a reusable workflow or a local action runs, GitLab's
+`include`, `workflow: rules` and `!reference`, Jenkins' `try`/`catch` and scripted `if`,
+and how CI calls tox, nox or make (which environments a bare `tox` runs, a target's
+prerequisites).
 
 ## Without the network
 

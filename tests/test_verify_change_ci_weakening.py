@@ -140,26 +140,67 @@ def test_a_test_step_switched_off_reads_review_through_the_command(tmp_path: Pat
     assert finding["blocking"] is True
     # Each way the step now ignores its failure, with the file, the line and both texts.
     assert finding["items"] == [
-        ".github/workflows/ci.yml:17: tests now ignore failure (|| true); "
+        ".github/workflows/ci.yml:19: tests now ignore failure (|| true); "
         "before: python -m pytest -q; after: python -m pytest -q || true",
-        ".github/workflows/ci.yml:18: tests now ignore failure (continue-on-error: true on "
+        ".github/workflows/ci.yml:20: tests now ignore failure (continue-on-error: true on "
         "the step); before: python -m pytest -q; after: python -m pytest -q || true",
     ]
     assert finding["evidence"][0] == {
         "path": ".github/workflows/ci.yml",
-        "line": 17,
+        "line": 19,
         "what": "tests now ignore failure (|| true)",
         "before": "python -m pytest -q",
         "after": "python -m pytest -q || true",
     }
     assert "restore the check, or have a maintainer accept it" in finding["message"]
     assert finding["fix"].startswith("Restore the check")
-    assert finding["verify"].startswith("python -m sdetkit verify change --base ")
+    assert finding["verify"] == "python -m sdetkit verify change --working-tree"
     assert report["reasons"][0].startswith("ci_failure_ignored: ")
     # The report a person reads names it too.
     markdown = (tmp_path / "out" / "change-verification.md").read_text(encoding="utf-8")
     assert "## ci_failure_ignored" in markdown
-    assert ".github/workflows/ci.yml:17" in markdown
+    assert ".github/workflows/ci.yml:19" in markdown
+
+
+def test_an_uncommitted_switch_off_reads_review_and_a_committed_one_too(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, {".github/workflows/ci.yml": WEAKENED})
+    common = ("--python", sys.executable, "--no-coverage", "--format", "json")
+
+    uncommitted = run_cli(
+        "verify",
+        "change",
+        "--repo-root",
+        str(repo),
+        "--working-tree",
+        "--out-dir",
+        str(tmp_path / "out-tree"),
+        *common,
+    )
+    _git(repo, "commit", "-qam", "switch the test step off")
+    base = _git(repo, "rev-parse", "HEAD~1").strip()
+    committed = run_cli(
+        "verify",
+        "change",
+        "--repo-root",
+        str(repo),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        "--out-dir",
+        str(tmp_path / "out-commit"),
+        *common,
+    )
+
+    for result in (uncommitted, committed):
+        report = json.loads(result.stdout)
+        assert report["status"] == change_verifier.REVIEW, report["reasons"]
+        assert "ci_failure_ignored" in _codes(report)
+    [finding] = [
+        f for f in json.loads(committed.stdout)["findings"] if f["code"] == "ci_failure_ignored"
+    ]
+    assert finding["verify"] == f"python -m sdetkit verify change --base {base[:12]} --head HEAD"
 
 
 def test_a_workflow_change_that_weakens_nothing_is_still_verified(tmp_path: Path) -> None:
@@ -240,6 +281,6 @@ def test_the_repository_s_workflow_counts_when_only_another_project_is_verified(
     [finding] = [f for f in report["findings"] if f["code"] == "ci_failure_ignored"]  # type: ignore[attr-defined]
     # The paths are the repository's, not the project's.
     assert [item.split(": ", 1)[0] for item in finding["items"]] == [
-        ".github/workflows/ci.yml:17",
-        ".github/workflows/ci.yml:18",
+        ".github/workflows/ci.yml:19",
+        ".github/workflows/ci.yml:20",
     ]
