@@ -2,7 +2,7 @@
 
 This dashboard is the weekly control plane for the **DevS69 SDETKit top-tier full-package transformation**.
 
-- Program plan source: `plans/top-tier-repo-execution-plan-2026-q2.json`
+- Program plan source: [`plans/top-tier-repo-execution-plan-2026-q2.json`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/411546fa0079a1546888ce97e07a742699ca748f/plans/top-tier-repo-execution-plan-2026-q2.json) (retired from the repository; the link shows its last version)
 - Leadership blueprint: `docs/cto-full-package-review.md`.
 - Execution workflow: `docs/cto-execution-workflow.md`.
 - Post-completion plan: `docs/cto-workflow-readiness-launch-plan.md`.

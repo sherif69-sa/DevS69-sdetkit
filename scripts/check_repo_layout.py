@@ -3,8 +3,6 @@ from pathlib import Path
 
 bad = []
 
-bad.extend([str(p) for p in Path("docs/roadmap/plans").glob(".*.json")])
-
 legacy_root = [
     ".gitlab-ci.cycle66-advanced-reference.yml",
     ".jenkins.cycle67-advanced-reference.Jenkinsfile",

@@ -10,7 +10,6 @@ This page is the quickest way to understand **where things are**, **where new fi
 ├── artifacts/               # generated platform-problem artifacts and snapshots
 ├── docs/                    # MkDocs site pages
 ├── examples/                # sample inputs, outputs, and runnable examples
-├── plans/                   # planning artifacts and working plans
 ├── scripts/                 # developer shell/check/bootstrap helpers
 ├── src/sdetkit/             # application + library code
 ├── templates/               # reusable templates and scaffolds
@@ -56,7 +55,6 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 | Reusable templates | `templates/` |
 | Generated outputs/evidence | `.sdetkit/out/` or `artifacts/` |
 | One-off helper scripts | `scripts/` or `tools/` |
-| Planning material | `plans/` |
 
 ## Placement rules of thumb
 
