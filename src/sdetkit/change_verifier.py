@@ -9,7 +9,8 @@ The verifier never touches the caller's working tree:
 4. read the test files before and after: assertions removed, skip/xfail markers added,
    test or coverage configuration changed
 5. write the report, the canonical patch, both JUnit files and an in-toto attestation that
-   standard tools (GitHub `actions/attest`, `cosign attest-blob`) can sign
+   standard tools (GitHub `actions/attest`, `cosign attest-blob`) can sign, to `--out-dir`
+   or, without one, to the project's folder in the user's cache: never into the project
 
 The tests run the change's own code. Run it where you would run that code anyway (CI, a
 sandbox); the commands get a reduced environment, without tokens or credentials.
@@ -35,6 +36,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from sdetkit import ci_weakening
 from sdetkit.changed_coverage import (
     changed_lines,
     coverage_line,
@@ -111,6 +113,7 @@ from sdetkit.rust_tests import (
     rust_test_fingerprints,
     test_module_lines,
 )
+from sdetkit.state_dir import CACHE_DIR_ENV, SHOWN_PREFIX, project_state_dir, shown
 from sdetkit.utils.patchio import decode_git_output, patch_bytes, read_patch, write_patch
 from sdetkit.verdict import build_verdict
 from sdetkit.versioning import tool_version
@@ -118,7 +121,12 @@ from sdetkit.versioning import tool_version
 SCHEMA_VERSION = "sdetkit.change_verification.v1"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://sherif69-sa.github.io/DevS69-sdetkit/attestations/change-verification/v1"
-DEFAULT_OUT_DIR = Path("build") / "sdetkit" / "change-verification"
+# The reports' folder within the project's folder in the user's cache (sdetkit.state_dir),
+# where they go when no folder is chosen: never into the project.
+OUT_DIR_NAME = "change-verification"
+# Where they went before when no folder was chosen: under the folder the command ran from,
+# so into the project.
+LEGACY_OUT_DIR = Path("build") / "sdetkit" / "change-verification"
 DEFAULT_TIMEOUT_SECONDS = 900
 OUTPUT_TAIL_CHARS = 4000
 
@@ -229,11 +237,54 @@ def _commit_identity() -> tuple[str, ...]:
     )
 
 
-def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
+def default_out_dir(repo_root: Path) -> Path:
+    """Where the reports go when no folder is chosen: the project's own folder in the user's
+    cache (`sdetkit.state_dir`), where `sdetkit attack` keeps its evidence too, so the project
+    is left as it was."""
+
+    return project_state_dir(repo_root) / OUT_DIR_NAME
+
+
+def _cache_out_dir(repo_root: Path) -> Path:
+    """`default_out_dir`, made before anything runs: a cache that cannot hold the reports stops
+    the run with the ways to choose a folder, not after the tests ran."""
+
+    try:
+        out_dir = default_out_dir(repo_root)
+        out_dir.mkdir(parents=True, exist_ok=True)
+    # RuntimeError: the machine has no home directory to hold a cache.
+    except (OSError, RuntimeError) as exc:
+        raise ChangeError(
+            f"the reports cannot be kept in the user's cache ({exc}); pass --out-dir DIR, or "
+            f"set {CACHE_DIR_ENV} to a folder that can be written to"
+        ) from None
+    return out_dir
+
+
+def stale_report_note(out_dir: Path) -> str:
+    """What a run that writes to the user's cache says while `LEGACY_OUT_DIR` still holds a
+    report: nothing updates it there any more, and a person who opens it as before would take
+    another run's verdict for this one's. Empty when there is none."""
+
+    reports = ("change-verification.json", "change-verification.md")
+    if not any(os.path.isfile(LEGACY_OUT_DIR / name) for name in reports):
+        return ""
+    return (
+        f"note: the report in {LEGACY_OUT_DIR.as_posix()} is another run's: without --out-dir, "
+        f"verify change no longer writes there. This run's folder is {out_dir.as_posix()}. "
+        "Remove the old folder to end this note."
+    )
+
+
+def working_tree_patch(
+    repo_root: Path, *, out_dir: Path | None = None, old_out_dirs: Sequence[Path] = ()
+) -> str:
     """The uncommitted change (staged, unstaged and untracked files) as a patch on HEAD.
 
     It is built in a throwaway index, so the repository's own index is never touched; files the
-    repository ignores stay out, as they would from a commit.
+    repository ignores stay out, as they would from a commit. So do the untracked reports inside
+    the repository in `out_dir`, this run's folder, and in `old_out_dirs`, where earlier runs
+    wrote theirs.
     """
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-index-") as temp_dir:
@@ -243,9 +294,9 @@ def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
         # than its blob, so it must convert it the same way.
         _git(repo_root, "read-tree", "HEAD", env=environment, repository_line_endings=True)
         _git(repo_root, "add", "-A", env=environment, repository_line_endings=True)
-        if out_dir is not None:
+        for folder in [*([] if out_dir is None else [out_dir]), *old_out_dirs]:
             try:
-                output = out_dir.resolve().relative_to(repo_root.resolve())
+                output = folder.resolve().relative_to(repo_root.resolve())
             except ValueError:
                 output = None
             if output is not None:
@@ -2154,8 +2205,10 @@ def _counts(run: Mapping[str, Any] | None) -> str:
     return text
 
 
-def render_summary(report: Mapping[str, Any]) -> str:
-    """The short Markdown a job summary or pull request comment shows."""
+def render_summary(report: Mapping[str, Any], cache_folder: str = "") -> str:
+    """The short Markdown a job summary or pull request comment shows. `cache_folder`: the
+    reports' folder when verify change chose it, as a stable report shows the user's cache
+    (`<sdetkit-cache>/...`); a folder the caller chose is the caller's to name."""
 
     status = report["status"]
     change = report["change"]
@@ -2220,7 +2273,14 @@ def render_summary(report: Mapping[str, Any]) -> str:
             "</details>",
             "",
         ]
-    lines += [f"**Next:** {report['next_action']}", "", _SUMMARY_FOOTER]
+    lines += [f"**Next:** {report['next_action']}", ""]
+    if cache_folder:
+        lines += [
+            f"**Reports:** `{cache_folder}`, where `{SHOWN_PREFIX}` is the project's folder in "
+            "the user's cache.",
+            "",
+        ]
+    lines.append(_SUMMARY_FOOTER)
     return "\n".join(lines) + "\n"
 
 
@@ -2526,7 +2586,7 @@ def _check_options(
 def _verify_project(
     *,
     repo_root: Path,
-    out_dir: Path = DEFAULT_OUT_DIR,
+    out_dir: Path,
     base: str = "HEAD",
     head: str = "",
     patch_text: str = "",
@@ -2612,6 +2672,13 @@ def _verify_project(
         workspace = clone / project if project else clone
         change = within(whole_change, project)
         findings = static_findings(workspace, change)
+        # What the change weakens in CI, read in the whole repository: a project's run still
+        # sees the workflows at the root, and these paths stay the repository's.
+        ci_findings = ci_weakening.findings(
+            whole_change,
+            lambda sha, path: _file_at(clone, sha, path),
+            lambda sha: _git(clone, "ls-tree", "-r", "--name-only", sha).splitlines(),
+        )
         environment = _execution_environment()
         base_run: JsonObject | None = None
         proof_run: JsonObject | None = None
@@ -2970,6 +3037,7 @@ def _verify_project(
             item["path"] = _in_project(project, item["path"])
         for item in (mutation or {}).get("mutants") or []:
             item["path"] = _in_project(project, item["path"])
+    findings += ci_findings
     if not_tested:
         findings.append(
             _finding(
@@ -3327,7 +3395,7 @@ def merge_reports(parts: Sequence[Mapping[str, Any]]) -> JsonObject:
 def verify_change(
     *,
     repo_root: Path,
-    out_dir: Path = DEFAULT_OUT_DIR,
+    out_dir: Path | None = None,
     base: str = "HEAD",
     head: str = "",
     patch_text: str = "",
@@ -3350,7 +3418,8 @@ def verify_change(
     no `project`, of each project it touches (a web app in web/, a Go service in svc/ next to
     the root's Python package), each in its own run, in one report whose status is the worst
     of theirs; the runs' own reports are under `projects/`. `test_args` go to the root's
-    project then. See `_verify_project` for the rest."""
+    project then. The reports go to `out_dir`; without one, to `default_out_dir(repo_root)`,
+    outside the project. See `_verify_project` for the rest."""
 
     def verify(
         out: Path,
@@ -3392,6 +3461,8 @@ def verify_change(
         max_mutation_seconds=max_mutation_seconds,
         min_mutation_score=min_mutation_score,
     )
+    if out_dir is None:
+        out_dir = default_out_dir(repo_root)
     if runner != "auto" or project.strip("./\\") or bool(head) == bool(patch_text):
         return verify(out_dir, runner, project)
     root = repo_root.resolve()
@@ -3474,7 +3545,16 @@ def build_parser() -> argparse.ArgumentParser:
             "change touches"
         ),
     )
-    parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    parser.add_argument(
+        "--out-dir",
+        default="",
+        metavar="DIR",
+        help=(
+            "Where the report, the patch, the JUnit files and the attestation go (default: "
+            f"{OUT_DIR_NAME}/ in the project's folder in the user's cache, never the project; "
+            f"see {CACHE_DIR_ENV})"
+        ),
+    )
     parser.add_argument("--python", help="Interpreter for the tests (default: the project's own)")
     parser.add_argument(
         "--base-run",
@@ -3588,15 +3668,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.github_annotations and args.format == "json":
         parser.error("--github-annotations prints to the output, which --format json holds")
-    out_dir = Path(args.out_dir)
     try:
+        old_out_dirs: tuple[Path, ...] = ()
+        if args.out_dir:
+            out_dir = Path(args.out_dir)
+        else:
+            # Hands off the project: with no folder chosen, the reports go to the user's cache.
+            out_dir = _cache_out_dir(Path(args.repo_root))
+            # What an earlier run left where they went before is not the change, and the
+            # report there is not this run's.
+            old_out_dirs = (LEGACY_OUT_DIR,)
+            note = stale_report_note(out_dir)
+            if note:
+                print(note, file=sys.stderr)
         patch_text = read_patch(Path(args.patch)) if args.patch else ""
         if args.patch and not patch_text.strip():
             raise ChangeError(f"the patch file is empty: {args.patch}")
         if args.working_tree:
             if args.base != "HEAD":
                 raise ChangeError("--working-tree verifies the uncommitted change against HEAD")
-            patch_text = working_tree_patch(Path(args.repo_root), out_dir=out_dir)
+            # Reports in the repository are not the change: this run's folder can be there too,
+            # chosen with --out-dir or a cache SDETKIT_CACHE_DIR puts there.
+            patch_text = working_tree_patch(
+                Path(args.repo_root), out_dir=out_dir, old_out_dirs=old_out_dirs
+            )
             if not patch_text.strip():
                 raise ChangeError("there is no uncommitted change to verify")
         base, head = args.base, args.head or ""
@@ -3631,7 +3726,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"### {_ICONS[NOT_RUN]} SDETKit verify change: {NOT_RUN}\n\n{exc}\n",
         )
         return 2
-    _append(args.summary_out, render_summary(report))
+    # Whoever chose the folder knows where it is and what becomes of it (CI uploads it, the MCP
+    # server deletes it). A folder verify change chose is named, without this machine's path:
+    # a summary is posted where that path means nothing.
+    cache_folder = "" if args.out_dir else shown(out_dir, Path(args.repo_root))
+    _append(args.summary_out, render_summary(report, cache_folder=cache_folder))
     if args.github_annotations:
         for command in github_annotations(report):
             print(command)
