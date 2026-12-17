@@ -335,8 +335,10 @@ are after it, and reports only what the change itself does: a check that already
 its failure, or a deselection that was already there, is not blamed on the change.
 
 It reads `.github/workflows/*.yml` and `*.yaml`, `.gitlab-ci.yml` and `Jenkinsfile`, and
-the task files CI runs: `Makefile`, `noxfile.py`, `tox.ini` and the scripts of
-`package.json` (not those under `node_modules`, examples or test fixtures).
+the task files CI may call: `Makefile`, `noxfile.py`, `tox.ini` and the scripts of
+`package.json` (not those under `node_modules`, examples or test fixtures). Whether CI calls
+the target, session, environment or script that changed is not read: a check that weakens
+in one of them counts.
 
 A check now ignores its failure when:
 
