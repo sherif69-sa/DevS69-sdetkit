@@ -49,17 +49,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          # The runner's own variables name the event and the repository (owner/name).
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             PYTHONPATH=src python tools/maintenance_autopilot.py \
-              --owner "${{ github.repository_owner }}" \
-              --repo "${{ github.event.repository.name }}" \
+              --owner "$GITHUB_REPOSITORY_OWNER" \
+              --repo "${GITHUB_REPOSITORY#*/}" \
               --max-remediation-attempts 3 \
               --remediation-cooldown-runs 2 \
               --out-dir build/maintenance/autopilot
           else
             PYTHONPATH=src python tools/maintenance_autopilot.py \
-              --owner "${{ github.repository_owner }}" \
-              --repo "${{ github.event.repository.name }}" \
+              --owner "$GITHUB_REPOSITORY_OWNER" \
+              --repo "${GITHUB_REPOSITORY#*/}" \
               --run-live-if-token \
               --max-remediation-attempts 3 \
               --remediation-cooldown-runs 2 \
@@ -113,65 +114,97 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open/update security follow-up issue when actionable findings exist
+      - name: Open, update or close the security follow-up issue
         if: github.event_name != 'pull_request'
         id: security_followup
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         with:
           script: |
             const fs = require('fs');
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
+            const { owner, repo } = context.repo;
+            const title = '🚨 Maintenance security follow-up (autopilot)';
+            const labels = ['maintenance', 'security'];
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${context.runId}`;
             const report = JSON.parse(fs.readFileSync('build/maintenance/autopilot/autopilot-report.json', 'utf8'));
             const sec = report.security || {};
             const actionable = Number(sec.actionable_findings || 0);
             core.setOutput('actionable', String(actionable));
-            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${context.runId}`;
-            if (actionable <= 0) {
-              core.info('No actionable security findings. No follow-up issue update needed.');
-              core.setOutput('issue_number', '');
+
+            // The follow-up issue is the open issue with this title and both labels, which
+            // only people who can triage may set. Every page is read, so one further down
+            // is never missed and opened a second time.
+            const candidates = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', labels: labels.join(','), per_page: 100,
+            });
+            const followUps = candidates
+              .filter((issue) => !issue.pull_request && issue.title === title)
+              .sort((a, b) => a.number - b.number);
+            // The comment first: a closed issue is never left without its reason.
+            const close = async (issue, reason, comment) => {
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: comment });
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed', state_reason: reason });
+            };
+
+            if (actionable > 0) {
+              const body = [
+                'Autopilot detected actionable security findings.',
+                '',
+                `- warn: ${sec.warn ?? 0}`,
+                `- error: ${sec.error ?? 0}`,
+                `- actionable findings: ${actionable}`,
+                `- workflow run: ${runUrl}`,
+                '',
+                'Please triage and remediate, then rerun maintenance autopilot.',
+              ].join('\n');
+              let [kept, ...duplicates] = followUps;
+              if (kept) {
+                await github.rest.issues.update({ owner, repo, issue_number: kept.number, body });
+                core.info(`Updated existing follow-up issue #${kept.number}`);
+              } else {
+                kept = (await github.rest.issues.create({ owner, repo, title, body, labels })).data;
+                core.info(`Created follow-up issue #${kept.number}`);
+              }
+              core.setOutput('issue_number', String(kept.number));
+              // One follow-up issue at a time: the oldest stays, a later one is closed.
+              for (const issue of duplicates) {
+                await close(issue, 'not_planned', `Duplicate of #${kept.number}: one security follow-up issue is kept open at a time.`);
+                core.notice(`Closed follow-up issue #${issue.number} as a duplicate of #${kept.number}.`);
+              }
               return;
             }
 
-            const title = '🚨 Maintenance security follow-up (autopilot)';
-            const body = [
-              'Autopilot detected actionable security findings.',
-              '',
-              `- warn: ${sec.warn ?? 0}`,
-              `- error: ${sec.error ?? 0}`,
-              `- actionable findings: ${actionable}`,
-              `- workflow run: ${runUrl}`,
-              '',
-              'Please triage and remediate, then rerun maintenance autopilot.',
-            ].join('\n');
-
-            const existing = await github.rest.issues.listForRepo({
-              owner,
-              repo,
-              state: 'open',
-              per_page: 100,
-              labels: 'maintenance,security',
-            });
-            const found = (existing.data || []).find((i) => i.title === title);
-            if (found) {
-              await github.rest.issues.update({
-                owner,
-                repo,
-                issue_number: found.number,
-                body,
-              });
-              core.info(`Updated existing follow-up issue #${found.number}`);
-              core.setOutput('issue_number', String(found.number));
-            } else {
-              const created = await github.rest.issues.create({
-                owner,
-                repo,
-                title,
-                body,
-                labels: ['maintenance', 'security'],
-              });
-              core.info(`Created follow-up issue #${created.data.number}`);
-              core.setOutput('issue_number', String(created.data.number));
+            core.setOutput('issue_number', '');
+            if (followUps.length === 0) {
+              core.info('No actionable security finding, and no follow-up issue is open.');
+              return;
+            }
+            const stillOpen = `Still open: ${followUps.map((issue) => `#${issue.number}`).join(', ')}.`;
+            // Zero is a result only when the scan ran. The report reads 0 as well when the
+            // scan left no counts, and a scan that did not run has not found the code clean.
+            let counts = null;
+            try {
+              counts = JSON.parse(fs.readFileSync('build/maintenance/autopilot/security-check.json', 'utf8')).counts;
+            } catch (error) {
+              core.info(`security-check.json holds no result: ${error.message}`);
+            }
+            if (!counts || counts.warn !== 0 || counts.error !== 0) {
+              core.warning(`The security check left no result that reads zero findings, so nothing is closed. ${stillOpen}`);
+              return;
+            }
+            // The issue is about the default branch as it is now, where every scheduled run is. A
+            // run started by hand on another branch scanned that branch, and a re-run scans the
+            // commit of the run it repeats, which the branch may have left: neither closes anything.
+            const defaultBranch = context.eventName === 'schedule' ? context.ref.replace('refs/heads/', '') : (context.payload.repository || {}).default_branch;
+            const onDefault = Boolean(defaultBranch) && context.ref === `refs/heads/${defaultBranch}`;
+            const head = onDefault ? (await github.rest.git.getRef({ owner, repo, ref: `heads/${defaultBranch}` })).data.object.sha : '';
+            if (head !== context.sha) {
+              core.notice(`This run scanned ${context.sha} on ${context.ref}, not the head of the default branch, so nothing is closed. ${stillOpen}`);
+              return;
+            }
+            const comment = `Maintenance autopilot scanned the default branch and found no actionable security finding (warn: ${counts.warn}, error: ${counts.error}), so this follow-up is closed. A later run that finds one opens a new issue.\n\n- workflow run: ${runUrl}`;
+            for (const issue of followUps) {
+              await close(issue, 'completed', comment);
+              core.notice(`Closed security follow-up issue #${issue.number}: no actionable finding is left.`);
             }
 
       - name: Send webhook notification for actionable security follow-up

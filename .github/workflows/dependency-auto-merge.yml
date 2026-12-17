@@ -5,7 +5,9 @@ name: Dependency Auto Merge
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    # Not `labeled`: Dependabot sets its labels as it opens a pull request, so every label
+    # started one more run beside `opened`, and no job reads a label.
+    types: [opened, synchronize, reopened]
   # update-behind: each push to main leaves open Dependabot pull requests behind it.
   push:
     branches: [main]
@@ -14,6 +16,14 @@ on:
 # Read-only by default; each job asks for the write scopes it uses.
 permissions:
   contents: read
+
+# One run at a time for each pull request, and one for update-behind. Runs that started
+# together each refreshed the lock and pushed it, and every push but the first was rejected.
+# The next run waits for the one in progress, which is never cut off: it may be in the
+# middle of a push. GitHub keeps one waiting run for a group, the newest.
+concurrency:
+  group: dependency-auto-merge-${{ github.event.pull_request.number || 'update-behind' }}
+  cancel-in-progress: false
 
 jobs:
   auto-merge:
@@ -50,8 +60,9 @@ jobs:
     # which must match the lock and their pins (tests/test_toolchain_pin_contract.py).
     # Commits pushed with GITHUB_TOKEN never start CI, so the push uses
     # DEPENDENCY_LOCK_TOKEN (a Dependabot secret). Without it, the job comments
-    # the command to run instead. The bot's own push is not by Dependabot, so it
-    # does not run this job again.
+    # the command to run instead. That push is made as the token's owner: when
+    # that is the repository owner, it starts one more run, which waits for this
+    # one, finds the lock fresh and pushes nothing.
     if: github.event.pull_request.user.login == 'dependabot[bot]' && (github.actor == 'dependabot[bot]' || github.actor == github.repository_owner) && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
