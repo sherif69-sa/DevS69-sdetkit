@@ -2,7 +2,7 @@
 
 This file is for any agent working in this repository: Antigravity, Claude Code or others. The owner is Shiko.
 
-Read `PRODUCT_PLAN.md` first. It holds the full picture, the order of work and the status board. Then take the first open item in its section 6, unless Shiko names another.
+Read `PRODUCT_PLAN.md` first: its **Now** section at the top holds the status, the one work queue and what waits on Shiko; the rest is the design, the contracts and the record. Take the first queue item that has no open pull request, unless Shiko names another.
 
 ## The product rule above every other rule
 
@@ -30,7 +30,7 @@ A change that makes sdetkit look better while breaking this rule is wrong, howev
 
    **Shiko alone merges.**
 5. **To bring a branch up to date,** merge `main` into it. Never rebase a pushed branch, never force-push.
-6. **Before you start,** check the open pull requests and branches (`gh pr list`, `git branch -r`) so you don't take an item someone else is on. Name the item in your PR title, for example `Phase 0.1: ...`. Mark its row done in section 6 of `PRODUCT_PLAN.md` in the same PR.
+6. **Before you start,** check the open pull requests and branches (`gh pr list`, `git branch -r`) so you don't take an item someone else is on. Name the item in your PR title, for example `Q4: attack in the corpus`. Mark it in the queue and in section 6 of `PRODUCT_PLAN.md` in the same PR.
 7. **When the item is done,** report in plain words:
    - what was wrong;
    - what you changed;
