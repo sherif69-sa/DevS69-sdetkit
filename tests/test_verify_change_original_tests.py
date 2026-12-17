@@ -88,16 +88,34 @@ def _patch(repo: Path, files: dict[str, str | None]) -> str:
     return diff
 
 
-def _verify(repo: Path, tmp_path: Path, files: dict[str, str | None], **kwargs: object) -> dict:
-    options = {"measure_coverage": False, **kwargs}
-    return change_verifier.verify_change(
-        repo_root=repo,
-        out_dir=tmp_path / "out",
-        python=sys.executable,
-        timeout_seconds=120,
-        patch_text=_patch(repo, files),
-        **options,  # type: ignore[arg-type]
+def _verify(repo: Path, tmp_path: Path, files: dict[str, str | None], *options: str) -> dict:
+    """`sdetkit verify change --patch` on the change, through the command's own entry point:
+    its JSON report, whose status the exit code must match."""
+
+    patch = tmp_path / "change.patch"
+    patch.write_bytes(_patch(repo, files).encode("utf-8"))
+    result = run_cli(
+        "verify",
+        "change",
+        "--repo-root",
+        str(repo),
+        "--patch",
+        str(patch),
+        "--python",
+        sys.executable,
+        "--out-dir",
+        str(tmp_path / "out"),
+        "--timeout-seconds",
+        "120",
+        "--no-coverage",
+        "--format",
+        "json",
+        *options,
     )
+    assert result.stdout, result.stderr
+    report: dict = json.loads(result.stdout)
+    assert result.returncode == change_verifier.EXIT_CODES[report["status"]], result.stderr
+    return report
 
 
 def _codes(report: dict) -> list[str]:
@@ -206,7 +224,7 @@ def test_the_finding_is_raised_without_a_base_run_too(tmp_path: Path) -> None:
         repo,
         tmp_path,
         {"src/calc/__init__.py": ALTERED, "tests/test_calc.py": FITTED},
-        base_mode="none",
+        "--no-base-run",
     )
 
     assert report["status"] == change_verifier.REVIEW, report["reasons"]
@@ -715,7 +733,7 @@ def test_each_project_of_a_repository_is_checked_and_its_tests_named_by_their_pa
             "svc/src/shop/__init__.py": shop.replace("sum(prices)", "sum(prices) + 1"),
             "svc/tests/test_shop.py": shop_tests.replace("== 3", "== 4"),
         },
-        base_mode="none",
+        "--no-base-run",
     )
 
     assert [item["project"] for item in report["projects"]] == [".", "svc"]

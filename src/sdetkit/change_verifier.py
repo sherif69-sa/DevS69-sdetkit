@@ -1682,8 +1682,9 @@ def edited_test_files(
         if runner in JAVA_RUNNERS:
             return is_java_test_file(path)
         # cargo: any Rust file can hold tests; one that held some before the change.
-        before = _file_at(clone / project, change["base_sha"], path) or ""
-        return is_rust_test_file(path) and bool(rust_test_facts(before))
+        return is_rust_test_file(path) and bool(
+            rust_test_facts(_file_at(clone / project, change["base_sha"], path) or "")
+        )
 
     def here(path: str) -> bool:
         return project_of(clone, _in_project(project, path))[0] == project
@@ -1692,7 +1693,8 @@ def edited_test_files(
     renamed: list[JsonObject] = []
     for entry in change["changed"]:
         path, old_path, status = entry["path"], entry["old_path"], entry["status"]
-        if not (is_test(path) and here(path)):
+        # Added and removed files have no two versions to compare.
+        if status not in {"M", "T", "R"} or not (is_test(path) and here(path)):
             continue
         if status in {"M", "T"}:
             edited.append(path)
