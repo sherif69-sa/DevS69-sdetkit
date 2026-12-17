@@ -826,3 +826,4 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (#2638), code_security (#2639), dependencies (#2640), test_integrity (#2642), test_strength, flakiness, install | |
 | 2.3 the front door command and its report | part: `sdetkit attack` (#2641); Markdown PR comment and attestation left | |
 | 3.8 the planted-defect matrix | part: Python, caught 18 of 18 (#2644, #2642, secrets in history, test strength, flakiness, install); JavaScript, caught 17 of 19, 2 gaps named; Go 15 of 19, Rust 16 of 19, Java 16 of 19 (the vulnerable pins and Java's build cases are network tests), gaps named | |
+| Q5 healthy projects read SHIP: CI without a linter or scanner and missing governance files are minor in repo_health, no CI at all is major; four code-smell scan rules are minor in code_security; lockfile integrity values are not secrets | done | #2692 |
