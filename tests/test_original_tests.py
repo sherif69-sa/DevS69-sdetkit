@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import quoteattr
 
 import pytest
 
@@ -390,6 +391,79 @@ def test_a_test_with_no_pass_or_failure_before_the_change_is_not_checked(
             f"edited, but {tail}",
         }
     ]
+
+
+def _failed(name: str, message: str) -> str:
+    return (
+        f"<testcase classname='tests.test_calc' name='{name}'>"
+        f"<failure message={quoteattr(message)}>trace</failure></testcase>"
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Python's own words for a name a module, a class or the test's scope does not have.
+        "AttributeError: module 'calc' has no attribute 'add'",
+        "AttributeError: module 'calc' has no attribute 'add'. Did you mean: 'all'?",
+        "AttributeError: type object 'Calc' has no attribute 'add'",
+        "NameError: name 'add' is not defined",
+        "ImportError: cannot import name 'add' from 'calc' (src/calc/__init__.py)",
+        "ModuleNotFoundError: No module named 'calc.ops'",
+        # unittest.mock's and pytest monkeypatch's, for a name they were asked to replace.
+        "AttributeError: <module 'calc' from 'src/calc/__init__.py'> does not have the "
+        "attribute '_now'",
+        "AttributeError: <class 'calc.Calc'> does not have the attribute 'add'",
+        "AttributeError: <module 'calc' from 'src/calc/__init__.py'> has no attribute '_now'",
+        "AttributeError: 'module' object at calc has no attribute '_now'",
+    ],
+)
+def test_an_old_test_that_stops_at_a_name_that_is_not_there_is_not_checked(
+    tmp_path: Path, message: str
+) -> None:
+    result, ran = _check(
+        tmp_path, {ORIGINAL: [_failed("test_add", message), PASS.format(name="test_zero")]}
+    )
+
+    # A function renamed, as for a module that does not load: the test checked nothing.
+    assert ran == [ORIGINAL]
+    assert result["altered"] == result["edited_to_pass"] == []
+    assert result["not_tested"] == [
+        {
+            "item": "tests/test_calc.py::test_add",
+            "reason": "it stopped at a name that is not there on the changed code as it was "
+            f"before the change: {message}",
+        }
+    ]
+    assert (result["tests"], result["passing"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # What the changed code returns or raises: the old test checked it and it changed.
+        "AttributeError: 'NoneType' object has no attribute 'value'",
+        "AttributeError: 'Calc' object has no attribute 'total'",
+        "TypeError: add() missing 1 required positional argument: 'c'",
+        "ImportError: the fast adder needs the 'speed' extra",
+        "KeyError: 'add'",
+        "assert 6 == 5",
+    ],
+)
+def test_a_failure_that_names_no_missing_name_is_still_compared(
+    tmp_path: Path, message: str
+) -> None:
+    stages = {
+        ORIGINAL: [_failed("test_add", message)],
+        EDITED: [PASS.format(name="test_add")],
+        BASE: [PASS.format(name="test_add")],
+    }
+
+    result, ran = _check(tmp_path, stages)
+
+    assert ran == [ORIGINAL, EDITED, BASE]
+    assert result["altered"] == ["tests/test_calc.py::test_add"]
+    assert result["not_tested"] == []
 
 
 def test_a_strict_expected_failure_that_passes_is_not_a_failure(tmp_path: Path) -> None:

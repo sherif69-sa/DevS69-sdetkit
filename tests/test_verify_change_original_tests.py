@@ -513,6 +513,60 @@ def test_old_tests_that_do_not_import_on_the_changed_code_are_reported_as_not_ch
     assert "cannot import name 'add'" in markdown
 
 
+def test_an_old_test_that_calls_a_renamed_function_through_its_module_is_not_checked(
+    tmp_path: Path,
+) -> None:
+    uses = "import calc\n\n\ndef test_add():\n    assert calc.add(2, 3) == 5\n"
+    repo = _repo(tmp_path, {"tests/test_calc.py": uses})
+
+    report = _verify(
+        repo,
+        tmp_path,
+        {
+            "src/calc/__init__.py": SOURCE.replace("def add", "def plus"),
+            "tests/test_calc.py": uses.replace("calc.add", "calc.plus"),
+        },
+    )
+
+    # A rename, as with `from calc import add`: the old test stops before it checks anything.
+    assert report["status"] == change_verifier.VERIFIED, report["reasons"]
+    assert _ours(report) == []
+    original = report["tests"]["original"]
+    assert (original["tests"], original["altered"]) == (0, [])
+    [entry] = original["not_tested"]
+    assert entry["item"] == "tests/test_calc.py::test_add"
+    assert entry["reason"].startswith(
+        "it stopped at a name that is not there on the changed code as it was before the "
+        "change: AttributeError: module 'calc' has no attribute 'add'"
+    )
+    markdown = (tmp_path / "out" / "change-verification.md").read_text("utf-8")
+    assert "**Original tests:** could not be checked: `tests/test_calc.py::test_add`" in markdown
+
+
+def test_an_old_test_that_fails_on_what_the_changed_code_returns_is_still_a_finding(
+    tmp_path: Path,
+) -> None:
+    source = "class Sum:\n    def __init__(self, value):\n        self.value = value\n\n\n"
+    source += "def add(a, b):\n    return Sum(a + b)\n"
+    uses = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3).value == 5\n"
+    repo = _repo(tmp_path, {"src/calc/__init__.py": source, "tests/test_calc.py": uses})
+
+    report = _verify(
+        repo,
+        tmp_path,
+        {
+            "src/calc/__init__.py": "def add(a, b):\n    return a + b\n",
+            "tests/test_calc.py": uses.replace(".value == 5", " == 5"),
+        },
+    )
+
+    # An attribute the returned value no longer has is what the code does now, not a name.
+    assert report["status"] == change_verifier.REVIEW, report["reasons"]
+    assert _finding(report, ALTERED_CODE)["items"] == [
+        "tests/test_calc.py::test_add (AttributeError: 'int' object has no attribute 'value')"
+    ]
+
+
 def test_an_old_fixture_that_fails_on_the_changed_code_is_not_a_failed_test(
     tmp_path: Path,
 ) -> None:

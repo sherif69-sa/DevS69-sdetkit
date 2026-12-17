@@ -12,9 +12,10 @@ they were before it, against the changed code:
   (`failing_tests_edited_to_pass`)
 
 Both need a person: the new behaviour or the new expectation may be what was wanted. Only a
-test that ran and failed counts. A file that does not load on the changed code, a fixture that
-fails, a run that times out: those could not be checked and are reported as such, with the
-reason, never as a finding. Tests that fail as the change left them too are the run on the
+test that ran and failed counts. A file that does not load on the changed code, a test that
+stops at a name the changed code does not have (a function renamed), a fixture that fails, a
+run that times out: those could not be checked and are reported as such, with the reason,
+never as a finding. Tests that fail as the change left them too are the run on the
 change's to report, and tests the change removed are the `tests_removed` finding's.
 
 Nothing here runs a command: `verify change` puts the files in place in its clone and runs
@@ -23,6 +24,7 @@ them. Here are the reading of those runs, the comparison, and the report's lines
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -67,6 +69,21 @@ FINDINGS: tuple[tuple[str, str, str, str], ...] = (
 PASSED, FAILED, ERROR, SKIPPED, XPASSED = "passed", "failed", "error", "skipped", "xpassed"
 # When a report names a test twice (its call, then its teardown), the outcome that says most.
 _WEIGHT = {FAILED: 4, ERROR: 3, XPASSED: 2, SKIPPED: 1, PASSED: 0}
+# A failure whose first line says a name the test uses is not there (Python's words for a
+# module's, a class's or the test's own scope, and unittest.mock's and pytest monkeypatch's
+# for a name they replace): the test stopped before it checked anything, as when its module
+# does not load. An attribute a returned value lacks is not one: that is what the code does.
+_NAME_GONE = re.compile(
+    r"AttributeError: (?:module|type object) '[^']+' has no attribute '[^']+'"
+    r"|AttributeError: <(?:module|class) '[^']+'[^>]*> (?:has no|does not have the) attribute "
+    r"'[^']+'"
+    r"|AttributeError: '(?:module|type)' object at \S+ has no attribute '[^']+'"
+    r"|NameError: name '[^']+' is not defined"
+    r"|ImportError: cannot import name '[^']+'"
+    r"|ModuleNotFoundError: No module named '[^']+'"
+)
+# How a test that stopped at such a name ended in the run of the files as they were.
+NAME_GONE = "name_gone"
 # pytest's text for a test marked as a strict expected failure that passed: its checks hold.
 _STRICT_XPASS = "[XPASS(strict)]"
 MESSAGE_CHARS = 200
@@ -283,16 +300,26 @@ def check_original_tests(
     result["run"], original, why = stage(ORIGINAL)
     if not original:
         return {**result, "reason": why}
+    original = {
+        test: Result(NAME_GONE, item.message)
+        if item.outcome == FAILED and _NAME_GONE.match(item.message)
+        else item
+        for test, item in original.items()
+    }
     outcomes = [item.outcome for item in original.values()]
     result["ran"] = True
     result["passing"] = outcomes.count(PASSED) + outcomes.count(XPASSED)
     result["tests"] = result["passing"] + outcomes.count(FAILED)
     not_tested: list[JsonObject] = []
     for test, item in sorted(original.items()):
-        if item.outcome != ERROR:
+        if item.outcome not in {ERROR, NAME_GONE}:
             continue
         loads = (
-            "could not be loaded" if test.startswith("::") else "did not run to a pass or a failure"
+            "stopped at a name that is not there"
+            if item.outcome == NAME_GONE
+            else "could not be loaded"
+            if test.startswith("::")
+            else "did not run to a pass or a failure"
         )
         not_tested.append(
             {
