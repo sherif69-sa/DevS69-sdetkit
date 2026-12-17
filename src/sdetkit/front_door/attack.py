@@ -85,7 +85,9 @@ def _parser() -> argparse.ArgumentParser:
         default="default",
         help=(
             "release: no SHIP unless every lane a release needs ran; a lane that is not built "
-            "yet reads as not tested (default: what the built lanes found)."
+            "yet, or that checked only part of what it covers (code security when it could not "
+            "read the git history, as on a shallow clone), reads as not tested (default: what "
+            "the built lanes found)."
         ),
     )
     parser.add_argument(
@@ -135,7 +137,8 @@ def build_report(
     """The front door's verdict for the project at ``root``.
 
     With ``profile="release"``, each lane a release needs that is not built yet is not tested,
-    so the verdict cannot read SHIP (plan 3.9, rule 2).
+    so the verdict cannot read SHIP (plan 3.9, rule 2). Each lane is told the profile, so one
+    that checked only part of what it covers reads `not_run` there too.
     """
 
     from . import strength
@@ -143,7 +146,7 @@ def build_report(
     _register_builtin_lanes()
     skipped = [lane_id for lane_id in lanes.LANES if lane_id in set(skip)]
     chosen = [lane_id for lane_id in (only or lanes.LANES) if lane_id not in set(skip)]
-    result = lanes.run_lanes(root, evidence_root=evidence_dir, only=chosen)
+    result = lanes.run_lanes(root, evidence_root=evidence_dir, only=chosen, profile=profile)
     records = list(result.records)
     from ..state_dir import project_state_dir
 
