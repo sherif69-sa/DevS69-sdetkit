@@ -60,7 +60,7 @@ This table is written from the server's own list by `python scripts/sync_mcp_too
 | [`evaluate_reliability_slo`](#evaluate_reliability_slo) | `sdetkit slo` | Experimental: Evaluate continuous reliability SLOs, pipeline error budgets, and quality policies. |
 | [`cluster_failure_signatures`](#cluster_failure_signatures) | `sdetkit cluster` | Experimental: Cluster failure signatures and graph shared root causes across test runs. |
 | [`run_shadow_qualification`](#run_shadow_qualification) | `sdetkit shadow` | Experimental: Rerun the tests under several environment-variable profiles and report where results diverge. |
-| [`evaluate_release_ship_gate`](#evaluate_release_ship_gate) | `sdetkit ship` | Experimental: Risk-tiered release gate that audits outbound network traffic during the run. |
+| [`evaluate_release_ship_gate`](#evaluate_release_ship_gate) | `sdetkit ship` | Experimental: Risk-tiered release gate; with --offline-strict it audits outbound network traffic during the run. |
 | [`query_ci_cache_and_finops`](#query_ci_cache_and_finops) | `sdetkit trend --finops`, `sdetkit shard --cache` | Experimental: Release reliability telemetry, drift trend radar, and velocity index; Duration-weighted predictive test sharding and AST subtree caching. `action` runs `sdetkit trend --finops` (`finops_ledger`, the default) or `sdetkit shard --cache` (`inspect_cache`, `shard_status`). |
 | [`advise_operational_remediation`](#advise_operational_remediation) | `sdetkit advise` | Experimental: Deterministic operational advisor and prescriptive remediation engine. |
 | [`replay_test_capsule`](#replay_test_capsule) | `sdetkit replay` | Experimental: Rerun a test failure from a replay capsule with its recorded seed and settings. |
@@ -428,7 +428,7 @@ Runs `sdetkit shadow`.
 
 ### `evaluate_release_ship_gate`
 
-Experimental: Risk-tiered release gate that audits outbound network traffic during the run.
+Experimental: Risk-tiered release gate; with --offline-strict it audits outbound network traffic during the run.
 
 Runs `sdetkit ship`.
 

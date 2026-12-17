@@ -438,7 +438,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "ship": Command(
         "sdetkit.safety_gate",
-        "Risk-tiered release gate that audits outbound network traffic during the run",
+        "Risk-tiered release gate; with --offline-strict it audits outbound network traffic during the run",
         _CORE,
         ("ship",),
     ),
@@ -803,7 +803,7 @@ SUBCOMMANDS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "ship": (
             "sdetkit.safety_gate",
-            "Risk-tiered release gate that audits outbound network traffic during the run",
+            "Risk-tiered release gate; with --offline-strict it audits outbound network traffic during the run",
         ),
         "advise": (
             "sdetkit.investigate",

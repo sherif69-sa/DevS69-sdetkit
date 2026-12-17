@@ -6,7 +6,8 @@ Each claim below was checked against its command's code and is not true:
 - `dev` has `audit`, `fix` and `precommit`, and nothing for an IDE;
 - `prune` writes a report and deletes nothing;
 - `chaos` adds memory only with `--memory-mb`, which defaults to 0;
-- `ship` audits outbound traffic during the run, it does not isolate the run;
+- `ship` audits outbound traffic during the run only with `--offline-strict`, and it does not
+  isolate the run;
 - `shadow` reruns the tests under a few environment-variable profiles;
 - `provenance` audits lockfiles and licenses, and writes no SBOM;
 - `replay` reruns with the recorded seed, which cannot promise the same result.
@@ -64,6 +65,29 @@ def test_a_help_text_makes_no_claim_the_code_does_not_keep(name: str, phrases: l
         flat = " ".join(text.split())
         for phrase in phrases:
             assert phrase not in flat, (name, flat)
+
+
+def _audits_without_saying_when(text: str) -> bool:
+    """Whether a text says `ship` audits network traffic and does not name `--offline-strict`."""
+
+    flat = " ".join(text.split())
+    return "audit" in flat.lower() and "--offline-strict" not in flat
+
+
+def test_ship_says_it_audits_network_traffic_only_with_offline_strict() -> None:
+    # Without --offline-strict, `ship` installs no audit hook and its report reads NOT_AUDITED
+    # (`safety_gate.evaluate_ship_gate`), and the MCP tool's `offline_strict` defaults to false.
+    texts = _texts("ship")
+    served = {tool["name"]: tool for tool in mcp_server.tool_list()}
+
+    assert texts
+    assert [text for text in texts if _audits_without_saying_when(text)] == []
+    # The MCP tool is described by the command's help line, so it says the same.
+    assert not _audits_without_saying_when(served["evaluate_release_ship_gate"]["description"])
+    # The check sees the claim, and leaves alone a text that says when or claims no audit.
+    assert _audits_without_saying_when("Release gate that audits outbound network traffic")
+    assert not _audits_without_saying_when("Release gate; with --offline-strict it audits traffic")
+    assert not _audits_without_saying_when("Risk-tiered release gate")
 
 
 def test_a_tool_count_in_mcp_s_help_is_the_real_one() -> None:
