@@ -328,6 +328,10 @@ def test_uuids_and_hyphenated_hex_read_random() -> None:
         "Winter2024prod",
         "not-a-real-key",
         "deadbeef-cafebabe",
+        # Words joined by hyphens or underscores, in one case, with a number.
+        f"test_{PW}_123",
+        f"TEST_{PW.upper()}_123",
+        f"test-{PW}-123",
         "",
     ],
 )

@@ -35,8 +35,8 @@ from dataclasses import dataclass
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _HYPHENATED_HEX = re.compile(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)+")
-# sdetkit's slug: lower-case letters and digits in three or more hyphenated parts.
-_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){2,}")
+# A slug: lower-case letters and digits in three or more parts joined by hyphens or underscores.
+_SLUG = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+){2,}")
 _LETTER = re.compile(r"[A-Za-z]")
 _DIGIT = re.compile(r"[0-9]")
 _UPPER = re.compile(r"[A-Z]")
@@ -55,12 +55,13 @@ def _hyphenated_hex(value: str) -> bool:
 
 
 def _word_slug(value: str) -> bool:
-    """A slug of words: `pypi-wubalubadubdub-deadbeef1234`, `change-me-in-production`."""
+    """A slug of words in one case, two or more of them four letters or longer:
+    `pypi-wubalubadubdub-deadbeef1234`, `test_password_123`, `TEST_PASSWORD_123`."""
 
-    return (
-        len(value) >= 20
-        and _SLUG.fullmatch(value) is not None
-        and sum(1 for part in value.split("-") if part.isalpha() and len(part) >= 4) >= 2
+    if value.upper() == value:
+        value = value.lower()
+    return _SLUG.fullmatch(value) is not None and (
+        sum(1 for part in re.split(r"[-_]", value) if part.isalpha() and len(part) >= 4) >= 2
     )
 
 
@@ -72,8 +73,9 @@ def looks_random(value: str) -> bool:
     a word is random when it has 16 or more characters, a letter, and a digit or both cases: a
     random token of 16 or more base62 or base64 characters almost always has both. Shorter
     words (`password123`, `CircleOfLife`), words in one case with no digit (`secretpassword`)
-    and a slug with two words of four or more letters (typer's `pypi-...-deadbeef1234`
-    placeholder) are word-like, and so is prose (`Potential hardcoded API key`).
+    and a slug in one case with two words of four or more letters (typer's
+    `pypi-...-deadbeef1234` placeholder, `test_password_123`) are word-like, and so is prose
+    (`Potential hardcoded API key`).
     """
 
     return any(_random_word(word) for word in value.split())
