@@ -695,6 +695,7 @@ def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
 
     monkeypatch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
     monkeypatch.setattr(fc, "install", lambda *args, **kwargs: "")
+    monkeypatch.setattr(fc, "machine_versions", lambda env: {"node": ["v22.0.0"]})
     monkeypatch.setattr(fc, "run_command", fake_run)
     entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "go")
     out_dir = tmp_path / "out"
@@ -717,6 +718,8 @@ def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
     assert run["exit_codes"] == {"gate-fast": 0, "doctor": 0, "attack": 1, "attack-release": 1}
     # How long each run took: beside the record, never in it.
     assert run["seconds"] == {"gate-fast": 7.4, "doctor": 7.4, "attack": 7.4, "attack-release": 7.4}
+    assert run["timeouts"] == {}
+    assert run["versions"] == {"node": ["v22.0.0"]}
     assert "[x]   exit 1 in 7s" in capsys.readouterr().out
     record = fc.reduce_entry(entry, out_dir)
     assert record["attack_release"] == {
@@ -727,6 +730,96 @@ def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
         "not_applicable": [],
     }
     assert "seconds" not in json.dumps(record) and "7.4" not in json.dumps(record)
+
+
+def test_a_command_past_its_budget_is_a_timeout_in_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    budgets: list[float] = []
+
+    def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> Any:
+        budgets.append(timeout)
+        if argv[3:5] == ["attack", "--format"]:
+            # Killed at its budget, before it wrote a report.
+            return fc.CommandResult(None, "partial output", "", float(timeout), timed_out=True)
+        lane = {"lane": "flakiness", "status": "not_run", "not_run_reason": "node is v22.0.0"}
+        report = {
+            "decision": "NOT_RUN",
+            "profile": "release",
+            "lanes": [lane],
+            "verdict": {"decision": "SHIP"},
+        }
+        Path(argv[argv.index("--out") + 1]).write_text(json.dumps(report), encoding="utf-8")
+        return fc.CommandResult(0, "", "", 1.0)
+
+    monkeypatch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
+    monkeypatch.setattr(fc, "install", lambda *args, **kwargs: "")
+    monkeypatch.setattr(fc, "machine_versions", lambda env: {"node": ["v22.0.0"]})
+    monkeypatch.setattr(fc, "run_command", fake_run)
+    entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "go")
+    out_dir = tmp_path / "out"
+
+    fc.run_entry(
+        entry, workdir=tmp_path / "work", out_dir=out_dir, sdetkit_python="py", python="py"
+    )
+
+    # Each command runs within its own budget, and the ones after a timeout still run.
+    assert budgets == [fc.SDETKIT_BUDGETS[label] for label, _args in fc.SDETKIT_RUNS]
+    budget = fc.SDETKIT_BUDGETS["attack"]
+    assert f"[x]   timed out: stopped at its budget of {budget}s" in capsys.readouterr().out
+    # The output a killed run printed is not its report.
+    assert not (out_dir / "raw" / "x.attack.json").exists()
+    record = fc.reduce_entry(entry, out_dir)
+    assert record["attack"] == {"exit_code": None, "decision": "TIMEOUT", "budget_seconds": budget}
+    assert record["gate_fast"]["decision"] == "SHIP"
+    assert record["attack_release"]["decision"] == "NOT_RUN"
+    # The machine's Node version, kept beside the reports, reads as a token in the record.
+    assert record["attack_release"]["lanes"] == [
+        {
+            "lane": "flakiness",
+            "status": "not_run",
+            "not_run_reason": "node is <node-version>",
+            "findings": [],
+        }
+    ]
+
+
+def test_the_budgets_fit_in_the_corpus_job() -> None:
+    minutes = _workflow()["jobs"]["corpus"]["timeout-minutes"]
+    # The rest of the job: setting up the toolchains and sdetkit, the fetch and the install.
+    reserve = 10 * 60
+
+    assert set(fc.SDETKIT_BUDGETS) == {label for label, _args in fc.SDETKIT_RUNS}
+    # So a slow command is a TIMEOUT in its record, never a job cancelled before the record.
+    assert sum(fc.SDETKIT_BUDGETS.values()) + reserve <= minutes * 60
+
+
+def test_the_summary_shows_how_long_each_command_ran_and_where_one_stopped() -> None:
+    entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "go", hand_checked="SHIP")
+    record = {
+        "gate_fast": {"decision": "SHIP", "exit_code": 0},
+        "doctor": {"decision": "SHIP", "exit_code": 0},
+        "attack": {"decision": "TIMEOUT", "exit_code": None, "budget_seconds": 2400},
+        "attack_release": {"decision": "REVIEW", "exit_code": 1},
+    }
+    seconds = {"gate-fast": 8.8, "doctor": 5.8, "attack": 2400.2}
+
+    row = fc._summary_row(entry, record, "matches", seconds)
+
+    assert row == (
+        "| x | SHIP | SHIP (exit 0, 9 s) | SHIP (exit 0, 6 s) | TIMEOUT (stopped at 2400 s) "
+        "| REVIEW (exit 1) | matches |"
+    )
+
+
+def test_the_machine_s_node_version_reads_as_a_token() -> None:
+    # The flakiness lane names this machine's Node, which moves with the runner image.
+    normalize = fc.normalizer({"repo": ["/work/repo"]}, {"node": ["v22.23.5"]})
+
+    assert normalize("node --test shuffles from Node 26.1; this machine has v22.23.5.") == (
+        "node --test shuffles from Node 26.1; this machine has <node-version>."
+    )
+    assert fc.normalizer({}, {"node": [""]})("v22.23.5") == "v22.23.5"
 
 
 def test_a_run_that_left_nothing_to_reduce_is_an_error(
@@ -814,6 +907,17 @@ def test_a_verdict_that_differs_from_the_hand_checked_one_needs_a_declared_gap()
     ]
     declared = _hand_entry(attack_gap="a false NO_SHIP", attack_release_gap="flakiness not run")
     assert fc.verdict_problems(declared, record) == []
+
+
+def test_a_timeout_is_a_verdict_that_differs_and_needs_its_gap() -> None:
+    record = _record(attack_release="TIMEOUT")
+
+    assert fc.verdict_problems(_hand_entry(), record) == [
+        "x: attack --profile release reads TIMEOUT and the hand-checked verdict is SHIP: fix "
+        "sdetkit, or say why in attack_release_gap"
+    ]
+    slow = _hand_entry(attack_release_gap="TIMEOUT: the flakiness lane runs past its budget")
+    assert fc.verdict_problems(slow, record) == []
 
 
 def test_a_gap_whose_verdict_now_matches_is_stale() -> None:

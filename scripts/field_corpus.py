@@ -78,7 +78,8 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 FETCH_ATTEMPTS = 3
 INSTALL_TIMEOUT = 1800
-SDETKIT_TIMEOUT = 2700
+# The decision of a record whose sdetkit command ran past its budget (SDETKIT_BUDGETS).
+TIMEOUT = "TIMEOUT"
 # Projects whose tests commit to a scratch repository need an identity; none is configured on
 # a fresh runner, and the developer's own must not leak into a record.
 FIXED_ENV = {
@@ -416,13 +417,41 @@ def machine_paths(clone: Path, python: str) -> dict[str, list[str]]:
     }
 
 
-def normalizer(paths: Mapping[str, Sequence[str]]) -> Callable[[str], str]:
-    """Replace each machine path with its role's token (PATH_TOKENS), the longest path first,
-    so a clone inside the home directory reads <repo>, not ~/...."""
+# What a record says for each toolchain version a report may quote: the flakiness lane names
+# this machine's Node when it is too old to shuffle `node --test`. The version moves with the
+# runner image (the workflow sets up Node 22, not a patch release), not with sdetkit.
+VERSION_TOKENS = (("node", "<node-version>"),)
+
+
+def machine_versions(env: Mapping[str, str]) -> dict[str, list[str]]:
+    """The versions of this run's toolchains (VERSION_TOKENS), as `TOOL --version` prints them.
+
+    Kept in raw/<name>.run.json beside the paths, for the same reason."""
+
+    versions: dict[str, list[str]] = {}
+    for tool, _token in VERSION_TOKENS:
+        if not shutil.which(tool, path=env.get("PATH")):
+            continue
+        result = run_command([tool, "--version"], cwd=Path.cwd(), env=env, timeout=60)
+        if result.exit_code == 0 and result.stdout.strip():
+            versions[tool] = [result.stdout.strip()]
+    return versions
+
+
+def normalizer(
+    paths: Mapping[str, Sequence[str]], versions: Mapping[str, Sequence[str]] | None = None
+) -> Callable[[str], str]:
+    """Replace each machine path with its role's token (PATH_TOKENS) and each toolchain version
+    with its tool's (VERSION_TOKENS), the longest first, so a clone inside the home directory
+    reads <repo>, not ~/...."""
 
     forms: dict[str, str] = {}
     for role, token in PATH_TOKENS:
         for text in paths.get(role, ()):
+            if len(text) > 1:
+                forms.setdefault(text, token)
+    for tool, token in VERSION_TOKENS:
+        for text in (versions or {}).get(tool, ()):
             if len(text) > 1:
                 forms.setdefault(text, token)
     ordered = sorted(forms.items(), key=lambda item: len(item[0]), reverse=True)
@@ -646,6 +675,12 @@ SDETKIT_RUNS = (
     ("attack", ("attack", "--format", "json")),
     ("attack-release", ("attack", "--profile", "release", "--format", "json")),
 )
+# How long each command may run, in seconds. With the job's setup, the fetch and the install
+# they fit in the corpus job's timeout-minutes (tests/test_field_corpus.py holds that), so a
+# command that runs past its budget is a TIMEOUT in its record, never a job cancelled before
+# the record is made. The front door runs a project's tests several times: on click and on
+# typer one attack takes about 30 minutes.
+SDETKIT_BUDGETS = {"gate-fast": 900, "doctor": 900, "attack": 2400, "attack-release": 2400}
 
 
 def run_entry(
@@ -659,9 +694,10 @@ def run_entry(
 ) -> None:
     """Fetch, install and run sdetkit on one entry, leaving the raw reports in out_dir/raw.
 
-    Beside them, raw/<name>.run.json keeps each exit code, how long each run took and the
-    paths the reports may quote, so the record can be made again (``--from-raw``) on another
-    machine. A Python project's installed versions go to out_dir/constraints/<name>.txt.
+    Beside them, raw/<name>.run.json keeps each exit code, how long each run took, the runs
+    stopped at their budget, and the paths and toolchain versions the reports may quote, so the
+    record can be made again (``--from-raw``) on another machine. A Python project's installed
+    versions go to out_dir/constraints/<name>.txt.
     """
 
     clone = workdir / entry.name
@@ -688,22 +724,35 @@ def run_entry(
 
     exit_codes: dict[str, int | None] = {}
     seconds: dict[str, float] = {}
+    timeouts: dict[str, int] = {}
     for label, args in SDETKIT_RUNS:
         raw_path = raw_dir / f"{entry.name}.{label}.json"
         raw_path.unlink(missing_ok=True)
         argv = [sdetkit_python, "-m", "sdetkit", *args, "--out", str(raw_path)]
+        budget = SDETKIT_BUDGETS[label]
         print(f"[{entry.name}] sdetkit {' '.join(args)}", flush=True)
-        result = run_command(argv, cwd=clone, env=env, timeout=SDETKIT_TIMEOUT)
+        result = run_command(argv, cwd=clone, env=env, timeout=budget)
         write_text(log_dir / f"{entry.name}.{label}.log", _log_block(argv, result))
-        if result.timed_out:
-            raise CorpusError(f"sdetkit {' '.join(args)}: timed out after {result.seconds:.0f}s")
-        if not raw_path.is_file() and result.stdout.strip():
-            write_text(raw_path, result.stdout)
         exit_codes[label] = result.exit_code
         seconds[label] = round(result.seconds, 1)
+        if result.timed_out:
+            # Whatever a stopped run left is not its report: the record says TIMEOUT, and the
+            # commands after it still run.
+            raw_path.unlink(missing_ok=True)
+            timeouts[label] = budget
+            print(f"[{entry.name}]   timed out: stopped at its budget of {budget}s", flush=True)
+            continue
+        if not raw_path.is_file() and result.stdout.strip():
+            write_text(raw_path, result.stdout)
         print(f"[{entry.name}]   exit {result.exit_code} in {result.seconds:.0f}s", flush=True)
 
-    run = {"exit_codes": exit_codes, "seconds": seconds, "paths": machine_paths(clone, python)}
+    run = {
+        "exit_codes": exit_codes,
+        "seconds": seconds,
+        "timeouts": timeouts,
+        "paths": machine_paths(clone, python),
+        "versions": machine_versions(env),
+    }
     write_text(run_file, json.dumps(run, indent=2) + "\n")
 
 
@@ -717,20 +766,31 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise CorpusError(f"no run to reduce ({run_file}): {exc}") from exc
     exit_codes = _mapping(run.get("exit_codes"))
-    paths = {
-        str(role): [str(text) for text in _sequence(texts)]
-        for role, texts in _mapping(run.get("paths")).items()
+    timeouts = _mapping(run.get("timeouts"))
+
+    def strings(key: str) -> dict[str, list[str]]:
+        return {
+            str(name): [str(text) for text in _sequence(texts)]
+            for name, texts in _mapping(run.get(key)).items()
+        }
+
+    normalize = normalizer(strings("paths"), strings("versions"))
+    reducers: dict[str, Callable[..., dict[str, Any]]] = {
+        "gate-fast": reduce_gate_fast,
+        "doctor": reduce_doctor,
+        "attack": reduce_attack,
+        "attack-release": reduce_attack,
     }
-    normalize = normalizer(paths)
-    reports = {
-        label: _read_report(raw_dir / f"{entry.name}.{label}.json") for label, _args in SDETKIT_RUNS
-    }
+    blocks: dict[str, dict[str, Any]] = {}
+    for label, _args in SDETKIT_RUNS:
+        if label in timeouts:
+            budget = int(timeouts[label])
+            blocks[label] = {"exit_code": None, "decision": TIMEOUT, "budget_seconds": budget}
+            continue
+        report = _read_report(raw_dir / f"{entry.name}.{label}.json")
+        blocks[label] = reducers[label](report, exit_codes.get(label), normalize)
     return make_record(
-        entry,
-        reduce_gate_fast(reports["gate-fast"], exit_codes.get("gate-fast"), normalize),
-        reduce_doctor(reports["doctor"], exit_codes.get("doctor"), normalize),
-        reduce_attack(reports["attack"], exit_codes.get("attack"), normalize),
-        reduce_attack(reports["attack-release"], exit_codes.get("attack-release"), normalize),
+        entry, blocks["gate-fast"], blocks["doctor"], blocks["attack"], blocks["attack-release"]
     )
 
 
@@ -742,7 +802,8 @@ def verdict_problems(entry: Entry, record: Mapping[str, Any]) -> list[str]:
     the entry saying so; empty when each verdict is the hand-checked one or a declared gap.
 
     A gap whose verdict now matches is a problem too: it is removed with the fix, so the list
-    of gaps only shrinks when sdetkit got something right."""
+    of gaps only shrinks when sdetkit got something right. A command stopped at its budget
+    (TIMEOUT) is a verdict that differs like any other; a missing report is never one."""
 
     problems: list[str] = []
     for block, command in VERDICT_BLOCKS:
@@ -751,7 +812,7 @@ def verdict_problems(entry: Entry, record: Mapping[str, Any]) -> list[str]:
             problems.append(f"{entry.name}: the record has no {command} verdict (no {block} block)")
             continue
         decision = verdict.get("decision")
-        if decision not in DECISIONS:
+        if decision not in (*DECISIONS, TIMEOUT):
             problems.append(f"{entry.name}: the record has no {command} verdict ({decision})")
             continue
         gap = entry.gaps.get(block)
@@ -858,14 +919,41 @@ def with_verdicts(page: str, block: str) -> str:
 # --- the command line -------------------------------------------------------------------------
 
 
-def _summary_row(entry: Entry, record: Mapping[str, Any] | None, outcome: str) -> str:
+def _summary_row(
+    entry: Entry,
+    record: Mapping[str, Any] | None,
+    outcome: str,
+    seconds: Mapping[str, float] | None = None,
+) -> str:
+    """One row of the job summary: each verdict, its exit code and how long its run took."""
+
     if record is None:
         return f"| {entry.name} | {entry.hand_checked} |{' |' * len(VERDICT_BLOCKS)} {outcome} |"
     cells = []
     for block, _command in VERDICT_BLOCKS:
         verdict = _mapping(record.get(block))
-        cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')})")
+        if verdict.get("decision") == TIMEOUT:
+            cells.append(f"{TIMEOUT} (stopped at {verdict.get('budget_seconds')} s)")
+            continue
+        # The run's label in SDETKIT_RUNS: gate_fast is gate-fast.
+        took = (seconds or {}).get(block.replace("_", "-"))
+        took_text = f", {took:.0f} s" if isinstance(took, int | float) else ""
+        cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')}{took_text})")
     return f"| {entry.name} | {entry.hand_checked} | {' | '.join(cells)} | {outcome} |"
+
+
+def _run_seconds(out_dir: Path, name: str) -> dict[str, float]:
+    """How long each sdetkit run of the entry took, from raw/<name>.run.json."""
+
+    try:
+        run = json.loads((out_dir / "raw" / f"{name}.run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        str(label): float(value)
+        for label, value in _mapping(_mapping(run).get("seconds")).items()
+        if isinstance(value, int | float)
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -994,6 +1082,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             rows.append(_summary_row(entry, None, "no record"))
             continue
         actual = render(record)
+        seconds = _run_seconds(out_dir, entry.name)
         write_text(out_dir / "records" / f"{entry.name}.json", actual)
         expected_file = expected_path(args.corpus, entry.name)
         expected = expected_file.read_text(encoding="utf-8") if expected_file.is_file() else None
@@ -1011,7 +1100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     write_text(held, frozen)
                     print(f"[{entry.name}] wrote {held}")
                     changed = True
-            rows.append(_summary_row(entry, record, "updated" if changed else "same"))
+            rows.append(_summary_row(entry, record, "updated" if changed else "same", seconds))
             continue
         changes = diff(expected, actual, entry.name)
         if changes:
@@ -1019,10 +1108,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_text(out_dir / f"{entry.name}.diff", "".join(changes))
             print(f"[{entry.name}] differs from its expected file:")
             sys.stdout.writelines(changes)
-            rows.append(_summary_row(entry, record, "**differs**"))
+            rows.append(_summary_row(entry, record, "**differs**", seconds))
         else:
             print(f"[{entry.name}] matches its expected file")
-            rows.append(_summary_row(entry, record, "matches"))
+            rows.append(_summary_row(entry, record, "matches", seconds))
 
     summary = "\n".join(
         [
