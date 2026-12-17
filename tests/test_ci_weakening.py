@@ -198,6 +198,11 @@ def _swap(text: str, old: str, new: str) -> str:
             19,
         ),
         (
+            "        run: python -m pytest -q\n        continue-on-error: ${{ true }}\n",
+            "continue-on-error: true on the step",
+            19,
+        ),
+        (
             "        run: python -m pytest -q | tee test.log\n",
             "| tee without pipefail",
             18,

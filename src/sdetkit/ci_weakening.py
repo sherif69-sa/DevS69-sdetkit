@@ -3319,12 +3319,13 @@ def _get(node: _Node | None, *keys: str) -> _Node | None:
 
 
 def _is_true(node: _Node | None) -> bool:
-    """A YAML `true`; an expression whose value CI knows only when it runs is not one."""
+    """A YAML `true`, or GitHub's expression of it (`${{ true }}`); an expression whose value
+    CI knows only when it runs is not one."""
 
     return (
         isinstance(node, _Scalar)
         and not node.opaque
-        and node.text.strip() in ("true", "True", "TRUE")
+        and _expression(node.text) in ("true", "True", "TRUE")
     )
 
 
