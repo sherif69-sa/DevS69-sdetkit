@@ -5,7 +5,7 @@
     PyPI serves 2.0.0, which has neither. To try them, install from the repository:
     `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
 
-A lane is one direction `sdetkit attack` checks a project from. Each lane runs one tool, most
+A lane is one direction `sdetkit attack` checks a project from. Each lane wraps one engine, most
 often another sdetkit command, reads its report, and returns one `sdetkit.lane.v1` record: a
 status, the tools it ran, and `sdetkit.finding.v1` findings. The record format is on
 [Verdict, lane and finding records](verdict-contract.md). This page reads every lane from its
@@ -60,14 +60,18 @@ type checkers and test suites the project configures (see
 - **Status:** gate fast's verdict. `SHIP` is `passed`, `NO_SHIP` is `failed`, `REVIEW` is
   `review`, and `NOT_RUN`, or no report, is `not_run`.
 - **Severities:** every finding is a blocker: one per failed step.
-- **Rule ids:** `gate_fast.<step id>`, such as `gate_fast.pytest`, `gate_fast.ruff`,
-  `gate_fast.mypy`, `gate_fast.doctor`, `gate_fast.secrets`, `gate_fast.lint:javascript_typescript`
-  or `gate_fast.tests:go`; and `gate_fast.verdict` when the verdict fails and no failed step is
-  in the report.
+- **Rule ids:** `gate_fast.<step id>`, one per failed step: `gate_fast.doctor`,
+  `gate_fast.ci_templates` (when the project turns that step on), `gate_fast.secrets`,
+  `gate_fast.ruff`, `gate_fast.ruff_format`, `gate_fast.mypy`, `gate_fast.pytest`, and, for a
+  workspace's own checks and suites, `gate_fast.<kind>:<language>` with `:<folder>` added for a
+  workspace in a subfolder (`<kind>` is `lint`, `format`, `types` or `tests`), such as
+  `gate_fast.lint:javascript_typescript` or `gate_fast.tests:go`; and `gate_fast.verdict` when the
+  verdict fails and no failed step is in the report.
 - **Not run:** the reason gate fast gives, and its next action as the setup command. With no
   tests and no ruff or mypy configuration it reads "sdetkit gate fast read NOT_RUN: nothing in
-  this repository was checked", and asks you to add tests or configure ruff or mypy. A suite whose
-  tool is missing asks you to install the missing tools and run gate fast again.
+  this repository was checked: no tests, and no ruff or mypy configuration", and asks you to add
+  tests or configure ruff or mypy. A suite whose tool is missing asks you to install the missing
+  tools and run gate fast again.
 - **Alone:** `sdetkit attack --lane project_checks`.
 
 ## test_strength
@@ -153,11 +157,14 @@ limited to 600 seconds.
   Tests that fail in every run are one blocker. A run that does not finish within 600 seconds
   is not counted; for pytest, such runs are one minor finding.
 - **Rule ids:** `flakiness.flaky_test`, `flakiness.always_fails`, `flakiness.time_limit`.
-- **Not run:** a suite that cannot be reordered here, with the reason: `go` or `mvn` not
-  installed, a Gradle build ("Gradle has no built-in test shuffle"), a Rust suite ("cargo test
-  shuffles only on a nightly toolchain"), Vitest or Jest not installed, a Node older than 26.1,
-  or any other kind of suite ("... suites are not reordered yet"). The setup command it prints
-  is `python -m pip install sdetkit`; the reason names what is missing.
+- **Not run:** a suite where no run finished ("flake-hunter did not finish a run: ..." for
+  pytest, "No run finished with test results ..." for the others), or a suite that cannot be
+  reordered here, with the reason: `go` or `mvn` not installed, a
+  Gradle build ("Gradle has no built-in test shuffle"), a Rust suite ("cargo test shuffles only
+  on a nightly toolchain"), Vitest or Jest not installed, no Node or a Node older than 26.1, a
+  `package.json` whose test runner is none of these, or any other kind of suite ("... suites are
+  not reordered yet"). The setup command it prints is `python -m pip install sdetkit`; the reason
+  names what is missing.
 - **Alone:** `sdetkit attack --lane flakiness`.
 
 Two limits on `main`:
@@ -165,8 +172,9 @@ Two limits on `main`:
 - A Go, Maven or JavaScript suite whose shuffled runs all pass records no tool run, and a
   passed lane must record one, so it reads `not_run` with "the lane's record broke the
   contract: a passed lane ran no tool". A flaky or failing suite reads as above.
-- A run that times out is not counted, so a suite that hangs in one order and passes in the
-  others reads `passed`, with the minor `flakiness.time_limit` finding.
+- A run that times out is not counted, so a pytest suite that hangs in one order and passes in
+  the others reads `passed`, with the minor `flakiness.time_limit` finding. The other runners
+  record no finding for a run that timed out.
 
 When a pytest run fails, flake-hunter writes a replay file into the project, at
 `.sdetkit/capsules/cap_<id>.json`.

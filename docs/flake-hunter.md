@@ -45,7 +45,8 @@ release." on stderr, then runs flake-hunter with the same arguments.
 ## How the runs are ordered
 
 Each run is one pytest process in the project folder:
-`<python> -m pytest -o addopts= -q --tb=short <target> <extra args>`.
+`<python> -m pytest -o addopts= -q --tb=short -p _sdetkit_flake_order <target> <extra args>`
+(`--no-shuffle` leaves out `-p _sdetkit_flake_order`).
 
 - Run 1 keeps the order pytest collects, run 2 reverses it, and every later run shuffles it.
   Reversing puts every pair of tests that depend on each other the wrong way round once.
@@ -75,7 +76,7 @@ not counted.
 | `deterministic` | every counted run passed | `true` | 0 |
 | `flaky` | some counted runs failed and the others passed | `false` | 1 |
 | `broken` | every counted run failed | `false` | 1 |
-| `not_run` | no run finished: each timed out | `true` | 0 |
+| `not_run` | no run finished: each timed out, or `--max-seconds` left no time for one | `true` | 0 |
 
 An option argparse rejects exits 2. Two cases to know:
 
@@ -84,11 +85,12 @@ An option argparse rejects exits 2. Two cases to know:
 - A hunt cut short by `--max-seconds` reads the runs that finished, even one: one passing run
   reads `deterministic`.
 
-`flaky_tests` lists the test ids pytest printed as `FAILED` or `ERROR` in the failed runs. Each
-failed run also gets a `cause`, a guess from words in pytest's output: `TIMING_RACE` (a timeout, a
-deadline, a wait), `STATE_POLLUTION` (something that already exists, a duplicate, an address in
-use, a fixture), or `UNKNOWN`. The words can come from any line of the output, a warning
-included.
+With a `flaky` verdict, `flaky_tests` lists the test ids pytest printed as `FAILED` or `ERROR` in
+the failed runs (the target, or `test suite`, when it printed none); with any other verdict it is
+empty. Each failed run also gets a `cause`, a guess from words in pytest's output: `TIMING_RACE`
+(a timeout, a deadline, a wait), `STATE_POLLUTION` (something that already exists, a duplicate,
+an address in use, a fixture), or `UNKNOWN`. The words can come from any line of the output, a
+warning included.
 
 ## Output
 
@@ -111,8 +113,8 @@ runs, from the JSON record (each run's `seed`, `order`, `passed` and `failed_tes
 
 `--format md` starts with the verdict (`### [FLAKE] Flake Hunter: FLAKY (PROVEN NON-DETERMINISTIC)`,
 `[OK]` for deterministic, `[FAIL]` for broken, `[SKIP]` for not run), then the target, the runs
-completed, the flake rate and the run durations, the flaky tests, and the start of the output of
-up to five failed runs.
+completed, the flake rate and the run durations, the flaky tests, and for each of the first five
+failed runs its `cause` and the first 200 characters of its `error_snippet`.
 
 `--format json`, and `--out`, write the record: `ok`, `verdict`, `target`, `runs_planned`,
 `runs_completed`, `timed_out_runs`, `passed_runs`, `failed_runs`, `flake_rate`,
@@ -120,16 +122,21 @@ up to five failed runs.
 `runs` (each with `run`, `passed`, `duration`, `seed`, `order` and `failed_tests`, and `cause` and
 `error_snippet` when it failed or `timed_out` when it did not finish), `reasons`,
 `replay_capsule` and `replay_cmd`. A `not_run` record has `reason` in place of `target` and
-the replay fields.
+the replay fields. `error_snippet` is the end of the run's output: the last 500 characters of
+its stderr, or of its stdout when stderr is empty. When pytest writes warnings to stderr, the
+snippet can hold only those warnings.
 
 ## Replay capsules
 
 When a run fails, flake-hunter writes a replay file into the project:
-`.sdetkit/capsules/cap_<id>.json`. It holds the failing test's id, the run's seed, and the
+`.sdetkit/capsules/cap_<id>.json`. It holds the failing test's id (the first one the first
+failed run printed; the target, or `all`, when it printed none), the run's seed, and the
 environment to run it with (`PYTHONHASHSEED`, `TZ=UTC`). The record names it in `replay_capsule`,
 and `replay_cmd` is the command that replays it,
-`sdetkit experimental replay .sdetkit/capsules/cap_<id>.json`. The `.sdetkit/` folder is not
-ignored for you: add it to `.gitignore`, or delete it, if you do not want it.
+`sdetkit experimental replay .sdetkit/capsules/cap_<id>.json`. When the file cannot be written,
+`replay_capsule` is `null` and `replay_cmd` is not a command: it reads "sdetkit hunt (capsule
+unavailable: ...)" with the error, and sdetkit has no hunt command. The `.sdetkit/` folder is
+not ignored for you: add it to `.gitignore`, or delete it, if you do not want it.
 
 ## Commands it routes to (experimental)
 

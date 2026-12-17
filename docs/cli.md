@@ -173,8 +173,8 @@ points to, runs without that line.
 | Command | What it does |
 | --- | --- |
 | `diagnose` | Diagnosis engine: check intelligence, failure vectors, remediation plans |
-| `verify` | `verify change` runs the tests on a change and checks that none were weakened; the other subcommands are experimental. See [Verify a change](verify-change.md) |
-| `mcp` | Serve SDETKit's checks as tools to coding agents over MCP stdio. See [Coding agents (MCP)](mcp.md) |
+| `verify` | `verify change` runs the tests on a change and checks that none were weakened; the other subcommands are experimental, or old names of other commands (`verify flake` is `flake-hunter`). See [Verify a change](verify-change.md) |
+| `mcp` | Serve SDETKit's commands as tools to coding agents over MCP stdio, `verify_change`, `gate_fast` and `doctor` among them. See [Coding agents (MCP)](mcp.md) |
 | `investigate` | Diagnose a failure and print the next action. See [Investigation operator guide](investigation-operator-guide.md) |
 | `investigate failure` | Diagnose a saved CI job log (`triage-ci` is its old name) |
 | `mission-control` | Build a release-confidence evidence bundle |

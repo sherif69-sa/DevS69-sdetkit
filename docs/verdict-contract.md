@@ -22,12 +22,12 @@ Read `decision`, not an exit code alone: a command can exit 0 with a `NOT_RUN` v
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema_version` | string | `sdetkit.verdict.v1` |
-| `source` | string | What made the verdict: `attack`, `gate fast`, `gate release`, `doctor`, `verify change`. A lane's own verdict, inside `attack`, reads `lane:<lane id>`. |
+| `source` | string | What made the verdict: `attack`, `gate fast`, `gate release`, `doctor`, `verify change`. Inside `attack`, each lane's own verdict has the source `lane:<lane id>` (see [Lane](#lane-sdetkitlanev1)). |
 | `decision` | string | One of `SHIP`, `REVIEW`, `NOT_RUN`, `NO_SHIP`. |
 | `source_decision` | string | The word the command decided with, before it was mapped to `decision`. For example, `gate fast` writes `CONTINUE` for `SHIP` and `NO-SHIP` for `NO_SHIP`. `attack` writes the decision it starts from (`SHIP` when it has any lane record, `NOT_RUN` when it has none) and does not change it after the lanes are merged, so it can read `SHIP` next to a `REVIEW` decision. |
 | `reasons` | list of strings | Why. Empty when there is nothing to say (a `SHIP` from `attack`). |
 | `next_action` | string | The next step: a command, or a sentence. Empty when there is none. |
-| `evidence` | object | Names of evidence files and their paths. It is `{}` in the reports of `attack`, `gate fast`, `doctor` and `verify change` read for this page. |
+| `evidence` | object | Names of evidence files and their paths. No stable command fills it on `main`: it is `{}` in the verdicts of `attack`, `gate fast`, `gate release`, `doctor` and `verify change`. |
 | `automation_allowed` | boolean | Always `false`. |
 | `patch_application_allowed` | boolean | Always `false`. |
 | `merge_authorized` | boolean | Always `false`. |
@@ -51,8 +51,8 @@ decisions. The words are read without regard to case, and a space reads as `_`:
 
 When verdicts are combined (`attack` merging its lanes, `gate release` its steps), the most
 severe decision wins, in this order: `NO_SHIP`, `NOT_RUN`, `REVIEW`, `SHIP`. The combined
-`reasons` name each input as `<source>: <decision>`, and `next_action` is the first most severe
-input's.
+`reasons` name each input as `<source>: <decision>` (`attack` leaves out its own), and
+`next_action` is the first most severe input's.
 
 ### The fields `attack` adds
 
@@ -79,7 +79,7 @@ How `attack` decides is on [sdetkit attack](attack.md#how-the-verdict-is-made).
 | `status` | string | `passed`, `review`, `failed` or `not_run`. |
 | `not_run_reason` | string or null | Why the lane did not run. Set when `status` is `not_run`, else `null`. |
 | `setup_command` | string or null | What to set up so it can run: a command or a sentence. Set when `status` is `not_run`, else `null`. |
-| `tool_runs` | list of objects | Each command the lane ran: `command` (the argument list), `cwd`, `rc` (the exit code; `null` when it timed out), `duration` (seconds), `stdout` and `stderr` (the paths of files that hold its output), and `interpreter` (the Python it ran with, or `null`). |
+| `tool_runs` | list of objects | Each command the lane ran: `command` (the argument list), `cwd`, `rc` (the exit code; `null` when it timed out), `duration` (seconds), `stdout` and `stderr` (the paths of files that hold its output), and `interpreter` (the program it ran under: a Python for an sdetkit command and for each step of a Python install, the Node.js program for an npm install, `null` for cargo). |
 | `findings` | list of finding records | What the lane found. |
 | `evidence_dir` | string | The folder that holds the lane's evidence, outside the project. |
 | `engine` | object | `name` (what the lane runs), `version` (sdetkit's installed version, or `null`), `installed` (boolean) and `install_command`. |
@@ -96,9 +96,12 @@ How `attack` decides is on [sdetkit attack](attack.md#how-the-verdict-is-made).
 - `engine` has its four fields, and `installed` is a boolean.
 
 A lane's status stands for a decision: `passed` is `SHIP`, `review` is `REVIEW`, `failed` is
-`NO_SHIP` and `not_run` is `NOT_RUN`. The lane's own verdict has the source `lane:<lane id>`. Its
-reasons are `<lane id>: <message>` for each finding, or `<lane id> did not run: <reason>`, and
-its next action is its first finding's fix, or its setup command.
+`NO_SHIP` and `not_run` is `NOT_RUN`. Before it combines them, `attack` turns each lane record
+into a verdict of its own (`lane_verdict` in `src/sdetkit/lanes.py`): the source
+`lane:<lane id>`, the reasons `<lane id>: <message>` for each finding or
+`<lane id> did not run: <reason>`, and as next action the first fix among its findings, or its
+setup command. These verdicts are not written to the report; its `reasons` name each one as
+`lane:<lane id>: <decision>`.
 
 ## Finding: `sdetkit.finding.v1`
 
@@ -259,8 +262,9 @@ its version.
 
 ## Compatibility
 
-A new field keeps the `v1` name; a record moves to `v2` only when a field changes meaning. That
-is the rule of `PRODUCT_PLAN.md` (section 3.4), and it is how `attack` adds its fields to
-`sdetkit.verdict.v1`. No JSON Schema file is published for these records yet: the checks are the
-code's, `validate_lane` and `validate_finding`, and `tests/test_lanes_contract.py` runs every
-built lane against them. Releases follow [Versioning and support](versioning-and-support.md).
+`PRODUCT_PLAN.md` (section 3.4) states the rule for the verdict: adding fields keeps
+`sdetkit.verdict.v1`, and only a field that changes meaning moves it to `v2`. That is how
+`attack` adds its fields. The same section defines the lane and finding records, both at `v1`.
+No JSON Schema file is published for these records yet: the checks are the code's,
+`validate_lane` and `validate_finding`, and `tests/test_lanes_contract.py` runs every built lane
+against them. Releases follow [Versioning and support](versioning-and-support.md).

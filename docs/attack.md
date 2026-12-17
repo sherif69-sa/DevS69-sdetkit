@@ -7,7 +7,7 @@
 
 `sdetkit attack` runs every check that applies to a project and writes one verdict: `SHIP`,
 `REVIEW`, `NOT_RUN` or `NO_SHIP`. It adds no checks of its own. Each check is a
-[lane](lanes.md): it runs one tool, most often another sdetkit command such as `gate fast` or
+[lane](lanes.md): it wraps one engine, most often another sdetkit command such as `gate fast` or
 `security scan`, and reads its report.
 
 ```bash
@@ -57,7 +57,7 @@ Eight lanes are built. `attack` runs each one that applies, in this order;
 | `--online` | off | Let two lanes look things up on the network: `code_security` asks OSV about every pinned dependency's known vulnerabilities, and `dependencies` looks up on deps.dev the licenses the lockfiles leave unknown. Without it they stay offline. The `install` lane uses the network either way: pip, npm and cargo fetch from their package registries, and without access it reads not tested. |
 | `--format {text,md,json}` | `text` | `text` and `md` print the same Markdown report; `json` prints the verdict record. |
 | `--out PATH` | stdout | Write the report to this file instead. Missing parent folders are created. |
-| `--evidence-dir PATH` | the project's folder in the user's cache | Keep the lanes' evidence here, one folder per lane. It must be outside the project (see [Evidence](#evidence)). |
+| `--evidence-dir PATH` | the project's folder in the user's cache | Keep the lanes' evidence here, one folder per lane. It must be outside the project, and absolute when `--root` names another folder (see [Evidence](#evidence)). |
 
 ## How the verdict is made
 
@@ -86,10 +86,10 @@ differs.
   out", with the setup command `sdetkit attack --lane <lane id>`. With `--lane`, the release
   profile looks only at the lanes asked for.
 
-When the verdict is not `SHIP`, `reasons` lists each lane record as
-`lane:<lane id>: <decision>`, and `next_action` is the next step of the first lane with the
-worst decision: its first finding's fix, or the setup command of a lane that did not run. A
-`SHIP` verdict has no reasons and no next action.
+Unless no lane applies, a verdict that is not `SHIP` lists each lane record in `reasons` as
+`lane:<lane id>: <decision>`, and its `next_action` is the next step of the first lane with the
+worst decision: the first fix among its findings, or the setup command of a lane that did not
+run. A `SHIP` verdict has no reasons and no next action.
 
 ## The report
 
@@ -172,6 +172,12 @@ project's resolved path, so two checkouts with the same name keep apart. `<cache
 `--evidence-dir PATH` puts the lane folders under `PATH` instead. It must be outside the
 project: a lane whose evidence folder is inside the project reads not tested, "the lane's record
 broke the contract: evidence_dir is inside the project tree", and the files it wrote stay there.
+
+Give `PATH` as an absolute path when `--root` names another folder. `attack` reads a relative
+`PATH` from the folder it runs in, but the sdetkit commands the lanes run start in the project's
+folder and read it from there. Their reports then land inside the project, and a lane that reads
+its command's report file, such as `code_security`, reads not tested: "sdetkit security scan
+wrote no report (exit code 0); see its output."
 
 ## In CI: this repository's required check
 
