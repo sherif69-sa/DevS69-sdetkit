@@ -60,6 +60,8 @@ example files are created in a temporary directory and removed on exit.
 | A test that failed before still fails | still failing | `REVIEW` |
 | A test in the changed test files fails on the code before the change and passes with it | proving test (the change does what its test checks) | shown as **Proof** |
 | No test in the changed test files fails on the code before the change | `tests_do_not_prove_the_change` | note only (right for a refactor) |
+| A test passed before the change, fails on the changed code as it was before the change, and passes as the change edited it: the change altered behaviour the test pinned, and the test was edited to match (pytest; see [Tests edited to fit](#tests-edited-to-fit)) | `original_tests_fail_on_change` | `REVIEW` |
+| A test failed before the change too, still fails on the changed code as it was, and passes only as the change edited it (pytest) | `failing_tests_edited_to_pass` | `REVIEW` |
 | `conftest.py`, `noxfile.py` or a CI workflow changed | `test_harness_changed` | note only |
 | Changed lines of code that no test runs (pytest, go test, jest, vitest, `node --test`, Maven, Gradle; see [Changed lines no test runs](#changed-lines-no-test-runs)) | `changed_lines_not_run` | note only; `REVIEW` below `--min-changed-coverage` |
 | With `--mutate`: changed lines that can be altered while every test still passes (see [Changed lines no test checks](#changed-lines-no-test-checks)) | `changed_lines_not_checked` | note only; `REVIEW` below `--min-mutation-score` |
@@ -79,12 +81,13 @@ Everything is written to `build/sdetkit/change-verification/` unless you pass `-
 | `change-verification.json` | The full report (`sdetkit.change_verification.v1`) with the shared `sdetkit.verdict.v1` |
 | `change.patch` | The change as verified: `git diff --binary base head` |
 | `tests-base.xml`, `tests-proof.xml`, `tests-head.xml` | The JUnit results: the base, the changed test files on the base code, the change |
+| `tests-original.xml`, `tests-edited.xml`, `tests-original-base.xml` | With pytest, when the change edits test files: their JUnit results as they were before the change on the changed code and, when a test fails there, the two runs that tell why (see [Tests edited to fit](#tests-edited-to-fit)) |
 | `change-verification.intoto.json` | An [in-toto Statement](https://github.com/in-toto/attestation) about the change |
 | `change-verification.predicate.json` | The same predicate on its own, for tools that take one |
 
 When the status is `FAILED`, the report's `tests.failures` (and a **Why they fail** section in the Markdown, the job summary and the MCP result) holds each broken test's failure as its runner reported it: pytest's assertion and traceback, the vitest, jest or `node --test` error and stack, what a Go test printed and the compiler errors of a package that did not build, or a JUnit failure's message and stack from the Maven or Gradle reports. The runners' own stack frames are dropped, paths are relative to the repository, and each message keeps its last 1,500 characters, for the first 20 broken tests. Whoever made the change, an agent included, can fix it without running the suite again.
 
-The Statement's subject is the SHA-256 of `change.patch` and, for `--head`, the head commit. Its predicate (`https://sherif69-sa.github.io/DevS69-sdetkit/attestations/change-verification/v1`) records the base and head commits, the status, the test counts, the finding codes, the SDETKit version and the SHA-256 of every evidence file.
+The Statement's subject is the SHA-256 of `change.patch` and, for `--head`, the head commit. Its predicate (`https://sherif69-sa.github.io/DevS69-sdetkit/attestations/change-verification/v1`) records the base and head commits, the status, the test counts (with what the edited test files showed as they were before the change, under `tests.original`), the finding codes, the SDETKit version and the SHA-256 of every evidence file.
 
 SDETKit does not sign it itself. In GitHub Actions the action below can sign it with GitHub artifact attestations (`attest: "true"`); elsewhere use the tool you already have, for example `cosign attest-blob --predicate build/sdetkit/change-verification/change-verification.predicate.json --type <predicate type> build/sdetkit/change-verification/change.patch`.
 
@@ -271,6 +274,36 @@ A changed file belongs to the nearest folder above it with a project file of its
 
 Code no project's tests cover (a script with no `package.json` anywhere above it, or a project whose test script is npm's `no test specified`) gets a `changed_code_without_tests` note. Code in a language `verify change` runs no tests for (C#, Rust, Ruby, PHP, Kotlin, Swift, Scala, C and C++, Dart, Elixir) is a blocking `changed_code_not_supported` finding: nothing checked it, so the change reads `REVIEW` at best. The GitHub Action does the same: by default it verifies every project the change touches; its `project` input picks one. The job installs each project's dependencies first, in its folder: [`examples/adoption/github/sdetkit-verify-change-monorepo.yml`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/examples/adoption/github/sdetkit-verify-change-monorepo.yml) does it for a Python package, a Node web app and a Go service.
 
+## Tests edited to fit
+
+A change can alter what a function returns and edit the expected values of its tests to match. Every test then passes, and the edited tests even fail on the code before the change, so they read as proof of it. With pytest, `verify change` therefore runs the test files the change edited once more as they were before it, against the changed code:
+
+```text
+**Original tests:** 2 of the 2 test(s) in the changed test files fail on the changed code as they were before the change, and pass only as the change edited them.
+
+- **original_tests_fail_on_change**: The tests as they were before this change fail on the changed code: the change altered behaviour the old tests pinned, and the tests were edited to match. `tests/test_calc.py::test_add (assert 6 == 5)`, `tests/test_calc.py::test_negative (assert -2 == -3)`
+```
+
+- `original_tests_fail_on_change`: the test passed before the change, fails on the changed code as it was, and passes as the change edited it. The status is `REVIEW`: confirm the new behaviour is intended, or restore the old expectation. A fix that corrects a wrong expectation reads the same way, and so does a rename of something the old tests call inside a test, which is why a person is asked.
+- `failing_tests_edited_to_pass`: the test failed before the change too, still fails on the changed code as it was, and passes only as edited: the edit to the test is what makes it pass, the way a failing test is turned green without fixing the code. The status is `REVIEW`: confirm the edited expectation is right, or restore it and fix the code.
+- Each finding names the test by its file and name, with what its old assertion said on the changed code (`assert 6 == 5`). With a test that also fails on the change the status is `FAILED`, and the finding stays in the report next to the failure.
+- The clone is put at the change, and every file on the tests' side that the change touched (test files, their helpers and data, `conftest.py`) is put back as it was before it: an old test file needs its old helpers. The edited test files run there, with the test command's options (`tests-original.xml`). Only when a test fails there do the same files run again, to tell why: as the change left them, on the changed code (`tests-edited.xml`), and, when a failing test passes there, as they were, on the code before the change (`tests-original-base.xml`). Each run has the other test runs' timeout (`--timeout-seconds`), and it happens whatever `--base-run` is. All of it runs in the temporary clone: your working tree is not touched.
+- Only a test that ran and failed counts. A test file that does not load on the changed code as it was (it imports a name the change renamed), a fixture that fails, a run that timed out, a test that was skipped before the change: those could not be checked. The report says so with the reason, and it is not a finding:
+
+    ```text
+    **Original tests:** could not be checked: `tests/test_calc.py` (it could not be loaded on the changed code as it was before the change: ImportError: cannot import name 'add' from 'calc' (src/calc/__init__.py)).
+    ```
+
+- The other checks keep what is theirs: a test that fails as the change left it too is a failing test (`FAILED`, from the run on the change), a test the change removed is `tests_removed`, and a test marked as a strict expected failure (`xfail`) that the change makes pass did not fail.
+- In a repository of several projects each project runs its own edited test files. The report holds all of it under `tests.original` (the files, each finding's tests, what could not be checked, the three runs), and the attestation its numbers.
+
+What it does not cover:
+
+- Other test runners. For vitest, jest and `node --test` (JavaScript and TypeScript), `go test` (Go), `cargo test` (Rust), Maven and Gradle (Java), the edited test files are not run as they were before the change, and the report says so: `**Original tests:** not run (the tests as they were before a change are run for pytest only, and these run with jest).` There, expected values edited to fit a behaviour change still read `VERIFIED`.
+- Expected values kept outside the test files (a snapshot or data file, a helper module) when the change edits no test file: which tests read them is not known, so nothing runs as it was. When a test file is edited too, they are put back with it.
+- A test file the change renamed and edited: the report names it as not compared. With a base run its old tests already read as tests that ran before and did not run now (`REVIEW`).
+- Test files pytest finds by other names than `test_*.py` and `*_test.py`, and a change that edits more than 200 test files (the report says the check did not run).
+
 ## Changed lines no test runs
 
 Passing tests say nothing about code they never reach: a new branch, a function the tests do not call, a module nothing imports. While the tests run on the change, `verify change` records which lines run and reads the lines the change adds or modifies in source files against it:
@@ -319,7 +352,7 @@ For a change you do not trust yet, a coding agent's or a fork's, run its tests w
 python -m sdetkit verify change --network deny --base origin/main --head agent-branch
 ```
 
-- Every command that runs the repository's code (the test runs on the change and the base, the proof run, pytest's collection) runs in a Linux network namespace of its own, through `unshare --user --map-root-user --net`. Inside, the loopback interface is brought up, so tests can still start and reach servers on `127.0.0.1`; nothing outside the namespace, the host's own loopback included, is reachable.
+- Every command that runs the repository's code (the test runs on the change and the base, the proof run, the runs of the edited test files as they were, pytest's collection) runs in a Linux network namespace of its own, through `unshare --user --map-root-user --net`. Inside, the loopback interface is brought up, so tests can still start and reach servers on `127.0.0.1`; nothing outside the namespace, the host's own loopback included, is reachable.
 - Before anything runs, the namespace is checked: a child process must get a different network namespace and fail to reach a server the parent opened. Where that check fails (macOS, Windows, or Linux with unprivileged user namespaces turned off), `--network deny` stops with an error instead of running with the network.
 - GitHub's Ubuntu 24.04 runners restrict unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`). With `network: deny`, the action lifts that restriction on a GitHub-hosted runner, a machine that exists only for the job, and says so in a notice. It never changes a self-hosted runner: there, allow unprivileged user namespaces yourself or the run stops with the reason.
 - The report and the attestation say so: `network_isolated: true`, and `network` gives the mode and the backend.
@@ -366,5 +399,6 @@ Arguments after `--` go to the test runner, such as a test path.
   - `full` runs the whole suite on the base too. It costs a second run and adds one list: tests that failed before and pass now.
   - `none` (also `--no-base-run`) skips the base. Every failing test then counts against the change, and missing tests are found by name only.
 - The changed test files also run against the base code, whatever the mode, to find the tests that prove the change.
+- With pytest, the test files the change edited also run as they were before it, against the changed code, to find the tests that pass only as edited (see [Tests edited to fit](#tests-edited-to-fit)).
 
 The tests execute the change's own code. Run `verify change` where you would run that code anyway: in CI or a sandbox, not on a machine with secrets in reach. By default the tests can use the network (`network_isolated: false` in the report); `--network deny` [takes it away](#without-the-network). Only the network is isolated: the files the tests can reach are your user's.

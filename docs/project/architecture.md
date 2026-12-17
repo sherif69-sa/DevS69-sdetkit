@@ -61,6 +61,7 @@ Any change that could impact first-time contributor adoption must validate this 
 - `sdetkit.change_verifier`: Verifies code modifications to ensure tests were not weakened or deleted.
 - `sdetkit.changed_mutation`: Generates surgical AST/line mutations against modified code to ensure changed lines are thoroughly tested.
 - `sdetkit.changed_coverage`: Strict line-by-line coverage enforcement for PR diffs.
+- `sdetkit.original_tests`: Reads the runs of the test files a change edited, as they were before it, to find the tests that pass only as edited.
 - `sdetkit.protected_verifier` & `sdetkit.patch`: Path-traversal and symlink escape rejection, file size boundaries, and atomic application.
 
 ### Layer 4: Deterministic evidence circuit
