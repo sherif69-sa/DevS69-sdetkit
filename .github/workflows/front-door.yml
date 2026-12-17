@@ -11,13 +11,20 @@ on:
   push:
     branches: [main]
   pull_request:
+    # The default types, and labeled: adding the slow-lanes label starts the slow lanes.
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    # The slow lanes on main, nightly (the required job runs too: about a minute).
+    - cron: "47 1 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: front-door-${{ github.ref }}
+  # A pull request's newer run, from a push or a label, cancels the older one. The event is in
+  # the group, so a push to main and the nightly run never cancel each other.
+  group: front-door-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -86,17 +93,109 @@ jobs:
           echo "sdetkit attack exit code: ${ATTACK_RC}"
           test "${ATTACK_RC}" -le 1
 
+  slow-lanes-decision:
+    # The slow lanes take about 46 minutes and gate no merge (plan item Q12): they run on a pull
+    # request that changes a file they load or install or that carries the slow-lanes label,
+    # nightly on main, and by hand. A change this job cannot read reads as "run", never "skip".
+    name: "sdetkit attack: should the slow lanes run"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # A pull request checks out its merge into main: HEAD^1 is main, HEAD^2 its head.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'slow-lanes') }}
+          # What the slow lanes load or install: the modules the two lanes and the commands they
+          # run import (a directory: the whole package), recomputed by test_front_door_workflow.py.
+          SLOW_LANE_PATHS: |
+            .github/workflows/front-door.yml
+            locks/test-requirements.txt
+            pyproject.toml
+            src/sdetkit/__init__.py
+            src/sdetkit/__main__.py
+            src/sdetkit/_toml.py
+            src/sdetkit/adoption_surface/
+            src/sdetkit/change_verifier.py
+            src/sdetkit/changed_coverage.py
+            src/sdetkit/changed_mutation.py
+            src/sdetkit/ci_weakening.py
+            src/sdetkit/cli/__init__.py
+            src/sdetkit/core/__init__.py
+            src/sdetkit/core/_runtime.py
+            src/sdetkit/coverage_thresholds.py
+            src/sdetkit/depsdev.py
+            src/sdetkit/flake_hunter/
+            src/sdetkit/front_door/
+            src/sdetkit/gates/__init__.py
+            src/sdetkit/gates/project_env.py
+            src/sdetkit/gates/security_gate.py
+            src/sdetkit/git_inventory_collector.py
+            src/sdetkit/go_tests.py
+            src/sdetkit/isolated_proof_runner.py
+            src/sdetkit/java_tests.py
+            src/sdetkit/js_tests.py
+            src/sdetkit/lanes.py
+            src/sdetkit/lockfiles.py
+            src/sdetkit/network_boundary.py
+            src/sdetkit/osv.py
+            src/sdetkit/proof_runtime_guard.py
+            src/sdetkit/repo_model.py
+            src/sdetkit/rust_tests.py
+            src/sdetkit/sqlite_scalar.py
+            src/sdetkit/state_dir.py
+            src/sdetkit/utils/__init__.py
+            src/sdetkit/utils/coerce.py
+            src/sdetkit/utils/patchio.py
+            src/sdetkit/verdict.py
+            src/sdetkit/versioning.py
+            src/sdetkit/worktree.py
+        run: |
+          set -f  # the paths are words, never globs
+          run=true changed=""
+          if [ "${EVENT}" = push ]; then
+            run=false why="a push to main; the nightly run checks main"
+          elif [ "${EVENT}" != pull_request ]; then
+            why="the ${EVENT} event"
+          elif [ "${LABELED}" = true ]; then
+            why="the pull request carries the slow-lanes label"
+          elif [ -z "${HEAD_SHA}" ] || [ "$(git rev-parse -q --verify HEAD^2)" != "${HEAD_SHA}" ]; then
+            why="its change could not be read: HEAD is not its head merged into main"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD -- ${SLOW_LANE_PATHS}); then
+            why="its change could not be read: git diff failed"
+          elif [ -n "${changed}" ]; then
+            why="it changes a file the slow lanes run"
+          else
+            run=false why="it changes no file they run; add the slow-lanes label to run them"
+          fi
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
+          if [ "${run}" = true ]; then verb="run"; else verb="are skipped"; fi
+          echo "The slow lanes ${verb}: ${why}." >> "${GITHUB_STEP_SUMMARY}"
+          for file in ${changed}; do echo "- \`${file}\`" >> "${GITHUB_STEP_SUMMARY}"; done
+
   slow-lanes:
     # Not a required check: it reports the changed lines no test checks and the tests that pass
-    # or fail by run order, in the run summary.
+    # or fail by run order, in the run summary. It runs when the job above says so, or failed.
     name: "sdetkit attack: slow lanes"
-    if: ${{ github.event_name == 'pull_request' }}
+    needs: slow-lanes-decision
+    if: ${{ !cancelled() && needs.slow-lanes-decision.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # The change is the pull request's commits since main.
+          # The change is the pull request's commits since main (none on main: no test_strength).
           fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
