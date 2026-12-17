@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Run sdetkit on real public repositories and compare its verdicts with the expected ones.
 
-Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit and how the
-project installs its development environment. For each entry this script:
+Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit, how the
+project installs its development environment, and the verdict a careful engineer gives that
+commit (``hand_checked``). For each entry this script:
 
 1. fetches that one commit into a work directory (no history);
 2. installs the project the way it documents (a ``.venv`` of its own for Python, ``npm ci``
    for Node, nothing for Rust and Go);
-3. runs ``sdetkit gate fast --format json --stable-json`` and ``sdetkit doctor --format json``
-   in the clone, with the sdetkit of the interpreter that runs this script;
-4. reduces both reports to a small record: each verdict's decision and exit code, the steps
-   and tools with their status, the skipped steps and the NOT_RUN reasons, and doctor's
-   findings counted by tool, kind and file;
+3. runs ``sdetkit gate fast --format json --stable-json``, ``sdetkit doctor --format json``,
+   ``sdetkit attack --format json`` and ``sdetkit attack --profile release --format json``
+   in the clone, in that order, with the sdetkit of the interpreter that runs this script;
+4. reduces the four reports to a small record: each verdict's decision and exit code, the
+   steps and tools with their status, the skipped steps and the NOT_RUN reasons, doctor's
+   findings counted by tool, kind and file, and for each attack every lane's status, why it
+   did not run, and the rule ids of its findings;
 5. compares the record with tests/field_corpus/expected/<name>.json.
+
+A verdict in an expected record that is not the entry's hand-checked one is a known gap: the
+entry says why in ``<block>_gap`` (``verdict_problems``), and ``--write-page`` puts the
+verdicts, the matches and the gaps in docs/field-corpus.md.
 
 A Python project installs with tests/field_corpus/constraints/<name>.txt as PIP_CONSTRAINT: the
 ``pip freeze`` of its .venv when its expected record was made. So a new release of one of its
@@ -46,18 +53,33 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "sdetkit.field_corpus.record.v1"
+# v2: the record holds the front door too (`attack` and `attack_release`).
+SCHEMA_VERSION = "sdetkit.field_corpus.record.v2"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "tests" / "field_corpus" / "corpus.toml"
+DEFAULT_PAGE = ROOT / "docs" / "field-corpus.md"
 DEFAULT_OUT_DIR = ROOT / "build" / "field-corpus"
 DEFAULT_WORKDIR = Path(tempfile.gettempdir()) / "sdetkit-field-corpus"
 
 ECOSYSTEMS = ("python", "node", "rust", "go")
+DECISIONS = ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
+# The verdict a careful engineer gives a commit. NOT_RUN is what sdetkit says when it could
+# not check; a person who checked says one of these.
+HAND_CHECKED = ("SHIP", "REVIEW", "NO_SHIP")
+# The record's verdict blocks, and the command each one is the verdict of.
+VERDICT_BLOCKS = (
+    ("gate_fast", "gate fast"),
+    ("doctor", "doctor"),
+    ("attack", "attack"),
+    ("attack_release", "attack --profile release"),
+)
+GAP_KEYS = tuple(f"{block}_gap" for block, _command in VERDICT_BLOCKS)
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 FETCH_ATTEMPTS = 3
 INSTALL_TIMEOUT = 1800
-SDETKIT_TIMEOUT = 2700
+# The decision of a record whose sdetkit command ran past its budget (SDETKIT_BUDGETS).
+TIMEOUT = "TIMEOUT"
 # Projects whose tests commit to a scratch repository need an identity; none is configured on
 # a fresh runner, and the developer's own must not leak into a record.
 FIXED_ENV = {
@@ -89,6 +111,12 @@ class Entry:
     ecosystem: str
     install: tuple[str, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    hand_checked: str = ""
+    """SHIP, REVIEW or NO_SHIP: the verdict a careful engineer gives this commit."""
+    hand_checked_why: str = ""
+    """One line: the project's own CI result at the commit, and what was verified."""
+    gaps: Mapping[str, str] = field(default_factory=dict)
+    """By verdict block: why sdetkit's decision is not the hand-checked one today."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +129,10 @@ class CommandResult:
 
 
 # --- the corpus file ------------------------------------------------------------------------
+
+
+def _one_line(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value
 
 
 def _entry(raw: Mapping[str, Any], index: int) -> Entry:
@@ -126,10 +158,25 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
         isinstance(k, str) and isinstance(v, str) for k, v in env.items()
     ):
         raise CorpusError(f"{where}: env must be a table of strings")
-    unknown = sorted(set(raw) - {"name", "url", "commit", "ecosystem", "install", "env"})
+    hand_checked = raw.get("hand_checked")
+    if hand_checked not in HAND_CHECKED:
+        raise CorpusError(f"{where}: hand_checked must be one of {', '.join(HAND_CHECKED)}")
+    why = raw.get("hand_checked_why")
+    if not _one_line(why):
+        raise CorpusError(f"{where}: hand_checked_why must be one line of text")
+    gaps = {}
+    for (block, _command), key in zip(VERDICT_BLOCKS, GAP_KEYS, strict=True):
+        if key in raw:
+            if not _one_line(raw[key]):
+                raise CorpusError(f"{where}: {key} must be one line of text")
+            gaps[block] = str(raw[key])
+    known = {"name", "url", "commit", "ecosystem", "install", "env"}
+    unknown = sorted(set(raw) - known - {"hand_checked", "hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
-    return Entry(name, url, commit, ecosystem, tuple(install), dict(env))
+    return Entry(
+        name, url, commit, ecosystem, tuple(install), dict(env), hand_checked, str(why), gaps
+    )
 
 
 def load_corpus(path: Path) -> list[Entry]:
@@ -370,13 +417,41 @@ def machine_paths(clone: Path, python: str) -> dict[str, list[str]]:
     }
 
 
-def normalizer(paths: Mapping[str, Sequence[str]]) -> Callable[[str], str]:
-    """Replace each machine path with its role's token (PATH_TOKENS), the longest path first,
-    so a clone inside the home directory reads <repo>, not ~/...."""
+# What a record says for each toolchain version a report may quote: the flakiness lane names
+# this machine's Node when it is too old to shuffle `node --test`. The version moves with the
+# runner image (the workflow sets up Node 22, not a patch release), not with sdetkit.
+VERSION_TOKENS = (("node", "<node-version>"),)
+
+
+def machine_versions(env: Mapping[str, str]) -> dict[str, list[str]]:
+    """The versions of this run's toolchains (VERSION_TOKENS), as `TOOL --version` prints them.
+
+    Kept in raw/<name>.run.json beside the paths, for the same reason."""
+
+    versions: dict[str, list[str]] = {}
+    for tool, _token in VERSION_TOKENS:
+        if not shutil.which(tool, path=env.get("PATH")):
+            continue
+        result = run_command([tool, "--version"], cwd=Path.cwd(), env=env, timeout=60)
+        if result.exit_code == 0 and result.stdout.strip():
+            versions[tool] = [result.stdout.strip()]
+    return versions
+
+
+def normalizer(
+    paths: Mapping[str, Sequence[str]], versions: Mapping[str, Sequence[str]] | None = None
+) -> Callable[[str], str]:
+    """Replace each machine path with its role's token (PATH_TOKENS) and each toolchain version
+    with its tool's (VERSION_TOKENS), the longest first, so a clone inside the home directory
+    reads <repo>, not ~/...."""
 
     forms: dict[str, str] = {}
     for role, token in PATH_TOKENS:
         for text in paths.get(role, ()):
+            if len(text) > 1:
+                forms.setdefault(text, token)
+    for tool, token in VERSION_TOKENS:
+        for text in (versions or {}).get(tool, ()):
             if len(text) > 1:
                 forms.setdefault(text, token)
     ordered = sorted(forms.items(), key=lambda item: len(item[0]), reverse=True)
@@ -498,7 +573,59 @@ def reduce_doctor(
     }
 
 
-def make_record(entry: Entry, gate: dict[str, Any], doctor: dict[str, Any]) -> dict[str, Any]:
+# Worst first, as the front door ranks them (sdetkit.lanes.SEVERITIES).
+_SEVERITIES = ("blocker", "major", "minor")
+
+
+def _severity_rank(severity: str) -> int:
+    return _SEVERITIES.index(severity) if severity in _SEVERITIES else len(_SEVERITIES)
+
+
+def reduce_attack(
+    payload: Mapping[str, Any] | None, exit_code: int | None, normalize: Callable[[str], str]
+) -> dict[str, Any]:
+    """Decision, exit code and profile; each lane that ran or could not run, with its status,
+    why it did not run, and the rule ids of its findings, each at the worst severity any of
+    its findings has; and the lanes that did not apply.
+
+    How many findings a rule has, what they say and where, and how long a lane took are left
+    out: they change without the verdict changing, and the raw report keeps them."""
+
+    if payload is None:
+        return {"exit_code": exit_code, "decision": "NO_REPORT"}
+    lanes = []
+    for raw_lane in _sequence(payload.get("lanes")):
+        lane = _mapping(raw_lane)
+        worst: dict[str, str] = {}
+        for raw_finding in _sequence(lane.get("findings")):
+            finding = _mapping(raw_finding)
+            rule, severity = str(finding.get("rule_id", "")), str(finding.get("severity", ""))
+            if rule not in worst or _severity_rank(severity) < _severity_rank(worst[rule]):
+                worst[rule] = severity
+        item: dict[str, Any] = {
+            "lane": str(lane.get("lane", "")),
+            "status": str(lane.get("status", "")),
+        }
+        if lane.get("status") == "not_run":
+            item["not_run_reason"] = normalize(str(lane.get("not_run_reason") or ""))
+        item["findings"] = [{"rule_id": rule, "severity": worst[rule]} for rule in sorted(worst)]
+        lanes.append(item)
+    return {
+        "exit_code": exit_code,
+        "decision": str(payload.get("decision") or "NO_VERDICT"),
+        "profile": str(payload.get("profile") or ""),
+        "lanes": lanes,
+        "not_applicable": [str(lane) for lane in _sequence(payload.get("not_applicable"))],
+    }
+
+
+def make_record(
+    entry: Entry,
+    gate: dict[str, Any],
+    doctor: dict[str, Any],
+    attack: dict[str, Any],
+    attack_release: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "name": entry.name,
@@ -506,6 +633,8 @@ def make_record(entry: Entry, gate: dict[str, Any], doctor: dict[str, Any]) -> d
         "commit": entry.commit,
         "gate_fast": gate,
         "doctor": doctor,
+        "attack": attack,
+        "attack_release": attack_release,
     }
 
 
@@ -539,10 +668,21 @@ def _read_report(path: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+# In this order: the front door runs on the clone as gate fast and doctor left it.
 SDETKIT_RUNS = (
     ("gate-fast", ("gate", "fast", "--format", "json", "--stable-json")),
     ("doctor", ("doctor", "--format", "json")),
+    ("attack", ("attack", "--format", "json")),
+    ("attack-release", ("attack", "--profile", "release", "--format", "json")),
 )
+# How long each command may run, in seconds, besides the time the commands before it did not
+# use. The four together never run longer than the sum, which with the job's setup, the fetch
+# and the install fits in the corpus job's timeout-minutes (tests/test_field_corpus.py holds
+# that), so a command still running at its budget is a TIMEOUT in its record, never a job
+# cancelled before the record is made. The front door runs a project's tests several times: one
+# attack takes 30 minutes on click and 20 to 40 on typer, and a slow runner takes 1.7 to 1.8
+# times as long as a fast one.
+SDETKIT_BUDGETS = {"gate-fast": 900, "doctor": 900, "attack": 2400, "attack-release": 2400}
 
 
 def run_entry(
@@ -556,9 +696,10 @@ def run_entry(
 ) -> None:
     """Fetch, install and run sdetkit on one entry, leaving the raw reports in out_dir/raw.
 
-    Beside them, raw/<name>.run.json keeps each exit code and the paths the reports may quote,
-    so the record can be made again (``--from-raw``) on another machine. A Python project's
-    installed versions go to out_dir/constraints/<name>.txt.
+    Beside them, raw/<name>.run.json keeps each exit code, how long each run took, the runs
+    stopped at their budget and when, and the paths and toolchain versions the reports may
+    quote, so the record can be made again (``--from-raw``) on another machine. A Python
+    project's installed versions go to out_dir/constraints/<name>.txt.
     """
 
     clone = workdir / entry.name
@@ -584,21 +725,39 @@ def run_entry(
         write_text(frozen_file, frozen)
 
     exit_codes: dict[str, int | None] = {}
+    seconds: dict[str, float] = {}
+    timeouts: dict[str, int] = {}
+    # What the commands so far left of their budgets: the next command may use it too.
+    unused = 0.0
     for label, args in SDETKIT_RUNS:
         raw_path = raw_dir / f"{entry.name}.{label}.json"
         raw_path.unlink(missing_ok=True)
         argv = [sdetkit_python, "-m", "sdetkit", *args, "--out", str(raw_path)]
+        budget = SDETKIT_BUDGETS[label] + unused
         print(f"[{entry.name}] sdetkit {' '.join(args)}", flush=True)
-        result = run_command(argv, cwd=clone, env=env, timeout=SDETKIT_TIMEOUT)
+        result = run_command(argv, cwd=clone, env=env, timeout=budget)
         write_text(log_dir / f"{entry.name}.{label}.log", _log_block(argv, result))
+        exit_codes[label] = result.exit_code
+        seconds[label] = round(result.seconds, 1)
+        unused = max(0.0, budget - result.seconds)
         if result.timed_out:
-            raise CorpusError(f"sdetkit {' '.join(args)}: timed out after {result.seconds:.0f}s")
+            # Whatever a stopped run left is not its report: the record says TIMEOUT, and the
+            # commands after it still run.
+            raw_path.unlink(missing_ok=True)
+            timeouts[label] = round(budget)
+            print(f"[{entry.name}]   timed out: stopped at {budget:.0f}s", flush=True)
+            continue
         if not raw_path.is_file() and result.stdout.strip():
             write_text(raw_path, result.stdout)
-        exit_codes[label] = result.exit_code
         print(f"[{entry.name}]   exit {result.exit_code} in {result.seconds:.0f}s", flush=True)
 
-    run = {"exit_codes": exit_codes, "paths": machine_paths(clone, python)}
+    run = {
+        "exit_codes": exit_codes,
+        "seconds": seconds,
+        "timeouts": timeouts,
+        "paths": machine_paths(clone, python),
+        "versions": machine_versions(env),
+    }
     write_text(run_file, json.dumps(run, indent=2) + "\n")
 
 
@@ -612,39 +771,206 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise CorpusError(f"no run to reduce ({run_file}): {exc}") from exc
     exit_codes = _mapping(run.get("exit_codes"))
-    paths = {
-        str(role): [str(text) for text in _sequence(texts)]
-        for role, texts in _mapping(run.get("paths")).items()
+    timeouts = _mapping(run.get("timeouts"))
+
+    def strings(key: str) -> dict[str, list[str]]:
+        return {
+            str(name): [str(text) for text in _sequence(texts)]
+            for name, texts in _mapping(run.get(key)).items()
+        }
+
+    normalize = normalizer(strings("paths"), strings("versions"))
+    reducers: dict[str, Callable[..., dict[str, Any]]] = {
+        "gate-fast": reduce_gate_fast,
+        "doctor": reduce_doctor,
+        "attack": reduce_attack,
+        "attack-release": reduce_attack,
     }
-    normalize = normalizer(paths)
-    reports = {
-        label: _read_report(raw_dir / f"{entry.name}.{label}.json") for label, _args in SDETKIT_RUNS
-    }
+    blocks: dict[str, dict[str, Any]] = {}
+    for label, _args in SDETKIT_RUNS:
+        if label in timeouts:
+            # The command's own budget: when it was stopped (raw/<name>.run.json) depends on how
+            # long the commands before it took.
+            budget = SDETKIT_BUDGETS[label]
+            blocks[label] = {"exit_code": None, "decision": TIMEOUT, "budget_seconds": budget}
+            continue
+        report = _read_report(raw_dir / f"{entry.name}.{label}.json")
+        blocks[label] = reducers[label](report, exit_codes.get(label), normalize)
     return make_record(
-        entry,
-        reduce_gate_fast(reports["gate-fast"], exit_codes.get("gate-fast"), normalize),
-        reduce_doctor(reports["doctor"], exit_codes.get("doctor"), normalize),
+        entry, blocks["gate-fast"], blocks["doctor"], blocks["attack"], blocks["attack-release"]
     )
+
+
+# --- the hand-checked verdicts and the page ---------------------------------------------------
+
+
+def verdict_problems(entry: Entry, record: Mapping[str, Any]) -> list[str]:
+    """Every way the record's verdicts and the entry's hand-checked verdict disagree without
+    the entry saying so; empty when each verdict is the hand-checked one or a declared gap.
+
+    A gap whose verdict now matches is a problem too: it is removed with the fix, so the list
+    of gaps only shrinks when sdetkit got something right. A command stopped at its budget
+    (TIMEOUT) is a verdict that differs like any other; a missing report is never one."""
+
+    problems: list[str] = []
+    for block, command in VERDICT_BLOCKS:
+        verdict = record.get(block)
+        if not isinstance(verdict, Mapping):
+            problems.append(f"{entry.name}: the record has no {command} verdict (no {block} block)")
+            continue
+        decision = verdict.get("decision")
+        if decision not in (*DECISIONS, TIMEOUT):
+            problems.append(f"{entry.name}: the record has no {command} verdict ({decision})")
+            continue
+        gap = entry.gaps.get(block)
+        if decision != entry.hand_checked and not gap:
+            problems.append(
+                f"{entry.name}: {command} reads {decision} and the hand-checked verdict is "
+                f"{entry.hand_checked}: fix sdetkit, or say why in {block}_gap"
+            )
+        elif decision == entry.hand_checked and gap:
+            problems.append(
+                f"{entry.name}: {block}_gap is stale: {command} now reads the hand-checked "
+                f"{decision}; remove the gap"
+            )
+    return problems
+
+
+PAGE_START = "<!-- field-corpus:verdicts:start -->"
+PAGE_END = "<!-- field-corpus:verdicts:end -->"
+ECOSYSTEM_LABELS = {"python": "Python", "node": "Node", "rust": "Rust", "go": "Go"}
+
+
+def _decision(record: Mapping[str, Any], block: str) -> str:
+    return str(_mapping(record.get(block)).get("decision"))
+
+
+def _attack_matches(entry: Entry, record: Mapping[str, Any]) -> str:
+    default = _decision(record, "attack") == entry.hand_checked
+    release = _decision(record, "attack_release") == entry.hand_checked
+    if default and release:
+        return "yes"
+    if default:
+        return "default profile only"
+    return "release profile only" if release else "no"
+
+
+def render_verdicts(corpus: Path) -> str:
+    """The verdict table of docs/field-corpus.md, the count of entries attack matches, each
+    gap and each hand-checked verdict's evidence: all from the corpus file and the expected
+    records, so the page cannot say more than they do."""
+
+    entries = load_corpus(corpus)
+    records: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
+        expected = _read_report(expected_path(corpus, entry.name))
+        if expected is None:
+            raise CorpusError(f"no expected record for {entry.name}")
+        records[entry.name] = expected
+    commands = [command for _block, command in VERDICT_BLOCKS]
+    lines = [
+        f"| Repository | Ecosystem | Hand-checked | {' | '.join(commands)} | attack matches |",
+        f"| --- | --- | --- |{' --- |' * len(commands)} --- |",
+    ]
+    gaps = []
+    for entry in entries:
+        record = records[entry.name]
+        link = entry.url.removeprefix("https://").removeprefix("github.com/")
+        decisions = [f"`{_decision(record, block)}`" for block, _command in VERDICT_BLOCKS]
+        lines.append(
+            f"| [{link}]({entry.url}) | {ECOSYSTEM_LABELS[entry.ecosystem]} "
+            f"| `{entry.hand_checked}` | {' | '.join(decisions)} "
+            f"| {_attack_matches(entry, record)} |"
+        )
+        for block, command in VERDICT_BLOCKS:
+            decision = _decision(record, block)
+            if decision != entry.hand_checked:
+                why = entry.gaps.get(block) or "no gap declared"
+                gaps.append(
+                    f"- **{entry.name}**, `{command}` reads `{decision}`, hand-checked "
+                    f"`{entry.hand_checked}`. {why[:1].upper()}{why[1:]}"
+                )
+    total = len(entries)
+    matched = {
+        block: sum(_decision(records[e.name], block) == e.hand_checked for e in entries)
+        for block in ("attack", "attack_release")
+    }
+    lines += [
+        "",
+        f"`attack` gives the hand-checked verdict on {matched['attack']} of {total} entries, "
+        f"and `attack --profile release` on {matched['attack_release']} of {total}.",
+        "",
+    ]
+    if gaps:
+        lines += [
+            "Each verdict that is not the hand-checked one is a known gap, declared in "
+            "`corpus.toml`:",
+            "",
+            *gaps,
+        ]
+    else:
+        lines.append("Every verdict is the hand-checked one: no gap is declared.")
+    lines += ["", "The hand-checked verdicts and their evidence:", ""]
+    lines += [f"- **{e.name}**: `{e.hand_checked}`. {e.hand_checked_why}" for e in entries]
+    return "\n".join(lines) + "\n"
+
+
+def with_verdicts(page: str, block: str) -> str:
+    """The page with what is between its two markers replaced by ``block``."""
+
+    start, end = page.find(PAGE_START), page.find(PAGE_END)
+    if start < 0 or end < start:
+        raise CorpusError(f"the page has no {PAGE_START} ... {PAGE_END} block")
+    return f"{page[: start + len(PAGE_START)]}\n\n{block}\n{page[end:]}"
 
 
 # --- the command line -------------------------------------------------------------------------
 
 
-def _summary_row(name: str, record: Mapping[str, Any] | None, outcome: str) -> str:
+def _summary_row(
+    entry: Entry,
+    record: Mapping[str, Any] | None,
+    outcome: str,
+    seconds: Mapping[str, float] | None = None,
+) -> str:
+    """One row of the job summary: each verdict, its exit code and how long its run took."""
+
     if record is None:
-        return f"| {name} | | | {outcome} |"
-    gate, doctor = _mapping(record.get("gate_fast")), _mapping(record.get("doctor"))
-    return (
-        f"| {name} | {gate.get('decision')} (exit {gate.get('exit_code')}) "
-        f"| {doctor.get('decision')} (exit {doctor.get('exit_code')}) | {outcome} |"
-    )
+        return f"| {entry.name} | {entry.hand_checked} |{' |' * len(VERDICT_BLOCKS)} {outcome} |"
+    cells = []
+    for block, _command in VERDICT_BLOCKS:
+        verdict = _mapping(record.get(block))
+        # The run's label in SDETKIT_RUNS: gate_fast is gate-fast.
+        took = (seconds or {}).get(block.replace("_", "-"))
+        if verdict.get("decision") == TIMEOUT:
+            stopped = took if isinstance(took, int | float) else verdict.get("budget_seconds")
+            at = f"{stopped:.0f} s" if isinstance(stopped, int | float) else "its budget"
+            cells.append(f"{TIMEOUT} (stopped at {at})")
+            continue
+        took_text = f", {took:.0f} s" if isinstance(took, int | float) else ""
+        cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')}{took_text})")
+    return f"| {entry.name} | {entry.hand_checked} | {' | '.join(cells)} | {outcome} |"
+
+
+def _run_seconds(out_dir: Path, name: str) -> dict[str, float]:
+    """How long each sdetkit run of the entry took, from raw/<name>.run.json."""
+
+    try:
+        run = json.loads((out_dir / "raw" / f"{name}.run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        str(label): float(value)
+        for label, value in _mapping(_mapping(run).get("seconds")).items()
+        if isinstance(value, int | float)
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="field_corpus.py",
-        description="Run sdetkit gate fast and doctor on the field corpus and compare the "
-        "reduced results with the expected files.",
+        description="Run sdetkit gate fast, doctor, attack and attack --profile release on the "
+        "field corpus and compare the reduced results with the expected files.",
     )
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument(
@@ -693,6 +1019,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the entry names as a JSON list (for a CI matrix) and exit.",
     )
+    parser.add_argument(
+        "--write-page",
+        action="store_true",
+        help="Rewrite the verdict table of --page from the corpus file and the expected "
+        "records, and exit. Nothing is fetched or run.",
+    )
+    parser.add_argument(
+        "--page",
+        type=Path,
+        default=DEFAULT_PAGE,
+        help="The page whose verdict table --write-page rewrites (default: docs/field-corpus.md).",
+    )
     return parser
 
 
@@ -705,6 +1043,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.list_json:
         print(json.dumps([entry.name for entry in entries]))
+        return 0
+    if args.write_page:
+        try:
+            page = args.page.read_text(encoding="utf-8")
+            updated = with_verdicts(page, render_verdicts(args.corpus))
+        except (OSError, CorpusError) as exc:
+            print(f"field_corpus: {args.page}: {exc}", file=sys.stderr)
+            return 2
+        if updated != page:
+            write_text(args.page, updated)
+            print(f"wrote {args.page}")
         return 0
     unknown = sorted(set(args.only) - {entry.name for entry in entries})
     if unknown:
@@ -740,9 +1089,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         except CorpusError as exc:
             print(f"[{entry.name}] could not make a record: {exc}", file=sys.stderr)
             failed.append(entry.name)
-            rows.append(_summary_row(entry.name, None, "no record"))
+            rows.append(_summary_row(entry, None, "no record"))
             continue
         actual = render(record)
+        seconds = _run_seconds(out_dir, entry.name)
         write_text(out_dir / "records" / f"{entry.name}.json", actual)
         expected_file = expected_path(args.corpus, entry.name)
         expected = expected_file.read_text(encoding="utf-8") if expected_file.is_file() else None
@@ -760,7 +1110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     write_text(held, frozen)
                     print(f"[{entry.name}] wrote {held}")
                     changed = True
-            rows.append(_summary_row(entry.name, record, "updated" if changed else "same"))
+            rows.append(_summary_row(entry, record, "updated" if changed else "same", seconds))
             continue
         changes = diff(expected, actual, entry.name)
         if changes:
@@ -768,17 +1118,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_text(out_dir / f"{entry.name}.diff", "".join(changes))
             print(f"[{entry.name}] differs from its expected file:")
             sys.stdout.writelines(changes)
-            rows.append(_summary_row(entry.name, record, "**differs**"))
+            rows.append(_summary_row(entry, record, "**differs**", seconds))
         else:
             print(f"[{entry.name}] matches its expected file")
-            rows.append(_summary_row(entry.name, record, "matches"))
+            rows.append(_summary_row(entry, record, "matches", seconds))
 
     summary = "\n".join(
         [
             "### SDETKit field corpus",
             "",
-            "| Repository | gate fast | doctor | Result |",
-            "| --- | --- | --- | --- |",
+            "| Repository | Hand-checked "
+            f"| {' | '.join(command for _block, command in VERDICT_BLOCKS)} | Result |",
+            f"| --- | --- |{' --- |' * len(VERDICT_BLOCKS)} --- |",
             *rows,
             "",
         ]

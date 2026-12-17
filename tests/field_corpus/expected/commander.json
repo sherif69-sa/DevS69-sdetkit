@@ -1,4 +1,116 @@
 {
+  "attack": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "not_run_reason": "node --test shuffles from Node 26.1 (--test-random-seed); this machine has <node-version>.",
+        "status": "not_run"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "not_run_reason": "node --test shuffles from Node 26.1 (--test-random-seed); this machine has <node-version>.",
+        "status": "not_run"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "release"
+  },
   "commit": "a5a7dc084d4d2b7932e85ca049c5204e50a2c721",
   "doctor": {
     "decision": "SHIP",
@@ -111,5 +223,5 @@
   },
   "name": "commander",
   "repository": "https://github.com/tj/commander.js",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

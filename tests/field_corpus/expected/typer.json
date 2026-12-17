@@ -1,4 +1,147 @@
 {
+  "attack": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.always_fails",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "failed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_EMPTY_EXCEPT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "test_strength",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "test_integrity",
+        "status": "review"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.always_fails",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "failed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_EMPTY_EXCEPT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [],
+    "profile": "release"
+  },
   "commit": "ee53314c1a832640a440b857f74d3f886ca521d5",
   "doctor": {
     "decision": "SHIP",
@@ -85,5 +228,5 @@
   },
   "name": "typer",
   "repository": "https://github.com/fastapi/typer",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

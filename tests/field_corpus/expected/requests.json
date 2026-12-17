@@ -1,4 +1,140 @@
 {
+  "attack": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_DEBUG_PRINT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_NETWORK_TIMEOUT",
+            "severity": "major"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_KEY",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_WEAK_HASH",
+            "severity": "major"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "dependencies"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_DEBUG_PRINT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_NETWORK_TIMEOUT",
+            "severity": "major"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_KEY",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_WEAK_HASH",
+            "severity": "major"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "dependencies"
+    ],
+    "profile": "release"
+  },
   "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
   "doctor": {
     "decision": "NOT_RUN",
@@ -95,5 +231,5 @@
   },
   "name": "requests",
   "repository": "https://github.com/psf/requests",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

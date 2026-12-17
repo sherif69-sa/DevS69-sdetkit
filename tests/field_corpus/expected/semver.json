@@ -1,4 +1,106 @@
 {
+  "attack": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "not_run_reason": "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle).",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "not_run_reason": "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle).",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "release"
+  },
   "commit": "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe",
   "doctor": {
     "decision": "SHIP",
@@ -99,5 +201,5 @@
   },
   "name": "semver",
   "repository": "https://github.com/dtolnay/semver",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

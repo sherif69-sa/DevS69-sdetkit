@@ -1,4 +1,202 @@
 {
+  "attack": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "test_strength",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "verify_change.changed_code_not_supported",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "verify_change.changed_code_without_tests",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.changed_lines_not_run",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.credential_added",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "verify_change.test_harness_changed",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.test_tampering_detected",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "test_integrity",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_WEAK_HASH",
+            "severity": "major"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.clean_tree",
+            "severity": "major"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "review"
+      }
+    ],
+    "not_applicable": [],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "test_strength",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "verify_change.changed_code_not_supported",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "verify_change.changed_code_without_tests",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.changed_lines_not_run",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.credential_added",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "verify_change.test_harness_changed",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "verify_change.test_tampering_detected",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "test_integrity",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_SECRET_PATTERN",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_WEAK_HASH",
+            "severity": "major"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.clean_tree",
+            "severity": "major"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "review"
+      }
+    ],
+    "not_applicable": [],
+    "profile": "release"
+  },
   "commit": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
   "doctor": {
     "decision": "SHIP",
@@ -85,5 +283,5 @@
   },
   "name": "httpx",
   "repository": "https://github.com/encode/httpx",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }
