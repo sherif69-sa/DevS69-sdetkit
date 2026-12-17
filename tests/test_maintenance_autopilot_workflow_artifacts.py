@@ -59,6 +59,9 @@ def test_the_follow_up_step_closes_its_issue_once_the_scan_finds_nothing() -> No
     assert "state: 'closed'" in script
     # Zero findings counts only with the scan's own result in hand.
     assert "build/maintenance/autopilot/security-check.json" in script
+    # And only for the commit the default branch is at now: a re-run repeats an older one.
+    assert "github.rest.git.getRef(" in script
+    assert "head !== context.sha" in script
     # Every page of open issues is read before one is opened: never a second follow-up.
     assert "github.paginate(github.rest.issues.listForRepo" in script
     assert "${{" not in script

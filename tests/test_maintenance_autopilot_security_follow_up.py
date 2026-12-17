@@ -4,7 +4,7 @@ The scheduled run opened the issue when the security check found something and n
 it: issue 2592 stayed open after run 49860100975 found nothing. The step of
 maintenance-autopilot.yml that owns the issue is JavaScript for actions/github-script. These
 tests run that script under node the way the action calls it (the same parameter names), with
-a stand-in for the GitHub API that filters as the API does and records every write.
+a stand-in for the GitHub API that filters as the API does and records every call.
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "maintenance-autopilot.yml"
 TITLE = "\U0001f6a8 Maintenance security follow-up (autopilot)"
 LABELS = ("maintenance", "security")
 RUN_URL = "https://github.com/owner/repo/actions/runs/77"
+# Two commits: the one the default branch is at now, and one it has moved on from.
+NOW = "a" * 40
+OLDER = "b" * 40
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None, reason="runs the step's script with node"
@@ -84,6 +87,13 @@ const github = {
     }
   },
   rest: {
+    git: {
+      // GET /repos/{owner}/{repo}/git/ref/{ref}: the commit a branch points at now.
+      getRef: async (params) => {
+        calls.push({ call: 'ref', params });
+        return { data: { ref: `refs/${params.ref}`, object: { sha: scenario.head, type: 'commit' } } };
+      },
+    },
     issues: {
       listForRepo,
       create: write('create', () => ({ number: nextNumber++ })),
@@ -120,7 +130,11 @@ class Outcome:
 
     @property
     def writes(self) -> list[dict[str, Any]]:
-        return [call for call in self.calls if call["call"] != "list"]
+        return [call for call in self.calls if call["call"] not in ("list", "ref")]
+
+    @property
+    def heads_read(self) -> list[str]:
+        return [call["params"]["ref"] for call in self.calls if call["call"] == "ref"]
 
     def said(self, level: str) -> str:
         return "\n".join(text for kind, text in self.messages if kind == level)
@@ -169,13 +183,15 @@ def _run_step(
     event: str = "schedule",
     ref: str = "refs/heads/main",
     default_branch: str | None = "main",
+    sha: str = NOW,
 ) -> Outcome:
     """Run the step in `folder`.
 
     `scan` is what the security check left in security-check.json: a dict is its counts, a
     string is the file's raw text, None is no file. The report's numbers are the ones
     tools/maintenance_autopilot.py derives from that file, 0 when it holds no counts, unless
-    `reported` gives another count of actionable findings.
+    `reported` gives another count of actionable findings. `sha` is the commit the run checked
+    out and scanned; every branch points at NOW.
     """
     out_dir = folder / "build" / "maintenance" / "autopilot"
     out_dir.mkdir(parents=True)
@@ -204,10 +220,11 @@ def _run_step(
         "runId": 77,
         "eventName": event,
         "ref": ref,
+        "sha": sha,
         "payload": payload,
     }
     (folder / "scenario.json").write_text(
-        json.dumps({"issues": issues, "context": context}), encoding="utf-8"
+        json.dumps({"issues": issues, "context": context, "head": NOW}), encoding="utf-8"
     )
     (folder / "step.js").write_text(WRAPPER_HEAD + _script() + WRAPPER_TAIL, encoding="utf-8")
     (folder / "harness.js").write_text(HARNESS, encoding="utf-8")
@@ -447,6 +464,26 @@ def test_the_default_branch_is_the_repositorys_own_whatever_its_name(tmp_path: P
     )
 
     assert [call["call"] for call in on_trunk.writes] == ["comment", "update"]
+    # The scan is held against where that branch is now.
+    assert on_trunk.heads_read == ["heads/trunk"]
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_a_re_run_of_a_commit_the_default_branch_has_left_closes_nothing(
+    tmp_path: Path, event: str
+) -> None:
+    # A re-run checks out and scans the commit of the run it repeats. That commit reads clean,
+    # but the branch has moved on since, and the open issue can be about what came after it.
+    stale = _run_step(tmp_path / "stale", issues=[_issue(2592)], scan=CLEAN, event=event, sha=OLDER)
+
+    assert stale.writes == []
+    assert f"This run scanned {OLDER} on refs/heads/main" in stale.said("notice")
+    assert "Still open: #2592." in stale.said("notice")
+
+    # The same run on the commit the branch is at now closes the issue.
+    current = _run_step(tmp_path / "now", issues=[_issue(2592)], scan=CLEAN, event=event, sha=NOW)
+
+    assert [call["call"] for call in current.writes] == ["comment", "update"]
 
 
 def test_a_run_by_hand_that_cannot_tell_the_default_branch_closes_nothing(tmp_path: Path) -> None:
@@ -465,6 +502,7 @@ def test_a_scheduled_run_is_on_the_default_branch_whatever_the_event_says(tmp_pa
     outcome = _run_step(tmp_path, issues=[_issue(2592)], scan=CLEAN, default_branch=None)
 
     assert [call["call"] for call in outcome.writes] == ["comment", "update"]
+    assert outcome.heads_read == ["heads/main"]
 
 
 def test_a_follow_up_beyond_the_first_page_is_found(tmp_path: Path) -> None:

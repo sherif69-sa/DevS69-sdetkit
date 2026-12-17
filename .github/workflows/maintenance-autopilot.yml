@@ -191,11 +191,14 @@ jobs:
               core.warning(`The security check left no result that reads zero findings, so nothing is closed. ${stillOpen}`);
               return;
             }
-            // The issue is about the default branch, where every scheduled run is. A run
-            // started by hand on another branch scanned that branch and closes nothing.
-            const defaultBranch = (context.payload.repository || {}).default_branch;
-            if (context.eventName !== 'schedule' && (!defaultBranch || context.ref !== `refs/heads/${defaultBranch}`)) {
-              core.notice(`This run scanned ${context.ref}, not the default branch, so nothing is closed. ${stillOpen}`);
+            // The issue is about the default branch as it is now, where every scheduled run is. A
+            // run started by hand on another branch scanned that branch, and a re-run scans the
+            // commit of the run it repeats, which the branch may have left: neither closes anything.
+            const defaultBranch = context.eventName === 'schedule' ? context.ref.replace('refs/heads/', '') : (context.payload.repository || {}).default_branch;
+            const onDefault = Boolean(defaultBranch) && context.ref === `refs/heads/${defaultBranch}`;
+            const head = onDefault ? (await github.rest.git.getRef({ owner, repo, ref: `heads/${defaultBranch}` })).data.object.sha : '';
+            if (head !== context.sha) {
+              core.notice(`This run scanned ${context.sha} on ${context.ref}, not the head of the default branch, so nothing is closed. ${stillOpen}`);
               return;
             }
             const comment = `Maintenance autopilot scanned the default branch and found no actionable security finding (warn: ${counts.warn}, error: ${counts.error}), so this follow-up is closed. A later run that finds one opens a new issue.\n\n- workflow run: ${runUrl}`;
