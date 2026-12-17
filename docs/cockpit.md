@@ -37,13 +37,13 @@ python -m sdetkit cockpit --format json
  [ RADAR DIMENSIONS & QUALITY HEALTH ]
    [OK] Doctor Health Score    : 100% (pass)
    [OK] Reliability Velocity   : RVI 100.0/100 (STABLE)
-   [OK] Native MCP Server      : 17 tools registered on stdio
+   [OK] Native MCP Server      : N tools registered on stdio
    [OK] Assertion Mutation     : Active (6 AST mutation operators)
    [-] Security & Secrets     : Not scanned (run with --scan)
    [OK] Working Tree Drift     : Clean (no unasserted format drift)
 ------------------------------------------------------------------------------
  [ MCP AGENT SUPER-BRIDGE ]
-   Tools: verify_change, gate_fast, doctor, diagnose_failure, run_mutation, auto_fix, hunt_flakes, select_impacted_tests, manage_test_quarantine, evaluate_blast_radius, heal_workspace, inject_chaos, shard_test_suite, query_reliability_trends, classify_flake_risk
+   Tools: attack, verify_change, gate_fast, ... (the name of every registered tool)
    Agent Connect Command: claude mcp add sdetkit -- python -m sdetkit mcp
 ------------------------------------------------------------------------------
  [ VERDICT & ACTION ]
@@ -58,7 +58,7 @@ python -m sdetkit cockpit --format json
 | :--- | :--- | :--- |
 | **Doctor Health** | `sdetkit doctor` | Scans repository hygiene, dependency consistency, CI workflows, and verifies pure ASCII source compliance under `src/` and `tools/`. The score shown is doctor's own (the share of its checks that passed). |
 | **Reliability Velocity** | `sdetkit trend` | Computes the Reliability Velocity Index (RVI), tracking 30-day health trajectories, mutation scores, and flake quarantine graduation. A score that was not measured (no mutation report, or a doctor that did not run) is left out of the index rather than assumed; `rvi_components` lists what it includes. |
-| **MCP Agent Readiness** | `sdetkit.mcp_server` | Verifies that all 29 zero-dependency MCP stdio tools (`verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix`, `hunt_flakes`, `select_impacted_tests`, `manage_test_quarantine`, `evaluate_blast_radius`, `heal_workspace`, `inject_chaos`, `shard_test_suite`, `query_reliability_trends`, `classify_flake_risk`, `run_polyglot_tests`, `profile_performance_regression`, `audit_supply_chain_provenance`, `extract_agent_context`, `generate_release_dossier`, `bisect_flaky_test`, `evaluate_reliability_slo`, `cluster_failure_signatures`, `run_shadow_qualification`, `evaluate_release_ship_gate`, `query_ci_cache_and_finops`, `advise_operational_remediation`, `replay_test_capsule`, `audit_test_suite_bloat`) are operational. |
+| **MCP Agent Readiness** | `sdetkit.mcp_server` | Counts and names the tools `sdetkit mcp` registers. It calls none of them. The sample above shows `N` for the number and shortens the names; [Coding agents (MCP)](mcp.md#tools) lists every tool and marks the experimental ones. |
 | **Assertion Mutation** | `sdetkit.changed_mutation` | Checks active AST mutation operators (condition negation, comparison inversion, call replacement, boundary shift) to catch logic gaps where tests pass without asserting behavior. |
 | **Security & Secrets** | `sdetkit.gates.security_gate` | Audits code for hardcoded secrets and risky execution paths against the repository's vetted security baseline. |
 | **Safe Remediation Drift** | `sdetkit.auto_fix` | Classifies uncommitted working tree changes into clean, safe-to-auto-fix (format or lint drift), or human review required. |

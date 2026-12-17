@@ -2,7 +2,7 @@
 
 `sdetkit mcp` serves SDETKit to coding agents over the [Model Context Protocol](https://modelcontextprotocol.io/), so an agent can check its own work before it commits or opens a pull request: did the change pass the repository's tests, without weakening them?
 
-It is a stdio server with thirty tools (`verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix`, `hunt_flakes`, `select_impacted_tests`, `manage_test_quarantine`, `evaluate_blast_radius`, `heal_workspace`, `inject_chaos`, `shard_test_suite`, `query_reliability_trends`, `classify_flake_risk`, `run_polyglot_tests`, `profile_performance_regression`, `audit_supply_chain_provenance`, `extract_agent_context`, `generate_release_dossier`, `bisect_flaky_test`, `evaluate_reliability_slo`, `cluster_failure_signatures`, `run_shadow_qualification`, `evaluate_release_ship_gate`, `query_ci_cache_and_finops`, `advise_operational_remediation`, `replay_test_capsule`, `audit_test_suite_bloat`, `audit_mock_purity`) and no extra dependencies.
+It is a stdio server with no extra dependencies. An agent starts with `attack`, the front door, runs `gate_fast` while it works, and calls `verify_change` before it commits. [Tools](#tools) lists every tool the server serves; a tool whose command is not yet proven against planted defects is marked experimental.
 
 ## Add it to an agent
 
@@ -29,6 +29,61 @@ Use the interpreter SDETKit is installed in. The tools run in the folder the age
 
 ## Tools
 
+This table is written from the server's own list by `python scripts/sync_mcp_tools_docs.py`: every tool the server lists for an agent, in the order it lists them, with the description the agent reads. A test fails when the table and the served list differ.
+
+<!-- mcp-tools:table:start -->
+
+| Tool | Runs | What it does |
+| --- | --- | --- |
+| [`attack`](#attack) | `sdetkit attack` | Run every check that applies to the project and write one verdict: SHIP, REVIEW, NOT_RUN or NO_SHIP. Returns the verdict, the problems with the blockers first (each with its evidence, its fix and the command that verifies it), every lane that could not run and why, and the surviving mutants (bugs the tests would not catch). It runs the project's own tests and tools. REVIEW and NOT_RUN are not a pass. |
+| [`verify_change`](#verify_change) | `sdetkit verify change` | Run the repository's tests before and after a change in a temporary clone and check that no test was removed, emptied, skipped or configured away. With no `head` or `patch`, it verifies the uncommitted work (untracked files included) against HEAD: call it before you commit or open a pull request. Answers VERIFIED, REVIEW, FAILED or NOT_RUN, the reasons, which of the change's tests fail without it and, for FAILED, why each broken test fails, and which changed lines of code no test runs. The repository's working tree is not modified. |
+| [`gate_fast`](#gate_fast) | `sdetkit gate fast` | Run the repository's own checks (ruff, mypy, pytest, and other test suites it configures) and return one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the first failure and the command to run next. |
+| [`doctor`](#doctor) | `sdetkit doctor --checkup` | Run the setup checkup of `sdetkit doctor`: environment, packaging and repository checks, not the project's tests, linter or type checker. It runs no project code. Each boolean argument adds checks. Returns whether every check passed, the score, the failed checks, the judgment, the recommendations and the next action. |
+| [`diagnose_failure`](#diagnose_failure) | `sdetkit investigate failure` | Classify a failure log (test output, a traceback or a CI log) with `sdetkit investigate failure`. Give `log_text` or `log_path`, not both. Returns the classification, a summary, the confidence, the proof commands to run and the next actions. |
+| [`hunt_flakes`](#hunt_flakes) | `sdetkit flake-hunter` | Rerun the target tests with pytest (`runs` times, default 5) and report the tests that pass in some runs and fail in others. With `shuffle` (the default) each run gets another hash seed and another test order: run 1 as collected, run 2 reversed, the rest shuffled. Returns the verdict (deterministic, flaky, broken or not_run), the flaky tests, the flake rate and each run. When a run fails, a replay capsule is written under `.sdetkit/capsules/` in the repository. |
+| [`run_mutation`](#run_mutation) | `sdetkit verify mutation` | Experimental: Run mutation analysis on specific files or working tree. |
+| [`auto_fix`](#auto_fix) | `sdetkit auto-fix` | Experimental: Automatically apply verified safe fixes from diagnosis. It previews the fix unless `apply` is true. |
+| [`select_impacted_tests`](#select_impacted_tests) | `sdetkit test-impact` | Experimental: Predict and select impacted tests via AST dependency graph traversal. |
+| [`manage_test_quarantine`](#manage_test_quarantine) | `sdetkit quarantine` | Experimental: Manage test quarantine, TTL expirations, shadow test runs, and flake graduation. |
+| [`evaluate_blast_radius`](#evaluate_blast_radius) | `sdetkit blast-radius` | Experimental: Score architectural blast radius, fan-out risk, and test strategy. |
+| [`heal_workspace`](#heal_workspace) | `sdetkit auto-fix --verify` | Experimental: Automatically apply verified safe fixes from diagnosis. It previews the fix and the quarantine unless `apply` is true; with `apply` it also runs the tests the changed files affect, unless `verify` is false. |
+| [`inject_chaos`](#inject_chaos) | `sdetkit chaos` | Experimental: Rerun tests with injected latency, thread switching or faults (memory with --memory-mb) to expose flaky behaviour. |
+| [`shard_test_suite`](#shard_test_suite) | `sdetkit shard` | Experimental: Duration-weighted predictive test sharding and AST subtree caching. |
+| [`query_reliability_trends`](#query_reliability_trends) | `sdetkit trend` | Experimental: Release reliability telemetry, drift trend radar, and velocity index. |
+| [`classify_flake_risk`](#classify_flake_risk) | `sdetkit genome` | Experimental: Static AST analysis of test smells, concurrency anti-patterns, and flake genome. |
+| [`run_polyglot_tests`](#run_polyglot_tests) | `sdetkit polyglot` | Experimental: Unified polyglot multi-language test runner matrix (Python, Go, JS/TS, Java). |
+| [`profile_performance_regression`](#profile_performance_regression) | `sdetkit perf` | Experimental: Benchmark test execution latency, P50/P90/P99 percentiles, and performance regressions. |
+| [`audit_supply_chain_provenance`](#audit_supply_chain_provenance) | `sdetkit provenance` | Experimental: Audit dependency lockfiles: unpinned versions and license policy. |
+| [`extract_agent_context`](#extract_agent_context) | `sdetkit context` | Experimental: Slice raw failure logs into token-optimized AST prompts for AI agents. |
+| [`generate_release_dossier`](#generate_release_dossier) | `sdetkit release-room` | Experimental: Release evidence dossier and operator plan. |
+| [`bisect_flaky_test`](#bisect_flaky_test) | `sdetkit bisect` | Experimental: Bisect git commit history to pinpoint commit and author introducing test flakiness. |
+| [`evaluate_reliability_slo`](#evaluate_reliability_slo) | `sdetkit slo` | Experimental: Evaluate continuous reliability SLOs, pipeline error budgets, and quality policies. |
+| [`cluster_failure_signatures`](#cluster_failure_signatures) | `sdetkit cluster` | Experimental: Cluster failure signatures and graph shared root causes across test runs. |
+| [`run_shadow_qualification`](#run_shadow_qualification) | `sdetkit shadow` | Experimental: Rerun the tests under several environment-variable profiles and report where results diverge. |
+| [`evaluate_release_ship_gate`](#evaluate_release_ship_gate) | `sdetkit ship` | Experimental: Risk-tiered release gate that audits outbound network traffic during the run. |
+| [`query_ci_cache_and_finops`](#query_ci_cache_and_finops) | `sdetkit trend --finops`, `sdetkit shard --cache` | Experimental: Release reliability telemetry, drift trend radar, and velocity index; Duration-weighted predictive test sharding and AST subtree caching. `action` runs `sdetkit trend --finops` (`finops_ledger`, the default) or `sdetkit shard --cache` (`inspect_cache`, `shard_status`). |
+| [`advise_operational_remediation`](#advise_operational_remediation) | `sdetkit advise` | Experimental: Deterministic operational advisor and prescriptive remediation engine. |
+| [`replay_test_capsule`](#replay_test_capsule) | `sdetkit replay` | Experimental: Rerun a test failure from a replay capsule with its recorded seed and settings. |
+| [`audit_test_suite_bloat`](#audit_test_suite_bloat) | `sdetkit prune` | Experimental: Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing). |
+| [`audit_mock_purity`](#audit_mock_purity) | `sdetkit verify-mocks` | Experimental: Audit test mock purity, uncalled assertions, unspecced mocks, and leaked patches. |
+
+<!-- mcp-tools:table:end -->
+
+### `attack`
+
+Runs `sdetkit attack`, the front door: every lane that applies to the project runs, and their results merge into one verdict. Call it first. The [planted-defect proof](planted-defect-proof.md) lists what the lanes catch.
+
+| Argument | What it does |
+| --- | --- |
+| `repo_root` | The project to check (default: the server's working directory) |
+| `lanes` | Run only these lanes: a list of lane ids, such as `["repo_health", "code_security"]`. The tool's schema lists the ids |
+| `skip_lanes` | Leave these lanes out, for example `["test_strength"]` on a suite too slow to mutate on every change. The report lists them as skipped |
+| `profile` | `default` or `release`. With `release` there is no `SHIP` unless every lane a release needs ran |
+
+The result text is the report `sdetkit attack --format md` prints. The structured result carries `verdict` (`SHIP`, `REVIEW`, `NOT_RUN` or `NO_SHIP`), `reasons`, `next_action`, `findings` (every lane's findings, blockers first, each with its `lane`, `severity`, `location`, `message`, `evidence`, `fix`, `verify` and `rule_id`), `not_tested` (each lane that could not run, why, and the command that sets it up), `surviving_mutants`, `lanes` (each lane's status and the folder that keeps its evidence), `not_applicable`, `skipped` and `profile`.
+
+The tool never reads better than the command. `REVIEW` and `NOT_RUN` come back as they are, and only `SHIP` is a pass. When the command leaves no report, when its exit code is not the one of the verdict in its report, or when it does not finish in time, the result is `NOT_RUN` and an error. The lanes keep their evidence in the user's cache folder, not in the project. The tool never passes `--online`, so no lane makes a network request of its own.
+
 ### `verify_change`
 
 Runs [`sdetkit verify change`](verify-change.md). With no arguments it verifies the agent's uncommitted work against `HEAD`: modified files, staged files and new untracked files, built through a throwaway git index, so the repository's own index and working tree are not touched. Pass `head` (and `base`) to verify commits instead, or `patch` for a diff file.
@@ -53,11 +108,11 @@ The result text is the same summary the [verify-change action](verify-change.md#
 
 ### `gate_fast`
 
-Runs [`sdetkit gate fast`](gate-action.md) (the repository's lint, format, types and tests) and returns the verdict (`SHIP`, `REVIEW`, `NOT_RUN`, `NO_SHIP`), its reasons, the first failure with the command to run next, and the failed steps. `only` limits it to some steps, such as `ruff,pytest`.
+Runs [`sdetkit gate fast`](gate-action.md) (the repository's lint, format, types and tests) in `repo_root` and returns the verdict (`SHIP`, `REVIEW`, `NOT_RUN`, `NO_SHIP`), its reasons, the first failure with the command to run next, and the failed steps. `only` limits it to some steps, such as `ruff,pytest`.
 
 ### `doctor`
 
-Runs [`sdetkit doctor`](doctor.md) to inspect repository health, environment, dependencies, configuration, and release readiness. It returns a health score, judgment summary, failed checks, recommendations, and prescriptive remediation next actions.
+Runs [`sdetkit doctor --checkup`](doctor.md): the setup checkup (environment, packaging and repository checks), not the project's tests, linter or type checker. It runs no project code. It returns whether every check passed, the score, the failed checks, the judgment, the recommendations and the next action.
 
 | Argument | What it does |
 | --- | --- |
@@ -70,7 +125,7 @@ Runs [`sdetkit doctor`](doctor.md) to inspect repository health, environment, de
 
 ### `diagnose_failure`
 
-Runs [`sdetkit investigate failure`](adaptive-diagnosis.md) to inspect error logs, stack traces, and test failures using SDETKit's adaptive diagnosis cortex. It returns failure classification, root-cause summary, confidence level, reproduction commands, and prioritized next actions.
+Runs [`sdetkit investigate failure`](adaptive-diagnosis.md) on a failure log (test output, a traceback or a CI log). It returns the classification, a summary, the confidence, the proof commands to run and the next actions. Give `log_text` or `log_path`, not both.
 
 | Argument | What it does |
 | --- | --- |
@@ -78,41 +133,9 @@ Runs [`sdetkit investigate failure`](adaptive-diagnosis.md) to inspect error log
 | `log_text` | Raw text of a traceback, test failure, or CI log |
 | `log_path` | Path to a text log file to diagnose (alternative to `log_text`) |
 
-The tool outputs structured JSON and formatted markdown with reproduction commands and next actions, enabling coding agents to isolate and fix failing tests.
-
-### `run_mutation`
-
-Runs [`sdetkit verify mutation`](verify-change.md#changed-lines-no-test-checks) to synthesize mutants (altering operators and constants) across target source files or working-tree changes. Tests run against each mutant, proving whether the test suite actually asserts the code's behavior. Surviving mutants return line numbers, code diffs, and prescriptive test-writing hints.
-
-| Argument | What it does |
-| --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `path` | Path to a source file or directory to mutate. If omitted, mutates working tree changes |
-| `pytest_args` | Arguments for pytest, such as specific test paths |
-| `max_mutants` | Maximum number of mutants to synthesize and test (default 20, max 200) |
-| `min_mutation_score` | Required mutation score percentage (default 0: report only) |
-| `max_mutation_seconds` | Time budget in seconds for mutation testing |
-
-The tool outputs structured JSON and formatted markdown with killed vs surviving counts and exact test hints.
-
-### `auto_fix`
-
-Runs `sdetkit auto-fix` to diagnose failure logs or the current working tree for safe mechanical issues (such as `PRE_COMMIT_FORMAT_DRIFT` or `RUFF_FIXABLE_LINT`), plan safe remediation, and optionally apply fixes with proof verification.
-
-| Argument | What it does |
-| --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `log_text` | Raw error log or traceback text to diagnose and fix |
-| `log_path` | Path to a saved failure log file to diagnose and fix |
-| `apply` | Whether to apply the verified safe fix (`true`) or dry-run preview (`false`, default) |
-| `rules` | Array of rules to apply: `all`, `format`, `imports`, `unused_imports`, `whitespace`, `lint` |
-| `diff` | Whether to compute and include unified diff of proposed changes (`true` or `false`, default `false`) |
-
-The tool safely separates deterministic mechanical errors (which can be auto-remediated via standard formatting and linting tools) from logic errors (such as assertion failures, division by zero, or syntax errors), which are marked as requiring human review and blocked from auto-applying. An AST syntax preservation guard automatically takes pre-fix snapshots and reverts changes if syntax integrity is broken.
-
 ### `hunt_flakes`
 
-Runs `sdetkit flake-hunter` to stress-test target tests over multiple randomized iterations, proving non-determinism, computing flake rates, and capturing execution duration variance and timing anomalies.
+Runs `sdetkit flake-hunter`: it reruns the target tests with pytest and reports the tests that pass in some runs and fail in others. With `shuffle` (the default) each run gets another hash seed and another test order: run 1 as collected, run 2 reversed, the rest shuffled.
 
 | Argument | What it does |
 | --- | --- |
@@ -122,326 +145,386 @@ Runs `sdetkit flake-hunter` to stress-test target tests over multiple randomized
 | `shuffle` | Whether to randomize hash seeds and execution order (default: `true`) |
 | `max_seconds` | Maximum total runtime budget in seconds for flake hunting |
 
-The tool returns a verdict (`deterministic`, `flaky`, or `broken`), flake rate percentage, duration statistics (min, max, mean, stddev), identified flaky test IDs, and classified root causes (`TIMING_RACE`, `STATE_POLLUTION`, `UNKNOWN`).
+The tool returns a verdict (`deterministic`, `flaky`, `broken` or `not_run`), the flake rate, duration statistics, the flaky test IDs and each run. When a run fails, it writes a replay capsule under `.sdetkit/capsules/` in the repository.
+
+## Experimental tools
+
+These tools run commands on the CLI's experimental list (`sdetkit experimental --help`): commands not yet proven against planted defects. Their output and options may change, so do not read their answers as a verdict. The server serves them after the others, each with a description that starts with `Experimental:`. When a command graduates, its tool moves up; its name stays.
+
+The sections below are written from the server's list, like the table above: each description is the command's own help line, and the arguments are the ones the server lists.
+
+<!-- mcp-tools:experimental:start -->
+
+### `run_mutation`
+
+Experimental: Run mutation analysis on specific files or working tree.
+
+Runs `sdetkit verify mutation`.
+
+| Argument | What it does |
+| --- | --- |
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `path` | Path to a file or folder to mutate. If omitted, mutates working tree change. |
+| `pytest_args` | Arguments for pytest, such as specific test file paths. |
+| `max_mutants` | Maximum number of mutants to synthesize and test (1-200, default 20). |
+| `min_mutation_score` | Required mutation score percentage (0-100, default 0). |
+| `max_mutation_seconds` | Maximum runtime budget in seconds for mutation testing. |
+
+### `auto_fix`
+
+Experimental: Automatically apply verified safe fixes from diagnosis. It previews the fix unless `apply` is true.
+
+Runs `sdetkit auto-fix`.
+
+| Argument | What it does |
+| --- | --- |
+| `repo_root` | Root directory of the repository (default: current workspace). |
+| `log_text` | Raw error log or traceback text to diagnose and fix. |
+| `log_path` | Relative path to a saved failure log file. |
+| `apply` | Whether to apply the verified safe fix (default: false / dry-run preview). |
+| `rules` | Specific remediation rules to apply: 'all', 'format', 'imports', 'unused_imports', 'whitespace', 'lint'. |
+| `diff` | Whether to include unified diff of changes in output (default: false). |
 
 ### `select_impacted_tests`
 
-Runs `sdetkit test-impact` to analyze changed files using AST dependency graph traversal. It selects the minimal set of directly and transitively impacted tests, allowing agents and developers to bypass unimpacted test files and drastically accelerate verification cycles.
+Experimental: Predict and select impacted tests via AST dependency graph traversal.
+
+Runs `sdetkit test-impact`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `files` | Array of specific changed file paths to analyze (default: auto-detects uncommitted git changes) |
-| `base` | Git base reference to diff against (e.g. `main`, `HEAD~1`) |
-| `run` | Whether to execute the selected impacted tests immediately (`true` or `false`, default `false`) |
-
-The tool outputs structured JSON and formatted markdown reporting changed files, directly impacted tests, transitively impacted tests, reduction percentage (e.g. 98% skipped), and the recommended exact `pytest` command.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `files` | Specific changed file paths to analyze (default: detects uncommitted git changes). |
+| `base` | Git base reference to diff against (e.g. main, HEAD~1). |
+| `run` | Whether to execute the selected impacted tests immediately (default: false). |
 
 ### `manage_test_quarantine`
 
-Runs `sdetkit quarantine` to isolate flaky or failing tests from blocking the main CI build. Manages quarantine TTL expirations, audits repository manifest integrity against deleted or renamed tests, emits drop-in pytest exclusion filters, executes shadow runs, and graduates stabilized tests.
+Experimental: Manage test quarantine, TTL expirations, shadow test runs, and flake graduation.
+
+Runs `sdetkit quarantine`.
 
 | Argument | What it does |
 | --- | --- |
-| `action` | Required action: `add`, `list`, `audit`, `filter`, `shadow_run`, or `graduate` |
-| `test_id` | Test node ID (e.g. `tests/test_api.py::test_case`) for `add` and `graduate` actions |
-| `reason` | Description of why the test was quarantined |
-| `ttl_days` | Time-to-live in days before quarantine expiration (default: `7`) |
-| `owner` | Responsible engineer or team handle |
-| `issue_url` | Tracking issue URL |
-| `runs` | Number of verification iterations required to graduate (default: `10`) |
-| `manifest_path` | Custom path to quarantine manifest JSON |
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `action` (required) | Quarantine action: add, list, audit, filter, shadow_run, or graduate. One of: `add`, `list`, `audit`, `filter`, `shadow_run`, `graduate`. |
+| `test_id` | Test ID (e.g. tests/test_api.py::test_case) for add or graduate actions. |
+| `reason` | Reason for quarantining the test. |
+| `ttl_days` | Time-to-live in days before quarantine expires (default: 7). |
+| `owner` | Responsible engineer or team handle. |
+| `issue_url` | Tracking bug/issue URL. |
+| `classification` | Failure cause classification (e.g. TIMING_RACE, STATE_POLLUTION). |
+| `mode` | Pytest exclusion mode for filter action (default: k). One of: `k`, `ignore`. |
+| `runs` | Number of consecutive iterations required for graduation (default: 10). |
+| `manifest_path` | Custom path to quarantine manifest JSON. |
 
 ### `evaluate_blast_radius`
 
-Runs `sdetkit blast-radius` to evaluate the architectural blast radius and fan-out risk of code changes using AST dependency graph reachability. It scores risk from 0 to 100%, measures transitive repository footprint, detects critical infrastructure and public surface exposure, and prescribes the optimal verification strategy.
+Experimental: Score architectural blast radius, fan-out risk, and test strategy.
+
+Runs `sdetkit blast-radius`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `files` | Array of specific changed file paths to analyze (default: auto-detects uncommitted git changes) |
-| `base` | Git base reference to diff against (e.g. `main`, `HEAD~1`) |
-
-The tool outputs structured JSON and formatted markdown reporting the blast radius index, risk tier (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), transitive reach, test defense density, and recommended verification command.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `files` | Specific changed file paths to analyze (default: detects uncommitted git changes). |
+| `base` | Git base reference to diff against (e.g. main, HEAD~1). |
 
 ### `heal_workspace`
 
-Runs `sdetkit auto-fix --verify` (formerly `sdetkit heal`) to autonomously diagnose errors, apply verified AST-guarded mechanical fixes (formatting drift, ruff lint), isolate proven flaky tests into quarantine, and run impact-guided verification tests to restore repository health.
+Experimental: Automatically apply verified safe fixes from diagnosis. It previews the fix and the quarantine unless `apply` is true; with `apply` it also runs the tests the changed files affect, unless `verify` is false.
+
+Runs `sdetkit auto-fix --verify`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `apply` | Whether to apply verified fixes and quarantine (`true` or `false`, default `false` / preview) |
-| `verify` | Whether to run impacted test verification post-heal (`true` or `false`, default `true`) |
-| `target_test` | Optional test ID to evaluate for flakiness and auto-quarantine |
-| `log_text` | Raw error log or traceback to diagnose and heal |
-
-The tool outputs structured JSON and formatted markdown reporting the healing status, actions taken, modified files, quarantine decisions, and verification proof.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `apply` | Whether to apply verified fixes and quarantine (default: false / preview). |
+| `verify` | Whether to run impacted test verification post-heal (default: true). |
+| `target_test` | Optional test ID to evaluate for flakiness and auto-quarantine. |
+| `log_text` | Raw error log or traceback to diagnose and heal. |
 
 ### `inject_chaos`
 
-Runs `sdetkit chaos` to stress-test target tests or test suites under controlled runtime chaos (latency jitter, microsecond thread preemption races, synthetic memory constraints, or transient socket resets) to expose concurrency race conditions and environmental flakiness before shipping.
+Experimental: Rerun tests with injected latency, thread switching or faults (memory with --memory-mb) to expose flaky behaviour.
+
+Runs `sdetkit chaos`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `target` | Target test ID, file, or path to execute under chaos (default: all tests) |
-| `profile` | Preset profile: `combined`, `latency`, `race`, `memory`, or `transient_error` (default: `combined`) |
-| `latency_ms` | Latency delay in milliseconds injected into sleep and socket ops (default: `50`) |
-| `jitter_ms` | Variance in milliseconds applied to latency (default: `25`) |
-| `switch_interval_us` | Thread switch interval in microseconds to force aggressive thread interleaving (default: `10`) |
-| `memory_mb` | Synthetic memory buffer overhead in megabytes (default: `0`) |
-| `fault_rate` | Transient fault injection rate between `0.0` and `1.0` (default: `0.0`) |
-| `runs` | Number of chaos iterations to execute (default: `3`) |
-
-The tool outputs structured JSON and formatted markdown reporting resilience score, duration overhead, detected failure modes, and hardening recommendations.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Target test ID, file, or path to execute under chaos (default: all tests). |
+| `profile` | Chaos injection profile preset (default: combined). One of: `combined`, `latency`, `race`, `memory`, `transient_error`. |
+| `latency_ms` | Latency delay in milliseconds injected into sleep and socket ops (default: 50). |
+| `jitter_ms` | Variance in milliseconds applied to latency (default: 25). |
+| `switch_interval_us` | Thread switch interval in microseconds to force thread interleaving (default: 10). |
+| `memory_mb` | Synthetic memory buffer overhead in megabytes (default: 0). |
+| `fault_rate` | Transient fault injection rate between 0.0 and 1.0 (default: 0.0). |
+| `runs` | Number of chaos iterations to execute (default: 3). |
 
 ### `shard_test_suite`
 
-Runs `sdetkit shard` to partition test suites across parallel CI worker nodes using Longest Processing Time (LPT) duration-weighted balancing to eliminate straggler jobs and maximize throughput, with optional AST subtree cryptographic caching to skip unimpacted tests.
+Experimental: Duration-weighted predictive test sharding and AST subtree caching.
+
+Runs `sdetkit shard`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `nodes` | Total number of parallel worker nodes (default: `4`) |
-| `index` | Target worker node index to allocate and query (`0` to `nodes-1`, default: `0`) |
-| `use_cache` | Whether to enable AST subtree cryptographic caching to skip unimpacted tests (default: `false`) |
-| `test_files` | Optional explicit array of test file paths to partition |
-
-The tool outputs structured JSON and formatted markdown reporting cluster parallelism, balance efficiency percentage, duration benchmarks, and the exact `pytest` command for the selected worker node.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `nodes` | Total number of parallel worker nodes (default: 4). |
+| `index` | Target worker node index to allocate and query (0 to nodes-1, default: 0). |
+| `use_cache` | Whether to enable AST subtree caching to skip unimpacted tests (default: false). |
+| `test_files` | Optional explicit subset of test files to partition. |
 
 ### `query_reliability_trends`
 
-Runs `sdetkit trend` to query release reliability velocity indices (RVI), flake reduction, mutation score trajectories, quarantine graduation health, and quality drift trends over time.
+Experimental: Release reliability telemetry, drift trend radar, and velocity index.
+
+Runs `sdetkit trend`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `days` | Lookback window in days (default: `30`) |
-| `metric` | Specific metric trajectory to isolate: `all`, `health`, `mutation`, `quarantine`, `rvi` (default: `all`) |
-
-The tool outputs structured JSON and formatted markdown reporting the Reliability Velocity Index (0-100), trajectory direction (`IMPROVING`, `STABLE`, `DEGRADING`), and detailed metric delta breakdown.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `days` | Lookback window in days (default: 30). |
+| `metric` | Specific metric trajectory to isolate (default: all). One of: `all`, `health`, `mutation`, `quarantine`, `rvi`. |
 
 ### `classify_flake_risk`
 
-Runs `sdetkit genome` to statically audit test source code or files using AST traversal to detect concurrency races, arbitrary sleeps, unmocked clocks, unseeded random, and global state leaks before execution.
+Experimental: Static AST analysis of test smells, concurrency anti-patterns, and flake genome.
+
+Runs `sdetkit genome`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `target` | Target test file or directory path to audit (default: `tests/`) |
-| `max_risk` | Maximum allowable flake risk score before flagging error (default: `50`) |
-
-The tool outputs structured JSON and formatted markdown reporting the Flake Risk Score (0-100), risk tier (`PRISTINE`, `LOW`, `MODERATE`, `HIGH`, `CRITICAL`), detected markers by line, and prescriptive auto-remediation recipes.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Target test file or directory path to audit (default: tests/). |
+| `max_risk` | Maximum allowable flake risk score before flagging error (default: 50). |
 
 ### `run_polyglot_tests`
 
-Runs `sdetkit polyglot` to execute unified multi-language test suites across Python (`pytest`), Go (`go test -json`), JavaScript/TypeScript (`vitest`, `jest`, `node`), and Java (`maven`, `gradle`) projects, normalizing JUnit reports and yielding unified execution verdicts.
+Experimental: Unified polyglot multi-language test runner matrix (Python, Go, JS/TS, Java).
+
+Runs `sdetkit polyglot`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `target` | Target project directory or test path to run (default: discover from root) |
-| `languages` | Optional list of languages to filter, e.g. `['python', 'go', 'javascript', 'java']` |
-| `fail_fast` | Stop execution upon first failing project (default: `false`) |
-| `timeout` | Timeout in seconds per runner (default: `120`) |
-
-The tool outputs structured JSON and formatted markdown reporting the polyglot matrix results, per-project breakdown, duration, passed/failed counts, and tail diagnostics for failing projects.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Target project directory or test path to run (default: discover from root). |
+| `languages` | Optional list of languages to filter (e.g. ['python', 'go', 'javascript', 'java']). |
+| `fail_fast` | Stop execution upon first failing project (default: false). |
+| `timeout` | Timeout in seconds per runner (default: 120). |
 
 ### `profile_performance_regression`
 
-Runs `sdetkit perf` to benchmark test execution latency, measure P50/P90/P99 percentiles across multiple iterations, and flag performance regressions against golden baselines.
+Experimental: Benchmark test execution latency, P50/P90/P99 percentiles, and performance regressions.
+
+Runs `sdetkit perf`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `target` | Target test file, folder, or benchmark script (default: `tests/`) |
-| `iterations` | Number of benchmark iterations to execute (default: `3`) |
-| `baseline` | Path to golden performance baseline JSON report |
-| `max_regression_percent` | Maximum allowable P50 latency increase percentage before error (default: `15.0`) |
-| `save_baseline` | Path to save the generated report as a new golden baseline |
-| `timeout` | Timeout in seconds per iteration (default: `60`) |
-
-The tool outputs structured JSON and formatted markdown reporting latency distribution (Min, P50, P90, P99, Max, StdDev), delta comparison against baseline, and regression verdicts.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Target test file, folder, or benchmark script (default: tests/). |
+| `iterations` | Number of benchmark iterations to run (default: 3). |
+| `baseline` | Optional path to golden performance baseline JSON report. |
+| `max_regression_percent` | Maximum allowable P50 latency increase percentage before error (default: 15.0). |
+| `save_baseline` | Optional path to save current profile as new golden baseline. |
+| `timeout` | Timeout in seconds per iteration (default: 60). |
 
 ### `audit_supply_chain_provenance`
 
-Runs `sdetkit provenance` to audit multi-ecosystem lockfiles (Python uv/poetry/pip, JavaScript package-lock.json, Go go.sum), enforce copyleft license compliance policies, detect typosquatting attacks and unpinned wildcards, and compute cryptographic SHA256 dependency tree provenance attestations.
+Experimental: Audit dependency lockfiles: unpinned versions and license policy.
+
+Runs `sdetkit provenance`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `policy` | License policy enforcement level: `permissive` (default) or `allow-copyleft` |
-| `allow_unpinned` | Allow unpinned dependencies without raising warnings (default: `false`) |
-
-The tool outputs structured JSON and formatted markdown summarizing total dependency pins, permissive vs copyleft license breakdowns, cryptographic whole-tree SHA256 digests, and supply-chain findings.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `policy` | License policy enforcement level (default: permissive). One of: `permissive`, `allow-copyleft`. |
+| `allow_unpinned` | Allow unpinned dependencies without raising warnings (default: false). |
 
 ### `extract_agent_context`
 
-Runs `sdetkit context` to slice raw test or CI failure logs into surgical, token-optimized AST repair prompts for AI coding agents. Pinpoints the exact failure line, extracts the enclosing function AST from the source repository, strips framework noise, and computes token optimization metrics (> 85% token savings).
+Experimental: Slice raw failure logs into token-optimized AST prompts for AI agents.
+
+Runs `sdetkit context`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `log` | Raw failure log text or pytest output |
-| `log_file` | Optional path to raw failure log file |
-| `max_tokens` | Maximum token budget for prompt payload (default: `1500`) |
-
-The tool outputs structured JSON and a formatted prompt markdown block with line-annotated source code, failing assertion markers (`>>`), and failure diagnostics ready for LLM consumption.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `log` | Raw test output or failure traceback text. |
+| `log_file` | Optional path to failure log file. |
+| `max_tokens` | Maximum token budget for prompt payload (default: 1500). |
 
 ### `generate_release_dossier`
 
-Runs `sdetkit release-room` to compile a release evidence dossier from the checks SDETKit runs: repository health, working-tree cleanliness, reliability velocity (RVI), flake quarantine counts, the polyglot surfaces it detected, and supply-chain provenance. A dimension it did not measure (mutation score without a mutation report, blast radius, sharding, or security without a scan) reads `not_measured` or `not scanned` rather than a number. The dossier certifies no compliance standard (`compliance.status` is `NOT_ASSESSED`), and its `sign_off.status` stays `PENDING_HUMAN_REVIEW`: a person reviews it and signs off.
+Experimental: Release evidence dossier and operator plan.
+
+Runs `sdetkit release-room`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `title` | Custom dossier title (default: `SDETKit Executive Release Dossier`) |
-| `format` | Output report format: `html`, `json`, `md`, or `text` (default: `md`) |
-| `step_summary` | Whether to append the Markdown summary to `GITHUB_STEP_SUMMARY` (default: `false`) |
-
-The tool outputs structured JSON and a formatted compliance audit dossier in Markdown or self-contained HTML with print stylesheets for executive PDF sign-off.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `title` | Custom title for executive release dossier (default: SDETKit Executive Release Dossier). |
+| `format` | Output report format (default: md). One of: `html`, `json`, `md`, `text`. |
+| `step_summary` | Whether to append Markdown summary to GITHUB_STEP_SUMMARY (default: false). |
 
 ### `bisect_flaky_test`
 
-Runs `sdetkit bisect` to binary-search git commit history and attribute the exact commit, author, and timestamp introducing non-deterministic test flakiness. Classifies whether the flakiness was caused by a direct test modification or transitive production code drift.
+Experimental: Bisect git commit history to pinpoint commit and author introducing test flakiness.
+
+Runs `sdetkit bisect`.
 
 | Argument | What it does |
 | --- | --- |
-| `target` | Target test id or path (e.g. `tests/test_api.py::test_case`) |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `good_ref` | Known good git commit or ref (optional) |
-| `bad_ref` | Known bad git commit or ref (default: `HEAD`) |
-| `runs` | Number of test iterations to execute per commit sample (default: `3`) |
-| `max_commits` | Maximum number of commits in range to search (default: `15`) |
-
-The tool outputs structured JSON with bisection progression history, culprit commit metadata, and prescriptive quarantine recommendations.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` (required) | Target test id or path (e.g. tests/test_api.py::test_case). |
+| `good_ref` | Known good git commit or reference (optional). |
+| `bad_ref` | Known bad git commit or reference (default: HEAD). |
+| `runs` | Number of test iterations to execute per commit sample (default: 3). |
+| `max_commits` | Maximum number of commits in range to search (default: 15). |
 
 ### `evaluate_reliability_slo`
 
-Runs `sdetkit slo` to continuously evaluate pipeline reliability against Service Level Objectives (SLOs) and quality policy constraints. Computes error budget consumption and burn rates across pipeline flakiness rate (SLO-1 <= 2.0%), false positive gate rate (SLO-2 <= 5.0%), P95 qualification latency (SLO-3 <= 1200s), change line coverage floor (SLO-4 >= 85%), and mutation survival ceiling (SLO-5 <= 15%).
+Experimental: Evaluate continuous reliability SLOs, pipeline error budgets, and quality policies.
+
+Runs `sdetkit slo`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `runs_path` | Optional path to historical test runs JSON file or directory |
-| `policy_path` | Optional path to custom SLO policy JSON file |
-| `max_flakiness_percent` | Optional override for maximum allowed flakiness rate in percent |
-| `max_p95_latency_seconds` | Optional override for maximum allowed P95 CI pipeline latency in seconds |
-| `min_change_coverage_percent` | Optional override for minimum required change line coverage floor |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown scorecards with remaining error budgets and actionable remediation guidance when error budgets are depleted.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `runs_path` | Optional path to a test runs JSON file or directory. |
+| `policy_path` | Optional path to a custom SLO policy JSON file. |
+| `max_flakiness_percent` | Maximum allowed pipeline flakiness rate in percent (e.g. 2.0). |
+| `max_p95_latency_seconds` | Maximum allowed P95 CI pipeline latency in seconds (e.g. 1200.0). |
+| `min_change_coverage_percent` | Minimum required changed line coverage percent (e.g. 85.0). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `cluster_failure_signatures`
 
-Runs `sdetkit cluster` to normalize non-deterministic error noise (hex addresses, UUIDs, timestamps, line jitter), compute multi-vector failure similarities, and cluster cascading test failures into deduplicated root causes. Generates Mermaid dependency graphs and identifies primary anchor tests for prioritized AI agent remediation.
+Experimental: Cluster failure signatures and graph shared root causes across test runs.
+
+Runs `sdetkit cluster`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `input_path` | Optional path to failed CI log, JSON failure report, or directory |
-| `min_similarity` | Minimum similarity threshold for grouping failures into a cluster (default: `0.65`) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown cluster reports with Mermaid root-cause graphs and prioritized remediation recommendations.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `input_path` | Optional path to a failed CI log, JSON failure report, or directory. |
+| `min_similarity` | Similarity threshold (0.0 to 1.0) for clustering (default: 0.65). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `run_shadow_qualification`
 
-Runs `sdetkit shadow` to execute candidate tests across simulated environment profiles (`baseline`, `prod_strict`, `ci_isolated`) to identify shadow divergences and deployment environment drifts before shipping.
+Experimental: Rerun the tests under several environment-variable profiles and report where results diverge.
+
+Runs `sdetkit shadow`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `target` | Optional target test file or selector (e.g. `tests/test_api.py`) |
-| `profiles` | Optional list of shadow profile names to evaluate |
-| `timeout_seconds` | Maximum execution timeout in seconds per profile (default: `30.0`) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown comparison matrices highlighting profile qualification statuses and prescriptive remediation steps for detected shadow divergences.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Optional target test file or selector (e.g. tests/test_api.py). |
+| `profiles` | Optional list of shadow profile names to evaluate (default: baseline, prod_strict, ci_isolated). |
+| `timeout_seconds` | Maximum execution timeout in seconds per profile (default: 30.0). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `evaluate_release_ship_gate`
 
-Runs `sdetkit ship` to orchestrate adaptive risk-tiered release gates (Tier 1 Fast Path for <20% blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). Each check is graded by the verdict it reports (`gate fast`, `verify change`, the release dossier) or else by its exit code; a check that rejects its options, times out or prints no verdict reads `NOT_RUN`. With `offline_strict`, outbound network attempts are audited and blocked; without it, egress reads `NOT_AUDITED`.
+Experimental: Risk-tiered release gate that audits outbound network traffic during the run.
+
+Runs `sdetkit ship`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `tier` | Verification tier: `auto` (default), `1`, `2`, or `3` |
-| `blast_radius` | Optional manual blast radius score override (0.0 to 100.0) |
-| `offline_strict` | Whether to enforce strict air-gap socket audit hooks (default: `false`) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown release gate scorecards with check matrices, tier routing justifications, the network egress result, and a `SHIP` / `REVIEW` / `NOT_RUN` / `NO_SHIP` verdict.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `tier` | Verification tier (default: auto, dynamically computed from blast radius). One of: `auto`, `1`, `2`, `3`. |
+| `blast_radius` | Optional manual blast radius override score (0.0 to 100.0). |
+| `offline_strict` | Whether to audit outbound network traffic during the run: connections and DNS lookups that leave the machine are blocked and recorded in the gate's own Python process (default: false). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `query_ci_cache_and_finops`
 
-Runs `sdetkit trend --finops` or `sdetkit shard --cache` to query content-addressable AST test cache status, fixture integrity, smell bypasses, and FinOps CI compute and cost savings ledger.
+Experimental: Release reliability telemetry, drift trend radar, and velocity index; Duration-weighted predictive test sharding and AST subtree caching. `action` runs `sdetkit trend --finops` (`finops_ledger`, the default) or `sdetkit shard --cache` (`inspect_cache`, `shard_status`).
+
+Runs `sdetkit trend --finops` or `sdetkit shard --cache`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `action` | Query action: `finops_ledger` (default), `inspect_cache`, or `shard_status` |
-| `ci_runner_cost_per_minute` | Optional CI runner compute cost in USD per minute (default: `0.008`) |
-| `engineer_hourly_rate` | Optional engineer hourly rate in USD (default: `75.0`) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown FinOps ledgers with avoided CI compute minutes, dollar savings, engineering productivity hours saved, and net ROI calculations.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `action` | Query action to perform: finops_ledger (default), inspect_cache, or shard_status. One of: `finops_ledger`, `inspect_cache`, `shard_status`. |
+| `ci_runner_cost_per_minute` | CI runner compute cost per minute in USD (default: 0.008). |
+| `engineer_hourly_rate` | Engineer hourly productivity rate in USD (default: 75.0). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `advise_operational_remediation`
 
-Runs `sdetkit advise` to deterministically triage failure logs, traceback text, AST smells, and repository quarantine states against a 10-category defect taxonomy, delivering prioritized Prescriptive Action Cards with impact ranking and exact copy-pasteable remediation commands.
+Experimental: Deterministic operational advisor and prescriptive remediation engine.
+
+Runs `sdetkit advise`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `target` | Optional target test file or directory to diagnose |
-| `log` | Raw failure log text or traceback |
-| `log_path` | Optional path to raw failure log file |
-| `blast_radius` | Optional manual blast radius score override (0.0 to 100.0) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown Prescriptive Action Cards with deterministic impact ranking, severity, confidence, location, evidence, and exact CLI remediation commands.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `target` | Optional target test file or directory to diagnose (e.g. tests/test_api.py). |
+| `log` | Raw failure output, traceback, or log content to diagnose. |
+| `log_path` | Optional path to a test failure or CI log file. |
+| `blast_radius` | Optional manual blast radius override score (0.0 to 100.0). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `replay_test_capsule`
 
-Runs `sdetkit replay` to deterministically reproduce a test failure locally using a portable JSON capsule (`.sdetkit/capsules/<id>.json`). Restores exact PRNG seeds, frozen environment variables (`TZ`, `PYTHONHASHSEED`), and injected chaos profiles (socket latency, thread switch intervals).
+Experimental: Rerun a test failure from a replay capsule with its recorded seed and settings.
+
+Runs `sdetkit replay`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `capsule_path` | Required path to replay capsule JSON file |
-| `timeout_seconds` | Maximum execution timeout in seconds (default: `60`) |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
-
-The tool outputs structured JSON and Markdown execution diagnostics, showing whether the failure was successfully reproduced (`REPRODUCED`) or passed (`PASSED`), duration in milliseconds, and traceback output.
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `capsule_path` (required) | Path to the replay capsule JSON file (e.g. .sdetkit/capsules/cap_001.json). |
+| `timeout_seconds` | Execution timeout in seconds (default: 60). |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
 ### `audit_test_suite_bloat`
 
-Runs `sdetkit prune` to audit the test suite for dead code, zero-assertion tests, unused zombie fixtures, and sloth tests with low assertion density. Generates deterministic bloat scores (0-100), estimated CI execution seconds saved, and ranked pruning prescriptions.
+Experimental: Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing).
+
+Runs `sdetkit prune`.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Target repository root (default: server working directory) |
-| `targets` | Optional list of test directories or files to audit (default: `['tests']`) |
-| `min_duration` | Minimum execution duration in seconds for sloth test detection (default: `1.0`) |
-| `max_bloat_score` | Maximum allowable bloat score before reporting gate error |
-| `strict` | When `true`, reports error if any zero-assertion test or zombie fixture is detected |
-| `format` | Output format (`text`, `json`, `md`; default: `md`) |
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `targets` | Optional list of test directories or files to audit (default: ['tests']). |
+| `min_duration` | Minimum execution duration in seconds to consider for sloth test detection (default: 1.0). |
+| `max_bloat_score` | Maximum allowable bloat score (0-100) before flagging an error gate. |
+| `strict` | When true, report error if any zero-assertion test or zombie fixture is detected. |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
 
-The tool outputs structured JSON and Markdown audit reports with categorized prescriptions (zero-assertion tests, zombie fixtures, sloth tests, redundant candidates).
+### `audit_mock_purity`
+
+Experimental: Audit test mock purity, uncalled assertions, unspecced mocks, and leaked patches.
+
+Runs `sdetkit verify-mocks`.
+
+| Argument | What it does |
+| --- | --- |
+| `repo_root` | Repository to check (default: the server's working directory). |
+| `targets` | Optional list of test directories or files to audit (default: ['tests']). |
+| `min_score` | Minimum allowable mock purity score (0-100) before flagging an error gate. |
+| `strict` | When true, report error if any mock purity smell is detected. |
+| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
+
+<!-- mcp-tools:experimental:end -->
 
 ## What to tell the agent
 
-The server's instructions already ask agents to call `verify_change` before committing. To make it a rule, add a line to the agent's instructions file (`CLAUDE.md`, `AGENTS.md`):
+The server's instructions already tell agents to start with `attack`, to run `gate_fast` while they work and to call `verify_change` before committing. To make it a rule, add a line to the agent's instructions file (`CLAUDE.md`, `AGENTS.md`):
 
 ```markdown
-Before you commit or open a pull request, call the sdetkit `verify_change` tool and do not
-proceed unless it reports VERIFIED, or explain each REVIEW finding. On FAILED, fix the
-tests it lists under failures and call it again.
+Call the sdetkit `attack` tool on the project and read its verdict: only SHIP is a pass, and
+NOT_RUN proves nothing. Before you commit or open a pull request, call the sdetkit
+`verify_change` tool and do not proceed unless it reports VERIFIED, or explain each REVIEW
+finding. On FAILED, fix the tests it lists under failures and call it again.
 ```
 
 ## Boundaries
 
-- The tools run the repository's own tests and tools, as the agent's own commands would. Each runs in a subprocess, so nothing they print reaches the protocol stream.
-- Nothing is committed, pushed, applied or merged. A tool call can take as long as the test suite; `--timeout-seconds` (default 1800) caps it.
+- The tools run the repository's own tests and tools, as the agent's own commands would. Most run `python -m sdetkit` with their command in a subprocess and read its report; the others call the command's own function.
+- No tool commits, pushes or merges in the repository. The experimental `auto_fix` and `heal_workspace` apply their fixes only with `apply: true`. A tool call can take as long as the test suite; `--timeout-seconds` (default 1800) caps it.

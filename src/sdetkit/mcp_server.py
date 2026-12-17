@@ -1,76 +1,25 @@
 """`sdetkit mcp`: SDETKit as an MCP server, so a coding agent can check its own work.
 
-It speaks the Model Context Protocol over stdio (one JSON-RPC 2.0 message per line) and offers
-thirty tools:
+It speaks the Model Context Protocol over stdio (one JSON-RPC 2.0 message per line). `TOOLS`
+holds every tool and the `sdetkit` command it runs; `tool_list` is what `tools/list` serves.
+An agent starts with three of them:
 
+- ``attack`` runs ``sdetkit attack``, the front door: every check that applies to the project,
+  one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the problems with their evidence, fix and
+  verify command, and what was not tested. The tool returns the command's verdict as it is,
+  and NOT_RUN when the command leaves no report it can trust.
+- ``gate_fast`` runs ``sdetkit gate fast``: the repository's lint, format, types and tests, with
+  one verdict and the first failure.
 - ``verify_change`` runs ``sdetkit verify change`` on the agent's change: by default the
   uncommitted work in the repository, untracked files included, against HEAD. It answers
   VERIFIED, REVIEW, FAILED or NOT_RUN, with the findings (tests removed, emptied or skipped) and
   which of the change's tests fail without it; for FAILED, why each broken test fails.
-- ``gate_fast`` runs ``sdetkit gate fast``: the repository's lint, format, types and tests, with
-  one verdict and the first failure.
-- ``doctor`` runs ``sdetkit doctor``: repository health, environment, dependencies, configuration,
-  and release readiness checks with prescriptive remediation actions.
-- ``diagnose_failure`` runs ``sdetkit investigate failure``: analyzes error outputs, tracebacks,
-  or test logs using adaptive diagnosis, returning root-cause classification and reproduction commands.
-- ``run_mutation`` runs ``sdetkit verify mutation``: synthesizes mutants on source code to detect
-  gaps in test assertions, returning mutation score, surviving mutants, and prescriptive test hints.
-- ``auto_fix`` runs ``sdetkit auto-fix``: plans and optionally executes verified safe mechanical fixes
-  (formatting drift, ruff fixable lint) with automated proof verification.
-- ``hunt_flakes`` runs ``sdetkit flake-hunter``: stress-tests target tests over multiple iterations
-  to detect non-determinism, measure execution duration variance, and isolate timing races.
-- ``select_impacted_tests`` runs ``sdetkit test-impact``: selects and optionally executes the
-  minimal subset of directly and transitively impacted tests using AST dependency graph traversal.
-- ``manage_test_quarantine`` runs ``sdetkit quarantine``: isolates flaky tests into TTL-governed
-  quarantine, audits manifest integrity, emits pytest exclusion filters, and graduates stable tests.
-- ``evaluate_blast_radius`` runs ``sdetkit blast-radius``: computes architectural fan-out,
-  critical infrastructure risk, public surface exposure, and test defense density to deliver
-  a 0-100% blast radius index and prescriptive release strategy.
-- ``heal_workspace`` runs ``sdetkit auto-fix --verify``: autonomously diagnoses errors, applies verified
-  AST-guarded mechanical fixes, quarantines proven flakes, and verifies health via impacted tests.
-- ``inject_chaos`` runs ``sdetkit chaos``: stress-tests test resilience and exposes concurrency races
-  via injected latency, microsecond thread preemption, memory pressure, and socket fault resets.
-- ``shard_test_suite`` runs ``sdetkit shard``: partitions tests across parallel workers using
-  duration-weighted balancing to eliminate CI stragglers and AST subtree caching.
-- ``query_reliability_trends`` runs ``sdetkit trend``: queries release reliability velocity indices (RVI),
-  flake reduction, mutation score trajectories, and quality drift trends over time.
-- ``classify_flake_risk`` runs ``sdetkit genome``: statically audits test ASTs to detect concurrency
-  races, arbitrary sleeps, unmocked clocks, unseeded random, and global state leaks before execution.
-- ``run_polyglot_tests`` runs ``sdetkit polyglot``: executes multi-language test suites across
-  Python, Go, JavaScript/TypeScript, and Java projects, yielding normalized matrix verdicts.
-- ``profile_performance_regression`` runs ``sdetkit perf``: benchmarks execution latency, P50/P90/P99
-  percentiles, and flags performance regressions against golden baselines.
-- ``audit_supply_chain_provenance`` runs ``sdetkit provenance``: audits multi-ecosystem dependency
-  lockfiles (Python, JS, Go), checks copyleft license compliance, flags typosquatting, and computes
-  cryptographic SHA256 provenance attestations.
-- ``extract_agent_context`` runs ``sdetkit context``: slices failing test lines and enclosing AST
-  symbols from source files, pruning framework noise to build minimal prompt payloads (< 500 tokens).
-- ``generate_release_dossier`` runs ``sdetkit release-room``: compiles a release evidence
-  dossier from the checks SDETKit runs (HTML/Markdown/JSON). It certifies no compliance standard
-  and leaves the release sign-off to a person.
-- ``bisect_flaky_test`` runs ``sdetkit bisect``: bisects git commit history using multi-iteration
-  flake hunting to pinpoint the exact commit and author introducing test non-determinism.
-- ``evaluate_reliability_slo`` runs ``sdetkit slo``: evaluates continuous reliability Service Level
-  Objectives (SLOs), pipeline error budgets, flakiness rate, false positive rate, and P95 latency.
-- ``cluster_failure_signatures`` runs ``sdetkit cluster``: normalizes failure noise, groups cascading
-  test failures into root-cause clusters, and designates primary anchor tests for prioritized remediation.
-- ``run_shadow_qualification`` runs ``sdetkit shadow``: executes tests across simulated environment
-  profiles (baseline, prod-strict, ci-isolated) to identify shadow divergences and deployment drifts.
-- ``evaluate_release_ship_gate`` runs ``sdetkit ship``: evaluates adaptive risk-tiered release gates
-  (Tier 1 Fast Path, Tier 2 Elevated, Tier 3 Sovereign Release) and audits outbound network traffic.
-- ``query_ci_cache_and_finops`` runs ``sdetkit trend --finops`` or ``sdetkit shard --cache``: queries
-  content-addressable AST test cache status, fixture integrity, smell bypasses, and FinOps CI savings ledger.
-- ``advise_operational_remediation`` runs ``sdetkit advise``: maps failure logs, AST smells,
-  quarantine states, and blast radius into prioritized Prescriptive Action Cards with deterministic ranking.
-- ``replay_test_capsule`` runs ``sdetkit replay``: deterministically replays a test failure from a
-  portable JSON capsule with frozen environment and chaos profiles.
-- ``audit_test_suite_bloat`` runs ``sdetkit prune``: audits test suite for zero-assertion
-  tests, zombie fixtures, sloth tests with low assertion density, and produces deterministic
-  bloat scores and pruning recommendations.
-- ``audit_mock_purity`` runs ``sdetkit verify-mocks``: audits test suite for mock purity smells,
-  uncalled assertions, misspelled mock assertions, unspecced mocks, and leaked patches.
 
-Each tool runs SDETKit in a subprocess, so nothing a check prints can reach the protocol stream.
+A tool whose command is on the CLI's experimental list (`sdetkit.cli.EXPERIMENTAL`) is served
+last, with a description that starts with "Experimental: " and is that command's own help line.
+The list decides, each time the tools are listed: a command that graduates changes its tool
+with no edit here. No tool and no tool name is removed or hidden.
+
 The tools run the repository's own tests and tools, as the agent's own commands would.
 """
 
@@ -85,6 +34,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
+from sdetkit import cli, lanes
+from sdetkit.verdict import NOT_RUN
 from sdetkit.versioning import tool_version
 
 JsonObject = dict[str, Any]
@@ -104,9 +55,35 @@ _REPO_ROOT = {
     "type": "string",
     "description": "Repository to check (default: the server's working directory).",
 }
+_LANE = {"type": "string", "enum": list(lanes.LANE_IDS)}
+# Every tool, and the `sdetkit` commands it runs ("commands", as typed after `sdetkit`).
+# `tool_list` builds what `tools/list` serves from these: a tool with no "title" or
+# "description" here is described by its command's own help line, a "note" says what the tool
+# does with the command, and the CLI's experimental list marks the tools it covers.
 TOOLS: list[JsonObject] = [
     {
+        "name": "attack",
+        "commands": ("attack",),
+        "title": "Run every check that applies",
+        # Its description, and the help of `lanes`, `skip_lanes` and `profile`, are read from
+        # the command's own parser when the tool is listed (`_attack_definition`).
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo_root": {
+                    "type": "string",
+                    "description": "The project to check (default: the server's working directory).",
+                },
+                "lanes": {"type": "array", "items": _LANE},
+                "skip_lanes": {"type": "array", "items": _LANE},
+                "profile": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "verify_change",
+        "commands": ("verify change",),
         "title": "Verify a change",
         "description": (
             "Run the repository's tests before and after a change in a temporary clone and check "
@@ -211,6 +188,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "gate_fast",
+        "commands": ("gate fast",),
         "title": "Run the fast quality gate",
         "description": (
             "Run the repository's own checks (ruff, mypy, pytest, and other test suites it "
@@ -231,11 +209,13 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "doctor",
-        "title": "Run repository health and readiness checks",
+        "commands": ("doctor --checkup",),
+        "title": "Run doctor's setup checkup",
         "description": (
-            "Run SDETKit repository doctor checks: inspect environment, dependencies, "
-            "configuration, security files, and repo readiness. Returns a health score, "
-            "judgment summary, failed checks, recommendations, and prescriptive next actions."
+            "Run the setup checkup of `sdetkit doctor`: environment, packaging and repository "
+            "checks, not the project's tests, linter or type checker. It runs no project code. "
+            "Each boolean argument adds checks. Returns whether every check passed, the score, "
+            "the failed checks, the judgment, the recommendations and the next action."
         ),
         "inputSchema": {
             "type": "object",
@@ -267,11 +247,13 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "diagnose_failure",
-        "title": "Diagnose failure logs with adaptive test intelligence",
+        "commands": ("investigate failure",),
+        "title": "Diagnose a failure log",
         "description": (
-            "Analyze test failure outputs, tracebacks, or CI logs using SDETKit's adaptive "
-            "diagnosis cortex. Returns classified failure signals, root-cause summary, "
-            "proof reproduction commands, and a prioritized remediation plan."
+            "Classify a failure log (test output, a traceback or a CI log) with `sdetkit "
+            "investigate failure`. Give `log_text` or `log_path`, not both. Returns the "
+            "classification, a summary, the confidence, the proof commands to run and the "
+            "next actions."
         ),
         "inputSchema": {
             "type": "object",
@@ -291,12 +273,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "run_mutation",
-        "title": "Run mutation testing on source code to find gaps in test assertions",
-        "description": (
-            "Synthesize mutants (altering comparison, arithmetic, logic, boolean, negation, "
-            "and return operators) on target files or working tree changes, run tests against "
-            "each mutant, and report mutation score, surviving mutants, and prescriptive test hints."
-        ),
+        "commands": ("verify mutation",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -330,12 +307,8 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "auto_fix",
-        "title": "Automatically remediate safe mechanical issues (format drift, fixable lint)",
-        "description": (
-            "Diagnose failure logs or the working tree for safe mechanical issues "
-            "(PRE_COMMIT_FORMAT_DRIFT, RUFF_FIXABLE_LINT), plan safe remediation, "
-            "and optionally apply fixes with proof verification."
-        ),
+        "commands": ("auto-fix",),
+        "note": "It previews the fix unless `apply` is true.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -373,10 +346,15 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "hunt_flakes",
-        "title": "Hunt flaky tests, prove test non-determinism, and measure duration variance",
+        "commands": ("flake-hunter",),
+        "title": "Hunt flaky tests",
         "description": (
-            "Stress-test target tests over multiple randomized iterations to mathematically "
-            "detect and prove test non-determinism (flake rate), timing races, and state pollution."
+            "Rerun the target tests with pytest (`runs` times, default 5) and report the tests "
+            "that pass in some runs and fail in others. With `shuffle` (the default) each run "
+            "gets another hash seed and another test order: run 1 as collected, run 2 reversed, "
+            "the rest shuffled. Returns the verdict (deterministic, flaky, broken or not_run), "
+            "the flaky tests, the flake rate and each run. When a run fails, a replay capsule "
+            "is written under `.sdetkit/capsules/` in the repository."
         ),
         "inputSchema": {
             "type": "object",
@@ -404,12 +382,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "select_impacted_tests",
-        "title": "Predict and select impacted tests via AST dependency graph traversal",
-        "description": (
-            "Analyze code changes or working tree diffs using AST dependency graph "
-            "traversal to select the minimal set of directly and transitively impacted "
-            "tests, skipping unimpacted tests to drastically accelerate verification."
-        ),
+        "commands": ("test-impact",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -433,12 +406,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "manage_test_quarantine",
-        "title": "Manage test quarantine, TTL expirations, shadow test runs, and flake graduation",
-        "description": (
-            "Isolate non-deterministic flaky tests into a policy-governed quarantine manifest, "
-            "generate pytest exclusion filters, audit quarantine health and TTL expirations, "
-            "execute shadow runs without blocking CI, and graduate stabilized tests after verification."
-        ),
+        "commands": ("quarantine",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -499,12 +467,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "evaluate_blast_radius",
-        "title": "Score architectural blast radius, fan-out risk, and test strategy",
-        "description": (
-            "Analyze code changes or working tree diffs using AST dependency graph "
-            "reachability to score architectural blast radius, measure transitive fan-out, "
-            "detect critical infrastructure modifications, and prescribe the optimal verification strategy."
-        ),
+        "commands": ("blast-radius",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -524,11 +487,10 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "heal_workspace",
-        "title": "Autonomously heal workspace errors, apply mechanical fixes, and quarantine flakes",
-        "description": (
-            "Diagnose workspace failures or error logs, apply verified AST-guarded mechanical fixes "
-            "(format drift, ruff lint), isolate proven flaky tests into quarantine, and run "
-            "impact-guided verification tests to restore repository to a clean SHIP state."
+        "commands": ("auto-fix --verify",),
+        "note": (
+            "It previews the fix and the quarantine unless `apply` is true; with `apply` it "
+            "also runs the tests the changed files affect, unless `verify` is false."
         ),
         "inputSchema": {
             "type": "object",
@@ -556,12 +518,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "inject_chaos",
-        "title": "Inject runtime chaos to stress-test resilience and concurrency races",
-        "description": (
-            "Stress-test target tests or test suites under controlled runtime chaos (latency jitter, "
-            "extreme thread preemption races, synthetic memory constraints, or transient socket resets) "
-            "to expose concurrency race conditions and environmental flakiness before shipping."
-        ),
+        "commands": ("chaos",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -611,12 +568,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "shard_test_suite",
-        "title": "Partition test suite across parallel nodes using duration-weighted balancing and caching",
-        "description": (
-            "Partition test suites across parallel CI worker nodes using Longest Processing Time (LPT) "
-            "duration-weighted balancing to eliminate straggler jobs and maximize throughput, with optional "
-            "AST subtree cryptographic caching to skip unimpacted tests."
-        ),
+        "commands": ("shard",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -631,7 +583,7 @@ TOOLS: list[JsonObject] = [
                 },
                 "use_cache": {
                     "type": "boolean",
-                    "description": "Whether to enable AST subtree cryptographic caching to skip unimpacted tests (default: false).",
+                    "description": "Whether to enable AST subtree caching to skip unimpacted tests (default: false).",
                 },
                 "test_files": {
                     "type": "array",
@@ -644,11 +596,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "query_reliability_trends",
-        "title": "Query release reliability velocity indices, drift trajectories, and telemetry trends",
-        "description": (
-            "Query release reliability velocity indices (RVI), flake reduction, "
-            "mutation score trajectories, quarantine graduation health, and quality drift trends over time."
-        ),
+        "commands": ("trend",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -668,11 +616,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "classify_flake_risk",
-        "title": "Statically classify test flakiness risk, anti-patterns, and concurrency smells via AST analysis",
-        "description": (
-            "Statically audit test source code or files using AST traversal to detect concurrency races, "
-            "arbitrary sleeps, unmocked clocks, unseeded random, and global state leaks before execution."
-        ),
+        "commands": ("genome",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -691,11 +635,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "run_polyglot_tests",
-        "title": "Execute multi-language test suites across Python, Go, JS/TS, and Java projects",
-        "description": (
-            "Execute multi-language test runner matrix across Python, Go, JavaScript/TypeScript, "
-            "and Java projects, normalizing JUnit reports and yielding unified execution verdicts."
-        ),
+        "commands": ("polyglot",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -723,11 +663,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "profile_performance_regression",
-        "title": "Profile execution latency, P50/P90/P99 percentiles, and performance regressions",
-        "description": (
-            "Benchmark test execution latency and percentiles across multiple iterations, "
-            "detect performance regressions against golden baselines, and isolate runtime bottlenecks."
-        ),
+        "commands": ("perf",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -762,12 +698,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "audit_supply_chain_provenance",
-        "title": "Audit supply-chain lockfiles, license compliance, and provenance attestations",
-        "description": (
-            "Audit multi-ecosystem dependency lockfiles (Python uv/poetry/pip, JS package-lock, Go go.sum), "
-            "enforce copyleft license compliance policies, detect unpinned wildcards and typosquatting attacks, "
-            "and compute cryptographic SHA256 dependency tree provenance attestations."
-        ),
+        "commands": ("provenance",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -787,12 +718,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "extract_agent_context",
-        "title": "Extract token-optimized failing test context, AST slice, and repair prompt for AI agents",
-        "description": (
-            "Extract surgical failing test context from raw test/CI logs: pinpoints the exact failure line, "
-            "slices the enclosing function AST from source, strips framework boilerplate, and builds a "
-            "token-optimized prompt payload (< 500 tokens, > 85% token savings) for LLM repair."
-        ),
+        "commands": ("context",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -815,13 +741,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "generate_release_dossier",
-        "title": "Compile the release evidence dossier",
-        "description": (
-            "Collects repository health, working tree drift, reliability trend, flake quarantine, "
-            "polyglot surfaces and supply-chain provenance into a release evidence dossier "
-            "(HTML/Markdown/JSON). Dimensions SDETKit did not measure read not_measured; it "
-            "certifies no compliance standard, and the release sign-off stays with a person."
-        ),
+        "commands": ("release-room",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -845,12 +765,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "bisect_flaky_test",
-        "title": "Bisect git commit history to pinpoint commit and author introducing test flakiness",
-        "description": (
-            "Performs binary search across git history with multi-iteration flake hunting, "
-            "determining whether flakiness arose from direct test modification or transitive production drift, "
-            "and attributing culprit author, timestamp, commit hash, and changed files."
-        ),
+        "commands": ("bisect",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -882,12 +797,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "evaluate_reliability_slo",
-        "title": "Evaluate continuous reliability SLOs, error budgets, and quality policies",
-        "description": (
-            "Evaluates pipeline flakiness rate, false positive gate rate, P95 qualification latency, "
-            "change coverage floors, and mutation survival ceilings against enterprise reliability SLOs, "
-            "computing remaining error budgets and actionable remediation steps."
-        ),
+        "commands": ("slo",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -923,12 +833,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "cluster_failure_signatures",
-        "title": "Cluster failure signatures and graph shared root causes across test runs",
-        "description": (
-            "Normalizes failure noise (hex addresses, UUIDs, timestamps, line jitter), computes failure "
-            "signature similarities, groups cascading test failures into deduplicated root-cause clusters, "
-            "and designates primary anchor tests for prioritized remediation."
-        ),
+        "commands": ("cluster",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -952,12 +857,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "run_shadow_qualification",
-        "title": "Execute autonomous multi-environment shadow qualification and detect environment drifts",
-        "description": (
-            "Executes candidate tests or verification targets across simulated environment profiles "
-            "(baseline, prod-strict, ci-isolated) to identify shadow divergences where tests pass locally "
-            "but fail in constrained deployment environments."
-        ),
+        "commands": ("shadow",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -986,13 +886,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "evaluate_release_ship_gate",
-        "title": "Evaluate adaptive risk-tiered release gate and verify air-gap socket boundaries",
-        "description": (
-            "Evaluates candidate release readiness through adaptive risk tiers (Tier 1 Fast Path for <20% "
-            "blast radius, Tier 2 Elevated for 20-60%, Tier 3 Sovereign Release for >60% and critical paths). "
-            "Each check is graded by the verdict it reports, so the result is SHIP, REVIEW, NOT_RUN or "
-            "NO_SHIP; with offline_strict, outbound network attempts are audited and blocked."
-        ),
+        "commands": ("ship",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1008,7 +902,7 @@ TOOLS: list[JsonObject] = [
                 },
                 "offline_strict": {
                     "type": "boolean",
-                    "description": "Whether to enforce strict air-gap socket audit hooks (default: false).",
+                    "description": "Whether to audit outbound network traffic during the run: connections and DNS lookups that leave the machine are blocked and recorded in the gate's own Python process (default: false).",
                 },
                 "format": {
                     "type": "string",
@@ -1021,11 +915,10 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "query_ci_cache_and_finops",
-        "title": "Query CI cache status and FinOps savings ledger",
-        "description": (
-            "Query content-addressable AST test cache status, fixture integrity, smell bypasses, "
-            "and FinOps CI compute and cost savings ledger. Computes avoided runner minutes, "
-            "engineering hours saved, and net dollar ROI."
+        "commands": ("trend --finops", "shard --cache"),
+        "note": (
+            "`action` runs `sdetkit trend --finops` (`finops_ledger`, the default) or "
+            "`sdetkit shard --cache` (`inspect_cache`, `shard_status`)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1055,13 +948,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "advise_operational_remediation",
-        "title": "Deterministic operational advisor and prescriptive remediation engine",
-        "description": (
-            "Analyze test failure logs, tracebacks, or workspace test surfaces using SDETKit's "
-            "offline deterministic operational advisor. Maps defects to a 10-category taxonomy, "
-            "evaluates blast radius, checks quarantine status, and returns prioritized Prescriptive "
-            "Action Cards with exact remediation commands."
-        ),
+        "commands": ("advise",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1093,12 +980,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "replay_test_capsule",
-        "title": "Rerun a test failure from a replay capsule with its recorded seed and settings",
-        "description": (
-            "Deterministically replay a test failure from a portable JSON replay capsule "
-            "(.sdetkit/capsules/<id>.json), restoring frozen environment overrides, seed, "
-            "and chaos profiles to instantly reproduce timing flakes or chaos failures locally."
-        ),
+        "commands": ("replay",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1123,12 +1005,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "audit_test_suite_bloat",
-        "title": "Report test suite bloat: slow tests, zero-assertion tests and zombie fixtures (changes nothing)",
-        "description": (
-            "Audit test suite for dead code, zero-assertion tests, unused zombie fixtures, "
-            "and sloth tests with low assertion density, generating deterministic bloat scores "
-            "and actionable CI pruning recommendations."
-        ),
+        "commands": ("prune",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1161,13 +1038,7 @@ TOOLS: list[JsonObject] = [
     },
     {
         "name": "audit_mock_purity",
-        "title": "Audit test mock purity, uncalled assertions, unspecced mocks, and leaked patches",
-        "description": (
-            "Audit test suite for mock purity smells: detects uncalled mock assertions (missing parentheses), "
-            "misspelled assertion methods, calling .called(), unspecced Mock/MagicMock instantiations, "
-            "leaked patch.start() without registered cleanup, and dormant mocks. Produces deterministic purity "
-            "scores (0-100) and actionable remediation advice."
-        ),
+        "commands": ("verify-mocks",),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1195,6 +1066,141 @@ TOOLS: list[JsonObject] = [
         },
     },
 ]
+
+EXPERIMENTAL_PREFIX = "Experimental: "
+# The tools an agent starts with, in the order the instructions name them.
+_START_WITH = ("attack", "gate_fast", "verify_change")
+_ATTACK_RETURNS = (
+    "Returns the verdict, the problems with the blockers first (each with its evidence, its fix "
+    "and the command that verifies it), every lane that could not run and why, and the "
+    "surviving mutants (bugs the tests would not catch). It runs the project's own tests and "
+    "tools. REVIEW and NOT_RUN are not a pass."
+)
+
+
+def is_experimental(command: str) -> bool:
+    """Whether `sdetkit <command>` runs with the CLI's experimental stamp.
+
+    The CLI's own lists decide, read when asked and the way `sdetkit.cli` reads them when it
+    runs a command. Nothing in this module names an experimental command, so one that
+    graduates changes its tool with no edit here.
+    """
+
+    name, *rest = command.split()
+    pair = f"{name} {rest[0]}" if rest else name
+    if name in cli.EXPERIMENTAL and pair not in cli.EXPERIMENTAL_PROVEN:
+        return True
+    return name in cli.SUBCOMMANDS and pair in cli.EXPERIMENTAL
+
+
+def _command_help(command: str) -> str:
+    """The command's own help line: what `sdetkit --help`, or its group's help, says of it."""
+
+    name, *rest = command.split()
+    table = cli.SUBCOMMANDS.get(name, {})
+    if rest and rest[0] in table:
+        return table[rest[0]][1]
+    return cli.COMMANDS[name].help
+
+
+def _definition(name: str) -> JsonObject:
+    return next(tool for tool in TOOLS if tool["name"] == name)
+
+
+def _experimental(definition: Mapping[str, Any]) -> bool:
+    return any(is_experimental(command) for command in definition["commands"])
+
+
+def _attack_definition(definition: Mapping[str, Any]) -> JsonObject:
+    """`attack`, with its description and its options' help read from the command's parser."""
+
+    from sdetkit.front_door import attack
+
+    parser = attack._parser()
+    helps = {action.dest: str(action.help) for action in parser._actions}
+    schema = definition["inputSchema"]
+    properties = dict(schema["properties"])
+    for argument, option in (
+        ("lanes", "lane"),
+        ("skip_lanes", "skip_lane"),
+        ("profile", "profile"),
+    ):
+        properties[argument] = {**properties[argument], "description": helps[option]}
+    properties["profile"]["enum"] = list(attack.PROFILES)
+    return {
+        **definition,
+        "description": f"{parser.description} {_ATTACK_RETURNS}",
+        "inputSchema": {**schema, "properties": properties},
+    }
+
+
+def tool_list() -> list[JsonObject]:
+    """The tools as `tools/list` serves them: every tool, the experimental ones marked and last.
+
+    A tool is experimental when a command it runs is (`is_experimental`): its description then
+    starts with "Experimental: " and its title ends with " (experimental)". A tool with no
+    description of its own is described by its command's help line, and one with no title is
+    shown by its name.
+    """
+
+    proven: list[JsonObject] = []
+    experimental: list[JsonObject] = []
+    for definition in TOOLS:
+        if definition["name"] == "attack":
+            definition = _attack_definition(definition)
+        name = str(definition["name"])
+        marked = _experimental(definition)
+        title = str(definition.get("title") or name)
+        description = str(
+            definition.get("description")
+            or "; ".join(_command_help(command) for command in definition["commands"]) + "."
+        )
+        if definition.get("note"):
+            description = f"{description} {definition['note']}"
+        (experimental if marked else proven).append(
+            {
+                "name": name,
+                "title": f"{title} (experimental)" if marked else title,
+                "description": (EXPERIMENTAL_PREFIX if marked else "") + description,
+                "inputSchema": definition["inputSchema"],
+            }
+        )
+    return proven + experimental
+
+
+def _names() -> tuple[list[str], list[str]]:
+    """The tools' names: those that are not experimental, then the experimental ones."""
+
+    experimental = [str(tool["name"]) for tool in TOOLS if _experimental(tool)]
+    proven = [str(tool["name"]) for tool in TOOLS if str(tool["name"]) not in experimental]
+    return proven, experimental
+
+
+def instructions() -> str:
+    """What the server tells an agent at `initialize`: where to start, what is experimental."""
+
+    proven, experimental = _names()
+    others = [name for name in proven if name not in _START_WITH]
+    text = (
+        "Start with attack: it runs every check that applies to the project and returns one "
+        "verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the problems it found, each with its "
+        "evidence, fix and verify command, and what it could not test. While you work, call "
+        "gate_fast to run the project's own lint, format, types and tests. Before you commit "
+        "or open a pull request, call verify_change: it checks that your change passes the "
+        "repository's tests without weakening them. Only SHIP (VERIFIED from verify_change) is "
+        "a pass: REVIEW needs a person to look, and NOT_RUN means nothing was proven. When a "
+        "tool answers NO_SHIP or FAILED, its output says why each check failed."
+    )
+    if others:
+        text += f" The other tools that are not experimental: {', '.join(others)}."
+    if experimental:
+        text += (
+            f' Experimental tools (their descriptions start with "{EXPERIMENTAL_PREFIX.strip()}") '
+            "run commands that are not yet proven against planted defects; their output and "
+            "options may change, so do not read their answers as a verdict: "
+            f"{', '.join(experimental)}."
+        )
+    return text
 
 
 class ToolError(ValueError):
@@ -1313,6 +1319,117 @@ def _changed_lines(coverage: Mapping[str, Any]) -> JsonObject:
         },
         "reason": coverage.get("reason", ""),
     }
+
+
+_FINDING_KEYS = ("severity", "location", "message", "evidence", "fix", "verify", "rule_id")
+_LANE_KEYS = ("lane", "status", "not_run_reason", "setup_command", "evidence_dir")
+
+
+def _lane_ids(arguments: Mapping[str, Any], key: str) -> list[str]:
+    chosen = _strings(arguments, key)
+    unknown = [lane_id for lane_id in chosen if lane_id not in lanes.LANE_IDS]
+    if unknown:
+        raise ToolError(
+            f"unknown lane(s) {', '.join(unknown)}; choose from {', '.join(lanes.LANE_IDS)}"
+        )
+    return chosen
+
+
+def _attack_record(report: Mapping[str, Any]) -> JsonObject:
+    """The front door's report as an agent acts on it: every value is the report's own."""
+
+    records = [record for record in report.get("lanes") or [] if isinstance(record, Mapping)]
+    rank = {severity: index for index, severity in enumerate(lanes.SEVERITIES)}
+    findings = [
+        {"lane": record.get("lane"), **{key: finding.get(key) for key in _FINDING_KEYS}}
+        for record in records
+        for finding in record.get("findings") or []
+        if isinstance(finding, Mapping)
+    ]
+    # Blockers first; within a severity, the lanes' own order.
+    findings.sort(key=lambda item: rank.get(str(item["severity"]), len(rank)))
+    return {
+        "verdict": report.get("decision"),
+        "reasons": report.get("reasons", []),
+        "next_action": report.get("next_action", ""),
+        "findings": findings,
+        "not_tested": report.get("not_tested", []),
+        "surviving_mutants": report.get("surviving_mutants", []),
+        "lanes": [{key: record.get(key) for key in _LANE_KEYS} for record in records],
+        "not_applicable": report.get("not_applicable", []),
+        "skipped": report.get("skipped", []),
+        "profile": report.get("profile", ""),
+    }
+
+
+_ATTACK_BY_HAND = (
+    "Run `python -m sdetkit attack` in the project to see what stopped it, then call attack again."
+)
+
+
+def _attack_not_run(reason: str, next_action: str = _ATTACK_BY_HAND) -> JsonObject:
+    """No report to act on: nothing was proven, and the call is an error."""
+
+    report = {"decision": NOT_RUN, "reasons": [reason], "next_action": next_action}
+    return {"text": reason, "structured": _attack_record(report), "error": True}
+
+
+def attack_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> JsonObject:
+    # A misspelt argument (`profiles`, `skip_lane`) would run another attack than the one asked
+    # for, and its verdict would be read as the answer.
+    takes = list(_definition("attack")["inputSchema"]["properties"])
+    unknown = sorted(str(argument) for argument in arguments if argument not in takes)
+    if unknown:
+        raise ToolError(
+            f"unknown argument(s) {', '.join(unknown)}; attack takes {', '.join(takes)}"
+        )
+    root = _repo_root(arguments, cwd)
+    only = _lane_ids(arguments, "lanes")
+    skip = _lane_ids(arguments, "skip_lanes")
+    from sdetkit.front_door.attack import EXIT_CODES, PROFILES, render_markdown
+
+    profile = arguments.get("profile")
+    if profile is not None and profile not in PROFILES:
+        raise ToolError(f"profile must be one of: {', '.join(PROFILES)}")
+    with tempfile.TemporaryDirectory(prefix="sdetkit-mcp-") as temp_dir:
+        report_path = Path(temp_dir) / "attack.json"
+        args = [
+            "attack",
+            "--root",
+            str(root),
+            "--format",
+            "json",
+            "--out",
+            str(report_path),
+            *(["--profile", str(profile)] if profile is not None else []),
+            *(part for lane_id in only for part in ("--lane", lane_id)),
+            *(part for lane_id in skip for part in ("--skip-lane", lane_id)),
+        ]
+        try:
+            completed = _sdetkit(args, cwd=root, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return _attack_not_run(
+                f"sdetkit attack did not finish in {timeout} seconds",
+                "Run fewer lanes (`lanes`, `skip_lanes`), or start the server with a larger "
+                "--timeout-seconds.",
+            )
+        try:
+            report = json.loads(_read(report_path) or "null")
+        except ValueError:
+            report = None
+    code = completed.returncode
+    if not isinstance(report, dict) or not report.get("decision"):
+        return _attack_not_run(
+            completed.stderr.strip() or f"sdetkit attack exited with {code} and wrote no verdict"
+        )
+    if EXIT_CODES.get(str(report["decision"])) != code:
+        # The command says its verdict twice, in the report and in the exit code. A report the
+        # exit code contradicts, or one whose decision is no verdict, is never passed on.
+        return _attack_not_run(
+            f"sdetkit attack exited with {code}, which is not the exit code of the verdict in "
+            "its report: nothing was proven"
+        )
+    return {"text": render_markdown(report), "structured": _attack_record(report), "error": False}
 
 
 def verify_change_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: int) -> JsonObject:
@@ -3047,6 +3164,7 @@ def audit_mock_purity_tool(arguments: Mapping[str, Any], *, cwd: Path, timeout: 
 
 
 HANDLERS: dict[str, Callable[..., JsonObject]] = {
+    "attack": attack_tool,
     "verify_change": verify_change_tool,
     "gate_fast": gate_fast_tool,
     "doctor": doctor_tool,
@@ -3118,44 +3236,13 @@ class Server:
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": SERVER_NAME, "version": tool_version()},
-                    "instructions": (
-                        "Call verify_change before you commit or open a pull request: it checks "
-                        "that your change passes the repository's tests without weakening them. "
-                        "Call gate_fast to run the fast quality gate, doctor to check repository "
-                        "health and readiness, diagnose_failure to analyze failure logs, "
-                        "run_mutation to check assertion thoroughness, auto_fix to "
-                        "remediate safe mechanical issues, hunt_flakes to prove test determinism, "
-                        "and select_impacted_tests to accelerate test execution via AST test impact analysis, "
-                        "manage_test_quarantine to isolate, audit, and graduate flaky tests, "
-                        "evaluate_blast_radius to score architectural blast radius, transitive reach, and risk tier, "
-                        "heal_workspace to autonomously repair mechanical drift, quarantine flakes, and prove workspace health, "
-                        "inject_chaos to stress-test resilience against concurrency races and runtime latency, "
-                        "shard_test_suite to balance test execution across parallel workers with duration-weighted sharding, "
-                        "query_reliability_trends to track release reliability velocity and drift trajectories, "
-                        "classify_flake_risk to audit test smells and static flake anti-patterns before execution, "
-                        "run_polyglot_tests to execute unified multi-language test suites across Python, Go, JS/TS, and Java projects, "
-                        "profile_performance_regression to profile latency regressions and execution benchmarks across commits, "
-                        "audit_supply_chain_provenance to audit lockfile integrity, license policies, and supply-chain attestations, "
-                        "extract_agent_context to slice surgical AST context and minimal repair prompts for AI coding agents, "
-                        "generate_release_dossier to compile a release evidence dossier, "
-                        "bisect_flaky_test to pinpoint commits and authors introducing test non-determinism, "
-                        "evaluate_reliability_slo to enforce continuous reliability SLOs and error budgets, "
-                        "cluster_failure_signatures to group correlated test failures into root-cause clusters, "
-                        "run_shadow_qualification to verify behavior across simulated shadow runtime environments, "
-                        "evaluate_release_ship_gate to orchestrate risk-tiered sovereign release gates with air-gap proof, "
-                        "query_ci_cache_and_finops to track AST test caching, fixture integrity, and FinOps CI compute/cost savings, "
-                        "advise_operational_remediation to prioritize deterministic remediation cards, "
-                        "replay_test_capsule to deterministically reproduce test failures from capsules, "
-                        "audit_test_suite_bloat to audit zero-assertion tests, zombie fixtures, and recommend test suite pruning, "
-                        "and audit_mock_purity to audit test mock purity, uncalled assertions, unspecced mocks, and leaked patches. "
-                        "When a tool answers FAILED, its output says why each check failed."
-                    ),
+                    "instructions": instructions(),
                 },
             )
         if method == "ping":
             return _result(request_id, {})
         if method == "tools/list":
-            return _result(request_id, {"tools": TOOLS})
+            return _result(request_id, {"tools": tool_list()})
         if method == "tools/call":
             return self._call(request_id, params)
         return _error(request_id, METHOD_NOT_FOUND, f"unknown method: {method}")
@@ -3222,13 +3309,18 @@ def serve(stdin: TextIO, stdout: TextIO, *, cwd: Path, timeout: int) -> None:
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
+    proven, experimental = _names()
+    listed = f"The tools: {', '.join(proven)}. "
+    if experimental:
+        listed += (
+            "Experimental tools, whose commands are not yet proven against planted defects: "
+            f"{', '.join(experimental)}. "
+        )
     parser = argparse.ArgumentParser(
         prog="sdetkit mcp",
         description=(
-            "Serve SDETKit to coding agents over the Model Context Protocol (stdio): the "
-            "verify_change, gate_fast, doctor, diagnose_failure, run_mutation, auto_fix, "
-            "hunt_flakes, select_impacted_tests, manage_test_quarantine, evaluate_blast_radius, "
-            "heal_workspace, inject_chaos, shard_test_suite, query_reliability_trends, classify_flake_risk, run_polyglot_tests, profile_performance_regression, audit_supply_chain_provenance, extract_agent_context, generate_release_dossier, bisect_flaky_test, evaluate_reliability_slo, cluster_failure_signatures, run_shadow_qualification, evaluate_release_ship_gate, query_ci_cache_and_finops, advise_operational_remediation, replay_test_capsule, audit_test_suite_bloat, and audit_mock_purity tools. "
+            "Serve SDETKit to coding agents over the Model Context Protocol (stdio). "
+            f"{listed}"
             "Add it to an agent, for example `claude mcp add sdetkit -- python -m sdetkit mcp`."
         ),
     )

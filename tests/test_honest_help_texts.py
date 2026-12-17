@@ -1,7 +1,7 @@
 """Help texts say only what the code does (PRODUCT_PLAN.md 1.11).
 
 Each claim below was checked against its command's code and is not true:
-- `mcp` served 30 tools, not 8;
+- `mcp` serves more tools than the 8 its help named;
 - `release room` writes HTML, JSON or Markdown, never PDF;
 - `dev` has `audit`, `fix` and `precommit`, and nothing for an IDE;
 - `prune` writes a report and deletes nothing;
@@ -76,8 +76,10 @@ def test_the_mcp_page_lists_every_tool_the_server_serves() -> None:
     from pathlib import Path
 
     page = (Path(__file__).resolve().parents[1] / "docs" / "mcp.md").read_text(encoding="utf-8")
-    intro = next(line for line in page.splitlines() if "It is a stdio server with" in line)
-    names = {tool["name"] if isinstance(tool, dict) else tool.name for tool in mcp_server.TOOLS}
+    table = page.split("<!-- mcp-tools:table:start -->")[1].split("<!-- mcp-tools:table:end -->")[0]
+    listed = re.findall(r"(?m)^\| \[`([a-z_]+)`\]", table)
 
-    assert set(re.findall(r"`([a-z_]+)`", intro)) == names
-    assert "thirty tools" in intro and len(names) == 30
+    # The table is written from the served list (scripts/sync_mcp_tools_docs.py), so the page
+    # types no number of tools that a new tool would make false.
+    assert listed == [tool["name"] for tool in mcp_server.tool_list()]
+    assert sorted(listed) == sorted(tool["name"] for tool in mcp_server.TOOLS)
