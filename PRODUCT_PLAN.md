@@ -66,8 +66,8 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 
 | # | Item | Done when | State |
 |---|---|---|---|
-| Q1 | **No SHIP when nothing ran.** `attack` with no lane that applies, or with a `--lane` that is not built (ci_failure, running_app, database), reads NOT_RUN and exits 2; the false-SHIP sweep runs `attack` and `attack --profile release` | `tests/test_front_door_attack.py` (the no-lane cases) and `tests/test_no_ship_on_the_planted_slice.py` pass | PR open |
-| Q2 | **The corpus green on main, and run where a verdict can change.** The test-fixture key fix for requests; then field-corpus.yml runs on pull requests that touch `src/sdetkit/gates/`, `src/sdetkit/front_door/` or `src/sdetkit/doctor*`, and a red scheduled run opens one issue that the next green run closes | a dispatched run on main succeeds; a gates PR shows a "Field corpus" check | fixture-key PR open |
+| Q1 | **No SHIP when nothing ran.** `attack` with no lane that applies, or with a `--lane` that is not built (ci_failure, running_app, database), reads NOT_RUN and exits 2; the false-SHIP sweep runs `attack` and `attack --profile release` | `tests/test_front_door_attack.py` (the no-lane cases) and `tests/test_no_ship_on_the_planted_slice.py` pass | #2689 |
+| Q2 | **The corpus green on main, and run where a verdict can change.** The test-fixture key fix for requests; then field-corpus.yml runs on pull requests that touch `src/sdetkit/gates/`, `src/sdetkit/front_door/` or `src/sdetkit/doctor*`, and a red scheduled run opens one issue that the next green run closes | a dispatched run on main succeeds; a gates PR shows a "Field corpus" check | the requests fix: #2690 |
 | Q3 | **One work order.** This section, and `AGENTS.md` pointing at it | agents start from the queue | this PR |
 | Q4 | **The front door measured on real repositories.** `attack` and `attack --profile release` in the corpus, with their decision, exit code, each lane's status and the sorted rule ids in every expected record. The Phase 2 exit gate becomes "the hand-checked verdict, never stricter and never looser" | `tests/test_field_corpus.py` fails on a record without its attack blocks | |
 | Q5 | **No false NO_SHIP from the front door on healthy projects.** repo_health's CI-hygiene checks (ci_workflows, security_files) are at most minor, and only "no CI at all" is major; the code-smell rules (SEC_EMPTY_EXCEPT, SEC_POTENTIAL_UNSAFE_WRITE, SEC_POTENTIAL_PATH_TRAVERSAL, SEC_HIGH_ENTROPY_STRING) are minor; lockfile integrity hashes are not secrets; the planted clean project's CI runs only its tests | click, uuid and commander read SHIP from attack in the corpus | decided (Claude, under Shiko's 2026-12-09 delegation) |
@@ -827,6 +827,6 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 2.2 install lane, npm half | done | #2687 |
 | 2.2 install lane, Rust half | PR open | #2688 |
 | corpus: semver's clippy step, Maven download cache | done | #2686, #2685 |
-| Q1 attack never SHIP when no lane ran | PR open | |
-| Q2 requests: test fixture keys listed, not counted | PR open | |
-| Q3 the Now section and the queue | PR open | |
+| Q1 attack never SHIP when no lane ran | PR open | #2689 |
+| Q2 requests: test fixture keys listed, not counted | PR open | #2690 |
+| Q3 the Now section and the queue | PR open | this PR |
