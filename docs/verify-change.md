@@ -35,9 +35,9 @@ different output folder are ordinary untracked files, so keep the same `--out-di
 or ignore old output folders yourself.
 
 Release 2.0.0 writes to `build/sdetkit/change-verification/` under the folder it runs
-from when there is no `--out-dir`. Such a run no longer writes there. It still leaves
-reports found there out of your change, as 2.0.0 does, and says that the report there
-is another run's, until you remove the folder.
+from when there is no `--out-dir`. Later versions do not write there. A run with no
+`--out-dir` still leaves reports found there out of your change, as 2.0.0 does, and
+says that the report there is another run's, until you remove the folder.
 
 Try a complete disposable example with Python, Git, SDETKit, pytest and coverage
 installed in the same environment:
@@ -80,7 +80,7 @@ The exit code is 0 for `VERIFIED`, 1 for `REVIEW`, and 2 for `FAILED`, `NOT_RUN`
 
 ## What you get
 
-Without `--out-dir`, the reports go to `change-verification/` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)), so nothing is written into your checkout. The text output prints the paths of the report and the attestation, and the Markdown summary (`--summary-out`) names the folder as `<sdetkit-cache>/change-verification`. `--out-dir DIR` writes them to a folder you choose, as the GitHub action and the GitLab CI and Jenkins templates below do. Release 2.0.0 writes them to `build/sdetkit/change-verification/` under the folder it runs from.
+Without `--out-dir`, the reports go to `change-verification/` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)), so nothing is written into your checkout. The text output prints the paths of the report and the attestation, and the Markdown summary (`--summary-out`) names the folder as `<sdetkit-cache>/change-verification`. `--out-dir DIR` writes them to a folder you choose: pass it when another step reads them (an upload, a signing step), as the GitHub action and the GitLab CI and Jenkins templates below do. Release 2.0.0 writes them to `build/sdetkit/change-verification/` under the folder it runs from.
 
 | File | What it holds |
 | --- | --- |
