@@ -19,6 +19,11 @@ cannot reach; a dependency with no version (crates.io needs one), or at a versio
 does not have yet (a crate of the same repository, published first); a file neither the
 checkout nor the package has (one a build makes, or one missing everywhere); and a packaged
 build that fails for another reason (a system library a build script needs).
+
+A Cargo.lock the half cannot put back (a file another program holds, a read-only folder) also
+reads `not_run`, whatever cargo said: the project is changed, so the result does not count.
+The record names what stopped it and how to undo it; the lock as it was is saved with the
+evidence.
 """
 
 from __future__ import annotations
@@ -137,16 +142,62 @@ def _read(path: str) -> str:
         return ""
 
 
-def _put_back(lock: Path, before: bytes | None) -> None:
-    """Cargo.lock as the lane found it: absent, or with the bytes it had."""
+def _put_back(lock: Path, before: bytes | None) -> str | None:
+    """Put Cargo.lock back as the lane found it: absent, or with the bytes it had.
+
+    Returns what stopped it, or None when the file is as it was.
+    """
 
     try:
         if before is None:
             lock.unlink(missing_ok=True)
-        elif lock.read_bytes() != before:
+        elif not lock.is_file() or lock.read_bytes() != before:
             lock.write_bytes(before)
+    except OSError as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def _keep(evidence_dir: Path, before: bytes) -> Path | None:
+    """The lock as the lane found it, saved with the evidence; None when it could not be saved."""
+
+    kept = evidence_dir / "Cargo.lock.before"
+    try:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(before)
     except OSError:
-        pass
+        return None
+    return kept
+
+
+def _checkout_changed(
+    ctx: lanes.LaneContext,
+    engine: Mapping[str, Any],
+    runs: Sequence[Mapping[str, Any]],
+    before: bytes | None,
+    stopped: str,
+) -> dict[str, Any]:
+    """`cargo package` wrote Cargo.lock and it could not be put back.
+
+    The lane changed the project, so whatever cargo said is not reported as a result: the
+    record says what is changed and how to undo it.
+    """
+
+    if before is None:
+        undo = "Delete Cargo.lock (the project had none)"
+    else:
+        kept = _keep(Path(ctx.evidence_dir), before)
+        undo = (
+            "Restore Cargo.lock from version control (git checkout -- Cargo.lock)"
+            if kept is None
+            else f"Copy {kept} over Cargo.lock"
+        )
+    return common.not_run(
+        LANE_ID, ctx, engine,
+        "`cargo package` changed Cargo.lock, and sdetkit could not put it back as it was "
+        f"({stopped}): the checkout is not as the lane found it, so its result does not count.",
+        setup=f"{undo}, then run the lane again.", runs=runs,
+    )  # fmt: skip
 
 
 def _package_relative(text: str, name: str, version: str) -> str | None:
@@ -265,9 +316,11 @@ def run(ctx: lanes.LaneContext, package: Mapping[str, Any]) -> dict[str, Any]:
             timeout=INSTALL_TIMEOUT, env=_ENV,
         )  # fmt: skip
     finally:
-        _put_back(lock, before)
+        stopped = _put_back(lock, before)
         shutil.rmtree(work, ignore_errors=True)
     runs = [packed]
+    if stopped is not None:
+        return _checkout_changed(ctx, engine, runs, before, stopped)
     if packed["rc"] == 0:
         return _lane(ctx, engine, runs, [])
     if packed["rc"] is None:

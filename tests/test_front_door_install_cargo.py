@@ -364,12 +364,111 @@ def test_a_rustc_error_code_is_not_a_network_error() -> None:
     assert install_cargo._why_not(output)[0].startswith("`cargo package` fails")
 
 
+# --- the checkout is left as the lane found it ---------------------------------------------------
+
+
 def test_cargo_lock_is_put_back_as_it_was(tmp_path: Path) -> None:
     lock = tmp_path / "Cargo.lock"
     lock.write_bytes(b"made by cargo\n")
-    install_cargo._put_back(lock, None)
+    assert install_cargo._put_back(lock, None) is None
     assert not lock.exists()
 
     lock.write_bytes(b"changed by cargo\n")
-    install_cargo._put_back(lock, b"as committed\n")
+    assert install_cargo._put_back(lock, b"as committed\n") is None
     assert lock.read_bytes() == b"as committed\n"
+
+
+def test_a_cargo_lock_that_vanished_is_put_back(tmp_path: Path) -> None:
+    lock = tmp_path / "Cargo.lock"
+
+    assert install_cargo._put_back(lock, b"as committed\n") is None
+
+    assert lock.read_bytes() == b"as committed\n"
+
+
+@pytest.mark.parametrize("before", [None, b"as committed\n"])
+def test_a_cargo_lock_that_cannot_be_put_back_says_what_stopped_it(
+    tmp_path: Path, before: bytes | None
+) -> None:
+    # A folder where the file should be: it can be neither removed as a file nor written.
+    lock = tmp_path / "Cargo.lock"
+    lock.mkdir()
+
+    stopped = install_cargo._put_back(lock, before)
+
+    assert stopped is not None
+    assert "Error" in stopped
+
+
+def _cargo_that_writes_the_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stand-in for cargo: it "packages" at once and writes Cargo.lock, as `cargo package` does."""
+
+    def run_tool(
+        command: Any, *, cwd: Path, evidence_dir: Path, name: str, **_: Any
+    ) -> dict[str, Any]:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        out, err = evidence_dir / f"{name}.stdout.txt", evidence_dir / f"{name}.stderr.txt"
+        out.write_bytes(b"")
+        err.write_bytes(b"")
+        (cwd / "Cargo.lock").write_bytes(b"made by cargo\n")
+        return {
+            "command": list(command), "cwd": str(cwd), "rc": 0, "duration": 0.0,
+            "stdout": str(out), "stderr": str(err), "interpreter": None,
+        }  # fmt: skip
+
+    monkeypatch.setattr(lane, "find_tool", lambda name: name)
+    monkeypatch.setattr(lane, "run_tool", run_tool)
+
+
+@pytest.mark.parametrize("committed", [None, b"as committed\n"])
+def test_the_lane_leaves_cargo_lock_as_it_found_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, committed: bytes | None
+) -> None:
+    _cargo_that_writes_the_lock(monkeypatch)
+    root = _crate(tmp_path / "crate", _PUBLISHED, {"src/lib.rs": _LIB})
+    if committed is not None:
+        (root / "Cargo.lock").write_bytes(committed)
+
+    record = _record(root)
+
+    assert record["status"] == "passed"
+    lock = root / "Cargo.lock"
+    assert (lock.read_bytes() if lock.exists() else None) == committed
+
+
+def test_a_lock_the_lane_cannot_put_back_is_not_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cargo_that_writes_the_lock(monkeypatch)
+    monkeypatch.setattr(
+        install_cargo, "_put_back", lambda lock, before: "PermissionError: [Errno 13] denied"
+    )
+    root = _crate(tmp_path / "crate", _PUBLISHED, {"src/lib.rs": _LIB})
+    (root / "Cargo.lock").write_bytes(b"as committed\n")
+
+    record = _record(root)
+
+    # cargo itself succeeded, but the checkout is changed: that is never reported as a pass.
+    assert record["status"] == "not_run"
+    assert "Cargo.lock" in record["not_run_reason"]
+    assert "PermissionError: [Errno 13] denied" in record["not_run_reason"]
+    kept = Path(record["evidence_dir"]) / "Cargo.lock.before"
+    assert kept.read_bytes() == b"as committed\n"
+    assert str(kept) in record["setup_command"]
+    assert record["setup_command"].endswith("then run the lane again.")
+
+
+def test_a_new_lock_the_lane_cannot_remove_is_not_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cargo_that_writes_the_lock(monkeypatch)
+    monkeypatch.setattr(install_cargo, "_put_back", lambda lock, before: "PermissionError: no")
+    root = _crate(tmp_path / "crate", _PUBLISHED, {"src/lib.rs": _LIB})
+
+    record = _record(root)
+
+    assert record["status"] == "not_run"
+    assert record["setup_command"] == (
+        "Delete Cargo.lock (the project had none), then run the lane again."
+    )
+    assert not (Path(record["evidence_dir"]) / "Cargo.lock.before").exists()
