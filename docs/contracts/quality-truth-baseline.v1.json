@@ -62,6 +62,7 @@
       "sdetkit.change_verifier",
       "sdetkit.changed_coverage",
       "sdetkit.changed_mutation",
+      "sdetkit.ci_weakening",
       "sdetkit.cli",
       "sdetkit.cockpit",
       "sdetkit.coverage_thresholds",
