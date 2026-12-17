@@ -5,7 +5,7 @@ name: Fuzz
 
 # Atheris (coverage-guided, libFuzzer) feeds the parsers that read untrusted text: the
 # audited repository's lockfiles and the CI logs a pull request's jobs print. A crash or a
-# slow input fails the job and is uploaded; add it to fuzz/corpus/<target>/ with the fix so
+# slow input fails the job and is uploaded; add it to tests/fuzz/corpus/<target>/ with the fix so
 # tests/test_fuzz_contracts.py keeps it fixed.
 on:
   pull_request:
@@ -13,7 +13,7 @@ on:
       - "src/sdetkit/lockfiles.py"
       - "src/sdetkit/failure_vector.py"
       - "src/sdetkit/ci_failure_triage.py"
-      - "fuzz/**"
+      - "tests/fuzz/**"
       - "locks/fuzz.txt"
       - ".github/workflows/fuzz.yml"
   schedule:
@@ -56,8 +56,8 @@ jobs:
           SECONDS_TO_RUN: ${{ github.event_name == 'pull_request' && '60' || '600' }}
         run: |
           mkdir -p build/fuzz/corpus build/fuzz/artifacts
-          cp -r "fuzz/corpus/${TARGET}/." build/fuzz/corpus/
-          python "fuzz/fuzz_${TARGET}.py" -max_total_time="${SECONDS_TO_RUN}" -timeout=10 \
+          cp -r "tests/fuzz/corpus/${TARGET}/." build/fuzz/corpus/
+          python "tests/fuzz/fuzz_${TARGET}.py" -max_total_time="${SECONDS_TO_RUN}" -timeout=10 \
             -rss_limit_mb=2048 -artifact_prefix=build/fuzz/artifacts/ build/fuzz/corpus
 
       - name: Upload crashing and slow inputs

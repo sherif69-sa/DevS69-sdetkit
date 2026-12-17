@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+# A frozen workflow-governance-report run (June 2026) and the permission evidence built from it.
+EVIDENCE = Path(__file__).resolve().parent / "fixtures" / "workflow_permission_evidence"
+
 
 def test_repository_mutation_permission_evidence_matches_governance_summary() -> None:
-    report = json.loads(
-        Path("build/sdetkit/workflow-governance-report.json").read_text(encoding="utf-8")
-    )
+    report = json.loads((EVIDENCE / "workflow-governance-report.json").read_text(encoding="utf-8"))
     evidence = json.loads(
-        Path("build/sdetkit/workflow-permission-repository-mutation-evidence.json").read_text(
+        (EVIDENCE / "workflow-permission-repository-mutation-evidence.json").read_text(
             encoding="utf-8"
         )
     )
@@ -37,7 +38,7 @@ def test_repository_mutation_permission_evidence_matches_governance_summary() ->
 
 def test_repository_mutation_permission_evidence_keeps_release_separate() -> None:
     evidence = json.loads(
-        Path("build/sdetkit/workflow-permission-repository-mutation-evidence.json").read_text(
+        (EVIDENCE / "workflow-permission-repository-mutation-evidence.json").read_text(
             encoding="utf-8"
         )
     )

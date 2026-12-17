@@ -158,12 +158,12 @@ Local equivalent command (Linux x86_64, Python 3.12 or newer; Atheris has no oth
 ```bash
 python -m pip install --require-hashes -r locks/fuzz.txt
 python -m pip install --no-deps --no-build-isolation -e .
-mkdir -p build/fuzz/corpus && cp -r fuzz/corpus/lockfiles/. build/fuzz/corpus/
-python fuzz/fuzz_lockfiles.py -max_total_time=60 -timeout=10 build/fuzz/corpus
+mkdir -p build/fuzz/corpus && cp -r tests/fuzz/corpus/lockfiles/. build/fuzz/corpus/
+python tests/fuzz/fuzz_lockfiles.py -max_total_time=60 -timeout=10 build/fuzz/corpus
 ```
 
 Each harness's `check` is its contract, and `tests/test_fuzz_contracts.py` runs it on every
-file in `fuzz/corpus/<target>/` on any platform, without Atheris. When the fuzzer finds a
+file in `tests/fuzz/corpus/<target>/` on any platform, without Atheris. When the fuzzer finds a
 crash or a slow input, the job uploads it (`fuzz-<target>-artifacts`): fix the parser and add
 the input to the corpus.
 

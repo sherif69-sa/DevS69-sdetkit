@@ -3,7 +3,7 @@
 ## Objective
 Turn `sdetkit` into a company-grade, highly reliable automation platform with deterministic quality gates, resilient integrations, and measurable operational trust.
 
-Execution tracker: `plans/enterprise-reliability-execution-tracker.json`.
+Execution tracker: `tests/fixtures/plans/enterprise-reliability-execution-tracker.json` (`tests/test_enterprise_execution_tracker_plan.py` checks its shape).
 
 ## Success Criteria (Exit Gates)
 - Doctor enterprise profile is adoption-ready with actionable insights and evidence outputs for CI/release governance.

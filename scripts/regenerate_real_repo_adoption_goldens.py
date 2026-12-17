@@ -19,7 +19,7 @@ from real_repo_adoption_projection import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ROOT = REPO_ROOT / "examples" / "adoption" / "real-repo"
 BUILD_DIR = FIXTURE_ROOT / "build"
-GOLDEN_DIR = REPO_ROOT / "artifacts" / "adoption" / "real-repo-golden"
+GOLDEN_DIR = REPO_ROOT / "tests" / "golden" / "real-repo-adoption"
 SUMMARY_FILE = "adoption-proof-summary.json"
 
 CANONICAL_COMMANDS = tuple(

@@ -296,6 +296,7 @@
 
 ### Removed
 
+- **Root tidy-up: 57 root entries down to 39.** Gone: the dead root pointers (`ARCHITECTURE.md`, `ENTERPRISE_OFFERINGS.md`, `ROADMAP.md`, `index.md`), the unused gitleaks files, `MANIFEST.in` (pyproject.toml's package-data already ships the command-surface contract), the unbuilt test-image `Dockerfile` and `locks/test.txt`, `requirements.txt` (its pins are in `constraints-ci.txt`), the leftover `adapters/`, `config/`, `schemas/` and `plans/` folders and a stale `.sdetkit` snapshot. The frozen workflow-permission evidence (from `build/`), the real-repo adoption goldens (from `artifacts/`) and the fuzz harnesses (from `fuzz/`) moved under `tests/`, and the one schema still documented moved to `docs/contracts/`. `sdetkit ci validate-templates` and `gate fast`'s `ci_templates` step also find the reference templates under `examples/ci`, so the `templates/` symlink is gone. `scripts/check_repo_layout.py` lists the 39 entries, each with the reason it is at the root, and fails on any other tracked root entry; `docs/project-structure.md` explains them.
 - **Unused modules:** `sdetkit.optimization`, `sdetkit.onboarding`, `sdetkit.current_head_failure_bundle` and the empty `sdetkit.legacy` package. No command, script or workflow used them.
 - **Unused code in `sdetkit.doctor` and `sdetkit.repo`:** `SUPPORTED_POLICY_CHECKS`, two report printers, `RepoAuditCheck` and the four built-in audit checks that the rule packs replaced.
 

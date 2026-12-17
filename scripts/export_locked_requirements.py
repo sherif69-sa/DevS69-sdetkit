@@ -1,11 +1,12 @@
 """Write the hash-checked install files in locks/ from uv.lock.
 
-Every workflow, the Dockerfiles and scripts/bootstrap.sh install their dependencies with
+Every workflow, Dockerfile.runtime and scripts/bootstrap.sh install their dependencies with
 
     python -m pip install --require-hashes -r locks/<set>.txt
-    python -m pip install --no-deps --no-build-isolation -e .
 
-so pip checks the hash of every file it downloads and the project build fetches nothing.
+and the project itself with --no-deps and --no-build-isolation (an editable install, or in
+Dockerfile.runtime a wheel), so pip checks the hash of every file it downloads and the
+project build fetches nothing.
 Each set below is one `uv export` of uv.lock. Used by `make lock` and the Dependabot
 lock-refresh job after scripts/refresh_uv_lock.sh; CI runs it with --check.
 """
@@ -25,7 +26,6 @@ LOCKS = ROOT / "locks"
 # the project's own editable install can build without network.
 PROJECT_SETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "runtime": ((), ()),
-    "test": (("test",), ()),
     "dev-test": (("dev", "test"), ()),
     "dev-packaging": (("dev", "packaging"), ()),
     "dev-test-docs": (("dev", "test", "docs"), ()),

@@ -8,11 +8,11 @@ WORKFLOW_DIR = ROOT / ".github" / "workflows"
 
 PINNED_TOOLS = {
     "pip-audit": {
-        "requirement_files": [ROOT / "requirements.txt"],
+        "requirement_files": [ROOT / "constraints-ci.txt"],
         "workflow_files": [WORKFLOW_DIR / "dependency-audit.yml"],
     },
     "cyclonedx-bom": {
-        "requirement_files": [ROOT / "requirements.txt"],
+        "requirement_files": [ROOT / "constraints-ci.txt"],
         "workflow_files": [WORKFLOW_DIR / "sbom.yml"],
     },
 }

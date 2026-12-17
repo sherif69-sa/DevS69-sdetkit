@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
 
     diff_paths = [
         "docs/feature-registry.md",
-        "artifacts/adoption/real-repo-golden",
+        "tests/golden/real-repo-adoption",
     ]
     diff_cmd = ["git", "diff", "--exit-code", "--", *diff_paths]
     return _run(diff_cmd, cwd=repo_root)

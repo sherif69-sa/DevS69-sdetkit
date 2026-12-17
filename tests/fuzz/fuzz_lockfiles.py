@@ -4,7 +4,7 @@
 uv.lock or poetry.lock, Pipfile.lock and package-lock.json. Anyone can write those, so the
 parsers must return what they can read and never raise.
 
-    python fuzz/fuzz_lockfiles.py -max_total_time=60 -timeout=10 fuzz/corpus/lockfiles
+    python tests/fuzz/fuzz_lockfiles.py -max_total_time=60 -timeout=10 tests/fuzz/corpus/lockfiles
 
 `check` is the contract; tests/test_fuzz_contracts.py runs it on the corpus and on every
 input the fuzzer has found.

@@ -697,7 +697,8 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
             continue
         if step_id == "ci_templates":
             recommendations.append(
-                "Validate your CI templates under templates/ci or skip this step with --skip ci_templates."
+                "Validate your CI templates under templates/ci (or examples/ci) "
+                "or skip this step with --skip ci_templates."
             )
             continue
     return list(dict.fromkeys(recommendations))

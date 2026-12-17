@@ -50,7 +50,7 @@ Any change that could impact first-time contributor adoption must validate this 
 - **Java**: `sdetkit.java_tests` runner, Gradle/Maven topology parsing.
 - **JavaScript / TypeScript**: `sdetkit.js_tests` runner, Vitest/Jest regex adapters (`sdetkit.failure_vector_adapters`).
 - **C++**: `sdetkit.failure_vector_cpp` failure extraction and sanitizer output parsing.
-- **CI Adapters**: GitHub Actions, GitLab CI, Jenkins, Tekton (`templates/ci`).
+- **CI Adapters**: GitHub Actions, GitLab CI, Jenkins, Tekton (`examples/ci`).
 
 ### Layer 2: Quality gates & checks orchestration
 - `sdetkit.gate`: Orchestrates execution profiles (`fast`, `release`, `strict`, `adoption`).
@@ -90,7 +90,7 @@ Any change that could impact first-time contributor adoption must validate this 
 ## 4. Cross-platform engineering invariants
 
 1. **Pure ASCII source code**: All source code under `src/` and `tools/` must contain only valid ASCII bytes (< 0x80). Non-ASCII characters in docstrings, regexes, or UI templates must use standard unicode escape sequences (e.g. `\u2014`, `\u2026`, `\u276F`). Enforced by `python -m sdetkit doctor --ascii`.
-2. **Symlink and filesystem resilience**: The codebase must operate reliably across Linux, macOS, and Windows. Symlink directories (such as `templates/ci`) must provide clean NTFS junction / skip-worktree fallback without dirtying Git status or breaking path traversal.
+2. **Symlink and filesystem resilience**: The codebase must operate reliably across Linux, macOS, and Windows. Symlink directories must provide clean NTFS junction / skip-worktree fallback without dirtying Git status or breaking path traversal.
 3. **Clean diff & typing standards**: Strict type safety via `mypy`, lint compliance via `ruff`, and zero unchecked exception leaks.
 
 ---

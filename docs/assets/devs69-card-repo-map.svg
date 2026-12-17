@@ -1,6 +1,6 @@
 <svg width="960" height="540" viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
   <title id="title">DevS69 Repository Experience Map</title>
-  <desc id="desc">A visual map linking core repository areas such as source, tests, docs, templates and tooling.</desc>
+  <desc id="desc">A visual map linking core repository areas such as source, tests, docs, examples and tooling.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#081221"/>
@@ -28,8 +28,8 @@
   <text x="682" y="192" fill="#ccfbf1" font-size="13" font-family="Inter,Segoe UI,Arial">portal + guides + reports</text>
 
   <rect x="660" y="338" width="230" height="110" rx="16" fill="#f97316"/>
-  <text x="682" y="384" fill="#fff" font-size="24" font-family="Inter,Segoe UI,Arial" font-weight="700">templates/</text>
-  <text x="682" y="410" fill="#ffedd5" font-size="13" font-family="Inter,Segoe UI,Arial">automation blueprints</text>
+  <text x="682" y="384" fill="#fff" font-size="24" font-family="Inter,Segoe UI,Arial" font-weight="700">examples/</text>
+  <text x="682" y="410" fill="#ffedd5" font-size="13" font-family="Inter,Segoe UI,Arial">CI templates + samples</text>
 
   <rect x="362" y="378" width="236" height="88" rx="14" fill="#334155"/>
   <text x="386" y="414" fill="#fff" font-size="21" font-family="Inter,Segoe UI,Arial" font-weight="700">tools/ + CI</text>

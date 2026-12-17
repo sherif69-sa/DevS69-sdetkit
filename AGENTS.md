@@ -61,7 +61,6 @@ python -m pytest -q                                   # the full suite
 - **Goldens need a clean tree.** The real-repo golden check (`scripts/regenerate_real_repo_adoption_goldens.py --check`) runs `gate release` on `examples/adoption/real-repo`. With uncommitted changes, that release fails on the clean-tree check, which matches the golden by accident and hides real drift. Commit first, then run it.
 - **Never run `regenerate_real_repo_adoption_goldens.py` without `--check`.** It writes this machine's commit SHA into the goldens.
 - **A test that skips on a dirty tree never runs locally,** but runs in CI. `test_bootstrap_idempotency` is one.
-- **`templates/ci` is a git symlink.** Archives made on Windows break `test_ci_templates_bootstrap`; that failure is environment-only.
 - **WSL baseline: 8 tests fail there and pass in CI** (on main too):
   - `test_checks_registry` adaptive profile, `test_external_first_run_contract` (twice) and `test_maintenance_cli` fix mode;
   - `test_bootstrap_idempotency` (WSL's bare `python` is 3.10);

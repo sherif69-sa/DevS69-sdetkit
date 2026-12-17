@@ -103,7 +103,7 @@ lock = ["uv"]
 audit = ["pip-audit"]
 sbom = ["cyclonedx-bom"]
 pre-commit = ["pre-commit"]
-# fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
+# tests/fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
 fuzz = ["atheris; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.setuptools]

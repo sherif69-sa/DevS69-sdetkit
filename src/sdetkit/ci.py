@@ -52,7 +52,9 @@ def _validate_templates(root: Path) -> dict[str, Any]:
     for template_id in sorted(_TEMPLATE_SPECS):
         spec = _TEMPLATE_SPECS[template_id]
         rel = str(spec["path"])
-        candidate_paths = [rel]
+        # templates/ci is the documented place; a repository that keeps its reference
+        # templates under examples/ci (as sdetkit's own does) is checked there.
+        candidate_paths = [rel, rel.replace("templates/ci/", "examples/ci/", 1)]
         p = next((root / c for c in candidate_paths if (root / c).exists()), None)
 
         if p is None:
@@ -67,7 +69,7 @@ def _validate_templates(root: Path) -> dict[str, Any]:
             )
             continue
 
-        rel = str(p.relative_to(root))
+        rel = p.relative_to(root).as_posix()
 
         content = _read_text(p)
         errors: list[str] = []
