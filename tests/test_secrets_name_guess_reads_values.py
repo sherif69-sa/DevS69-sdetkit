@@ -599,7 +599,8 @@ def test_a_credential_name_is_read_and_its_file_is_not_skipped(name: str) -> Non
     # A file is read for bindings only when its text holds a hint of a credential name: every
     # name the rule reads must be one, or its file would be skipped unread.
     assert credential_values.credential_name(name)
-    assert credential_values._NAME_HINT.search(f"{name} = 1")
+    assert credential_values.hinted(f"{name} = 1")
+    assert credential_values.hinted(f'config = {{"{name}": 1}}')
 
 
 def test_word_like_values_in_configuration_are_not_new_credentials(tmp_path: Path) -> None:

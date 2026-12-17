@@ -23,11 +23,12 @@ Nothing here runs the code it reads: Python is parsed with `ast` and `tokenize`.
 from __future__ import annotations
 
 import ast
+import bisect
 import io
 import os
 import re
 import tokenize
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 # --- values ---------------------------------------------------------------------------------
@@ -294,14 +295,34 @@ def _pairs(target: ast.AST, value: ast.AST) -> list[Binding]:
     return _bound(_target_name(target), value, getattr(target, "lineno", 0))
 
 
-def python_bindings(tree: ast.AST) -> list[Binding]:
+def _nodes(tree: ast.AST, rows: Collection[int] | None) -> list[ast.AST]:
+    """The tree's nodes, less those whose lines hold none of `rows` (None: every node). A name
+    is bound on its own line, so a subtree without one of those lines binds none of them."""
+
+    wanted = None if rows is None else sorted(rows)
+    nodes: list[ast.AST] = []
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        first = getattr(node, "lineno", None)
+        if wanted is not None and isinstance(first, int):
+            last = getattr(node, "end_lineno", None) or first
+            index = bisect.bisect_left(wanted, first)
+            if index == len(wanted) or wanted[index] > last:
+                continue
+        nodes.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def python_bindings(tree: ast.AST, rows: Collection[int] | None = None) -> list[Binding]:
     """Every name the code binds to a literal (see literals): assignments (to names, attributes
     and `x["KEY"]`), annotated assignments with a value, keyword arguments, parameter defaults,
-    the string keys of a dict and `os.environ.setdefault(KEY, ...)`. Lines count from 1 in the
-    source the tree was parsed from."""
+    the string keys of a dict and `os.environ.setdefault(KEY, ...)`; with `rows`, the ones on
+    those rows. Lines count from 1 in the source the tree was parsed from."""
 
     found: list[Binding] = []
-    for node in ast.walk(tree):
+    for node in _nodes(tree, rows):
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values, strict=True):
                 if isinstance(key, ast.Constant) and isinstance(key.value, str):
@@ -329,14 +350,48 @@ def python_bindings(tree: ast.AST) -> list[Binding]:
     return found
 
 
-# A file names a credential only if its text holds one of these (every guess and every name of
-# credential_name does): a file without them is not parsed or walked for bindings.
-_NAME_HINT = re.compile(
-    r"(?i)token|secret|passw|pwd|api[_.\-]*key|private[_.\-]*key|access[_.\-]*key"
-    # `pass` and `pw` as a word of a name (DB_PASS, dbPass, pw:), not Python's `pass`.
-    r"|[_.\-](?:pass|pw)\b|\b(?:pass|pw)[_.\-]|(?-i:[a-z0-9](?:Pass|Pw)\b)"
-    r"|\b(?:pass|pw)[\"']?\s*[:=]"
-)
+# A text names a credential only where it holds a hint of one (every guess and every name
+# credential_name reads does): a file without one is not parsed or walked for bindings. The
+# hints are read with plain substring and literal-led searches, quick on a large repository.
+_STRONG_HINTS = ("token", "secret", "passw", "pwd")
+_STRONG_HINT = re.compile(r"(?i)token|secret|passw|pwd")
+_KEY_HINT = re.compile(r"(?i)(?:api|private|access)[_.\-]*key")
+_SHORT_HINT = re.compile(r"(?i)pass|pw")
+
+
+def _short_hint(text: str, match: re.Match[str]) -> bool:
+    """`pass` or `pw` as a word of a name (DB_PASS, pass_word, dbPass, `pw:`), not as part of a
+    longer word (passing) or Python's `pass` statement."""
+
+    start, end = match.start(), match.end()
+    before = text[start - 1] if start else " "
+    after = text[end] if end < len(text) else " "
+    if after.isalnum():
+        return False
+    if before in "_.-" or (after in "_.-" and not before.isalnum()):
+        return True
+    if text[start] == "P" and (before.islower() or before.isdigit()):
+        return True
+    return not before.isalnum() and text[end : end + 4].lstrip("\"' \t")[:1] in (":", "=")
+
+
+def hinted(text: str) -> bool:
+    """Whether a text may name a credential (see _STRONG_HINTS, _KEY_HINT, _short_hint)."""
+
+    low = text.lower()
+    if any(word in low for word in _STRONG_HINTS) or _KEY_HINT.search(text):
+        return True
+    return any(_short_hint(text, match) for match in _SHORT_HINT.finditer(text))
+
+
+def _hints(text: str) -> list[int]:
+    """Where in a text the hints of a credential name are."""
+
+    found = [match.start() for match in _STRONG_HINT.finditer(text)]
+    found += [match.start() for match in _KEY_HINT.finditer(text)]
+    found += [m.start() for m in _SHORT_HINT.finditer(text) if _short_hint(text, m)]
+    return found
+
 
 CODE, STRING, DOCSTRING, COMMENT = "code", "string", "docstring", "comment"
 # Python 3.12 reads an f-string as tokens from FSTRING_START to FSTRING_END, with the code in its
@@ -429,13 +484,19 @@ class PythonBlock:
         self._bindings: dict[int, list[Binding]] | None = None
 
     def bindings(self) -> dict[int, list[Binding]]:
-        """The literals the block binds, by row."""
+        """The literals the block binds to a name that may be a credential's (on a row with a
+        hint of one, see hinted), by row."""
 
         if self._bindings is None:
             self._bindings = {}
-            if self.tree is not None:
-                for binding in python_bindings(self.tree):
-                    self._bindings.setdefault(binding.line, []).append(binding)
+            starts = [0]  # where each row starts in the source
+            for line in self.code:
+                starts.append(starts[-1] + len(line) + 1)
+            rows = {bisect.bisect_right(starts, hint) for hint in _hints(self.source)}
+            if self.tree is not None and rows:
+                for binding in python_bindings(self.tree, rows):
+                    if binding.line in rows:
+                        self._bindings.setdefault(binding.line, []).append(binding)
         return self._bindings
 
     def spans(self) -> dict[int, list[tuple[int, int, str]]] | None:
@@ -529,7 +590,7 @@ class FileReading:
         self.lines = text.splitlines()
         self._block_of: dict[int, PythonBlock] = {}
         self.blocks: list[PythonBlock] = []
-        self.hinted = _NAME_HINT.search(text) is not None
+        self.hinted = hinted(text)
         if not self.hinted:
             return  # names no credential: nothing to read
         if _OTHER_LINE_BREAKS.search(text):
@@ -539,7 +600,8 @@ class FileReading:
             self._add(block, range(1, len(self.lines) + 1))
         elif rel_path.lower().endswith(".md"):
             for first, code, read in _markdown_blocks(self.lines):
-                self._add(PythonBlock(first, code), sorted(read))
+                if hinted("\n".join(code)):  # else nothing to read
+                    self._add(PythonBlock(first, code), sorted(read))
 
     def _add(self, block: PythonBlock, lines: Sequence[int]) -> None:
         self.blocks.append(block)
