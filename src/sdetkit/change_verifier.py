@@ -1731,7 +1731,15 @@ def restore_original_test_side(
         if status != "A" and _on_test_side(old_path):
             before.append(old_path)
     for path in added:
-        (workspace / path).unlink(missing_ok=True)
+        target = workspace / path
+        try:
+            # A submodule the change added is a folder (an empty one until it is initialized).
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ChangeError(f"{path} could not be removed: {exc.strerror or exc}") from None
     # The names as they are, never as patterns; a few at a time, for the command line.
     for start in range(0, len(before), 100):
         _git(

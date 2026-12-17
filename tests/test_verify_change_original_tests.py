@@ -667,6 +667,54 @@ def test_a_test_the_change_removes_is_reported_once_as_removed(tmp_path: Path) -
     assert report["tests"]["original"]["altered"] == []
 
 
+def test_a_submodule_the_change_adds_beside_the_tests_does_not_stop_the_check(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    _edit(
+        repo,
+        {
+            "src/calc/__init__.py": ALTERED,
+            "tests/test_calc.py": FITTED,
+            ".gitmodules": '[submodule "tests/vendor"]\n\tpath = tests/vendor\n\turl = ../vendor\n',
+        },
+    )
+    _git(repo, "add", "-A")
+    # A submodule is a folder in a checkout (an empty one until it is initialized).
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{base},tests/vendor")
+    _git(repo, "commit", "-qm", "change")
+
+    result = run_cli(
+        "verify",
+        "change",
+        "--repo-root",
+        str(repo),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        "--python",
+        sys.executable,
+        "--out-dir",
+        str(tmp_path / "out"),
+        "--timeout-seconds",
+        "120",
+        "--no-coverage",
+        "--format",
+        "json",
+    )
+
+    assert result.stdout, result.stderr
+    report = json.loads(result.stdout)
+    assert result.returncode == change_verifier.EXIT_CODES[report["status"]], result.stderr
+    assert report["status"] == change_verifier.REVIEW, report["reasons"]
+    assert _finding(report, ALTERED_CODE)["items"] == [
+        "tests/test_calc.py::test_add (assert 6 == 5)",
+        "tests/test_calc.py::test_zero (assert 1 == 0)",
+    ]
+
+
 def test_a_repeated_working_tree_run_does_not_verify_its_own_evidence(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _edit(repo, {"src/calc/__init__.py": ALTERED, "tests/test_calc.py": FITTED})
