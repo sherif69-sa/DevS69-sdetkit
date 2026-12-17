@@ -76,12 +76,13 @@ jobs:
           rc=$?
           cat build/attack.md >> "$GITHUB_STEP_SUMMARY"
           # REVIEW (exit 1) passes with its findings in the summary; NO_SHIP and NOT_RUN fail.
-          test "$rc" -le 1
+          # A crash also exits 1, so the report's first line must name the verdict too.
+          test "$rc" -le 1 && grep -Eq '^# SDETKit attack: (SHIP|REVIEW)$' build/attack.md
 ```
 
 `--format json --out build/attack.json` writes the same report as JSON (`sdetkit.verdict.v1`) for another tool. With `--out`, nothing is printed.
 
-Two lanes run the test suite many times: `test_strength` runs it once more for each mutant of the changed lines, and `flakiness` runs it five times in different orders. On a slow suite, leave them out of the required check with `--skip-lane test_strength --skip-lane flakiness` and run them in a separate job with `--lane test_strength --lane flakiness`, as this repository's own `sdetkit attack` check does. The report lists each skipped lane.
+Two lanes run the test suite many times: `test_strength` runs it once more for each mutant of the changed lines, and `flakiness` runs it in different orders, five times for pytest and seven for Go, Maven, Vitest, Jest and `node --test`. On a slow suite, leave them out of the required check with `--skip-lane test_strength --skip-lane flakiness` and run them in a separate job with `--lane test_strength --lane flakiness`, as this repository's own `sdetkit attack` check does. The report lists each skipped lane.
 
 `test_strength` reads the change as the commits since the pull request left the default branch, so it needs the history that `fetch-depth: 0` checks out: a shallow checkout has no base branch to compare with.
 

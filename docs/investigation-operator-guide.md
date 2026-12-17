@@ -51,7 +51,7 @@ Use the repository summary when you do not yet know which area owns the failure:
 python -m sdetkit investigate repo --root . --format json --out build/investigation/repo.json
 ```
 
-It counts the Python source files under `src/` (and `sdetkit/`), the test files (`.py` files under a `tests` folder or named `test_*.py`) and the workflows under `.github/workflows/`, and lists the top surfaces, each with the `investigate surface` command that probes it. It reads no other layout: in a project whose code is not under `src/`, it shows no source files.
+It lists up to eight surfaces, named after the `.py` files under `src/` or `sdetkit/` and the test files (`.py` files under a `tests` folder or named `test_*.py`), each with the `investigate surface` command that probes it. Its `repo_shape` counts the `.py` files under `src/`, the `test*.py` files under `tests/` and the workflow files in `.github/workflows/`; when all three are zero, it counts the source and test files the surfaces are named after instead. It reads no other layout: in a project whose code is not under `src/` or `sdetkit/`, it counts no source files and names surfaces from the tests only.
 
 Use the surface command after the repo summary points at a likely area, with the surface name it gave:
 

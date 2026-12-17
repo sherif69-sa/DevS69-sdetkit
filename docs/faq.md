@@ -38,7 +38,9 @@ Otherwise `next_action.next_command` gives the setup command for your repository
 
 ## Does SDETKit change my repository?
 
-The stable commands write into it only where you ask. What they record about a project (the latest gate run, the evidence of `sdetkit attack`, the reports of `verify change`) goes to one folder per project in your user cache, and a report goes into the project only where you point `--out`. Two options change your files: `gate fast --fix` (or `--fix-only`) runs `ruff check --fix` and `ruff format`, and `security fix --apply` makes three rewrites in `.py` files. Two exceptions: when a test fails in one of its runs, `flake-hunter` (new in 2.1.0, and run by the flakiness lane of `sdetkit attack`) writes a replay capsule to `.sdetkit/capsules/`, and the hidden `gate baseline check` and `doctor baseline check` commands leave an empty `.sdetkit/` folder behind.
+The stable commands change your files only with these options: `gate fast --fix` (or `--fix-only`) and `doctor --treat` (or `--treat-only`, or `--apply-plan`) run `ruff check --fix` and `ruff format`, and `security fix --apply` makes three rewrites in `.py` files.
+
+What the stable commands record about a project (the latest gate run, the evidence of `sdetkit attack`, the reports of `verify change`) goes to one folder per project in your user cache, and a report goes into the project only where an option such as `--out` points. A few things are written into the project all the same: when a test fails in one of its runs, `flake-hunter` (new in 2.1.0, and run by the flakiness lane of `sdetkit attack`) writes a replay capsule to `.sdetkit/capsules/`; doctor's upgrade audit, when an option turns it on, keeps PyPI's answers in `.sdetkit/cache/`; and the hidden `gate baseline check` and `doctor baseline check` commands leave an empty `.sdetkit/` folder behind.
 
 The checks run your project's own tools, which write what they write when you run them yourself, such as `.pytest_cache` and `.ruff_cache`. Experimental commands are not held to this rule: several write into the folder they run from. The [security model](security-model.md#what-writes-into-your-project) lists every command that writes into a project.
 
@@ -48,7 +50,7 @@ Yes: `gate fast` and `sdetkit attack` run your repository's own tests and tools,
 
 ## Does it need network access?
 
-`gate fast`, `gate release`, `doctor` and `security scan` make no network requests of their own, and the security scan reads your lockfiles locally. Two options do: `doctor --upgrade-audit` asks PyPI for the latest versions unless you add `--upgrade-audit-offline`, and `security scan --online` asks [OSV](https://osv.dev) about every pinned dependency. Your own tests may still use the network.
+`gate fast`, `gate release`, `doctor` and `security scan` make no network requests of their own, and the security scan reads your lockfiles locally. Some options do. Doctor's upgrade audit asks PyPI for the latest versions unless you add `--upgrade-audit-offline`: `doctor --upgrade-audit` runs it, and so do `doctor --all`, `--release-full` and `--enterprise`, and `gate release --release-full`. `security scan --online` asks [OSV](https://osv.dev) about every pinned dependency. Your own tests may still use the network.
 
 `sdetkit attack` makes no network request of its own without `--online`. The tools it runs may: pip, npm and cargo download what your package needs in the install lane, and your own tests run as they are.
 

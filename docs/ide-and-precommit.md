@@ -87,7 +87,7 @@ SARIF is also available:
 
 - `sdetkit repo audit --format sarif --output .sdetkit/repo-audit.sarif --force`
 
-`repo audit` exits `1` when a finding reaches its fail-on level (`--fail-on`, or the configured `fail_on`), and it keeps a cache under `.sdetkit/cache/` unless you pass `--no-cache`.
+`repo audit` exits `1` when a finding reaches its fail-on level (`--fail-on`, or the configured `fail_on`). It keeps a cache under `.sdetkit/cache/`, or the folder `--cache-dir` names. `--no-cache` turns off its cache of rule results, but it still writes its list of the repository's files there.
 
 ### VS Code task example
 

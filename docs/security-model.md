@@ -17,17 +17,19 @@ SDETKit is built to be safe to run on a repository it does not trust, and to nev
 
 ## What writes into your project
 
-What the stable commands record about a project goes to one folder per project in your user cache: `$SDETKIT_CACHE_DIR` when it is set, otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS and `~/.cache/sdetkit` elsewhere. That covers the latest gate run, doctor's history, the code-scanning SARIF of `gate release`, the evidence of `sdetkit attack` and the reports of `verify change`.
+What the stable commands record about a project goes to one folder per project in your user cache: `$SDETKIT_CACHE_DIR` when it is set, otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS and `$XDG_CACHE_HOME/sdetkit` (by default `~/.cache/sdetkit`) elsewhere. That covers the latest gate run, doctor's history, the code-scanning SARIF of `gate release`, the evidence of `sdetkit attack` and the reports of `verify change`.
 
 The stable commands write into the project only here:
 
 - `gate fast --fix` and `gate fast --fix-only` run `ruff check --fix .` and `ruff format .` in the repository.
+- `doctor --treat` and `doctor --treat-only` run `ruff check --fix .` and `ruff format .` in the folder doctor runs from. So does `doctor --apply-plan` with the plan id that `doctor --plan` prints; with `--pre-commit` the plan also runs `pre-commit run -a`, whose hooks may fix files.
 - `security fix --apply` makes [three rewrites](security-gate.md#what-security-fix-rewrites) in the `.py` files under `--root`, and with `--run-ruff` also runs `ruff check --fix`. Without `--apply` it writes nothing.
-- A file or folder you name: `--out`, `--output`, `--out-dir` and `--summary-out` on any command, `--evidence-dir` of `sdetkit attack`, `doctor --report-artifact-dir`, `security scan --sbom-output`, and `investigate failure --failure-bundle-out-dir`.
+- A file or folder you name with an option: `--out`, `--output`, `--out-dir` and `--summary-out` on any command, `--evidence-dir` of `sdetkit attack`, `gate release --code-scan-out`, `doctor --snapshot`, `--evidence-dir` (or `--bundle`), `--workspace-root` and `--report-artifact-dir`, `security scan --sbom-output`, and `investigate failure --failure-bundle-out-dir`.
 - `gate baseline write` writes `.sdetkit/gate.fast.snapshot.json` (`gate.release.snapshot.json` with `--profile release`) and `doctor baseline write` writes `.sdetkit/doctor.snapshot.json`, in the folder they run from, or the file `--path` names. Their `check` subcommands create the snapshot's folder, empty, when it is missing.
-- `flake-hunter` writes a replay capsule to `.sdetkit/capsules/` in the project when a test fails in one of its runs, and so does the `flakiness` lane of `sdetkit attack`, which runs it. Both commands are new in 2.1.0, which is not on PyPI yet: `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"` installs them from `main`.
+- When the project declares dependencies, doctor's upgrade audit writes what PyPI answered to `.sdetkit/cache/upgrade-audit-cache.json` in the folder doctor runs from, unless you add `--upgrade-audit-offline`. `doctor --upgrade-audit` runs the audit, and so do `doctor --all`, `--release-full` and `--enterprise`, and `gate release --release-full`, which runs `doctor --release-full`.
+- `flake-hunter` writes a replay capsule to `.sdetkit/capsules/` in the project when a test fails in one of its runs, and so does the `flakiness` lane of `sdetkit attack`, which runs it. When its first word is `quarantine` or a quarantine verb (such as `add` or `graduate`), or `chaos`, `replay`, `bisect`, `genome` or `verify-mocks`, `flake-hunter` runs that experimental command instead, without the experimental stamp: `flake-hunter add` and `flake-hunter graduate` write `.sdetkit/quarantine.json`, and `flake-hunter chaos` writes a replay capsule when a run fails. `flake-hunter` and `sdetkit attack` are new in 2.1.0, which is not on PyPI yet: `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"` installs them from `main`.
 
-The tools the checks run write what they write when you run them yourself, such as `.pytest_cache` and `.ruff_cache`. The install lane of `sdetkit attack` runs `pip install` on the checkout, and pip builds the package in the checkout: a setuptools project gets its `build/` and `*.egg-info` folders there, as with any `pip install .`. npm and cargo pack the package into a temporary folder.
+The tools the checks run write what they write when you run them yourself, such as `.pytest_cache` and `.ruff_cache`. The install lane of `sdetkit attack` runs `pip install` on the checkout, and pip builds the package in the checkout: a setuptools project gets its `build/` and `*.egg-info` folders there, as with any `pip install .`. `npm pack` runs the package's `prepack`, `prepare` and `postpack` scripts in the checkout, as it always does, and writes the package to a temporary folder. cargo packages and builds the crate in a temporary folder, and the lane puts back a `Cargo.lock` that cargo changed.
 
 Experimental commands are not held to this rule. These change files in your project:
 
@@ -41,12 +43,13 @@ Experimental commands are not held to this rule. These change files in your proj
 - `patch SPEC` applies a patch spec, unless you pass `--check` or `--dry-run`.
 - `auto-fix --apply`, and its old name `heal --apply`, apply the fix they found.
 - `quarantine add` and `quarantine graduate` write `.sdetkit/quarantine.json`.
+- `verify mutation --path` writes each mutant into the project's file while the tests run on it, and puts the file back after.
 - `polyglot` deletes the JUnit and JaCoCo reports an earlier run left in a Java project before it runs the tests there.
 - `cassette-get --record PATH` writes the cassette.
 
 Many experimental commands also write their reports and their history under `build/`, `.sdetkit/` or `artifacts/` in the folder they run from, when you do not name another place. For example: `repo audit` (`.sdetkit/cache/`), `maintenance` (`.sdetkit/out/`), `ops` (`.sdetkit/` and `artifacts/`), `diagnose run` and `diagnose decide` (`build/sdetkit/remediation-loop/` and `.sdetkit/memory/`), `adoption-surface` and `workflow-governance-report` (`build/sdetkit/`), `index build` (`build/sdetkit-index/`), `adaptive` (`.sdetkit/adaptive.db`), `evidence pack` (`.sdetkit/out/evidence.zip`), `policy snapshot` (`.sdetkit/policies/`) and `report` (`.sdetkit/audit-history/`). `chaos` writes a replay capsule to `.sdetkit/capsules/` when a run fails.
 
-Among the tools of the [MCP server](mcp.md), three are made to change your files, and only when asked: `auto_fix` and `heal_workspace` with `apply` set, and `manage_test_quarantine` with the `add` or `graduate` action. A tool that runs an experimental command also writes what that command writes.
+Among the tools of the [MCP server](mcp.md), three are made to change your files, and only when asked: `auto_fix` and `heal_workspace` with `apply` set, and `manage_test_quarantine` with the `add` or `graduate` action. A tool that runs a command also writes what that command writes: `hunt_flakes` writes flake-hunter's replay capsule when a test fails, and `run_mutation` with a `path` writes its mutants into that file while the tests run, as `verify mutation --path` does.
 
 ## What the experimental commands promise
 

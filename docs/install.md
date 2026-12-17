@@ -44,13 +44,13 @@ SDETKit runs your project's own tools, in your project's own environment, so tho
 | JavaScript or TypeScript | Node.js and the package manager the project uses (npm, pnpm, yarn or bun), with its dependencies installed in `node_modules` |
 | Go | `go` |
 | Rust | `cargo`, and clippy (`rustup component add clippy`) where the project's checks run `cargo clippy` |
-| Java | Maven (`mvn`) or Gradle (`gradle`, or the project's `./gradlew`), and a JDK |
+| Java | Maven (`mvn`, or the project's `./mvnw`) or Gradle (`gradle`, or the project's `./gradlew`), and a JDK |
 | .NET | `dotnet` |
-| C++ | CMake (`cmake` and `ctest`) |
+| C++ | The tools its CMake presets, CI files or build scripts run: CMake (`cmake` and `ctest`), or Meson and Ninja (`meson` and `ninja`) |
 
 A tool that is not installed never passes: its check reads `NOT_RUN`, and the report says which tool is missing. For a Python project, [which Python runs the checks](configuration.md#which-python-runs-the-checks) lists the order in which SDETKit looks for the project's environment.
 
-`verify change`, and the `sdetkit attack` lanes that look at a change, also need `git`.
+`verify change`, and the `sdetkit attack` lanes that look at a change, also need `git`. So does the code security lane's scan of past commits: without `git` it reads no history and reports nothing from it.
 
 The install lane of `sdetkit attack` (new in 2.1.0) installs your package the way a user would: `pip install` into a new virtual environment for a Python package, `npm pack` (npm 7.18 or later) for an npm package, and `cargo package` for a Rust crate. They download what the package needs from the package registries; when a registry cannot be reached, the lane reads `NOT_RUN`, never a pass.
 

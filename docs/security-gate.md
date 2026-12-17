@@ -15,7 +15,7 @@ The `sdetkit security` command provides an offline-first, deterministic security
 - `python -m sdetkit security baseline --output tools/security.baseline.json`
   - writes a baseline snapshot.
 - `python -m sdetkit security fix --dry-run`
-  - previews the [three rewrites](#what-security-fix-rewrites) as a unified diff and writes nothing. This is the default.
+  - previews the [three rewrites](#what-security-fix-rewrites) as a unified diff and writes nothing. It shows the diff of the first five files it would change, then the number of files. This is the default.
 - `python -m sdetkit security fix --apply`
   - writes the three rewrites into the `.py` files under `--root`.
 
@@ -73,7 +73,7 @@ Without the shell, such a call runs the same program with the list's items as it
 
 The other subprocess calls the scan reports stay on the shell, and the output lists them under "needs a person" with their file and line: a command in a string, one built at run time, one whose first item the shell would expand (a space, a variable, `~` and the like), and any call that sets `executable=`. On Linux and macOS, without the shell, a command in a string is taken as the name of one program, so the call would fail. To take such a call off the shell, pass the command as a list, program first.
 
-A subprocess call that the inline allow comment (`# sdetkit: allow-security SEC_SUBPROCESS_SHELL_TRUE`) or the allowlist covers is left alone and not listed. That is how to keep the shell where a call needs it. On Windows, a `.cmd` or `.bat` program named without its extension, such as `npm`, and a builtin of `cmd.exe`, such as `dir`, are found only through the shell: allow such calls before you run `--apply`.
+A subprocess call that the inline allow comment (`# sdetkit: allow-security SEC_SUBPROCESS_SHELL_TRUE`) or the allowlist covers is left alone and not listed. That is how to keep the shell where a call needs it. On Windows, a `.cmd` or `.bat` program named without its extension, such as `npm`, and a builtin of `cmd.exe`, such as `dir`, are found only through the shell, and so is a shell builtin such as `cd` on Linux and macOS: allow such calls before you run `--apply`.
 
 A file that does not parse is left as it is. `--run-ruff` runs `ruff check --fix` on `--root` after the rewrites, and only together with `--apply`. Dynamic code execution, such as `eval` and `exec`, is reported as `SEC_DANGEROUS_EVAL` and never rewritten.
 
