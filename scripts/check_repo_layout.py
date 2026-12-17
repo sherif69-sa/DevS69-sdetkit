@@ -54,7 +54,7 @@ ROOT_ALLOWLIST: dict[str, str] = {
     "security.sh": "Security runner; doctor --repo requires it, the Tekton template runs it.",
     "src": "The sdetkit package (setuptools package-dir).",
     "tests": "The test suite (pytest testpaths), with its fixtures, goldens and fuzz corpus.",
-    "tools": "Scripts two workflows run, the security gate's allowlist, sdetkit ops templates.",
+    "tools": "sdetkit reads its security allowlist and the ops workflow templates from here.",
     "uv.lock": "uv reads the lock at the root; locks/ is exported from it.",
     "verify-change": "The published verify-change action (uses: .../verify-change@main).",
 }

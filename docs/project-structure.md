@@ -13,7 +13,7 @@ This page is the quickest way to understand **where things are**, **where new fi
 |-- scripts/          maintainer scripts: bootstrap.sh, the check_*.py contract checks, releases
 |-- src/sdetkit/      the package: CLI and library code
 |-- tests/            the test suite, with its fixtures, goldens and fuzz corpus
-|-- tools/            scripts two workflows run, the security allowlist, sdetkit ops templates
+|-- tools/            the security gate's allowlist, the ops workflow templates, workflow scripts
 |-- verify-change/    the published verify-change GitHub Action
 |-- action.yml        the published root GitHub Action
 |-- ci.sh, quality.sh, security.sh               the runners CI and contributors use
@@ -47,7 +47,7 @@ The root holds 39 entries, each one there because a tool, GitHub or a published 
 | `scripts/` | Maintainer scripts that CI, `make` and the root runners call. |
 | `src/` | The `sdetkit` package (setuptools `package-dir`). |
 | `tests/` | The test suite (pytest `testpaths`), with its fixtures (`tests/fixtures/`), goldens (`tests/golden/`) and fuzz harnesses (`tests/fuzz/`). |
-| `tools/` | Scripts the branch-protection and maintenance-autopilot workflows run, the security gate's allowlist (`tools/security_allowlist.json`) and the `sdetkit ops` workflow templates. |
+| `tools/` | sdetkit reads its security allowlist (`tools/security_allowlist.json`, the `--allowlist` default) and the `sdetkit ops` workflow templates (`tools/workflows/templates/`) from here; the branch-protection and maintenance-autopilot workflows run its scripts. |
 | `verify-change/` | The published verify-change action (`uses: sherif69-sa/DevS69-sdetkit/verify-change@main`). |
 
 ### Documents
