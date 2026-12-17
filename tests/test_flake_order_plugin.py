@@ -2,8 +2,9 @@
 
 flake-hunter keeps the project's pytest options, so its runs select what the project's own run
 selects. It leaves out only what would schedule the tests otherwise, stop a run early, rerun a
-failing test until it passes or shuffle the tests: with any of those, the runs would not be in
-the orders the report names, or a flaky test would read as a pass.
+failing test until it passes, shuffle the tests or drop the summary that names the failing
+ones: with any of those, the runs would not be in the orders the report names, a flaky test
+would read as a pass, or the finding could not name it.
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ def test_the_projects_selection_and_plugins_are_kept() -> None:
         (["-p", "randomly", "--randomly-seed=1"], ["-p", "randomly", "--randomly-seed=1"]),
         (["-ppytest_randomly", "--randomly-dont-reorganize"], ["-ppytest_randomly", "--randomly-dont-reorganize"]),
         (["--random-order", "--random-order-bucket=module", "--random-order-seed", "4"], ["--random-order", "--random-order-bucket=module", "--random-order-seed", "4"]),
+        # Leave the summary, which names the failing tests, out of the output.
+        (["--no-summary"], ["--no-summary"]),
     ],
 )  # fmt: skip
 def test_what_would_hide_a_flaky_test_is_left_out(options: list[str], removed: list[str]) -> None:

@@ -495,6 +495,29 @@ def test_pytest_randomly_installed_does_not_reorder_the_runs(
     assert result["runs"][0]["removed_options"] == ["-p", "randomly", "--randomly-seed=12345"]
 
 
+def test_a_project_that_requires_pytest_randomly_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `required_plugins` lists it: with `-p no:randomly`, pytest stopped every run with "Missing
+    # required plugins", and a healthy suite read as failing in every run.
+    monkeypatch.setenv("PYTHONPATH", str(flake_plugins.install_randomly(tmp_path / "site")))
+    root = _project(
+        tmp_path / "app",
+        {
+            "pyproject.toml": '[tool.pytest.ini_options]\nrequired_plugins = ["fake-randomly"]\n',
+            "conftest.py": _LOGGED_ORDER,
+            "test_order.py": _SIX,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["test_order.py::test_uses_setup"]
+    ran = (root / "order.log").read_text(encoding="utf-8").split()
+    assert ran == _SIX_COLLECTED + _SIX_COLLECTED[::-1]
+
+
 def test_reruns_in_the_projects_addopts_do_not_hide_a_flaky_test(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -579,6 +602,144 @@ def test_an_expected_failure_is_not_counted_as_a_hidden_failure(tmp_path: Path) 
 
     assert result["verdict"] == "deterministic", result["reasons"]
     assert all("hidden_by_rerun" not in run for run in result["runs"])
+
+
+def test_a_plugin_that_reruns_ahead_of_flake_hunters_does_not_hide_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Named with -p in addopts, the plugin loads before flake-hunter's: its makereport wrapper
+    # runs inside flake-hunter's and turns the failed report into a pass, logging nothing.
+    monkeypatch.setenv("PYTHONPATH", str(flake_plugins.install_retry(tmp_path / "site")))
+    root = _project(
+        tmp_path / "app",
+        {
+            "pyproject.toml": _addopts("-p retry"),
+            "test_flip.py": _FLIP.replace(
+                "\n\ndef test_flip",
+                "\nimport pytest\n\n\n@pytest.mark.flaky(retries=3)\ndef test_flip",
+            ),
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["test_flip.py::test_flip"]
+    assert [run["passed"] for run in result["runs"]] == [True, False]
+    assert result["runs"][1]["hidden_by_rerun"] == ["test_flip.py::test_flip"]
+
+
+# A hook of the project's that turns a known failure into an expected failure, or a failure it
+# cannot help (no network) into a skip: the project's own run reads it so, and nothing hid a
+# flaky test. One that turns a failure into a pass hides it.
+_REPORT_HOOK = (
+    "import pytest\n\n\n"
+    "@pytest.hookimpl(hookwrapper=True)\n"
+    "def pytest_runtest_makereport(item, call):\n"
+    "    outcome = yield\n"
+    "    report = outcome.get_result()\n"
+    "    if report.when != 'call' or not report.failed:\n"
+    "        return\n"
+    "{change}"
+)
+_KNOWN_AND_OFFLINE = (
+    "def test_known_bug():\n    raise AssertionError('known')\n\n\n"
+    "def test_download():\n    raise ConnectionError('no network here')\n\n\n"
+    "def test_ok():\n    pass\n"
+)
+
+
+def test_a_failure_the_projects_hook_reads_as_expected_or_skipped_is_not_hidden(
+    tmp_path: Path,
+) -> None:
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": _REPORT_HOOK.format(
+                change="    if item.name == 'test_known_bug':\n"
+                "        report.outcome, report.wasxfail = 'skipped', 'known bug'\n"
+                "    elif call.excinfo.errisinstance(ConnectionError):\n"
+                "        report.outcome = 'skipped'\n"
+                "        report.longrepr = (str(item.path), 1, 'Skipped: no network')\n"
+            ),
+            "test_app.py": _KNOWN_AND_OFFLINE,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "deterministic", result["reasons"]
+    assert all("hidden_by_rerun" not in run for run in result["runs"])
+
+
+def test_a_failure_the_projects_hook_reports_as_passed_is_a_failure(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": _REPORT_HOOK.format(change="    report.outcome = 'passed'\n"),
+            "test_app.py": _KNOWN_AND_OFFLINE,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "broken", result["reasons"]
+    assert result["runs"][0]["hidden_by_rerun"] == [
+        "test_app.py::test_download",
+        "test_app.py::test_known_bug",
+    ]
+
+
+def test_a_run_whose_tests_failed_is_no_pass_when_pytest_exits_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pytest-custom_exit_code's option in addopts: `-o addopts=` used to drop it.
+    monkeypatch.setenv("PYTHONPATH", str(flake_plugins.install_custom_exit_code(tmp_path / "site")))
+    root = _project(
+        tmp_path / "app",
+        {
+            "pyproject.toml": _addopts("--suppress-tests-failed-exit-code"),
+            "test_order.py": _ORDER_DEPENDENT,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["test_order.py::test_uses_setup"]
+    assert [run["passed"] for run in result["runs"]] == [True, False]
+
+
+def test_a_conftest_that_makes_every_run_exit_0_does_not_hide_a_failure(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": "def pytest_sessionfinish(session):\n    session.exitstatus = 0\n",
+            "test_order.py": _ORDER_DEPENDENT,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert [run["passed"] for run in result["runs"]] == [True, False]
+
+
+@pytest.mark.parametrize("options", ["-rxXs", "--color=yes", "--no-summary"])
+def test_the_projects_report_options_never_hide_which_test_failed(
+    tmp_path: Path, options: str
+) -> None:
+    # httpx-style `-rxXs` leaves failures out of the short summary, `--color=yes` wraps FAILED
+    # in colour codes and `--no-summary` drops the summary: the finding named "test suite".
+    root = _project(
+        tmp_path, {"pyproject.toml": _addopts(options), "test_order.py": _ORDER_DEPENDENT}
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["test_order.py::test_uses_setup"]
+    assert result["runs"][1]["failed_tests"] == ["test_order.py::test_uses_setup"]
 
 
 def test_a_plugin_that_shuffles_the_tests_in_every_run_makes_the_order_unknown(
@@ -666,7 +827,8 @@ def test_the_runs_select_the_tests_gate_fast_runs(tmp_path: Path) -> None:
     assert result["verdict"] == "deterministic", result["reasons"]
     assert result["pytest"]["command"][1:] == [
         "-m", "pytest", "-q", "tests/test_fast.py",
-        "-p", "no:randomly", "-p", "_sdetkit_flake_order", "--tb=short",
+        "-p", "no:randomly", "-o", "required_plugins=", "-p", "_sdetkit_flake_order",
+        "--tb=short", "-rfE", "--color=no",
     ]  # fmt: skip
     assert [run["selected"] for run in result["pytest"]["runs"]] == [1, 1]
 
@@ -686,7 +848,8 @@ def test_a_target_names_the_tests_in_place_of_the_gates_selection(tmp_path: Path
     assert result["verdict"] == "broken", result["reasons"]
     assert result["pytest"]["command"][1:] == [
         "-m", "pytest", "-q",
-        "-p", "no:randomly", "-p", "_sdetkit_flake_order", "--tb=short", "tests/test_other.py",
+        "-p", "no:randomly", "-o", "required_plugins=", "-p", "_sdetkit_flake_order",
+        "--tb=short", "-rfE", "--color=no", "tests/test_other.py",
     ]  # fmt: skip
     assert [run["selected"] for run in result["pytest"]["runs"]] == [1, 1]
 

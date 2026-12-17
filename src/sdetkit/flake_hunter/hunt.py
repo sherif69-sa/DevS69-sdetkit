@@ -49,8 +49,13 @@ ORDER_PLUGIN = "_sdetkit_flake_order"
 ORDER_ENV = "SDETKIT_FLAKE_ORDER"
 RECORD_ENV = "SDETKIT_FLAKE_RECORD"
 # Added to the project's own pytest command in every run. `-p no:randomly` keeps
-# pytest-randomly, installed or named in addopts, from shuffling the tests first.
-_RUN_ARGS = ("-p", "no:randomly", "-p", ORDER_PLUGIN, "--tb=short")
+# pytest-randomly, installed or named in addopts, from shuffling the tests first; with it, a
+# project whose `required_plugins` lists pytest-randomly would stop every run ("Missing required
+# plugins"), so that check is off. `-rfE` and `--color=no` replace the project's report options
+# (`-rxXs`, `--color=yes`), which would leave the `FAILED <id>` lines that name a failing test
+# out of the output or colour them.
+_RUN_ARGS = ("-p", "no:randomly", "-o", "required_plugins=", "-p", ORDER_PLUGIN, "--tb=short",
+             "-rfE", "--color=no")  # fmt: skip
 # Set by whoever runs sdetkit, not by the project: sdetkit's own CI sets PYTEST_ADDOPTS="-n auto".
 _CALLERS_OWN = ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")
 # Plugins a run never loads through PYTEST_PLUGINS: they rerun a failing test until it passes,
@@ -280,8 +285,13 @@ class _ProjectRuns:
         if err == TIMED_OUT:
             entry["timed_out"] = True
             return passed, duration, out, err, {}
-        facts = self._judge(entry, rc, _read_record(record))
+        written = _read_record(record)
+        facts = self._judge(entry, rc, written)
         entry.update(facts)
+        if written is not None and (written["failed"] or written["hidden"]):
+            # Tests failed, whatever exit code a plugin or hook gave pytest (exit 0 with
+            # pytest-custom_exit_code's --suppress-tests-failed-exit-code): no pass.
+            passed = False
         return passed, duration, out, err, facts
 
     def _once(

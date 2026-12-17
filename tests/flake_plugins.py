@@ -7,9 +7,16 @@ on PYTHONPATH. They behave like the real ones where flake-hunter's runs meet the
 - `randomly` (pytest-randomly): shuffles the collected tests in every run, with a seed of its
   own unless `--randomly-seed` names one;
 - `rerunfailures` (pytest-rerunfailures): runs a failing test again, up to `--reruns N` times or
-  the `reruns` of its `flaky` marker, and logs each failed attempt with the outcome `rerun`.
+  the `reruns` of its `flaky` marker, and logs each failed attempt with the outcome `rerun`;
+- `retry` (pytest-retry's way of rerunning): runs a failing test again inside its own
+  `pytest_runtest_makereport` hookwrapper, up to the `retries` of its `flaky` marker, and turns
+  the report it got into the last attempt's, without logging the failed one. Named with `-p`
+  ahead of flake-hunter's plugin, its wrapper runs inside flake-hunter's;
+- `custom_exit_code` (pytest-custom_exit_code): `--suppress-tests-failed-exit-code` makes pytest
+  exit 0 when tests failed.
 
-sdetkit's test environment has neither plugin, so the guards that need them run everywhere.
+sdetkit's test environment has none of these plugins, so the guards that need them run
+everywhere.
 """
 
 from __future__ import annotations
@@ -87,6 +94,50 @@ def pytest_report_teststatus(report):
 '''
 
 
+RETRY = '''"""A stand-in for a plugin that reruns a failing test inside its makereport hookwrapper."""
+
+import pytest
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "flaky(retries=1): run the test again when it fails")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    marker = item.get_closest_marker("flaky")
+    if call.when != "call" or not report.failed or marker is None:
+        return
+    for _ in range(int(marker.kwargs.get("retries", 1))):
+        again = pytest.CallInfo.from_call(
+            lambda: item.ihook.pytest_runtest_call(item=item), when="call"
+        )
+        retry = pytest.TestReport.from_item_and_call(item, again)
+        report.outcome, report.longrepr = retry.outcome, retry.longrepr
+        if retry.passed:
+            break
+'''
+
+CUSTOM_EXIT_CODE = '''"""A stand-in for pytest-custom_exit_code: exit 0 when tests failed, if asked."""
+
+import pytest
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup("custom-exit-code")
+    group.addoption("--suppress-tests-failed-exit-code", action="store_true", default=False)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    failed = exitstatus == pytest.ExitCode.TESTS_FAILED
+    if failed and session.config.getoption("suppress_tests_failed_exit_code"):
+        session.exitstatus = pytest.ExitCode.OK
+'''
+
+
 def install(site: Path, entry_point: str, module: str, source: str) -> Path:
     """Write ``module`` into ``site`` with a dist-info that registers it as ``entry_point``."""
 
@@ -109,3 +160,11 @@ def install_randomly(site: Path) -> Path:
 
 def install_rerunfailures(site: Path) -> Path:
     return install(site, "rerunfailures", "pytest_rerunfailures", RERUNFAILURES)
+
+
+def install_retry(site: Path) -> Path:
+    return install(site, "retry", "pytest_retry", RETRY)
+
+
+def install_custom_exit_code(site: Path) -> Path:
+    return install(site, "custom_exit_code", "pytest_custom_exit_code", CUSTOM_EXIT_CODE)

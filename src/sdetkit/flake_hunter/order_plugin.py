@@ -7,14 +7,17 @@ and needs only Python 3.7 and pytest 5 (`pytest.ExitCode`). In each run it:
 - leaves out of the run's arguments (the project's addopts, PYTEST_ADDOPTS and the command line)
   only the options that would run the tests in another schedule (pytest-xdist), stop the run
   early (-x, --maxfail, --sw), pick or reorder the tests from the last run (--lf, --ff, --nf),
-  rerun a failing test until it passes (pytest-rerunfailures, pytest-retry, flaky) or shuffle
-  them (pytest-randomly, pytest-random-order). The project's selection (-m, -k, --deselect),
-  import mode, plugins and every other option stay, so the run selects what the project's own
-  run selects;
+  rerun a failing test until it passes (pytest-rerunfailures, pytest-retry, flaky), shuffle
+  them (pytest-randomly, pytest-random-order) or leave out which tests failed (--no-summary).
+  The project's selection (-m, -k, --deselect), import mode, plugins and every other option
+  stay, so the run selects what the project's own run selects;
 - runs the tests in the order SDETKIT_FLAKE_ORDER names: `reversed`, `shuffled:<seed>`, or as
   collected (empty). A string seed is hashed, so the order does not follow from the run seeds;
-- counts a test that failed and then passed when a rerun plugin ran it again as failed: it says
-  so in the summary (`FAILED <id> - ...`) and the run exits 1;
+- counts a test that failed in the run and that the run then reported as passed, as a rerun
+  plugin does when the test passes the next time, as failed: it says so in the summary
+  (`FAILED <id> - ...`) and the run exits 1. Wherever the rerun plugin loaded, the exception the
+  attempt raised shows it. A failure the run reports as an expected failure or a skip, as
+  pytest's xfail or a hook of the project's does, is not counted;
 - writes to the file SDETKIT_FLAKE_RECORD names the order the tests were collected, selected,
   set and run in, how many were deselected, the options it left out and which tests failed.
 """
@@ -31,7 +34,7 @@ import pytest
 
 ORDER_ENV = "SDETKIT_FLAKE_ORDER"
 RECORD_ENV = "SDETKIT_FLAKE_RECORD"
-HIDDEN = "failed, then passed when a rerun plugin ran it again"
+HIDDEN = "failed, then the run reported it as passed (a rerun plugin or hook hid the failure)"
 
 # The options left out, as `--name` or `--name=value`: those that take no value, then those that
 # take one.
@@ -55,6 +58,7 @@ _FLAGS = frozenset(
         "--random-order",
         "--randomly-dont-reorganize",
         "--randomly-dont-reset-seed",
+        "--no-summary",
     }
 )
 _VALUED = frozenset(
@@ -163,9 +167,10 @@ class _Run:
 
     def hidden(self) -> list[str]:
         """The tests that failed in this run, while the run reported them as passed: a rerun
-        plugin logged the failure as `rerun`, or never logged it."""
+        plugin logged the failure as `rerun`, never logged it, or made its report a pass. One the
+        run reports as an expected failure or a skip is none."""
 
-        return sorted(self.attempts_failed - self.failed)
+        return sorted((self.attempts_failed - self.failed) & self.passed)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -215,11 +220,14 @@ def pytest_collection_modifyitems(
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: Any) -> Generator[None, Any, None]:
     # Every report made, logged or not: a rerun plugin may log a failure as `rerun`, or not at
-    # all. pytest's own handling of xfail runs inside this wrapper, so an expected failure is no
-    # failure here.
+    # all. One loaded ahead of this plugin (-p in addopts) wraps inside this wrapper and may turn
+    # the failed report into a pass before it gets here, but the exception the attempt raised
+    # stays in `call`. An expected failure raises too: `_Run.hidden` leaves out a test the run
+    # does not report as passed.
     outcome = yield
     report = outcome.get_result()
-    if report.failed:
+    raised = call.excinfo is not None and not call.excinfo.errisinstance(pytest.skip.Exception)
+    if report.failed or raised:
         _RUN.attempts_failed.add(item.nodeid)
 
 
