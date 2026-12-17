@@ -114,8 +114,8 @@ def lint_flags(words: Sequence[str]) -> tuple[LintFlag, ...]:
             value = words[index]
             written = (word, value)
             index += 1
-        # A lint the CI names only when it runs (`${{ matrix.lint }}`) is not known here.
-        if option in _LINT_OPTIONS and value and "${{" not in value:
+        # A lint the CI names only when it runs (`${{ matrix.lint }}`, `$LINT`) is not known here.
+        if option in _LINT_OPTIONS and value and "$" not in value:
             flags.append(LintFlag(written, _LINT_OPTIONS[option], value))
     return tuple(flags)
 
@@ -207,6 +207,7 @@ _SHELL_VARIABLE = re.compile(r"\$(?:\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<b
 _ASSIGNMENT = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>.*)$", re.S)
 _CONTINUATION = re.compile(r"\\\r?\n")
 _PUNCTUATION = frozenset("();<>|&")
+_CARGO = ("cargo", "cargo.exe")
 # Words in front of a command that run it as it is: `env`, and the shell's `then cargo test`.
 _COMMAND_PREFIXES = frozenset({"env", "then", "do", "else", "time", "exec", "!", "{"})
 # Options of `cargo clippy` that change files: such a run fixes the code, it checks nothing.
@@ -220,12 +221,13 @@ _CARGO_LINE = re.compile(
 
 
 def _resolved(text: str, env: Mapping[str, str]) -> str:
-    """`text` with `${{ env.NAME }}` replaced by its value. Any other expression is one the CI
-    computes when it runs: it stays an expression, which is never read as a flag."""
+    """`text` with `${{ env.NAME }}` replaced by its value. Any other expression, and a variable
+    the env here does not hold, is one the CI computes when it runs: it stays an expression
+    (`${{?}}`, one word), which is never read as a flag or an argument."""
 
     def value(match: re.Match[str]) -> str:
         name = _ENV_EXPRESSION.match(match.group(1))
-        return env.get(name.group("name"), "") if name else "${{?}}"
+        return env.get(name.group("name"), "${{?}}") if name else "${{?}}"
 
     return _EXPRESSION.sub(value, text)
 
@@ -260,14 +262,18 @@ def _matrix(job: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
 
 
 def _toolchains_named(
-    text: str, matrix: Mapping[str, tuple[str, ...]]
+    text: str, matrix: Mapping[str, tuple[str, ...]], env: Mapping[str, str]
 ) -> tuple[tuple[str, ...], str]:
-    """The toolchains a `toolchain:` input names, and the matrix variable they come from."""
+    """The toolchains a `toolchain:` input names (a value of the env, `${{ env.rust_stable }}`,
+    stands for itself), and the matrix variable they come from."""
 
     text = text.strip()
     expression = _EXPRESSION.fullmatch(text)
     if expression is None:
         return (text,), ""
+    named = _ENV_EXPRESSION.match(expression.group(1))
+    if named and env.get(named.group("name"), "").strip():
+        return (env[named.group("name")].strip(),), ""
     key = _MATRIX_EXPRESSION.match(expression.group(1))
     if key and matrix.get(key.group("key")):
         return matrix[key.group("key")], key.group("key")
@@ -275,7 +281,7 @@ def _toolchains_named(
 
 
 def _setup_toolchains(
-    action: str, inputs: Any, matrix: Mapping[str, tuple[str, ...]]
+    action: str, inputs: Any, matrix: Mapping[str, tuple[str, ...]], env: Mapping[str, str]
 ) -> tuple[tuple[str, ...], str] | None:
     """The toolchains a setup step installs (dtolnay/rust-toolchain, actions-rs/toolchain,
     actions-rust-lang/setup-rust-toolchain), or None for any other step."""
@@ -285,7 +291,7 @@ def _setup_toolchains(
         return None
     wanted = inputs.get("toolchain") if isinstance(inputs, dict) else None
     if isinstance(wanted, str) and wanted.strip():
-        return _toolchains_named(wanted, matrix)
+        return _toolchains_named(wanted, matrix, env)
     # dtolnay/rust-toolchain names it in the ref; @clippy and @miri install a nightly.
     ref = {"clippy": "nightly", "miri": "nightly"}.get(ref, ref)
     if name.lower() == "dtolnay/rust-toolchain" and (ref in _CHANNELS or _VERSION.match(ref)):
@@ -377,21 +383,51 @@ def _expanded(text: str, known: Mapping[str, str]) -> str:
 # cargo's options about the lock file and the network: the CI's machine may write the lock
 # file first (a library commits none), and whether it changed is another check's question.
 _LOCK_OPTIONS = frozenset({"--locked", "--frozen", "--offline"})
+# cargo's options left out with their value: `-Z` (nightly's alone), a `--target` (its standard
+# library may not be installed here) and the output format (sdetkit reads cargo's own words).
+_LEFT_OUT_WITH_VALUE = ("-Z", "--target", "--message-format")
+# cargo's options that take a value: one the CI computes when it runs is left out with them.
+_VALUE_OPTIONS = frozenset(
+    {
+        *_LEFT_OUT_WITH_VALUE,
+        "-p",
+        "--package",
+        "--exclude",
+        "-F",
+        "--features",
+        "-j",
+        "--jobs",
+        "--profile",
+        "--target-dir",
+        "--manifest-path",
+        "--color",
+        "--config",
+        "--bin",
+        "--example",
+        "--test",
+        "--bench",
+    }
+)
 
 
 def _cargo_args(words: Sequence[str]) -> list[str]:
-    """cargo's arguments without those of the CI's machine or toolchain: `-Z` options, a
-    `--target` (its standard library may not be installed here) and the lock file options."""
+    """cargo's arguments without those of the CI's machine or toolchain (`-Z` options, a
+    `--target`, the lock file options), its output format, and any the CI computes when it runs
+    (a `${{ matrix.features }}`, a `$CRATE`), left out with the option they are the value of."""
 
     args: list[str] = []
     index = 0
     while index < len(words):
         word = words[index]
         index += 1
-        if word in ("-Z", "--target"):
+        if word in _LEFT_OUT_WITH_VALUE:
             index += 1
-        elif not word.startswith(("-Z", "--target=")) and word not in _LOCK_OPTIONS:
-            args.append(word)
+        elif "$" in word:
+            if args and args[-1] in _VALUE_OPTIONS:
+                args.pop()
+        elif word.partition("=")[0] not in _LEFT_OUT_WITH_VALUE and not word.startswith("-Z"):
+            if word not in _LOCK_OPTIONS:
+                args.append(word)
     return args
 
 
@@ -419,8 +455,14 @@ def _cargo_run(
 
     if list(words[:2]) == ["rustup", "run"] and len(words) > 2:  # rustup run nightly cargo ...
         toolchains, words = (words[2],), words[3:]
-    if not words or PurePosixPath(words[0]).name not in ("cargo", "cargo.exe"):
+    # A command run through another (`nix develop --command cargo clippy`, `timeout 600 env
+    # RUSTFLAGS=-Dwarnings cargo test`) is still the CI's command, with what `env` sets for it.
+    named = [index for index, word in enumerate(words) if PurePosixPath(word).name in _CARGO]
+    if not named:
         return None
+    wrapper, words = list(words[: named[0]]), words[named[0] :]
+    if "env" in wrapper:
+        env = {**env, **_assignments(wrapper[wrapper.index("env") :], env)[0]}
     rest = list(words[1:])
     if rest and rest[0].startswith("+"):
         toolchains, rest = (rest[0][1:],), rest[1:]
@@ -471,24 +513,27 @@ def _workflow_runs(source: str, workflow: Mapping[str, Any]) -> list[CargoRun]:
         for step in steps if isinstance(steps, list) else []:
             if not isinstance(step, dict):
                 continue
+            env = {**job_env, **_env_block(step.get("env"), job_env)}
             action = step.get("uses")
             if isinstance(action, str):
-                installed = _setup_toolchains(action, step.get("with"), matrix)
+                installed = _setup_toolchains(action, step.get("with"), matrix, env)
                 if installed is not None:
                     toolchains, key = installed
                 continue
             script = step.get("run")
             if not isinstance(script, str) or _may_fail(step):
                 continue
-            env = {**job_env, **_env_block(step.get("env"), job_env)}
             folder = _folder(str(step.get("working-directory") or job_folder or "."))
             here = _on_condition(toolchains, key, step.get("if"))
             if toolchains and not here:
                 continue  # its `if:` leaves out every toolchain of the matrix: it never runs
-            for words in _commands(script):
+            for words in _commands(_resolved(script, env)):
                 assigned, command = _assignments(words, env)
                 if command[:1] == ["export"]:
                     env.update(_assignments(command[1:], env)[0])
+                    continue
+                if command[:1] == ["cd"]:
+                    folder = _cd(folder, command[1:])
                     continue
                 if command[:2] == ["rustup", "default"] or command[:3] == [
                     "rustup",
@@ -502,6 +547,16 @@ def _workflow_runs(source: str, workflow: Mapping[str, Any]) -> list[CargoRun]:
                 if run is not None:
                     runs.append(run)
     return runs
+
+
+def _cd(folder: str, args: Sequence[str]) -> str:
+    """Where the commands after the CI's `cd` run; "" (not known here) for the home folder, a
+    computed or absolute path, or one outside the repository."""
+
+    target = args[0] if args else ""
+    if not folder or not target or target.startswith(("-", "~")):
+        return ""
+    return _folder(posixpath.join(folder, target))
 
 
 def _may_fail(node: Mapping[str, Any]) -> bool:
@@ -528,7 +583,7 @@ def _text_runs(source: str, text: str) -> list[CargoRun]:
         found = _CARGO_LINE.search(line)
         if found is None:
             continue
-        for words in _commands(found.group("command").rstrip().rstrip("\"'`"))[:1]:
+        for words in _commands(found.group("command").rstrip().rstrip("\"'`")):
             assigned, command = _assignments(words, {})
             run = _cargo_run(command, assigned, (), ".", source)
             if run is not None:

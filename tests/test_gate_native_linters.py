@@ -450,6 +450,114 @@ def test_rustup_run_and_shell_keywords_do_not_hide_the_ci_s_commands(tmp_path: P
     assert _suite(tmp_path).environment == {"RUSTFLAGS": "-Dwarnings"}
 
 
+@pytest.mark.parametrize(
+    ("run", "command"),
+    [
+        (
+            "cargo clippy --all-targets ${{ matrix.features }} -- -D warnings",
+            "cargo clippy --all-targets -- -D warnings",
+        ),
+        (
+            "cargo clippy --target ${{ matrix.target }} --all-targets -- -D warnings",
+            "cargo clippy --all-targets -- -D warnings",
+        ),
+        (
+            'cargo clippy --features "${{ matrix.features }}" --workspace -- -D warnings',
+            "cargo clippy --workspace -- -D warnings",
+        ),
+        (
+            "cargo clippy -p $CRATE --all-targets -- -D warnings -W $EXTRA_LINT",
+            "cargo clippy --all-targets -- -D warnings",
+        ),
+        (
+            "cargo clippy --all-targets --message-format=json -- -D warnings | clippy-sarif",
+            "cargo clippy --all-targets -- -D warnings",
+        ),
+    ],
+    ids=["matrix-value", "option-value", "quoted-value", "shell-variables", "output-format"],
+)
+def test_an_argument_the_ci_computes_when_it_runs_is_left_out_with_its_option(
+    tmp_path: Path, run: str, command: str
+) -> None:
+    _ci(_rust(tmp_path), run)
+
+    assert _lint(tmp_path) == {"lint:rust": command}
+
+
+def test_an_env_value_the_ci_s_command_names_is_read_as_that_value(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\nenv:\n  FEATURES: --all-features\n  rust_clippy: '1.80'\n"
+        "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: dtolnay/rust-toolchain@master\n        with:\n"
+        "          toolchain: ${{ env.rust_clippy }}\n"
+        "      - run: cargo clippy ${{ env.FEATURES }} -- -D clippy::pedantic\n",
+    )
+
+    clippy = _clippy(tmp_path)
+
+    assert (clippy.command, clippy.toolchains) == (
+        "cargo clippy --all-features -- -D clippy::pedantic",
+        ("1.80",),
+    )
+
+
+def test_a_healthy_project_whose_ci_computes_clippy_s_arguments_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    strategy:\n"
+        "      matrix:\n        target: [x86_64-unknown-linux-gnu]\n    steps:\n"
+        "      - run: cargo clippy --target ${{ matrix.target }} --all-targets -- -D warnings\n"
+        "      - run: cargo test\n",
+    )
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: "" if all("$" not in w and "matrix" not in w for w in cmd) else "boom",
+    )
+
+    assert (code, payload["verdict"]["decision"]) == (0, "SHIP")
+
+
+def test_the_ci_s_cd_moves_the_commands_after_it_into_that_folder(tmp_path: Path) -> None:
+    _rust(tmp_path / "crate")
+    _workflow(
+        tmp_path,
+        "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  test:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - run: cd crate && cargo test\n",
+    )
+
+    [suite] = [s for s in repo_model.build_repo_model(tmp_path).test_suites]
+
+    assert (suite.working_directory, suite.environment) == ("crate", {"RUSTFLAGS": "-Dwarnings"})
+
+
+def test_every_cargo_command_on_a_line_of_another_ci_is_read(tmp_path: Path) -> None:
+    _rust(tmp_path)
+    (tmp_path / ".gitlab-ci.yml").write_text(
+        "test:\n  script:\n    - RUSTFLAGS=-Dwarnings cargo test && cargo clippy -- -D warnings\n",
+        encoding="utf-8",
+    )
+
+    assert _lint(tmp_path) == {"lint:rust": "cargo clippy -- -D warnings"}
+    assert _suite(tmp_path).environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
+def test_a_command_the_ci_runs_through_a_wrapper_is_still_read(tmp_path: Path) -> None:
+    _ci(
+        _rust(tmp_path),
+        "nix develop --command cargo clippy --all-targets -- -D warnings",
+        "timeout 600 env RUSTFLAGS=-Dwarnings cargo test",
+    )
+
+    assert _lint(tmp_path) == {"lint:rust": "cargo clippy --all-targets -- -D warnings"}
+    assert _suite(tmp_path).environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
 def test_the_strictest_of_the_ci_s_clippy_runs_is_the_one_run_here(tmp_path: Path) -> None:
     _workflow(
         _rust(tmp_path),
