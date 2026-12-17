@@ -413,14 +413,18 @@ class ToxInstall:
 _TOX_CONDITION = re.compile(r"^(?P<condition>[\w.,!-]+):\s+(?P<rest>\S.*)$")
 # tox's names for the environment's interpreter, as a command's first word.
 _TOX_PYTHON = {"{envpython}", "{env_python}", "{envbindir}/python", "{env_bin_dir}/python"}
+# tox drops everything from a `#` on (`ruff==0.5  # the linter`); `\#` is a literal `#`.
+_TOX_COMMENT = re.compile(r"\s*(?<!\\)#.*")
 
 
 def _tox_lines(text: str) -> list[str]:
-    """The lines of a tox.ini value, with `\\` continuations joined and comments left out."""
+    """The lines of a tox.ini value, with `\\` continuations joined and comments left out,
+    whole-line ones and the ones after a value, as tox reads them."""
 
     lines: list[str] = []
     pending = ""
     for raw in text.splitlines():
+        raw = _TOX_COMMENT.sub("", raw).replace("\\#", "#")
         line = f"{pending} {raw.strip()}".strip() if pending else raw.strip()
         pending = ""
         if line.endswith("\\"):

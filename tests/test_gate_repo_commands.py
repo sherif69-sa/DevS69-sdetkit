@@ -714,6 +714,24 @@ def test_a_tox_env_that_installs_the_tool_through_deps_or_extras_names_them(
     assert tool_setup_command(tmp_path, "ruff") == ruff
 
 
+def test_a_comment_after_a_tox_value_is_not_part_of_the_command(tmp_path: Path) -> None:
+    """tox drops what follows a ``#`` (unless it is written ``\\#``). Kept, the comment went
+    into the quoted requirement, and pip rejected the printed command."""
+
+    _files(
+        tmp_path,
+        {
+            "tox.ini": "[testenv:typing]\ndeps =\n    mypy==1.13.0  # the type checker\n"
+            "    types-requests # stubs\ncommands =\n    mypy src  # strict\n",
+            "pyproject.toml": '[project]\nname = "pkg"\n',
+        },
+    )
+
+    assert tool_setup_command(tmp_path, "mypy") == (
+        ".venv/bin/python -m pip install mypy==1.13.0 types-requests"
+    )
+
+
 @pytest.mark.parametrize(
     "files",
     [
