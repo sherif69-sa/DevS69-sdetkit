@@ -1328,6 +1328,38 @@ def test_reports_an_earlier_run_left_in_the_project_are_still_not_part_of_the_ch
     ]
 
 
+def test_a_cache_inside_the_project_keeps_one_runs_reports_out_of_the_next_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SDETKIT_CACHE_DIR can name a folder inside the checkout (a relative one is made absolute
+    # from where the command runs). The reports a run writes there are not the next run's
+    # change, as they are not in a chosen --out-dir inside it; nor are the ones an earlier
+    # version left in build/.
+    repo = _repo(tmp_path)
+    (repo / "src" / "calc" / "__init__.py").write_text(FIXED, encoding="utf-8")
+    _reports_left_in_the_project(repo)
+    cache = repo / ".sdetkit-cache"
+    cache.mkdir()
+    # A person's own file there is still part of the change: only the reports stay out.
+    (cache / "notes.txt").write_text("mine", encoding="utf-8")
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", ".sdetkit-cache")
+    run = ("verify", "change", "--working-tree", "--python", sys.executable, "--base-run", "none")
+    run += ("--no-coverage", "--format", "json")
+
+    first = run_cli(*run, cwd=repo)
+    second = run_cli(*run, cwd=repo)
+
+    # The first run's reports are in the project, where the next run finds them.
+    assert len(list(cache.rglob("change-verification.json"))) == 1
+    expected = [".sdetkit-cache/notes.txt", "src/calc/__init__.py"]
+    assert _changed_paths(first) == expected
+    assert _changed_paths(second) == expected
+    first_patch, second_patch = (
+        json.loads(result.stdout)["change"]["patch_sha256"] for result in (first, second)
+    )
+    assert second_patch == first_patch
+
+
 def _notes(result: subprocess.CompletedProcess[str]) -> list[str]:
     # No such commit: the run stops (NOT_RUN) once it has said where its reports go.
     assert result.returncode == 2

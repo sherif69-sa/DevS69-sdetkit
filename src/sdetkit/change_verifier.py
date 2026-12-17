@@ -275,11 +275,15 @@ def stale_report_note(out_dir: Path) -> str:
     )
 
 
-def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
+def working_tree_patch(
+    repo_root: Path, *, out_dir: Path | None = None, old_out_dirs: Sequence[Path] = ()
+) -> str:
     """The uncommitted change (staged, unstaged and untracked files) as a patch on HEAD.
 
     It is built in a throwaway index, so the repository's own index is never touched; files the
-    repository ignores stay out, as they would from a commit.
+    repository ignores stay out, as they would from a commit. So do the untracked reports inside
+    the repository in `out_dir`, this run's folder, and in `old_out_dirs`, where earlier runs
+    wrote theirs.
     """
 
     with tempfile.TemporaryDirectory(prefix="sdetkit-index-") as temp_dir:
@@ -289,9 +293,9 @@ def working_tree_patch(repo_root: Path, *, out_dir: Path | None = None) -> str:
         # than its blob, so it must convert it the same way.
         _git(repo_root, "read-tree", "HEAD", env=environment, repository_line_endings=True)
         _git(repo_root, "add", "-A", env=environment, repository_line_endings=True)
-        if out_dir is not None:
+        for folder in [*([] if out_dir is None else [out_dir]), *old_out_dirs]:
             try:
-                output = out_dir.resolve().relative_to(repo_root.resolve())
+                output = folder.resolve().relative_to(repo_root.resolve())
             except ValueError:
                 output = None
             if output is not None:
@@ -3656,14 +3660,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.github_annotations and args.format == "json":
         parser.error("--github-annotations prints to the output, which --format json holds")
     try:
+        old_out_dirs: tuple[Path, ...] = ()
         if args.out_dir:
-            out_dir = own_reports = Path(args.out_dir)
+            out_dir = Path(args.out_dir)
         else:
             # Hands off the project: with no folder chosen, the reports go to the user's cache.
             out_dir = _cache_out_dir(Path(args.repo_root))
             # What an earlier run left where they went before is not the change, and the
             # report there is not this run's.
-            own_reports = LEGACY_OUT_DIR
+            old_out_dirs = (LEGACY_OUT_DIR,)
             note = stale_report_note(out_dir)
             if note:
                 print(note, file=sys.stderr)
@@ -3673,7 +3678,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.working_tree:
             if args.base != "HEAD":
                 raise ChangeError("--working-tree verifies the uncommitted change against HEAD")
-            patch_text = working_tree_patch(Path(args.repo_root), out_dir=own_reports)
+            # Reports in the repository are not the change: this run's folder can be there too,
+            # chosen with --out-dir or a cache SDETKIT_CACHE_DIR puts there.
+            patch_text = working_tree_patch(
+                Path(args.repo_root), out_dir=out_dir, old_out_dirs=old_out_dirs
+            )
             if not patch_text.strip():
                 raise ChangeError("there is no uncommitted change to verify")
         base, head = args.base, args.head or ""

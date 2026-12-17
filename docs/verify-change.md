@@ -26,13 +26,14 @@ Run the same `--working-tree` command after editing your fix. Without `--out-dir
 the reports go to your user cache, outside the repository (see
 [What you get](#what-you-get)), so the next run sees only your change.
 
-With an `--out-dir` inside the repository, the same holds even when that folder is
-not in `.gitignore`: untracked evidence generated under the selected `--out-dir` is
-left out of the next patch. Tracked or staged files are still included, as are
-other untracked files. Nothing is removed from disk and the repository's index is
-not changed. Use a dedicated output folder, not the repository root. Reports from a
-different output folder are ordinary untracked files, so keep the same `--out-dir`
-or ignore old output folders yourself.
+With an `--out-dir` inside the repository, or a `SDETKIT_CACHE_DIR` that puts the
+cache there, the same holds even when that folder is not in `.gitignore`: untracked
+evidence generated in the run's reports folder is left out of the next patch.
+Tracked or staged files are still included, as are other untracked files. Nothing
+is removed from disk and the repository's index is not changed. Use a dedicated
+output folder, not the repository root. Reports from a different output folder are
+ordinary untracked files, so keep the same `--out-dir` or ignore old output folders
+yourself.
 
 Release 2.0.0 writes to `build/sdetkit/change-verification/` under the folder it runs
 from when there is no `--out-dir`. Later versions do not write there. A run with no
