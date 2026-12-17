@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import pytest
 
 from sdetkit import change_verifier, flake_hunter
+from sdetkit.state_dir import project_state_dir
 
 
 def test_create_and_run_replay_capsule(tmp_path: Path) -> None:
@@ -111,6 +113,66 @@ def test_replay_cli_formats_and_out(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert rc_text == 0
     captured = capsys.readouterr()
     assert "SDETKit Replay: verdict=PASSED" in captured.out
+
+
+# Capsules live in the project's folder in the user's cache (`sdetkit.state_dir`), never in the
+# project: one in `.sdetkit/capsules` made the next attack see a changed tree.
+
+
+def _failing_project(root: Path) -> Path:
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "test_sample.py").write_text(
+        "def test_fails():\n    assert False, 'still broken'\n", encoding="utf-8"
+    )
+    return root
+
+
+def test_a_capsule_is_written_to_the_projects_cache_folder(tmp_path: Path) -> None:
+    root = _failing_project(tmp_path / "app")
+
+    capsule = flake_hunter.create_replay_capsule(
+        root, node_id="tests/test_sample.py::test_fails", capsule_id="cap_cached"
+    )
+
+    assert capsule == project_state_dir(root) / "capsules" / "cap_cached.json"
+    assert not (root / ".sdetkit").exists()
+    data = json.loads(capsule.read_text(encoding="utf-8"))
+    assert data["replay_cmd"] == f"sdetkit experimental replay {shlex.quote(str(capsule))}"
+
+
+def test_replay_finds_a_capsule_by_its_name(tmp_path: Path) -> None:
+    root = _failing_project(tmp_path / "app")
+    flake_hunter.create_replay_capsule(
+        root, node_id="tests/test_sample.py::test_fails", capsule_id="cap_by_name"
+    )
+
+    for name in ("cap_by_name.json", "cap_by_name"):
+        report = flake_hunter.replay_capsule(name, root=root)
+        assert report["verdict"] == "REPRODUCED", report
+        assert "still broken" in report["output"]
+
+
+def test_replay_still_reads_a_capsule_from_its_old_place_in_the_project(tmp_path: Path) -> None:
+    root = _failing_project(tmp_path / "app")
+    old = root / ".sdetkit" / "capsules" / "cap_old.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "node_id": "tests/test_sample.py::test_fails",
+                "prng_seed": 7,
+                "chaos_profile": {},
+                "env_overrides": {"TZ": "UTC", "PYTHONHASHSEED": "7"},
+                "replay_cmd": "sdetkit experimental replay .sdetkit/capsules/cap_old.json",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    for given in (".sdetkit/capsules/cap_old.json", "cap_old.json", str(old)):
+        report = flake_hunter.replay_capsule(given, root=root)
+        assert report["verdict"] == "REPRODUCED", (given, report)
 
 
 def test_anti_cheating_tautological_assertion_genome() -> None:
