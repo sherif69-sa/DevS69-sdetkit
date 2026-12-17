@@ -2,8 +2,11 @@
 
 It adds no checks of its own (plan 2.2): it runs the scan and reads its findings. An error is a
 blocker, a warning major, and info-level findings (debug prints and the like) are one minor
-finding per rule, with a count, so hundreds of them do not bury the rest. By plan 3.3 a blocker
-fails the lane and a major finding makes it `review`.
+finding per rule, with a count, so hundreds of them do not bury the rest. Four warning rules are
+code smells, not risks a change ships, and are minor the same way (Q5): an empty `except`, a
+write to an absolute path, a path join with an input-like name and a high-entropy literal (the
+scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, an error).
+By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 """
 
 from __future__ import annotations
@@ -24,6 +27,15 @@ ONLINE_ENV = "SDETKIT_ONLINE"
 VERIFY = "python -m sdetkit security scan --history --fail-on high"
 _SEVERITY = {"error": "blocker", "critical": "blocker", "high": "blocker", "warn": "major",
              "medium": "major"}  # fmt: skip
+# Warning rules that point at a code smell, not at a risk: minor, one finding per rule (Q5).
+_SMELLS = frozenset(
+    {
+        "SEC_EMPTY_EXCEPT",
+        "SEC_POTENTIAL_UNSAFE_WRITE",
+        "SEC_POTENTIAL_PATH_TRAVERSAL",
+        "SEC_HIGH_ENTROPY_STRING",
+    }
+)
 _SECRET_FIX = "Remove the credential from the file, rotate it, and load it from a secret store."
 
 
@@ -48,7 +60,7 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     minor: dict[str, list[Mapping[str, Any]]] = {}
     for item in items:
         severity = _SEVERITY.get(str(item.get("severity")).lower())
-        if severity is None:
+        if severity is None or (severity == "major" and str(item.get("rule_id")) in _SMELLS):
             minor.setdefault(str(item.get("rule_id") or "info"), []).append(item)
             continue
         location = _location(item)
@@ -65,13 +77,15 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
         )
     for rule_id, group in sorted(minor.items()):
         first = group[0]
+        level = str(first.get("severity") or "info").lower()
+        noun = "finding" if len(group) == 1 else "findings"
         places = ", ".join(f"{i.get('path')}:{i.get('line')}" for i in group[:5])
         more = f" and {len(group) - 5} more" if len(group) > 5 else ""
         findings.append(
             lanes.build_finding(
                 severity="minor",
                 location=_location(first),
-                message=f"{len(group)} info-level findings: {first.get('message')}",
+                message=f"{len(group)} {level}-level {noun}: {first.get('message')}",
                 evidence=f"{places}{more}",
                 fix=_fix(first),
                 verify=VERIFY,

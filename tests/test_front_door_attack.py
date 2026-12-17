@@ -9,6 +9,8 @@ up, and the bugs the tests would not catch. Exit codes are `verify change`'s: 0 
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -284,3 +286,43 @@ def test_the_real_lanes_find_a_planted_failing_test(tmp_path: Path) -> None:
     tool_caches = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache")
     left = [line for line in status.splitlines() if not any(c in line for c in tool_caches)]
     assert left == ["?? tests/"]
+
+
+def test_a_healthy_project_whose_ci_only_runs_its_tests_reads_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Q5: click, google/uuid and commander read NO_SHIP. Their CI runs their tests and no
+    # linter or scanner doctor knows, some governance files are missing, the code has an empty
+    # `except` or two, and commander's package-lock.json holds an `integrity` hash per package.
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    root = tmp_path / "project"
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"dep").digest()).decode()
+    files = {
+        ".github/workflows/ci.yml": (
+            "on: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: python -m pytest -q\n"
+        ),
+        "LICENSE": "MIT\n",
+        "lib/tool.py": "def quiet(g):\n    try:\n        g()\n    except Exception:\n        pass\n",
+        "tests/test_tool.py": "def test_add():\n    assert 1 + 1 == 2\n",
+        "package-lock.json": (
+            '{\n  "packages": {\n    "node_modules/dep": {\n'
+            f'      "integrity": "{integrity}"\n    }}\n  }}\n}}\n'
+        ),
+    }
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+
+    rc, out = _attack(root, "--format", "json", "--lane", "repo_health", "--lane", "code_security")
+
+    payload = json.loads(out)
+    statuses = {item["lane"]: item["status"] for item in payload["lanes"]}
+    assert statuses == {"repo_health": "passed", "code_security": "passed"}, payload["reasons"]
+    assert payload["decision"] == "SHIP"
+    assert rc == 0
