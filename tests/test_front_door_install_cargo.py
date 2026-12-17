@@ -197,10 +197,11 @@ def test_an_unreachable_registry_is_not_run(
 
     record = _record(root)
 
-    assert record["status"] == "not_run"
+    cargo_said = Path(record["tool_runs"][0]["stderr"]).read_text(encoding="utf-8")[-3000:]
+    assert record["status"] == "not_run", cargo_said
     assert record["not_run_reason"] == (
         "cargo could not reach the registry to build the packaged crate."
-    )
+    ), cargo_said
 
 
 @needs_cargo
@@ -334,6 +335,33 @@ def test_the_files_a_packaged_build_could_not_find(
     output: str, expected: list[tuple[str, ...]]
 ) -> None:
     assert install_cargo.missing_files(output, "tidy-sum", "0.1.0") == expected
+
+
+@pytest.mark.parametrize(
+    "caused_by",
+    [
+        "  [7] Couldn't connect to server (Failed to connect to 127.0.0.1 port 9)",
+        "  [7] Could not connect to server (Failed to connect to 127.0.0.1 port 9)",
+        "  [6] Could not resolve hostname (Could not resolve host: index.crates.io)",
+        "  [5] Could not resolve proxy name (Could not resolve proxy: nowhere)",
+        "  [28] Timeout was reached (Connection timed out after 30001 milliseconds)",
+    ],
+)
+def test_a_network_error_in_any_libcurl_wording_is_not_run(caused_by: str) -> None:
+    output = (
+        "error: failed to prepare local package for uploading\n\nCaused by:\n"
+        f"  failed to get `itoa` as a dependency\n\nCaused by:\n{caused_by}\n"
+    )
+
+    assert install_cargo._why_not(output)[0] == (
+        "cargo could not reach the registry to build the packaged crate."
+    )
+
+
+def test_a_rustc_error_code_is_not_a_network_error() -> None:
+    output = "error[E0425]: cannot find value `N` in module `gen`\nerror: failed to verify package"
+
+    assert install_cargo._why_not(output)[0].startswith("`cargo package` fails")
 
 
 def test_cargo_lock_is_put_back_as_it_was(tmp_path: Path) -> None:

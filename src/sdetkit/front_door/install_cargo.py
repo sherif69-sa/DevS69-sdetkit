@@ -57,8 +57,13 @@ _NOT_PUBLISHED = re.compile(
 _OFFLINE = (
     "Couldn't resolve host",
     "Could not resolve host",
+    "Couldn't resolve proxy",
+    "Could not resolve proxy",
     "Couldn't connect to server",
+    "Could not connect to server",
+    "Failed to connect to",
     "Timeout was reached",
+    "download of config.json failed",
     "failed to download",
     "spurious network error",
     "Unable to update registry",
@@ -66,6 +71,9 @@ _OFFLINE = (
     "failed to query replaced source registry",
     "SSL connect error",
 )
+# A curl error in cargo's "Caused by" chain (`[7] Could not connect to server`): libcurl's
+# wording changes between versions, its numbered codes do not.
+_CURL_ERROR = re.compile(r"^\s*\[\d+\] \S", re.M)
 _PYTHON_BUILDERS = ("maturin", "setuptools_rust", "setuptools-rust")
 _LIMIT = 200_000
 
@@ -302,7 +310,7 @@ def _why_not(output: str) -> tuple[str, str]:
             f"Give `{dependency}` a version in Cargo.toml (or set `publish = false` if the crate "
             "is not published), then run the lane again.",
         )
-    if any(marker in output for marker in _OFFLINE):
+    if any(marker in output for marker in _OFFLINE) or _CURL_ERROR.search(output):
         return (
             "cargo could not reach the registry to build the packaged crate.",
             "Run it where cargo can reach the registry.",
