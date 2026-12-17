@@ -19,7 +19,13 @@ import pytest
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from tests.planted_matrix import DEFECTS as PYTHON
-from tests.planted_matrix import Defect, build
+from tests.planted_matrix import (
+    WHOLE_ATTACK_DEFECT,
+    Defect,
+    attack_release,
+    build,
+    whole_attack_problems,
+)
 from tests.planted_matrix_langs import MATRICES, Matrix
 
 
@@ -92,6 +98,46 @@ def test_the_clean_project_passes_every_lane_that_reads_the_language(
         if record["status"] == "not_run"
     }
     assert set(not_run) <= matrix.not_run_yet, not_run
+
+
+def _not_tested(report: dict[str, Any]) -> dict[str, Any]:
+    return {
+        record["lane"]: record.get("not_run_reason")
+        for record in report["lanes"]
+        if record["status"] == "not_run"
+    }
+
+
+@pytest.mark.parametrize("matrix", _CLEAN)
+def test_the_whole_front_door_never_refuses_the_clean_project_for_a_release(
+    matrix: Matrix, tmp_path: Path
+) -> None:
+    root = build(tmp_path / "clean", None, base=matrix.base)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert whole_attack_problems(report) == {}
+    not_tested = _not_tested(report)
+    assert set(not_tested) <= matrix.not_run_yet, not_tested
+    # SHIP when every lane ran; a lane that cannot read the language is NOT_RUN, never a pass.
+    expected = (2, "NOT_RUN") if not_tested else (0, "SHIP")
+    assert (rc, report["decision"]) == expected, (not_tested, report["reasons"])
+    assert report["profile"] == "release"
+
+
+@pytest.mark.parametrize("matrix", _CLEAN)
+def test_the_whole_front_door_refuses_a_planted_project_for_a_release(
+    matrix: Matrix, tmp_path: Path
+) -> None:
+    [defect] = [d for d in matrix.covered if d.id == WHOLE_ATTACK_DEFECT]
+    root = build(tmp_path / defect.id, defect, base=matrix.base)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert (rc, report["decision"]) == (2, "NO_SHIP"), report["reasons"]
+    problems = whole_attack_problems(report)
+    assert defect.lane in problems, problems
+    assert any(rule.startswith(defect.rule_prefix) for rule in problems[defect.lane]), problems
 
 
 @pytest.mark.parametrize("matrix", MATRICES, ids=[m.language for m in MATRICES])

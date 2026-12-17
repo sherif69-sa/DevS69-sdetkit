@@ -15,7 +15,7 @@ import pytest
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.front_door.shuffled import node_cannot_shuffle
-from tests.planted_matrix import build
+from tests.planted_matrix import WHOLE_ATTACK_DEFECT, attack_release, build, whole_attack_problems
 from tests.planted_matrix_js import DEFECTS, NOT_RUN_YET, base
 
 # The lanes that run the project's tests, or pack and install it, need node and npm (GitHub's
@@ -92,6 +92,40 @@ def test_the_clean_project_passes_every_lane_that_reads_javascript(tmp_path: Pat
         for record in records
         if record["lane"] in not_run
     }
+
+
+@needs_node
+def test_the_whole_front_door_never_refuses_the_clean_project_for_a_release(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path / "clean", None, base=base)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert whole_attack_problems(report) == {}
+    not_tested = {
+        record["lane"]: record.get("not_run_reason")
+        for record in report["lanes"]
+        if record["status"] == "not_run"
+    }
+    assert set(not_tested) <= NOT_RUN_YET, not_tested
+    # SHIP when every lane ran; a Node that cannot shuffle the tests is NOT_RUN, never a pass.
+    expected = (2, "NOT_RUN") if not_tested else (0, "SHIP")
+    assert (rc, report["decision"]) == expected, (not_tested, report["reasons"])
+    assert report["profile"] == "release"
+
+
+@needs_node
+def test_the_whole_front_door_refuses_a_planted_project_for_a_release(tmp_path: Path) -> None:
+    [defect] = [d for d in COVERED if d.id == WHOLE_ATTACK_DEFECT]
+    root = build(tmp_path / defect.id, defect, base=base)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert (rc, report["decision"]) == (2, "NO_SHIP"), report["reasons"]
+    problems = whole_attack_problems(report)
+    assert defect.lane in problems, problems
+    assert any(rule.startswith(defect.rule_prefix) for rule in problems[defect.lane]), problems
 
 
 def test_the_catch_rate_does_not_go_down_and_every_gap_is_named() -> None:

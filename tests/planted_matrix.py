@@ -12,10 +12,12 @@ would report.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _GIT = ["git", "-c", "user.email=planted@example.com", "-c", "user.name=planted"]
 # No [project] table: the project needs no install, so `gate fast` runs its tests directly.
@@ -215,6 +217,34 @@ DEFECTS: tuple[Defect, ...] = (
         rule_prefix="install.import_fails",
     ),
 )  # fmt: skip
+
+
+# The planted problem each language's whole front door run is given: a key with a known
+# shape in a file. Code security must name it, whatever the other lanes say of it.
+WHOLE_ATTACK_DEFECT = "secret_in_a_file"
+
+
+def attack_release(root: Path, out: Path) -> tuple[int, dict[str, Any]]:
+    """`sdetkit attack --profile release` on the project at ``root``: its exit code and its
+    report. The lane-by-lane cases prove each lane; this proves the one verdict a person reads."""
+
+    from sdetkit.front_door import attack
+
+    rc = attack.main(
+        ["--root", str(root), "--profile", "release", "--format", "json", "--out", str(out)]
+    )
+    report: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
+    return rc, report
+
+
+def whole_attack_problems(report: dict[str, Any]) -> dict[str, Any]:
+    """The lanes of a whole run that found something, with their rules: empty on a clean project."""
+
+    return {
+        record["lane"]: [finding["rule_id"] for finding in record["findings"]]
+        for record in report["lanes"]
+        if record["status"] not in ("passed", "not_run")
+    }
 
 
 def build(root: Path, defect: Defect | None, *, base: Callable[[Path], None] | None = None) -> Path:
