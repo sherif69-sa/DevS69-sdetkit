@@ -534,9 +534,11 @@ def run_polyglot_matrix(
 def _key_scan_findings(root: Path) -> list[dict[str, Any]]:
     from sdetkit.gates.security_gate import scan_repo
 
+    # A private key under a test directory is a test fixture (info level), not a committed key.
     return [
         {"path": hit.path, "line": hit.line, "rule_id": hit.rule_id, "message": hit.message}
         for hit in scan_repo(root, secrets_only=True)
+        if hit.severity != "info"
     ]
 
 

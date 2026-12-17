@@ -6,10 +6,12 @@ import difflib
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -187,6 +189,12 @@ RULES: dict[str, RuleMeta] = {
         "Secret in git history",
         "A credential was committed and is still in the history every clone has.",
     ),
+    "SEC_TEST_FIXTURE_KEY": RuleMeta(
+        "SEC_TEST_FIXTURE_KEY",
+        "info",
+        "Private key in a test directory",
+        "A private key under a test directory is read as a test fixture: listed, not counted.",
+    ),
     "SEC_HIGH_ENTROPY_STRING": RuleMeta(
         "SEC_HIGH_ENTROPY_STRING",
         "warn",
@@ -302,21 +310,150 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 # alone; the name-based patterns above (`password = ...`) match ordinary code and docs.
 EXACT_SECRET_MESSAGES = frozenset(shape.message for shape in CREDENTIAL_SHAPES)
 
+# Directories that hold a project's tests. TLS and signing tests need a private key, and
+# projects commit a throwaway one for them: requests keeps four under `tests/certs/`. A private
+# key in a test directory is read as a test fixture, SEC_TEST_FIXTURE_KEY at info level: listed,
+# not counted. Every other credential is counted wherever it is: a token in a test is as live as
+# one anywhere else.
+#
+# Go's `testdata/`, Jest's `__tests__/` and `__fixtures__/`, and `test_data/` or `test-data/`
+# mean tests wherever they are.
+TEST_DATA_DIRECTORIES = frozenset(
+    {"testdata", "test_data", "test-data", "__tests__", "__fixtures__"}
+)
+# `tests/` (Python, Rust), `test/` (JavaScript, Java's `src/test/`) and `spec/` (Ruby) also name
+# other things: the `test` environment of a deployment (deploy/test/, k8s/overlays/test/,
+# inventories/test/), whose keys are live. A directory with one of these names holds tests when
+# it holds code, a file with one of CODE_SUFFIXES at any depth; an environment's holds
+# configuration and keys.
+TEST_CODE_DIRECTORIES = frozenset({"test", "tests", "spec", "specs"})
+TEST_DIRECTORIES = TEST_DATA_DIRECTORIES | TEST_CODE_DIRECTORIES
+CODE_SUFFIXES = frozenset(
+    {
+        ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".go", ".rs",
+        ".java", ".kt", ".kts", ".scala", ".groovy", ".rb", ".cs", ".fs", ".php", ".swift",
+        ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".ex", ".exs", ".erl", ".clj", ".dart", ".lua",
+        ".jl", ".r", ".pl",
+    }
+)  # fmt: skip
+_NOT_CODE_DIRECTORIES = frozenset(
+    {".git", "node_modules", "target", ".venv", "venv", "__pycache__", "dist", "build", ".tox"}
+)
+_CODE_WALK_LIMIT = 20_000
+_PRIVATE_KEY = next(shape for shape in CREDENTIAL_SHAPES if shape.label == "private_key_header")
+# Rules a scan lists and nothing counts: no exit code, budget or policy count reads them.
+NOT_COUNTED_RULES = frozenset({"SEC_TEST_FIXTURE_KEY"})
+TEST_FIXTURE_KEY_MESSAGE = "Private key in a test directory, read as a test fixture"
+TEST_FIXTURE_KEY_FIX = (
+    "Nothing, if the tests made it for themselves. If it signs or serves anything outside the "
+    "tests, remove it from the repository and replace it."
+)
 
-def exact_secrets(rel_path: str, text: str) -> list[Finding]:
+
+def _holds_code(directory: Path) -> bool:
+    """Whether a directory holds a file with one of CODE_SUFFIXES, at any depth."""
+
+    seen = 0
+    for _here, folders, files in os.walk(directory):
+        folders[:] = [name for name in folders if name not in _NOT_CODE_DIRECTORIES]
+        for name in files:
+            if os.path.splitext(name)[1].lower() in CODE_SUFFIXES:
+                return True
+            seen += 1
+            if seen > _CODE_WALK_LIMIT:
+                return False
+    return False
+
+
+class TestDirectories:
+    """Which paths of one repository sit under a directory that holds tests, each directory read
+    once: one of TEST_DATA_DIRECTORIES above the file, or one of TEST_CODE_DIRECTORIES that holds
+    code. Names match whatever their case; the file's own name does not count (`tests.pem` at
+    the root is not in a test directory). Without the repository's root, the directories cannot
+    be read, and only TEST_DATA_DIRECTORIES count."""
+
+    __test__ = False  # a reader of test directories, not a pytest test class
+
+    def __init__(self, root: Path | None) -> None:
+        self.root = root
+        self._holds: dict[str, bool] = {}
+
+    def __call__(self, rel_path: str) -> bool:
+        parts = rel_path.split("/")[:-1]
+        for depth, part in enumerate(parts, start=1):
+            name = part.lower()
+            if name in TEST_DATA_DIRECTORIES:
+                return True
+            if name in TEST_CODE_DIRECTORIES and self.root is not None:
+                directory = "/".join(parts[:depth])
+                if directory not in self._holds:
+                    self._holds[directory] = _holds_code(self.root / directory)
+                if self._holds[directory]:
+                    return True
+        return False
+
+
+def in_test_directory(rel_path: str, root: Path | None = None) -> bool:
+    """Whether a repository path (`/`-separated) sits under a directory that holds tests (see
+    TestDirectories)."""
+
+    return TestDirectories(root)(rel_path)
+
+
+def _is_fixture_key(rel_path: str, message: str, tests: Callable[[str], bool]) -> bool:
+    return message == _PRIVATE_KEY.message and tests(rel_path)
+
+
+def fixture_keys(
+    rel_path: str, text: str, tests: Callable[[str], bool] | None = None
+) -> list[Finding]:
+    """The private keys in one file under a test directory, as SEC_TEST_FIXTURE_KEY findings at
+    info level. The credential scans (`exact_secrets`, the history scan) leave these keys out."""
+
+    if not (tests or TestDirectories(None))(rel_path):
+        return []
+    return [
+        Finding(
+            rule_id="SEC_TEST_FIXTURE_KEY",
+            severity=RULES["SEC_TEST_FIXTURE_KEY"].severity,
+            path=rel_path,
+            line=i,
+            column=0,
+            message=TEST_FIXTURE_KEY_MESSAGE,
+            suggestion=TEST_FIXTURE_KEY_FIX,
+        )
+        for i, line in enumerate(text.splitlines(), start=1)
+        if _PRIVATE_KEY.pattern.search(line)
+    ]
+
+
+def fixture_keys_note(paths: Sequence[str]) -> str:
+    """One line for the test fixture keys a scan left out of its count: the files that hold
+    them, three named and the rest counted."""
+
+    files = sorted(set(paths))
+    named = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+    return f"not counted, as test fixtures: the private keys in {named}"
+
+
+def exact_secrets(rel_path: str, text: str, root: Path | None = None) -> list[Finding]:
     """The credentials with a fixed shape (AWS keys, GitHub tokens, private keys) in one file's
-    text, as `security scan --secrets-only` reads them."""
+    text, as `security scan --secrets-only` reads them, less the private keys in a test
+    directory of the repository at `root` (see TestDirectories)."""
 
-    return _exact_secrets(rel_path, text)
+    return _exact_secrets(rel_path, text, TestDirectories(root))
 
 
-def _exact_secrets(rel_path: str, text: str) -> list[Finding]:
+def _exact_secrets(
+    rel_path: str, text: str, tests: Callable[[str], bool] | None = None
+) -> list[Finding]:
+    tests = tests or TestDirectories(None)
     findings: list[Finding] = []
     for i, line in enumerate(text.splitlines(), start=1):
         for rule_id, pattern, msg in SECRET_PATTERNS:
             if msg not in EXACT_SECRET_MESSAGES or not pattern.search(line):
                 continue
-            if _is_test_fixture_secret(rel_path, line):
+            if _is_test_fixture_secret(rel_path, line) or _is_fixture_key(rel_path, msg, tests):
                 continue
             findings.append(
                 Finding(
@@ -905,6 +1042,7 @@ def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[
     git = shutil.which("git")
     if git is None or not (root / ".git").exists():
         return []
+    tests = TestDirectories(root)
     command = [git, "-c", "core.quotepath=off", "log", "--all", "--no-color", "--no-ext-diff",
                "--no-renames", "--unified=0", "-p", "--format=commit:%H"]  # fmt: skip
     found: dict[tuple[str, str, str], tuple[str, int]] = {}
@@ -924,7 +1062,7 @@ def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[
             elif text.startswith("+") and path:
                 added = text[1:]
                 if _HISTORY_PREFILTER.search(added):
-                    for finding in _exact_secrets(path, added):
+                    for finding in _exact_secrets(path, added, tests):
                         # Newest first: the last commit seen is the one that added the line.
                         found[(path, added.strip(), finding.message)] = (commit, line_no)
                 line_no += 1
@@ -1125,20 +1263,24 @@ def _scan_shell_calls(rel_path: str, source: str, suffix: str) -> list[Finding]:
 
 
 def _is_test_fixture_secret(rel_path: str, line: str) -> bool:
+    # The two words sdetkit's own tests mark a planted credential with. (The set also held
+    # "dummy" and "example", which never matched: they were compared with the upper-cased line.)
     if not rel_path.startswith("tests/"):
         return False
-    marker_tokens = {"TOPSECRET", "SHOULD_NOT_LEAK", "dummy", "example"}
     upper_line = line.upper()
-    return any(token in upper_line for token in marker_tokens)
+    return any(token in upper_line for token in ("TOPSECRET", "SHOULD_NOT_LEAK"))
 
 
-def _scan_text_patterns(rel_path: str, text: str) -> list[Finding]:
+def _scan_text_patterns(
+    rel_path: str, text: str, tests: Callable[[str], bool] | None = None
+) -> list[Finding]:
+    tests = tests or TestDirectories(None)
     findings: list[Finding] = []
     lines = text.splitlines()
     for i, line in enumerate(lines, start=1):
         for rule_id, pattern, msg in SECRET_PATTERNS:
             if pattern.search(line):
-                if _is_test_fixture_secret(rel_path, line):
+                if _is_test_fixture_secret(rel_path, line) or _is_fixture_key(rel_path, msg, tests):
                     continue
                 findings.append(
                     Finding(
@@ -1202,6 +1344,7 @@ def scan_repo(
     """
 
     allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
+    tests = TestDirectories(root)
     findings: list[Finding] = []
     for file_path in _iter_files(root):
         rel = file_path.relative_to(root).as_posix()
@@ -1229,9 +1372,11 @@ def scan_repo(
         # Fixed-shape credentials are read in every text file; the name-based guesses and
         # the quoted-token heuristic only in the file types they were written for.
         if secrets_only or not _should_scan_file(file_path):
-            file_findings.extend(_exact_secrets(rel, text))
+            file_findings.extend(_exact_secrets(rel, text, tests))
         else:
-            file_findings.extend(_scan_text_patterns(rel, text))
+            file_findings.extend(_scan_text_patterns(rel, text, tests))
+        # The private keys the credential scans leave out as test fixtures, listed at info.
+        file_findings.extend(fixture_keys(rel, text, tests))
 
         for finding in file_findings:
             with_fp = Finding(
@@ -1246,6 +1391,10 @@ def scan_repo(
                 continue
             if _repo_allowed(allow_entries, with_fp):
                 continue
+            if with_fp.rule_id == "SEC_TEST_FIXTURE_KEY":
+                before = _as_reported_before(with_fp, root)
+                if _inline_allowed(lines, before) or _repo_allowed(allow_entries, before):
+                    continue
             file_line = lines[with_fp.line - 1] if 0 < with_fp.line <= len(lines) else ""
             if with_fp.rule_id == "SEC_WEAK_HASH" and INLINE_ALLOW_PREFIX in file_line:
                 continue
@@ -1253,6 +1402,24 @@ def scan_repo(
 
     findings.sort(key=lambda x: (x.path, x.line, x.column, x.rule_id, x.message))
     return findings
+
+
+def _as_reported_before(finding: Finding, root: Path) -> Finding:
+    """A test fixture key as the scan reported it before it read test fixtures apart, a
+    SEC_SECRET_PATTERN error: an allow comment or allowlist entry made for that still covers
+    it."""
+
+    return Finding(
+        **{
+            **asdict(finding),
+            "rule_id": "SEC_SECRET_PATTERN",
+            "severity": RULES["SEC_SECRET_PATTERN"].severity,
+            "message": _PRIVATE_KEY.message,
+            "fingerprint": _fingerprint(
+                "SEC_SECRET_PATTERN", finding.path, finding.line, _PRIVATE_KEY.message, root=root
+            ),
+        }
+    )
 
 
 def _scan_dependency_vulns_offline(root: Path) -> list[Finding]:
@@ -1389,6 +1556,9 @@ def _to_json_payload(
     return payload
 
 
+_SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
+
+
 def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
     counts = {"info": 0, "warn": 0, "error": 0}
     for f in findings:
@@ -1398,7 +1568,8 @@ def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
         f"sbom components: {sbom_components}",
         "top findings:",
     ]
-    for item in findings[:15]:
+    # The counted ones first: fifteen test fixture keys must not hide the key that failed.
+    for item in sorted(findings, key=lambda f: _SEVERITY_ORDER.get(f.severity, 3))[:15]:
         lines.append(f"- [{item.severity}] {item.rule_id} {item.path}:{item.line} {item.message}")
     if not findings:
         lines.append("- none")
