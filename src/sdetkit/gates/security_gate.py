@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -1029,43 +1030,180 @@ HISTORY_FIX = (
 _HISTORY_PREFILTER = re.compile(r"AKIA|gh[pousr]_|github_pat_|PRIVATE KEY|(?i:aws)")
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
+# What the history scan read (`HistoryRead.status`).
+HISTORY_READ = "read"
+HISTORY_NOT_READ = "not_read"
+HISTORY_NO_REPOSITORY = "no_repository"
+UNSHALLOW = "git fetch --unshallow"
+_INSTALL_GIT = "Install git, or put it on PATH: https://git-scm.com/downloads"
+_FIX_GIT = "Fix what git reports, then run the scan again."
+# git names the command that fixes some failures on a line of its own, such as
+# `git config --global --add safe.directory <path>` for a repository another user owns.
+_GIT_ADVICE = re.compile(r"git [a-z]")
+_SAFE_DIRECTORY = "git config --global --add safe.directory "
 
-def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[Finding]:
-    """Fixed-shape credentials that a commit added and the working tree no longer holds.
+
+@dataclass(frozen=True)
+class HistoryRead:
+    """What the history scan read of the git history, and, when not all of it, why not.
+
+    ``status`` is `read` (every commit), `not_read` (none, or only the commits a shallow clone
+    holds) or `no_repository` (no git repository at the root: there is no history to read).
+    """
+
+    status: str
+    commits: int = 0
+    """The commits read."""
+    reason: str | None = None
+    evidence: str | None = None
+    command: str | None = None
+    """The git command whose answer, or failure, is the evidence."""
+    setup_command: str | None = None
+    """What makes the whole history readable."""
+
+
+def _as_typed(command: Sequence[str]) -> str:
+    """A git command as a person types it: `git`, not the path where it was found."""
+
+    return " ".join(["git", *command[1:]])
+
+
+def _commits(count: int) -> str:
+    return f"{count} commit" if count == 1 else f"{count} commits"
+
+
+def _git_failed(
+    command: Sequence[str], rc: int | None, stderr: str, commits: int = 0
+) -> HistoryRead:
+    """The history was not read because a git command failed: git's own words, from its first
+    `fatal:` or `error:` line, and the command git names to fix it, or the generic fix."""
+
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    first = next((i for i, line in enumerate(lines) if line.startswith(("fatal:", "error:"))), 0)
+    said = lines[first:] or [f"git exited {rc} without a message"]
+    advice = next((line for line in lines if _GIT_ADVICE.match(line)), _FIX_GIT)
+    folder = advice.removeprefix(_SAFE_DIRECTORY)
+    if folder != advice and any(char.isspace() for char in folder):
+        advice = f'{_SAFE_DIRECTORY}"{folder}"'  # git prints the folder unquoted
+    exited = "could not run" if rc is None else f"exited {rc}"
+    return HistoryRead(
+        HISTORY_NOT_READ,
+        commits=commits,
+        reason=f"history not read: {said[0]}",
+        evidence=f"{_as_typed(command)} {exited}: {' '.join(said)}"[:1000],
+        command=_as_typed(command),
+        setup_command=advice,
+    )
+
+
+def _is_shallow(git: str, root: Path) -> bool | HistoryRead:
+    """Whether the clone at ``root`` is shallow, or why git could not say."""
+
+    question = [git, "rev-parse", "--is-shallow-repository"]
+    try:
+        answer = subprocess.run(question, cwd=root, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=120, check=False)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return _git_failed(question, None, str(exc))
+    if answer.returncode != 0:
+        return _git_failed(question, answer.returncode, answer.stderr)
+    said = answer.stdout.strip()
+    if said not in ("true", "false"):
+        return HistoryRead(
+            HISTORY_NOT_READ,
+            reason="history not read: git could not say whether this is a shallow clone",
+            evidence=f"{_as_typed(question)} printed {said!r}, not true or false: git 2.15 "
+            "and later answer it",
+            command=_as_typed(question),
+            setup_command=_INSTALL_GIT,
+        )
+    return said == "true"
+
+
+def scan_git_history(
+    root: Path, *, allowlist_path: Path | None = None
+) -> tuple[list[Finding], HistoryRead]:
+    """Fixed-shape credentials that a commit added and the working tree no longer holds, and
+    what the scan read of the history.
 
     Deleting a committed key does not remove it: every clone keeps the commit. Each credential
     is reported once, at the commit that added it, by path and line in that commit; the secret
-    itself is never printed. A credential still in the file is left to the file scan. Without
-    git, or outside a repository, there is no history to read and nothing is reported.
+    itself is never printed. A credential still in the file is left to the file scan.
+
+    The history reads `read` only when git read every commit. A shallow clone (actions/checkout
+    fetches one commit by default) has its commits read, and reads `not_read`, with
+    `git fetch --unshallow` to read the rest. So does a repository with no git to read it, and
+    every git failure (a repository git refuses to read, a partial clone that cannot fetch what
+    it lacks), with git's message: an unread history is never "no secrets in history". Outside
+    a repository there is no history to read (`no_repository`).
     """
 
+    if not (root / ".git").exists():
+        return [], HistoryRead(
+            HISTORY_NO_REPOSITORY,
+            reason="no git repository at the root: there is no history to read",
+        )
     git = shutil.which("git")
-    if git is None or not (root / ".git").exists():
-        return []
+    if git is None:
+        return [], HistoryRead(
+            HISTORY_NOT_READ,
+            reason="history not read: git was not found on PATH",
+            evidence="the project is a git repository (it has a .git), and no git is on PATH",
+            command="git",
+            setup_command=_INSTALL_GIT,
+        )
+    shallow = _is_shallow(git, root)
+    if isinstance(shallow, HistoryRead):
+        return [], shallow
     tests = TestDirectories(root)
     command = [git, "-c", "core.quotepath=off", "log", "--all", "--no-color", "--no-ext-diff",
                "--no-renames", "--unified=0", "-p", "--format=commit:%H"]  # fmt: skip
     found: dict[tuple[str, str, str], tuple[str, int]] = {}
-    commit, path, line_no = "", "", 0
-    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as proc:  # fmt: skip
-        assert proc.stdout is not None
-        for raw in proc.stdout:
-            text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-            if text.startswith("commit:"):
-                commit, path = text[7:], ""
-            elif text.startswith("+++ "):
-                path = text[6:] if text.startswith("+++ b/") else ""
-            elif text.startswith("@@"):
-                match = _HUNK.match(text)
-                line_no = int(match.group(1)) if match else 0
-            elif text.startswith("+") and path:
-                added = text[1:]
-                if _HISTORY_PREFILTER.search(added):
-                    for finding in _exact_secrets(path, added, tests):
-                        # Newest first: the last commit seen is the one that added the line.
-                        found[(path, added.strip(), finding.message)] = (commit, line_no)
-                line_no += 1
+    commit, path, line_no, commits = "", "", 0, 0
+    # git's messages go to a file: a pipe nobody reads while the history streams could fill up
+    # and stop git.
+    with tempfile.TemporaryFile() as messages:
+        try:
+            with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
+                                  stderr=messages) as proc:  # fmt: skip
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if text.startswith("commit:"):
+                        commit, path = text[7:], ""
+                        commits += 1
+                    elif text.startswith("+++ "):
+                        path = text[6:] if text.startswith("+++ b/") else ""
+                    elif text.startswith("@@"):
+                        match = _HUNK.match(text)
+                        line_no = int(match.group(1)) if match else 0
+                    elif text.startswith("+") and path:
+                        added = text[1:]
+                        if _HISTORY_PREFILTER.search(added):
+                            for finding in _exact_secrets(path, added, tests):
+                                # Newest first: the last commit seen is the one that added it.
+                                found[(path, added.strip(), finding.message)] = (commit, line_no)
+                        line_no += 1
+        except OSError as exc:
+            return [], _git_failed(command, None, str(exc))
+        messages.seek(0)
+        stderr = messages.read().decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        # What git printed before it failed is still history: its keys are reported below.
+        history = _git_failed(command, proc.returncode, stderr, commits)
+    elif shallow:
+        question = _as_typed([git, "rev-parse", "--is-shallow-repository"])
+        history = HistoryRead(
+            HISTORY_NOT_READ,
+            commits=commits,
+            reason="history not read: shallow clone",
+            evidence=f"{question} printed true: the scan read the {_commits(commits)} this "
+            "clone holds, not the commits before them",
+            command=question,
+            setup_command=UNSHALLOW,
+        )
+    else:
+        history = HistoryRead(HISTORY_READ, commits=commits)
     allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
     findings: list[Finding] = []
     for (rel, added, message), (sha, line) in sorted(found.items()):
@@ -1092,7 +1230,7 @@ def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[
         )
         if not _repo_allowed(allow_entries, finding):
             findings.append(finding)
-    return findings
+    return findings, history
 
 
 # --- JavaScript and TypeScript code -------------------------------------------------------
@@ -1539,6 +1677,7 @@ def _to_json_payload(
     *,
     new_only: list[Finding] | None = None,
     sbom: dict[str, Any] | None = None,
+    history: HistoryRead | None = None,
 ) -> dict[str, Any]:
     counts = {"info": 0, "warn": 0, "error": 0}
     for f in findings:
@@ -1553,19 +1692,32 @@ def _to_json_payload(
     }
     if sbom is not None:
         payload["sbom"] = sbom
+    if history is not None:
+        payload["history"] = asdict(history)
     return payload
 
 
 _SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
 
 
-def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
+def _history_lines(history: HistoryRead) -> list[str]:
+    if history.status == HISTORY_READ:
+        return [f"history: read {_commits(history.commits)}"]
+    if history.status == HISTORY_NO_REPOSITORY:
+        return [f"history: {history.reason}"]
+    return [str(history.reason), f"  to read it: {history.setup_command}"]
+
+
+def _to_text(
+    findings: list[Finding], *, sbom_components: int = 0, history: HistoryRead | None = None
+) -> str:
     counts = {"info": 0, "warn": 0, "error": 0}
     for f in findings:
         counts[f.severity] += 1
     lines = [
         f"security scan: total={len(findings)} error={counts['error']} warn={counts['warn']} info={counts['info']}",
         f"sbom components: {sbom_components}",
+        *(_history_lines(history) if history is not None else []),
         "top findings:",
     ]
     # The counted ones first: fifteen test fixture keys must not hide the key that failed.
@@ -1576,7 +1728,7 @@ def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _to_sarif(findings: list[Finding]) -> dict[str, Any]:
+def _to_sarif(findings: list[Finding], *, history: HistoryRead | None = None) -> dict[str, Any]:
     rules = []
     for rid in sorted({f.rule_id for f in findings}):
         meta = RULES[rid]
@@ -1612,15 +1764,24 @@ def _to_sarif(findings: list[Finding]) -> dict[str, Any]:
                 ],
             }
         )
+    run: dict[str, Any] = {
+        "tool": {"driver": {"name": "sdetkit-security-gate", "rules": rules}},
+        "results": results,
+    }
+    if history is not None and history.status == HISTORY_NOT_READ:
+        # The scan ran, but part of what it covers did not: code scanning shows it on the
+        # tool's status page.
+        note = f"{history.reason}. To read it: {history.setup_command}"
+        run["invocations"] = [
+            {
+                "executionSuccessful": True,
+                "toolExecutionNotifications": [{"level": "warning", "message": {"text": note}}],
+            }
+        ]
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {"driver": {"name": "sdetkit-security-gate", "rules": rules}},
-                "results": results,
-            }
-        ],
+        "runs": [run],
     }
 
 
@@ -1813,15 +1974,16 @@ def _render(
     new_only: list[Finding] | None = None,
     sbom: dict[str, Any] | None = None,
     include_info: bool = True,
+    history: HistoryRead | None = None,
 ) -> str:
     if fmt == "text":
         target = findings if new_only is None else new_only
         components = len(sbom.get("components", [])) if isinstance(sbom, dict) else 0
-        return _to_text(target, sbom_components=components)
+        return _to_text(target, sbom_components=components, history=history)
     if fmt == "json":
         return (
             json.dumps(
-                _to_json_payload(findings, new_only=new_only, sbom=sbom),
+                _to_json_payload(findings, new_only=new_only, sbom=sbom, history=history),
                 ensure_ascii=True,
                 sort_keys=True,
                 indent=2,
@@ -1832,7 +1994,8 @@ def _render(
         target = findings if new_only is None else new_only
         if not include_info:
             target = [item for item in target if item.severity != "info"]
-        return json.dumps(_to_sarif(target), ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+        sarif = _to_sarif(target, history=history)
+        return json.dumps(sarif, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
     raise SecurityScanError(f"unsupported format: {fmt}")
 
 
@@ -2017,7 +2180,9 @@ def main(argv: list[str] | None = None) -> int:
         "--history",
         action="store_true",
         help="Also read the git history for fixed-shape credentials that a commit added and "
-        "the files no longer hold: a deleted key is still in every clone.",
+        "the files no longer hold: a deleted key is still in every clone. The report says what "
+        "it read: on a shallow clone, or when git fails, 'history not read' with the reason "
+        "and the command that fixes it.",
     )
     scan.add_argument(
         "--include-info",
@@ -2168,8 +2333,10 @@ def main(argv: list[str] | None = None) -> int:
                 online=bool(getattr(ns, "online", False)),
                 sbom_output=sbom_output,
             )
+        history: HistoryRead | None = None
         if getattr(ns, "history", False):
-            findings = [*findings, *scan_git_history(root, allowlist_path=allowlist)]
+            in_history, history = scan_git_history(root, allowlist_path=allowlist)
+            findings = [*findings, *in_history]
 
         if ns.cmd == "check":
             baseline_path = Path(ns.baseline)
@@ -2236,7 +2403,9 @@ def main(argv: list[str] | None = None) -> int:
             _write_output(rendered, ns.output)
             return 0
 
-        rendered = _render(findings, ns.format, sbom=sbom, include_info=ns.include_info)
+        rendered = _render(
+            findings, ns.format, sbom=sbom, include_info=ns.include_info, history=history
+        )
         _write_output(rendered, ns.output)
         return 1 if _severity_trips(findings, ns.fail_on) else 0
     except SecurityScanError as exc:
