@@ -251,15 +251,73 @@ def test_without_shuffling_the_order_dependent_test_passes(tmp_path: Path) -> No
 
 
 def test_a_run_that_times_out_is_neither_a_pass_nor_a_failure(tmp_path: Path) -> None:
-    # Before, a timeout counted as a failure: a slow suite read as flaky or broken.
+    # Before, a timeout counted as a failure: a slow suite read as flaky or broken. Run 1, as
+    # collected, is what every other order is compared with: when it does not finish, the hunt
+    # stops there instead of waiting out every other run too.
     test_file = tmp_path / "test_slow.py"
     test_file.write_text(
         "import time\n\n\ndef test_slow():\n    time.sleep(30)\n", encoding="utf-8"
     )
 
-    result = flake_hunter.hunt_flakes(root=tmp_path, target=test_file, runs=2, timeout=1)
+    result = flake_hunter.hunt_flakes(root=tmp_path, target=test_file, runs=3, timeout=1)
 
     assert result["verdict"] == "not_run"
-    assert result["timed_out_runs"] == 2
-    assert result["reason"] == "no run finished: 2 timed out after 1 s each"
+    assert [run["run"] for run in result["runs"]] == [1]
+    assert result["runs"][0]["timed_out"] is True
+    assert result["timed_out_runs"] == 1
+    assert result["reason"].startswith("run 1 (as collected) did not finish within 1 s")
     assert result["failures"] == []
+
+
+# Waits for an event only the other test sets: as collected it finishes at once; reversed, the
+# waiting test runs first and blocks until the run is stopped.
+_HANGS_REVERSED = (
+    "import threading\n\nREADY = threading.Event()\n\n\n"
+    "def test_sets_up():\n    READY.set()\n\n\n"
+    "def test_waits_for_it():\n    assert READY.wait(timeout=300)\n"
+)
+# Run 1 must finish well inside it, on a slow machine too; the reversed run waits it out.
+_HANG_TIMEOUT = 10
+
+
+def test_a_suite_that_hangs_in_another_order_is_a_finding_never_deterministic(
+    tmp_path: Path,
+) -> None:
+    # Before, the reversed run that did not finish was "not counted" and the hunt read
+    # deterministic, ok, exit 0.
+    test_file = tmp_path / "test_wait.py"
+    test_file.write_text(_HANGS_REVERSED, encoding="utf-8")
+
+    result = flake_hunter.hunt_flakes(
+        root=tmp_path, target=test_file, runs=2, timeout=_HANG_TIMEOUT
+    )
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert (result["ok"], result["flaky_tests"], result["flake_rate"]) == (False, [], 50.0)
+    first, second = result["runs"]
+    assert first["passed"] is True and "timed_out" not in first
+    assert (second["order"], second["timed_out"]) == ("reversed", True)
+    assert result["reasons"][-1].startswith(
+        f"run 2 (reversed) did not finish within {_HANG_TIMEOUT} s, while run 1 (as collected) "
+        "finished in "
+    )
+    assert not any("not counted" in reason for reason in result["reasons"])
+    rendered = flake_hunter.render_markdown(result)
+    assert "FLAKY" in rendered and "- **Run #2** (reversed): stopped after " in rendered
+
+
+def test_a_hunt_whose_budget_ran_out_is_not_deterministic(tmp_path: Path) -> None:
+    # Every run that ran passed, but the budget ended the hunt before its planned orders.
+    test_file = tmp_path / "test_slow.py"
+    test_file.write_text("import time\n\n\ndef test_slow():\n    time.sleep(1)\n", encoding="utf-8")
+
+    result = flake_hunter.hunt_flakes(
+        root=tmp_path, target=test_file, runs=3, timeout=60, max_seconds=0.5
+    )
+
+    assert result["verdict"] == "not_run"
+    assert (result["passed_runs"], result["runs_planned"]) == (1, 3)
+    assert result["reason"] == (
+        "the 0.5-s budget ran out after 1 of 3 runs: every run that ran passed, the other "
+        "orders were not run"
+    )
