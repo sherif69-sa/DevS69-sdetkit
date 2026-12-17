@@ -124,8 +124,8 @@ The workflow runs weekly, by hand, and on a pull request that changes what decid
 
 - the commands: `src/sdetkit/gates/`, `src/sdetkit/front_door/` and `src/sdetkit/doctor*`;
 - what they share to reach a verdict: `src/sdetkit/verdict.py`, `src/sdetkit/lanes.py`,
-  `src/sdetkit/repo_model.py`, `src/sdetkit/suite_readers.py`, `src/sdetkit/tool_readers.py`
-  and `src/sdetkit/lockfiles.py`;
+  `src/sdetkit/findings.py`, `src/sdetkit/repo_model.py`, `src/sdetkit/suite_readers.py`,
+  `src/sdetkit/tool_readers.py` and `src/sdetkit/lockfiles.py`;
 - the corpus: `scripts/field_corpus.py`, `tests/field_corpus/` and the workflow file.
 
 A newer push to a pull request cancels that pull request's older run, and a newer run started

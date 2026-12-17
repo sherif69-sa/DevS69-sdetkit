@@ -29,11 +29,12 @@ on:
       - "src/sdetkit/gates/**"
       - "src/sdetkit/front_door/**"
       - "src/sdetkit/doctor*"
-      # What they share to reach it: the verdict record, the lane contract, the repository
+      # What they share to reach it: the verdict, lane and finding records, the repository
       # model (which checks apply), the readers of a tool's output (a failure, or NOT_RUN),
       # and the lockfile reader behind the dependency checks.
       - "src/sdetkit/verdict.py"
       - "src/sdetkit/lanes.py"
+      - "src/sdetkit/findings.py"
       - "src/sdetkit/repo_model.py"
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/tool_readers.py"
