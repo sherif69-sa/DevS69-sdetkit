@@ -293,6 +293,12 @@
   - **Imports:** every name that moved is still importable from the module it came from.
   - **Type checking:** the 34 new modules are checked by mypy with errors on.
 - **One copy of `_as_dict` and `_as_list`.** 30 modules each had their own; they now import `sdetkit.utils.coerce`.
+- **`sdetkit mcp` serves `attack`, and says which of its tools are experimental (Q11).** The server had no tool for the front door. It described every tool in words of its own: 25 tools run commands on the experimental list and none said so, their texts still said "air-gap" for `ship` and "deterministically" for `replay`, and the instructions started with `verify_change`.
+  - **`attack`:** the new tool runs `sdetkit attack` on a project, with `lanes`, `skip_lanes` and `profile`, and returns the command's verdict, every finding with its evidence, fix and verify command, and what was not tested. It never reads better than the command: `REVIEW` and `NOT_RUN` come back as they are, and a missing report, a report the exit code contradicts or a run out of time is `NOT_RUN` and an error. An argument it does not know is refused.
+  - **Experimental tools:** a tool whose command the CLI stamps as experimental is served after the others, its description starts with `Experimental:` and is the command's own help line, and its title ends with `(experimental)`. The CLI's list decides each time the tools are listed, so a command that graduates changes its tool with no edit. No tool and no tool name is removed.
+  - **Instructions and help:** the server's instructions start with `attack`, `gate_fast` and `verify_change`, and name the tools that are not experimental first; so does `sdetkit mcp --help`. The `doctor`, `diagnose_failure` and `hunt_flakes` tools say what their commands do and return.
+  - **`ship`'s help line:** it said the gate audits outbound network traffic during the run, and the `evaluate_release_ship_gate` tool took its description from it; `ship` audits that traffic only with `--offline-strict`, and the help line, `sdetkit ship --help` and the tool now say so.
+  - **Docs:** the tool table and the experimental tools of `docs/mcp.md` are written from the served list by `scripts/sync_mcp_tools_docs.py`, and a test fails when they differ. `docs/index.md` and `docs/cockpit.md` no longer type a number of tools.
 
 ### Removed
 
