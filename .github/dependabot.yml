@@ -20,7 +20,7 @@ updates:
           - "*"
 
   - package-ecosystem: "docker"
-    # The base image digests in Dockerfile and Dockerfile.runtime.
+    # The base image digest in Dockerfile.runtime.
     directory: "/"
     schedule:
       interval: "weekly"
