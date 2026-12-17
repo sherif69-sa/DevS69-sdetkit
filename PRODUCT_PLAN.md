@@ -8,7 +8,7 @@ Written 2026-12-05. It draws on:
 
 The owner is Shiko. Every agent working on sdetkit reads this file and `AGENTS.md` before it starts.
 
-Line numbers below are from main at 1c89631a. Check each one on current main before you change it.
+**Start with [Now](#now-status-and-work-queue-2026-12-17) below:** where the product stands and the one work queue, updated 2026-12-17 from a five-part audit (plan, docs, workflows, market, front page). Sections 1 to 6 are the design, the contracts and the record: Phases 0 and 1 are done, and their text is history. Line numbers in them are from main at 1c89631a; check each one on current main before you change it.
 
 **In short.** sdetkit attacks a repository from every side that applies before it ships:
 - its own checks, its tests, its code, its dependencies and its security;
@@ -29,6 +29,69 @@ The order of work, so that every direction feeds one shared evidence contract:
 - **Phase 6:** attack the running app and the database when a customer asks.
 
 The targets: release 2.1.0 ships the front door with zero false SHIP paths. Release 3.0.0 ships every repository-level attack, deep in Python, JavaScript/TypeScript, Go, Rust and Java.
+
+---
+
+## Now: status and work queue (2026-12-17)
+
+This section is the work order. Take the first queue item that has no open pull request, unless Shiko names another. Each PR that finishes an item marks it here and in section 6.
+
+### The finish line
+
+By 3.0.0, on a public corpus of at least 30 real repositories in 7 languages (Python, JavaScript/TypeScript, Go, Rust, Java, C#, C++), each language with at least one known-bad commit, the released `sdetkit attack --profile release` matches the hand-checked verdict on every entry in a green weekly run on main. The planted matrix catches at least 90% of every category that applies, offline.
+
+- **A false SHIP:** SHIP where a check that applies failed or did not run, or where the hand-checked verdict is not SHIP.
+- **A false NO_SHIP:** NO_SHIP, or a blocker, on a project whose hand-checked verdict is SHIP.
+
+Checkpoints:
+- **2.1.0:** no known path to SHIP when nothing ran, and the corpus green.
+- **2.2.0:** attack matches the corpus on 15 repositories in at least 6 languages.
+
+### Where it stands
+
+| Measure | Now | Source |
+|---|---|---|
+| Real-repository corpus | 8 repositories in 4 ecosystems (Python 5, Node, Rust, Go); expected 6 SHIP, 2 NOT_RUN, 0 NO_SHIP, so no entry can show a false SHIP | `tests/field_corpus/corpus.toml`, `expected/` |
+| Last weekly corpus run on main | failed on 2026-12-14 (run 49412805928): requests read NO_SHIP from its test TLS keys, semver NOT_RUN without clippy. semver is fixed (#2686); requests is Q2 | `field-corpus.yml` |
+| The front door on real repositories | never run by CI: the corpus runs `gate fast` and `doctor` only (Q4) | `scripts/field_corpus.py` |
+| Known false verdicts | attack read SHIP when no lane ran (Q1); attack reads NO_SHIP on click, uuid and commander (Q5); verify change reads SHIP on an expected-value edit and on a CI step weakened with `\|\| true` (Q6) | the audit, reproduced on main |
+| Planted matrix | Python 18 of 18, JavaScript 17 of 19, Go 15 of 19, Rust 16 of 19 (17 with #2688), Java 16 of 19; some catches need `--online` (Q9) | `docs/planted-defect-proof.md` |
+| Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm; Rust in #2688), repo_health | `src/sdetkit/front_door/__init__.py` |
+| Release | 2.0.0 of 2026-11-16 is the latest; main is 190 commits ahead, so no false-SHIP fix has reached users (Q7) | `gh release list` |
+| Trust signals | Scorecard 8.1 (2026-12-16); OpenSSF Best Practices passing (project 17932, 2026-12-10) | api.scorecard.dev, bestpractices.dev |
+
+### The queue
+
+The order: a red corpus or a known false verdict on main first, then false-SHIP paths, then measuring the front door on real repositories, then the release, then the lowest planted category counted offline, then the rest.
+
+| # | Item | Done when | State |
+|---|---|---|---|
+| Q1 | **No SHIP when nothing ran.** `attack` with no lane that applies, or with a `--lane` that is not built (ci_failure, running_app, database), reads NOT_RUN and exits 2; the false-SHIP sweep runs `attack` and `attack --profile release` | `tests/test_front_door_attack.py` (the no-lane cases) and `tests/test_no_ship_on_the_planted_slice.py` pass | PR open |
+| Q2 | **The corpus green on main, and run where a verdict can change.** The test-fixture key fix for requests; then field-corpus.yml runs on pull requests that touch `src/sdetkit/gates/`, `src/sdetkit/front_door/` or `src/sdetkit/doctor*`, and a red scheduled run opens one issue that the next green run closes | a dispatched run on main succeeds; a gates PR shows a "Field corpus" check | fixture-key PR open |
+| Q3 | **One work order.** This section, and `AGENTS.md` pointing at it | agents start from the queue | this PR |
+| Q4 | **The front door measured on real repositories.** `attack` and `attack --profile release` in the corpus, with their decision, exit code, each lane's status and the sorted rule ids in every expected record. The Phase 2 exit gate becomes "the hand-checked verdict, never stricter and never looser" | `tests/test_field_corpus.py` fails on a record without its attack blocks | |
+| Q5 | **No false NO_SHIP from the front door on healthy projects.** repo_health's CI-hygiene checks (ci_workflows, security_files) are at most minor, and only "no CI at all" is major; the code-smell rules (SEC_EMPTY_EXCEPT, SEC_POTENTIAL_UNSAFE_WRITE, SEC_POTENTIAL_PATH_TRAVERSAL, SEC_HIGH_ENTROPY_STRING) are minor; lockfile integrity hashes are not secrets; the planted clean project's CI runs only its tests | click, uuid and commander read SHIP from attack in the corpus | decided (Claude, under Shiko's 2026-12-09 delegation) |
+| Q6 | **verify change: its false SHIPs closed, the project left alone.** A change that edits a test's expected values to fit new behaviour reads REVIEW; a CI test step weakened (`\|\| true`, `continue-on-error`) reads REVIEW or FAILED; its output goes to the user's cache, not `build/` in the project | the two scenarios have tests; the project's tree is unchanged after a run | |
+| Q7 | **Release 2.1.0** once Q1, Q2 and Q5 land: the CHANGELOG made true (the cockpit highlight out of 2.0.0, verify change and mcp into it), the docs' install pins, then tag and PyPI with provenance | `pip install sdetkit==2.1.0` reads the corpus verdicts | Shiko publishes |
+| Q8 | **Grow the corpus:** 15 repositories in 6 or more languages by 2.2.0, each ecosystem with one known-bad commit (its CI failed on a named test, and the next commit fixed it); 30 or more in 7 languages by 3.0.0; attrs reads its real verdict | `corpus.toml` | |
+| Q9 | **Count the planted matrix honestly:** offline and online per category; the dependencies lane reads not_run, naming the pins it could not look up, when a pin is outside the offline table; `--profile release` turns `--online` on | the proof page shows both counts | |
+| Q10 | **One true front page:** one pitch, the same in pyproject, README, the docs home and mkdocs; the README leads with `attack` and its real output; the April proof block goes; the safety statements match the `--apply` commands | `tests/test_one_pitch.py` | |
+| Q11 | **Docs and agent surfaces generated from code:** the MCP tool list marks experimental tools and gains attack; one roadmap, this plan; unreferenced `docs/artifacts` files and `plans/*.json` go (deleting public pages waits for Shiko) | the MCP tool list test | |
+| Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | |
+
+**Deferred until Q1 to Q7 land:** new lane breadth (more install ecosystems after #2688, Maven look-alikes, sdetkit's own vulnerability tables), Phase 6, the attack composite action and the Marketplace and MCP registry listings. Visibility before correctness would advertise known false verdicts.
+
+### Waiting on Shiko
+
+1. **Publish 2.1.0** when Q1, Q2 and Q5 land: tag, PyPI, tick "Publish this Action to the GitHub Marketplace", and turn on release immutability.
+2. **The exit code of `gate fast`'s "nothing to check" NOT_RUN:** 2, like attack (recommended), or 0 as today. It affects the pre-commit hook on new repositories.
+3. **`AGENTS.md` process rules to match practice:** agents open PRs and enable squash auto-merge (as done since 2026-12-09); Shiko keeps releases, dependencies, command removal, branch protection and repository settings.
+4. **The languages in the goal:** keep C# and C++ (then their planted matrices and corpus entries), or narrow to five.
+5. **Repository settings:** the About text and topics (a draft is in the PR that added this section), the empty wiki, a social preview image, and the profile README's flagship text.
+6. **Branch protection:** the aggregator job in place of the bridge-fed `ci`, maintenance-autopilot out of the required checks, and "Field corpus" in once Q2 lands.
+7. **Removals:** the kvcli, apigetcli and sdetkit-test-bootstrap-* scripts, the telegram and whatsapp extras, the running_app and database lane ids, and the experimental commands that feed no lane.
+8. **Deleting public docs pages:** the competing roadmaps, business_execution and the duplicate start pages.
+9. **A second reviewer** (Scorecard's Code-Review check), and PyPI's "Development Status" at "4 - Beta" until 3.0.0.
 
 ---
 
@@ -156,8 +219,8 @@ Many overlap:
 
 ### 2.7 Trust signals
 
-- **OpenSSF Scorecard: 7.9.** About 8.7 is reachable after more signed releases.
-- **The OpenSSF Best Practices badge** needs Shiko to register at bestpractices.dev.
+- **OpenSSF Scorecard: 7.9** then; 8.1 on 2026-12-16. About 8.7 is reachable after more signed releases.
+- **The OpenSSF Best Practices badge** needed Shiko to register at bestpractices.dev; it is passing since 2026-12-10 (project 17932).
 - **Code-Review and Contributors** need a second person reviewing PRs.
 
 ---
@@ -376,68 +439,7 @@ Each item gets its own branch and PR, titled `Phase 0.n: ...`, and a test that f
   - Run `cockpit --format json` on attrs at its corpus pin, before and after the fix. It reads NO_SHIP from a failing pytest in `tests/field_corpus/expected/`. Show both verdicts in the PR. typer also reads NO_SHIP, but that verdict is very likely false (1.12).
   - Not requests: it reads NOT_RUN there.
 
-```python
-# tests/test_cockpit_verdict_truth.py
-import json
-import subprocess
-import sys
-from pathlib import Path
-
-import pytest
-
-# No [project] table: the planted project needs no install, so gate fast can run its tests.
-PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
-FAILING_TEST = "def test_planted_failure():\n    assert 2 + 2 == 5\n"
-
-
-def _sdetkit(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-m", "sdetkit", *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-
-
-def _decision(stdout: str) -> str:
-    # gate fast prints the shared verdict object; cockpit prints a plain string today.
-    verdict = json.loads(stdout)["verdict"]
-    return verdict["decision"] if isinstance(verdict, dict) else verdict
-
-
-@pytest.fixture
-def planted_repo(tmp_path: Path) -> Path:
-    (tmp_path / "pyproject.toml").write_text(PYPROJECT)
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_planted.py").write_text(FAILING_TEST)
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"],
-        cwd=tmp_path,
-        check=True,
-    )
-    return tmp_path
-
-
-@pytest.mark.parametrize("command", [["cockpit"], ["radar"], ["scan"]])
-def test_no_ship_when_gate_fast_fails(planted_repo: Path, command: list[str]) -> None:
-    gate_verdict = _decision(_sdetkit(["gate", "fast", "--format", "json"], planted_repo).stdout)
-    assert gate_verdict == "NO_SHIP"
-
-    verdict = _decision(_sdetkit([*command, "--format", "json"], planted_repo).stdout)
-    assert verdict != "SHIP", f"{command[0]} printed SHIP while gate fast read {gate_verdict}"
-    assert verdict == gate_verdict
-
-
-def test_cockpit_mutation_panel_is_not_fixed(planted_repo: Path) -> None:
-    payload = json.loads(_sdetkit(["cockpit", "--format", "json"], planted_repo).stdout)
-    mutation = payload.get("mutation", {})
-    assert mutation.get("status") in {"not_run", "passed", "failed", "review"}
-    if mutation.get("status") == "not_run":
-        assert mutation.get("not_run_reason")
-```
+The test is `tests/test_cockpit_verdict_truth.py`, merged in #2607. (A copy of it stood here and had drifted from the real file.)
 
 **0.2 release-room dossier**
 - **Wrong:** it inherits cockpit's false verdict.
@@ -655,8 +657,8 @@ It is an orchestrator, not new logic. It registers lanes, runs the ones that app
 - **4.3 A compatibility matrix page,** generated from the planted-defect results. Each lane and language reads supported, beta or not supported. A cell can say "supported" only if its fixture passes in CI.
 - **4.4 Fuzzing** is extended to the new parsers: OSV output, SBOM, Semgrep JSON and shuffle output.
 - **4.5 Trust signals:**
-  - the OpenSSF Best Practices badge (Shiko registers at bestpractices.dev);
-  - Scorecard from 7.9 to about 8.7, with more signed releases;
+  - the OpenSSF Best Practices badge: passing since 2026-12-10 (project 17932);
+  - Scorecard from 8.1 (2026-12-16) to about 8.7, with more signed releases;
   - a second reviewer on PRs, when one exists.
 
 ### Phase 5: docs and release truth (next, about 1 week; can start during Phase 1)
@@ -757,7 +759,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Field corpus repositories | 8 | 8 | 15 | `corpus.toml` |
 | Planted defects caught / planted | none yet | 15 / 15 (Python) | 70 / 70 (5 languages × 14) | The `tests/planted/` CI job |
 | Docs pages with a stale version pin | several | 0 | 0 | The docs grep test |
-| OpenSSF Scorecard | 7.9 | 8.2 | 8.7 | The weekly Scorecard run |
+| OpenSSF Scorecard | 7.9 (8.1 on 2026-12-16) | 8.2 | 8.7 | The weekly Scorecard run |
 | PyPI downloads, last 30 days | 552 | 1,000 | 3,000 | pypistats (an estimate; growth follows the 2.1.0 and 3.0.0 posts) |
 
 ### 5.4 Risks and what we do about them
@@ -791,11 +793,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 
 **What is finished** is recorded in the table below. The PR that finishes an item marks its own row done. When two PRs both edit the table, keep both rows when you bring a branch up to date.
 
-**Waiting on Shiko:**
-- name the front door;
-- confirm the lane ids (3.1) and the main help list (3.6);
-- approve the Phase 1.8 move list;
-- register at bestpractices.dev, which is independent of the code work.
+**Waiting on Shiko:** see [Now](#now-status-and-work-queue-2026-12-17). The 2026-12-05 list is settled: the front door is `sdetkit attack` (#2641), and Best Practices is passing.
 
 | Item | State | PR |
 |---|---|---|
@@ -826,3 +824,9 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (#2638), code_security (#2639), dependencies (#2640), test_integrity (#2642), test_strength, flakiness, install | |
 | 2.3 the front door command and its report | part: `sdetkit attack` (#2641); Markdown PR comment and attestation left | |
 | 3.8 the planted-defect matrix | part: Python, caught 18 of 18 (#2644, #2642, secrets in history, test strength, flakiness, install); JavaScript, caught 17 of 19, 2 gaps named; Go 15 of 19, Rust 16 of 19, Java 16 of 19 (the vulnerable pins and Java's build cases are network tests), gaps named | |
+| 2.2 install lane, npm half | done | #2687 |
+| 2.2 install lane, Rust half | PR open | #2688 |
+| corpus: semver's clippy step, Maven download cache | done | #2686, #2685 |
+| Q1 attack never SHIP when no lane ran | PR open | |
+| Q2 requests: test fixture keys listed, not counted | PR open | |
+| Q3 the Now section and the queue | PR open | |
