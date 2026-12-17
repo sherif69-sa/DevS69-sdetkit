@@ -169,6 +169,73 @@ def test_lane_picks_the_lanes_to_run(project: Path, monkeypatch: pytest.MonkeyPa
     assert [item["lane"] for item in json.loads(out)["lanes"]] == ["repo_health"]
 
 
+def _not_applying(lane_id: str) -> lane.Lane:
+    return lane.Lane(id=lane_id, applies=lambda _m: False, run=_fake(lane_id, lane.PASSED).run)
+
+
+@pytest.mark.parametrize("profile", ["default", "release"])
+def test_a_lane_that_is_not_built_is_not_tested_never_ship(
+    project: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    # ci_failure is a lane id --lane accepts, and no lane is registered under it yet.
+    _with(monkeypatch, _fake("repo_health", lane.PASSED))
+
+    rc, out = _attack(project, "--format", "json", "--lane", "ci_failure", "--profile", profile)
+
+    payload = json.loads(out)
+    assert (rc, payload["decision"]) == (2, "NOT_RUN")
+    assert payload["not_tested"] == [
+        {
+            "lane": "ci_failure",
+            "reason": "--lane asked for this lane, and it is not built yet",
+            "setup_command": "python -m pip install --upgrade sdetkit",
+        }
+    ]
+
+
+def test_a_lane_that_does_not_apply_is_no_ship_or_ship_but_not_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # test_integrity reads an uncommitted change; on a clean tree it does not apply.
+    _with(monkeypatch, _not_applying("test_integrity"), _fake("repo_health", lane.PASSED))
+
+    rc, out = _attack(project, "--format", "json", "--lane", "test_integrity")
+
+    payload = json.loads(out)
+    assert (rc, payload["decision"]) == (2, "NOT_RUN")
+    assert payload["lanes"] == []
+    assert payload["reasons"] == ["no lane ran: test_integrity did not apply to this project"]
+    assert payload["next_action"] == "python -m sdetkit attack"
+
+
+def test_a_project_no_lane_applies_to_is_not_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with(monkeypatch, _not_applying("project_checks"), _not_applying("repo_health"))
+
+    rc, out = _attack(project, "--format", "json")
+
+    payload = json.loads(out)
+    assert (rc, payload["decision"]) == (2, "NOT_RUN")
+    assert payload["reasons"] == [
+        "no lane ran: project_checks, repo_health did not apply to this project"
+    ]
+    assert payload["next_action"] == ""
+
+
+def test_an_empty_repository_is_not_run_with_the_real_lanes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    root = tmp_path / "empty"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+
+    rc, out = _attack(root, "--format", "json", "--lane", "test_integrity")
+
+    assert (rc, json.loads(out)["decision"]) == (2, "NOT_RUN")
+
+
 def test_an_unknown_lane_is_refused(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert attack.main(["--root", str(project), "--lane", "teleport"]) == 2
     assert "unknown lane" in capsys.readouterr().err
