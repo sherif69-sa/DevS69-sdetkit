@@ -2,7 +2,7 @@
 
 ## Week 1
 
-1. Run `make first-proof` locally and confirm SHIP/NO-SHIP output.
+1. Run `make first-proof` locally and confirm SHIP/NO_SHIP output.
 2. Add CI `make first-proof-verify` lane.
 3. Review first-proof troubleshooting doc for top failure modes.
 

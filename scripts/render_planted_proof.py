@@ -52,6 +52,8 @@ LANES = {
     "flakiness": "flakiness",
     "install": "install",
 }
+# The service each lane asks with `sdetkit attack --online`.
+ONLINE_SOURCES = {"code_security": "OSV", "dependencies": "deps.dev"}
 
 
 def _matrices() -> list[tuple[str, str, Sequence[object], frozenset[str]]]:
@@ -122,7 +124,8 @@ def render() -> str:
             if d.covered:  # type: ignore[attr-defined]
                 result = f"caught: `{d.rule_prefix.rstrip('_')}`"  # type: ignore[attr-defined]
                 if getattr(d, "network", False):
-                    result += " (with `--online`: asks OSV)"
+                    source = ONLINE_SOURCES[d.lane]  # type: ignore[attr-defined]
+                    result += f" (with `--online`: asks {source})"
             else:
                 result = f"missed: {d.why_not}"  # type: ignore[attr-defined]
             lines.append(f"| {problem} | {lane} | {result.replace('|', '/')} |")
