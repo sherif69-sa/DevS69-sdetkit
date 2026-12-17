@@ -769,6 +769,27 @@ def test_a_submodule_the_change_adds_beside_the_tests_does_not_stop_the_check(
     ]
 
 
+def test_a_file_beside_the_tests_that_cannot_be_removed_is_a_reason_and_not_a_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tests" / "vendor").mkdir(parents=True)
+    change = {
+        "base_sha": "0" * 40,
+        "changed": [{"status": "A", "path": "tests/vendor", "old_path": "tests/vendor"}],
+    }
+
+    def refuse(path: object) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(change_verifier.shutil, "rmtree", refuse)
+
+    # A ChangeError is a ValueError: the check reads it as files it could not put in place.
+    with pytest.raises(
+        change_verifier.ChangeError, match=r"^tests/vendor could not be removed: Permission denied$"
+    ):
+        change_verifier.restore_original_test_side(tmp_path, change, {})
+
+
 def test_a_repeated_working_tree_run_does_not_verify_its_own_evidence(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _edit(repo, {"src/calc/__init__.py": ALTERED, "tests/test_calc.py": FITTED})
