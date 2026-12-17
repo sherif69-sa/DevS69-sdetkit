@@ -1,7 +1,12 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" is .github/workflows and the root action.yml only. The composite actions pin
+    # actions of their own, so their folders are listed too.
+    directories:
+      - "/"
+      - "/.github/actions/*"
+      - "/verify-change"
     schedule:
       interval: "daily"
       time: "05:00"
