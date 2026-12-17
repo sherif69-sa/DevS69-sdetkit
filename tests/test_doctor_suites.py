@@ -934,6 +934,31 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 error: test failed, to rerun pass `--lib`
 """
 
+# cargo 1.75: a compile-fail test ran and failed, and printed the compiler output it checks, in
+# the words rustc uses for a lint name it refuses.
+CARGO_UI_TEST_FAILED = """running 1 test
+test ui ... FAILED
+
+failures:
+
+---- ui stdout ----
+error[E0602]: unknown lint: `no_such_lint`
+  |
+  = note: requested on the command line with `-D no_such_lint`
+
+thread 'ui' panicked at tests/ui.rs:9:5:
+the compiler's output changed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--test ui`
+"""
+
 
 @pytest.mark.parametrize(
     ("suite", "output"),
@@ -944,6 +969,7 @@ error: test failed, to rerun pass `--lib`
         ),
         (RUST_DENYING, CARGO_REFUSED_AND_DENIED),
         (RUST, CARGO_CLI_TEST_FAILED),
+        (RUST_DENYING, CARGO_UI_TEST_FAILED),
         (Suite("rust", ".", ("cargo test",), toolchains=("stable",)), CARGO_NIGHTLY_ONLY),
         (RUST, CARGO_NIGHTLY_ONLY),
     ],
@@ -951,6 +977,7 @@ error: test failed, to rerun pass `--lib`
         "a-lint-the-flag-names",
         "an-error-beside-a-refused-flag",
         "a-test-that-printed-cargo-s-words",
+        "a-test-that-printed-rustc-s-words",
         "nightly-code-on-a-stable-ci",
         "nightly-code-on-the-ci-s-default",
     ],
