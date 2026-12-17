@@ -3,19 +3,38 @@
 It runs the repository's own checks, so a linter runs only when the project uses it:
 - Go: `go vet ./...` when the CI runs `go vet` or `golangci-lint`, or a `.golangci.*` config
   exists (go vet ships with Go; golangci-lint runs it by default).
-- Rust: `cargo clippy --all-targets` when the CI runs clippy or a `clippy.toml` exists, with
-  `-- -D warnings` when the CI treats warnings as errors. Without the clippy component the step
-  cannot run, and says so, never reading as a failure of the code.
+- Rust: clippy when the CI runs it (with the CI's targets and lint flags) or a `clippy.toml`
+  exists (`cargo clippy --all-targets`). Without the clippy component the step cannot run, and
+  says so, never reading as a failure of the code.
+
+The CI's rule that warnings are errors reaches clippy and `cargo test` however the CI spells it:
+`-D warnings`, `-Dwarnings`, `--deny warnings` or `--deny=warnings` after clippy's `--`, or
+RUSTFLAGS (or CARGO_ENCODED_RUSTFLAGS) in the workflow's, the job's or the step's env. semver
+sets `RUSTFLAGS: -Dwarnings` for its whole workflow, and clippy and `cargo test` ran without it,
+so a warning its CI rejects read passed. Lint flags are kept as the CI wrote them; flags that
+change how the code is built (`-Z`, `--cfg`, `-C`) are left out.
+
+A lint or lint group that a CI job on another toolchain denies (semver's nightly clippy job, with
+`-Dclippy::pedantic`) can fail here and not there, since lints differ between clippy versions:
+when only it fails, the check reads REVIEW with a major finding, not NO_SHIP. `-D warnings` and
+the denies of a job on this toolchain block. A flag this toolchain refuses reads NOT_RUN: the
+toolchain, not the code, refused it.
 """
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from sdetkit import repo_model
-from sdetkit.gates import gate_config
+import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
+from sdetkit import lanes, repo_model, rust_ci
+from sdetkit.front_door import common, project_checks
+from sdetkit.gates import gate, gate_config
 
 
 def _ci(root: Path, *runs: str) -> None:
@@ -27,6 +46,11 @@ def _ci(root: Path, *runs: str) -> None:
     )
 
 
+def _workflow(root: Path, text: str, name: str = "ci.yml") -> None:
+    (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (root / ".github" / "workflows" / name).write_text(text, encoding="utf-8")
+
+
 def _go(root: Path) -> Path:
     (root / "go.mod").write_text("module example.com/app\n\ngo 1.21\n", encoding="utf-8")
     (root / "app.go").write_text("package app\n", encoding="utf-8")
@@ -36,18 +60,29 @@ def _go(root: Path) -> Path:
     return root
 
 
-def _rust(root: Path) -> Path:
+def _rust(root: Path, lib: str = "pub fn f() {}\n") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
     (root / "Cargo.toml").write_text(
         '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8"
     )
     (root / "src").mkdir()
-    (root / "src" / "lib.rs").write_text("pub fn f() {}\n", encoding="utf-8")
+    (root / "src" / "lib.rs").write_text(lib, encoding="utf-8")
     return root
 
 
 def _lint(root: Path) -> dict[str, str]:
     model = repo_model.build_repo_model(root)
     return {c.step_id: c.command for c in model.check_scripts if c.kind == "lint"}
+
+
+def _clippy(root: Path) -> repo_model.CheckScript:
+    [check] = [c for c in repo_model.build_repo_model(root).check_scripts if c.kind == "lint"]
+    return check
+
+
+def _suite(root: Path) -> repo_model.TestSuite:
+    [suite] = repo_model.build_repo_model(root).test_suites
+    return suite
 
 
 @pytest.mark.parametrize("run", ["go vet ./...", "golangci-lint run ./..."])
@@ -76,17 +111,351 @@ def test_clippy_runs_as_the_ci_runs_it(tmp_path: Path) -> None:
     assert _lint(tmp_path) == {"lint:rust": "cargo clippy --all-targets -- -D warnings"}
 
 
+@pytest.mark.parametrize(
+    "deny", ["-D warnings", "-Dwarnings", "--deny warnings", "--deny=warnings", "-F warnings"]
+)
+def test_clippy_carries_the_ci_s_deny_however_it_is_spelled(tmp_path: Path, deny: str) -> None:
+    _ci(_rust(tmp_path), "cargo test", f"cargo clippy --all-targets -- {deny}")
+
+    assert _lint(tmp_path) == {"lint:rust": f"cargo clippy --all-targets -- {deny}"}
+
+
+def test_clippy_keeps_the_ci_s_lint_groups_as_the_ci_wrote_them(tmp_path: Path) -> None:
+    run = (
+        "cargo clippy --workspace --all-features -- -D clippy::all -Wclippy::pedantic "
+        "--allow=clippy::module_name_repetitions --force-warn clippy::dbg_macro"
+    )
+    _ci(_rust(tmp_path), run)
+
+    assert _lint(tmp_path) == {"lint:rust": run}
+
+
 def test_clippy_without_denied_warnings_reports_only_errors(tmp_path: Path) -> None:
     _rust(tmp_path)
     (tmp_path / "clippy.toml").write_text('msrv = "1.70"\n', encoding="utf-8")
 
     assert _lint(tmp_path) == {"lint:rust": "cargo clippy --all-targets"}
+    assert _clippy(tmp_path).environment == {}
+
+
+def test_a_ci_that_does_not_deny_warnings_runs_clippy_and_the_tests_without_flags(
+    tmp_path: Path,
+) -> None:
+    _ci(_rust(tmp_path), "cargo clippy --all-targets", "cargo test")
+
+    assert _lint(tmp_path) == {"lint:rust": "cargo clippy --all-targets"}
+    assert _clippy(tmp_path).environment == {}
+    assert _suite(tmp_path).environment == {}
 
 
 def test_a_rust_project_that_does_not_lint_gets_no_lint_step(tmp_path: Path) -> None:
     _ci(_rust(tmp_path), "cargo test")
 
     assert _lint(tmp_path) == {}
+
+
+def test_clippy_that_fixes_files_is_not_a_check(tmp_path: Path) -> None:
+    _ci(_rust(tmp_path), "cargo clippy --fix --allow-dirty", "cargo test")
+
+    assert _lint(tmp_path) == {}
+
+
+_RUSTFLAGS_WORKFLOW = """\
+name: ci
+on: [push]
+env:
+  RUSTFLAGS: -Dwarnings
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy --all-targets
+      - run: cargo test
+"""
+_RUSTFLAGS_JOB = """\
+name: ci
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - run: cargo clippy --all-targets
+      - run: cargo test
+"""
+_RUSTFLAGS_STEP = """\
+name: ci
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy --all-targets
+        env:
+          RUSTFLAGS: --deny warnings
+      - name: Test
+        env: {RUSTFLAGS: --deny warnings}
+        run: |
+          cargo build
+          cargo test --workspace
+"""
+_RUSTFLAGS_INLINE = """\
+name: ci
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: RUSTFLAGS="--deny=warnings" cargo clippy --all-targets
+      - run: cargo fmt --check && env RUSTFLAGS=--deny=warnings cargo test
+"""
+_ENCODED_RUSTFLAGS = """\
+name: ci
+on: [push]
+env:
+  CARGO_ENCODED_RUSTFLAGS: "-D\\x1fwarnings"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy --all-targets
+      - run: cargo test
+"""
+
+
+@pytest.mark.parametrize(
+    ("workflow", "variable", "value"),
+    [
+        (_RUSTFLAGS_WORKFLOW, "RUSTFLAGS", "-Dwarnings"),
+        (_RUSTFLAGS_JOB, "RUSTFLAGS", "-D warnings"),
+        (_RUSTFLAGS_STEP, "RUSTFLAGS", "--deny warnings"),
+        (_RUSTFLAGS_INLINE, "RUSTFLAGS", "--deny=warnings"),
+        (_ENCODED_RUSTFLAGS, "CARGO_ENCODED_RUSTFLAGS", "-D\x1fwarnings"),
+    ],
+    ids=["workflow-env", "job-env", "step-env", "inline", "encoded"],
+)
+def test_the_ci_s_rustflags_reach_clippy_and_the_tests(
+    tmp_path: Path, workflow: str, variable: str, value: str
+) -> None:
+    _workflow(_rust(tmp_path), workflow)
+
+    clippy, suite = _clippy(tmp_path), _suite(tmp_path)
+
+    assert clippy.command == "cargo clippy --all-targets"
+    assert clippy.environment == {variable: value}
+    assert suite.environment == {variable: value}
+    assert (clippy.env_from, suite.env_from) == (".github/workflows/ci.yml",) * 2
+
+
+def test_flags_that_change_the_build_are_left_out_and_lint_flags_kept(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\nenv:\n"
+        "  RUSTFLAGS: --cfg tokio_unstable -Zrandomize-layout -C target-cpu=native -Dwarnings\n"
+        "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: cargo +nightly clippy --locked --target wasm32-unknown-unknown -Zbuild-std "
+        "--all-targets -- -Z unstable-options --cfg=docsrs -D warnings\n"
+        "      - run: cargo test -Zbuild-std --frozen\n",
+    )
+
+    clippy, suite = _clippy(tmp_path), _suite(tmp_path)
+
+    assert clippy.command == "cargo clippy --all-targets -- -D warnings"
+    assert clippy.environment == {"RUSTFLAGS": "-Dwarnings"}
+    assert clippy.toolchains == ("nightly",)
+    assert suite.environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
+# The shape of dtolnay/semver's .github/workflows/ci.yml at 280ebcb6: RUSTFLAGS for the whole
+# workflow (line 13), `-Zrandomize-layout` appended through $GITHUB_ENV on nightly only (33-36),
+# `cargo test` (37), the node job's own `--cfg test_node_semver` (61), and clippy on nightly with
+# the pedantic group denied (97).
+SEMVER_CI = """\
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule: [cron: "40 1 * * *"]
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  pre_ci:
+    uses: dtolnay/.github/.github/workflows/pre_ci.yml@master
+
+  test:
+    name: Rust ${{matrix.rust}}
+    needs: pre_ci
+    if: needs.pre_ci.outputs.continue
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: [nightly, beta, stable, 1.31.0]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{matrix.rust}}
+      - name: Enable type layout randomization
+        run: echo RUSTFLAGS=${RUSTFLAGS}\\ -Zrandomize-layout >> $GITHUB_ENV
+        if: matrix.rust == 'nightly'
+      - run: cargo test
+      - run: cargo check --no-default-features
+
+  node:
+    name: Node
+    needs: pre_ci
+    if: needs.pre_ci.outputs.continue
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install semver
+      - run: cargo test
+        env:
+          RUSTFLAGS: --cfg test_node_semver ${{env.RUSTFLAGS}}
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@clippy
+      - run: cargo clippy --tests --benches -- -Dclippy::all -Dclippy::pedantic
+"""
+
+
+def test_semver_s_ci_carries_its_rustflags_and_its_clippy_denies(tmp_path: Path) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    clippy, suite = _clippy(tmp_path), _suite(tmp_path)
+
+    assert clippy.command == "cargo clippy --tests --benches -- -Dclippy::all -Dclippy::pedantic"
+    assert clippy.environment == {"RUSTFLAGS": "-Dwarnings"}
+    assert clippy.toolchains == ("nightly",)
+    # The test job's flags: neither the nightly-only -Zrandomize-layout nor the node job's --cfg.
+    assert suite.commands == ("cargo test",)
+    assert suite.environment == {"RUSTFLAGS": "-Dwarnings"}
+    assert suite.toolchains == ("nightly", "beta", "stable", "1.31.0")
+
+
+def test_without_the_lints_of_another_toolchain_only_what_blocks_everywhere_is_left(
+    tmp_path: Path,
+) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    blocking = _clippy(tmp_path).without_toolchain_lints()
+
+    assert blocking.command == "cargo clippy --tests --benches"
+    assert blocking.environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
+def test_allowed_lints_stay_when_the_toolchain_s_own_lints_go(tmp_path: Path) -> None:
+    _ci(
+        _rust(tmp_path),
+        "cargo clippy -- -W clippy::pedantic -D warnings -A clippy::module_name_repetitions",
+    )
+
+    blocking = _clippy(tmp_path).without_toolchain_lints()
+
+    assert blocking.command == "cargo clippy -- -D warnings -A clippy::module_name_repetitions"
+
+
+def test_a_clippy_step_that_runs_on_one_matrix_toolchain_names_that_one(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    strategy:\n      matrix:\n        rust: [stable, nightly]\n    steps:\n"
+        "      - uses: actions-rs/toolchain@v1\n        with:\n"
+        "          toolchain: ${{ matrix.rust }}\n"
+        "      - run: cargo clippy -- -D clippy::pedantic\n"
+        "        if: matrix.rust == 'nightly'\n"
+        "      - run: cargo test\n",
+    )
+
+    assert _clippy(tmp_path).toolchains == ("nightly",)
+
+
+def test_a_job_or_step_that_may_fail_does_not_decide_what_fails_here(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  experimental:\n    runs-on: ubuntu-latest\n"
+        "    continue-on-error: true\n    env:\n      RUSTFLAGS: -Dwarnings\n    steps:\n"
+        "      - run: cargo clippy -- -D warnings -D clippy::pedantic\n"
+        "      - run: cargo test\n"
+        "  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: cargo clippy -- -D clippy::nursery\n"
+        "        continue-on-error: true\n"
+        "      - run: cargo clippy --all-targets\n",
+    )
+
+    clippy = _clippy(tmp_path)
+
+    assert (clippy.command, clippy.environment) == ("cargo clippy --all-targets", {})
+    assert _suite(tmp_path).environment == {}
+
+
+def test_rustup_run_and_shell_keywords_do_not_hide_the_ci_s_commands(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: rustup run nightly cargo clippy --all-targets -- -D warnings\n"
+        "      - run: if true; then cargo test --locked; fi\n"
+        "        env:\n          RUSTFLAGS: -Dwarnings\n",
+    )
+
+    clippy = _clippy(tmp_path)
+
+    assert (clippy.command, clippy.toolchains) == (
+        "cargo clippy --all-targets -- -D warnings",
+        ("nightly",),
+    )
+    assert _suite(tmp_path).environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
+def test_the_strictest_of_the_ci_s_clippy_runs_is_the_one_run_here(tmp_path: Path) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  quick:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: cargo clippy\n"
+        "  strict:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: cargo clippy --all-targets --all-features -- -D warnings\n",
+    )
+
+    assert _lint(tmp_path) == {
+        "lint:rust": "cargo clippy --all-targets --all-features -- -D warnings"
+    }
+
+
+@pytest.mark.parametrize(
+    ("ci", "channel", "version", "matches"),
+    [
+        ("stable", "stable", "1.100.1", True),
+        ("nightly", "stable", "1.100.1", False),
+        ("nightly-2026-11-30", "nightly", "1.102.0", True),
+        ("beta", "nightly", "1.102.0", False),
+        ("1.100", "stable", "1.100.1", True),
+        ("1.100.1", "stable", "1.100.1", True),
+        ("1.31.0", "stable", "1.100.1", False),
+        ("${{ matrix.rust }}", "stable", "1.100.1", False),
+    ],
+)
+def test_a_ci_toolchain_matches_the_one_here_by_channel_or_pinned_version(
+    ci: str, channel: str, version: str, matches: bool
+) -> None:
+    assert rust_ci.toolchain_matches(ci, channel, version) is matches
 
 
 def test_without_the_clippy_component_the_step_says_so(
@@ -110,3 +479,367 @@ def test_go_vet_needs_only_go(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     )
 
     assert gate_config.plan_check(tmp_path, check).args == ("go vet ./...",)
+
+
+# --- how gate fast runs them --------------------------------------------------------------------
+
+# What clippy prints for a pedantic lint (stable clippy; the CI's nightly may not report it).
+PEDANTIC_OUTPUT = """\
+error: item in documentation is missing backticks
+ --> src/lib.rs:1:9
+  |
+1 | /// The semver crate.
+  |         ^^^^^^
+  |
+  = note: `-D clippy::doc-markdown` implied by `-D clippy::pedantic`
+
+error: could not compile `app` (lib) due to 1 previous error
+"""
+# What rustc printed (1.75) for a warning the CI's -Dwarnings turns into an error.
+UNUSED_OUTPUT = """\
+error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `-D unused-variables` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+error: could not compile `app` (lib) due to previous error
+"""
+# What rustc printed (1.75) for a lint name the CI passes that this toolchain does not know.
+UNKNOWN_LINT_OUTPUT = """\
+error[E0602]: unknown lint: `clippy::needless_pass_by_ref_mut`
+  |
+  = note: requested on the command line with `-D clippy::needless_pass_by_ref_mut`
+  = note: `-D unknown-lints` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unknown_lints)]`
+
+For more information about this error, try `rustc --explain E0602`.
+error: could not compile `app` (lib) due to previous error
+"""
+
+
+def _gate_fast(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    root: Path,
+    fails: Any,
+    *,
+    local: tuple[str, str] | None = ("stable", "1.100.1"),
+) -> tuple[int, dict[str, Any], list[tuple[list[str], dict[str, str]]]]:
+    """gate fast on `root` with each command faked: `fails(cmd, env)` returns the output of a
+    failing run, or "" for a passing one."""
+
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
+        calls.append((cmd, dict(env or {})))
+        output = fails(cmd, dict(env or {}))
+        rc = 101 if output else 0
+        return {"cmd": cmd, "rc": rc, "ok": rc == 0, "stdout": "", "stderr": output}
+
+    monkeypatch.setattr(gate, "_run", fake_run)
+    monkeypatch.setattr(gate_config.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(gate_config, "_clippy_installed", lambda root: True)
+    monkeypatch.setattr(gate, "local_rust_toolchain", lambda workdir: local)
+    code = gate.main(["fast", "--root", str(root), "--no-doctor", "--format", "json"])
+    return code, json.loads(capsys.readouterr().out), calls
+
+
+def _steps(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {step["id"]: step for step in payload["steps"]}
+
+
+def _lane(monkeypatch: pytest.MonkeyPatch, root: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """The project_checks lane reading `payload` as the report gate fast wrote."""
+
+    def fake_report(ctx: lanes.LaneContext, args: Any, *, name: str) -> tuple[Any, Any, Any]:
+        run = {
+            "command": ["sdetkit", "gate", "fast"],
+            "cwd": str(ctx.root),
+            "rc": 0,
+            "duration": 0.1,
+            "stdout": "",
+            "stderr": "",
+            "interpreter": None,
+        }
+        return run, ["sdetkit", "gate", "fast"], payload
+
+    monkeypatch.setattr(common, "run_report", fake_report)
+    evidence = root.parent / f"{root.name}-evidence"
+    evidence.mkdir()
+    record = dict(
+        project_checks.LANE.run(
+            repo_model.build_repo_model(root), lanes.LaneContext(root, evidence)
+        )
+    )
+    assert lanes.validate_lane(record) == []
+    return record
+
+
+def test_the_ci_s_rustflags_are_set_for_clippy_and_cargo_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), _RUSTFLAGS_WORKFLOW)
+
+    code, payload, calls = _gate_fast(monkeypatch, capsys, tmp_path, lambda cmd, env: "")
+
+    assert code == 0
+    assert calls == [
+        (["cargo", "clippy", "--all-targets"], {"RUSTFLAGS": "-Dwarnings"}),
+        (["cargo", "test"], {"RUSTFLAGS": "-Dwarnings"}),
+    ]
+    for step_id in ("lint:rust", "tests:rust"):
+        step = _steps(payload)[step_id]
+        assert step["env"] == {"RUSTFLAGS": "-Dwarnings"}
+        assert step["env_from"] == ".github/workflows/ci.yml"
+    assert payload["verdict"]["decision"] == "SHIP"
+
+
+def test_a_warning_the_ci_denies_fails_the_tests_and_the_next_command_carries_the_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), _RUSTFLAGS_WORKFLOW)
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNUSED_OUTPUT if env.get("RUSTFLAGS") == "-Dwarnings" else "",
+    )
+
+    assert code == 2
+    assert payload["failed_steps"] == ["lint:rust", "tests:rust"]
+    assert payload["verdict"]["decision"] == "NO_SHIP"
+    assert (
+        payload["verdict"]["next_action"] == "env RUSTFLAGS=-Dwarnings cargo clippy --all-targets"
+    )
+    assert "env RUSTFLAGS=-Dwarnings cargo test" in payload["recommendations"]
+
+
+def test_a_lint_only_another_toolchain_s_ci_job_denies_reads_review_not_no_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    code, payload, calls = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: PEDANTIC_OUTPUT if "-Dclippy::pedantic" in cmd else "",
+    )
+
+    full = ["cargo", "clippy", "--tests", "--benches", "--", "-Dclippy::all", "-Dclippy::pedantic"]
+    blocking = ["cargo", "clippy", "--tests", "--benches"]
+    assert [cmd for cmd, _ in calls] == [full, blocking, ["cargo", "test"]]
+    assert {tuple(cmd): env for cmd, env in calls}[tuple(blocking)] == {"RUSTFLAGS": "-Dwarnings"}
+    assert code == 0
+    assert payload["failed_steps"] == []
+    step = _steps(payload)["lint:rust"]
+    assert step["ok"] is True and step["cmd"] == full
+    assert "nightly" in step["review"] and "stable 1.100.1" in step["review"]
+    assert payload["verdict"]["decision"] == "REVIEW"
+    command = (
+        "env RUSTFLAGS=-Dwarnings cargo clippy --tests --benches -- -Dclippy::all "
+        "-Dclippy::pedantic"
+    )
+    assert payload["verdict"]["next_action"] == command
+
+    record = _lane(monkeypatch, tmp_path, payload)
+
+    assert record["status"] == lanes.LANE_REVIEW
+    [finding] = record["findings"]
+    assert (finding["severity"], finding["rule_id"]) == ("major", "gate_fast.lint:rust")
+    assert finding["verify"] == command
+    assert "src/lib.rs:1:9" in finding["evidence"]
+
+
+def test_the_same_lints_on_the_ci_s_own_toolchain_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    code, payload, calls = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: PEDANTIC_OUTPUT if "-Dclippy::pedantic" in cmd else "",
+        local=("nightly", "1.102.0"),
+    )
+
+    assert len(calls) == 2  # clippy once, as the CI runs it, then the tests
+    assert code == 2
+    assert payload["failed_steps"] == ["lint:rust"]
+    assert payload["verdict"]["decision"] == "NO_SHIP"
+
+    record = _lane(monkeypatch, tmp_path, payload)
+
+    assert record["status"] == lanes.FAILED
+    assert [f["severity"] for f in record["findings"]] == ["blocker"]
+
+
+def test_a_warning_the_ci_denies_blocks_whatever_toolchain_its_clippy_job_runs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNUSED_OUTPUT if "clippy" in cmd else "",
+    )
+
+    assert code == 2
+    assert payload["verdict"]["decision"] == "NO_SHIP"
+    step = _steps(payload)["lint:rust"]
+    # The failure that blocks is the one without the nightly job's lint groups.
+    assert step["cmd"] == ["cargo", "clippy", "--tests", "--benches"]
+    assert step["env"] == {"RUSTFLAGS": "-Dwarnings"}
+    assert "review" not in step
+
+
+def test_an_unknown_toolchain_here_never_turns_another_toolchain_s_lints_into_blockers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), SEMVER_CI)
+
+    _, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: PEDANTIC_OUTPUT if "-Dclippy::pedantic" in cmd else "",
+        local=None,
+    )
+
+    assert payload["verdict"]["decision"] == "REVIEW"
+
+
+def test_a_flag_this_toolchain_refuses_reads_not_run_not_no_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  lint:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - uses: dtolnay/rust-toolchain@stable\n"
+        "      - run: cargo clippy -- -D clippy::needless_pass_by_ref_mut\n",
+    )
+
+    code, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNKNOWN_LINT_OUTPUT if "clippy" in cmd else "",
+    )
+
+    assert code == 2
+    assert payload["verdict"]["decision"] == "NOT_RUN"
+    step = _steps(payload)["lint:rust"]
+    assert step["environment_problem"] == (
+        "this Rust toolchain refuses the CI's flag `-D clippy::needless_pass_by_ref_mut` "
+        "(unknown lint: `clippy::needless_pass_by_ref_mut`)"
+    )
+    assert step["next_command"] == "rustup update && python -m sdetkit gate fast"
+
+
+def test_a_flag_only_another_toolchain_s_job_passes_and_this_one_refuses_reads_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  lint:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - uses: dtolnay/rust-toolchain@nightly\n"
+        "      - run: cargo clippy -- -D clippy::needless_pass_by_ref_mut\n",
+    )
+
+    _, payload, _ = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNKNOWN_LINT_OUTPUT if "-D" in cmd else "",
+    )
+
+    assert payload["verdict"]["decision"] == "NOT_RUN"
+    assert _steps(payload)["lint:rust"]["next_command"] == (
+        "rustup toolchain install nightly --component clippy && "
+        "RUSTUP_TOOLCHAIN=nightly python -m sdetkit gate fast"
+    )
+
+
+# --- on a real toolchain (cargo; clippy where it is installed) ---------------------------------
+
+_NEEDS_CARGO = pytest.mark.skipif(not shutil.which("cargo"), reason="needs cargo")
+_WARNING = "pub fn add(a: i64, b: i64) -> i64 {\n    let unused = 1;\n    a + b\n}\n"
+
+
+def _real_gate_fast(root: Path) -> tuple[int, dict[str, Any]]:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    out = root.parent / "gate.json"
+    code = gate.main(["fast", "--root", str(root), "--no-doctor", "--format", "json", "--out",
+                      str(out)])  # fmt: skip
+    return code, json.loads(out.read_text(encoding="utf-8"))
+
+
+@_NEEDS_CARGO
+def test_on_cargo_a_warning_the_ci_denies_fails_the_tests_with_its_file_and_line(
+    tmp_path: Path,
+) -> None:
+    root = _rust(tmp_path / "app", _WARNING)
+    _workflow(root, "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  test:\n"
+                    "    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    step = _steps(payload)["tests:rust"]
+    assert step["ok"] is False and "environment_problem" not in step
+    assert "src/lib.rs:2:9" in step["stderr"]
+
+
+@_NEEDS_CARGO
+def test_on_cargo_the_same_warning_passes_when_the_ci_does_not_deny_it(tmp_path: Path) -> None:
+    root = _rust(tmp_path / "app", _WARNING)
+    _workflow(root, "name: ci\non: [push]\njobs:\n  test:\n"
+                    "    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (0, "SHIP")
+    assert _steps(payload)["tests:rust"]["ok"] is True
+
+
+@_NEEDS_CARGO
+def test_on_cargo_a_flag_the_toolchain_refuses_reads_not_run(tmp_path: Path) -> None:
+    root = _rust(tmp_path / "app")
+    _workflow(root, "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings -D no_such_lint_here\n"
+                    "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+    assert _steps(payload)["tests:rust"]["environment_problem"] == (
+        "this Rust toolchain refuses the CI's flag `-D no_such_lint_here` "
+        "(unknown lint: `no_such_lint_here`)"
+    )
+
+
+@_NEEDS_CARGO
+def test_on_cargo_code_only_a_nightly_toolchain_builds_reads_not_run_on_stable(
+    tmp_path: Path,
+) -> None:
+    if "nightly" in subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout:
+        pytest.skip("this toolchain is nightly")
+    root = _rust(tmp_path / "app", "#![feature(test)]\npub fn f() {}\n")
+    _workflow(root, "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                    "    steps:\n      - uses: dtolnay/rust-toolchain@nightly\n"
+                    "      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+    assert _steps(payload)["tests:rust"]["environment_problem"].startswith(
+        "it needs a nightly Rust toolchain"
+    )

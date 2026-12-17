@@ -124,6 +124,22 @@ _GO_DOWNLOAD = re.compile(
     r"dial tcp|proxy\.golang\.org.*(?:timeout|refused|no such host)|i/o timeout"
 )
 _CARGO_VERSION = re.compile(r"Cargo \((?P<version>[\d.]+)\)|cargo (?P<v2>[\d.]+)")
+# A flag the CI passes that this toolchain refuses: rustc names it under the error it gives (an
+# unknown or renamed lint, an unknown lint tool). Under a warning it refused nothing.
+_RUST_DIAGNOSTIC = re.compile(r"^(?P<level>error|warning)(?:\[E\d+\])?: (?P<message>.+)$")
+_FROM_COMMAND_LINE = re.compile(r"^\s*= note: requested on the command line with `(?P<flag>[^`]+)`")
+# Code, or a flag, that only a nightly toolchain takes.
+_NIGHTLY_ONLY = re.compile(
+    r"`#!\[feature\]` may not be used on the \w+ release channel|"
+    r"the option `Z` is only accepted on the nightly compiler|"
+    r"the `-Z` flag is only accepted on the nightly channel of Cargo"
+)
+# An argument of the CI's that this cargo (or its clippy) does not take.
+_CARGO_UNEXPECTED = re.compile(
+    r"^error: (?:unexpected argument '(?P<arg>[^']+)' found|"
+    r"Found argument '(?P<old>[^']+)' which wasn't expected)",
+    re.M,
+)
 # Maven and Gradle could not reach the repository for a plugin, a dependency or the Gradle
 # distribution. Only network failures: an artifact the repository does not have ("Could not
 # find artifact") is the project's problem, and stays a finding.
@@ -246,6 +262,9 @@ def suite_environment_problem(
             next_command=f"install {exe}, then: {rerun}",
         )
     if suite.ecosystem == "rust":
+        refused = rust_toolchain_refusal(output, suite, rerun=rerun)
+        if refused is not None:
+            return refused
         if _CARGO_TOO_OLD.search(output):
             found = _CARGO_VERSION.search(output)
             version = (found.group("version") or found.group("v2")) if found else ""
@@ -287,6 +306,55 @@ def suite_environment_problem(
             next_command=f"{_in(suite, fetch)} && {rerun}",
         )
     return None
+
+
+def rust_toolchain_refusal(
+    output: str, suite: TestSuite, *, rerun: str = "python -m sdetkit doctor"
+) -> SetupProblem | None:
+    """Why a failed Rust run says nothing about the code: this toolchain refused a flag the CI
+    passes (a lint it does not know, under `-D warnings`), or code or a flag that only a nightly
+    toolchain builds (the CI runs it there). The next command gets the CI's toolchain."""
+
+    level = message = ""
+    for line in output.splitlines():
+        header = _RUST_DIAGNOSTIC.match(line)
+        if header:
+            level, message = header.group("level"), header.group("message")
+            continue
+        flag = _FROM_COMMAND_LINE.match(line)
+        if flag and level == "error":
+            return SetupProblem(
+                reason=f"this Rust toolchain refuses the CI's flag `{flag.group('flag')}` "
+                f"({message})",
+                next_command=_ci_toolchain(suite, rerun),
+            )
+    if _NIGHTLY_ONLY.search(output):
+        return SetupProblem(
+            reason="it needs a nightly Rust toolchain: "
+            + _first_line_matching(output, _NIGHTLY_ONLY),
+            next_command=_ci_toolchain(suite, rerun, "nightly"),
+        )
+    unexpected = _CARGO_UNEXPECTED.search(output)
+    if unexpected:
+        argument = unexpected.group("arg") or unexpected.group("old")
+        return SetupProblem(
+            reason=f"this cargo does not take the CI's argument `{argument}`",
+            next_command=_ci_toolchain(suite, rerun),
+        )
+    return None
+
+
+def _ci_toolchain(suite: TestSuite, rerun: str, wanted: str = "") -> str:
+    """The command that gets the toolchain the CI runs the suite on, then runs `rerun` with it:
+    an update when the CI runs a stable one (or names none)."""
+
+    toolchains = suite.toolchains
+    if not wanted and toolchains and "stable" not in toolchains:
+        wanted = toolchains[0]
+    if not wanted:
+        return f"rustup update && {rerun}"
+    clippy = " --component clippy" if any("clippy" in command for command in suite.commands) else ""
+    return f"rustup toolchain install {wanted}{clippy} && RUSTUP_TOOLCHAIN={wanted} {rerun}"
 
 
 def _first_line_matching(output: str, pattern: re.Pattern[str]) -> str:
@@ -348,8 +416,17 @@ def _unreadable(
 
 
 def _verify_suite(suite: TestSuite, command: Sequence[str]) -> list[str]:
-    """The suite's command, run from the repository root."""
+    """The suite's command, run from the repository root with the variables the suite runs
+    with (`env RUSTFLAGS=-Dwarnings cargo test ...`: without the CI's flags a warning it
+    denies passes)."""
 
+    argv = _from_root(suite, command)
+    if not suite.env or not argv:
+        return argv
+    return ["env", *(f"{name}={value}" for name, value in suite.env), *argv]
+
+
+def _from_root(suite: TestSuite, command: Sequence[str]) -> list[str]:
     argv = list(command)
     wd = suite.working_directory
     if wd == "." or not argv:

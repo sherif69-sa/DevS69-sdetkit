@@ -204,6 +204,13 @@ _CARGO_PUBLISHED = _CARGO_TOML.replace(
 )
 # A documented crates.io typosquat (of rust_decimal), built at run time.
 _CRATE_LOOK_ALIKE = "".join(("rust", "decimal"))
+# A CI that makes warnings errors only through RUSTFLAGS for the whole workflow, as
+# dtolnay/semver's does (its clippy line denies no warnings, so clippy is left out here).
+_RUST_CI_DENYING_WARNINGS = (
+    "name: ci\non: [push, pull_request]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  test:\n"
+    "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+    "      - run: cargo fmt --check\n      - run: cargo test\n      - run: cargo audit\n"
+)
 
 
 def _rust_base(root: Path) -> None:
@@ -222,10 +229,16 @@ RUST = Matrix(
     base=_rust_base,
     tools={lane_id: ("cargo",)
            for lane_id in ("project_checks", "test_integrity", "test_strength", "install")},
-    caught_at_least=17,
+    caught_at_least=18,
     defects=(
         Defect("failing_test", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("4);", "5);")),
+               rule_prefix="gate_fast.tests:rust"),
+        # An unused variable only warns, but the CI's workflow-level RUSTFLAGS make it an error.
+        Defect("warning_the_ci_denies", "project checks", "project_checks",
+               lambda r: (_write(r, ".github/workflows/ci.yml", _RUST_CI_DENYING_WARNINGS),
+                          _write(r, "src/lib.rs", _RUST_LIB.replace(
+                              "    a + b\n", "    let unused = 1;\n    a + b\n")))[-1],
                rule_prefix="gate_fast.tests:rust"),
         Defect("test_loading_error", "project checks", "project_checks",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace("assert_eq!(add(2, 2), 4);",

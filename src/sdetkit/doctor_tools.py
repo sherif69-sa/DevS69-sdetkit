@@ -97,7 +97,8 @@ class ToolRun:
     # A check that can fail the project but never proves it healthy (the secrets scan finds
     # committed credentials; finding none says nothing about the code). Not in the payload.
     guard: bool = False
-    # The variables the project's own test script exports, and that script.
+    # The variables the project's own test script exports, and that script; for a Rust suite,
+    # the RUSTFLAGS of the CI's test job, and the CI file.
     env: dict[str, str] = field(default_factory=dict)
     env_from: str = ""
 
@@ -606,7 +607,13 @@ class _Runner:
             for argv in chain:
                 # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
                 exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
-                result = _run([exe, *argv[1:]], self.root / suite.working_directory, self.timeout)
+                folder = self.root / suite.working_directory
+                # A Rust suite runs with the CI's RUSTFLAGS: a warning the CI denies fails here.
+                result = (
+                    _run([exe, *argv[1:]], folder, self.timeout, suite.environment)
+                    if suite.env
+                    else _run([exe, *argv[1:]], folder, self.timeout)
+                )
                 ran.append(argv)
                 total_ms += result.duration_ms
                 if result.exit_code != 0:
@@ -628,6 +635,7 @@ class _Runner:
             if unchecked is not None:
                 unchecked.exit_code, unchecked.duration_ms = result.exit_code, total_ms
                 unchecked.working_directory = where
+                unchecked.env, unchecked.env_from = suite.environment, suite.env_from
                 self.add(unchecked)
                 continue
             read = read_suite_output(
@@ -645,6 +653,8 @@ class _Runner:
                 summary=read.summary,
                 read_as="output" if read.unreadable else "text",
                 working_directory=where,
+                env=suite.environment,
+                env_from=suite.env_from,
             )
             run = _finish(run, result, read.findings)
             run.duration_ms = total_ms

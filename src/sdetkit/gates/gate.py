@@ -13,13 +13,14 @@ from pathlib import Path
 from typing import Any
 
 from ..failure_vector_adapters import extract_ecosystem_failure_vector
-from ..repo_model import build_repo_model
+from ..repo_model import CheckScript, TestSuite, build_repo_model
 from ..state_dir import project_state_dir, shown
-from ..suite_readers import suite_environment_problem
+from ..suite_readers import rust_toolchain_refusal, suite_environment_problem
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
 from .gate_config import (
     load_gate_config,
+    local_rust_toolchain,
     plan_check,
     plan_mypy,
     plan_pytest,
@@ -201,14 +202,22 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[s
     }
 
 
-def _run_chain(commands: list[list[str]], cwd: Path) -> dict[str, Any]:
+def _run_with(cmd: list[str], cwd: Path, env: dict[str, str]) -> dict[str, Any]:
+    """`_run`, with the variables the project's CI sets for the command (RUSTFLAGS)."""
+
+    return _run(cmd, cwd=cwd, env=env) if env else _run(cmd, cwd=cwd)
+
+
+def _run_chain(
+    commands: list[list[str]], cwd: Path, env: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
     started = time.time()
     chain: list[dict[str, Any]] = []
     result: dict[str, Any] = {"cmd": [], "rc": 0, "ok": True, "stdout": "", "stderr": ""}
     for cmd in commands:
-        result = _run(cmd, cwd=cwd)
+        result = _run_with(cmd, cwd, env or {})
         chain.append({"cmd": result.get("cmd", cmd), "rc": result.get("rc")})
         if not result.get("ok"):
             break
@@ -220,6 +229,83 @@ def _run_chain(commands: list[list[str]], cwd: Path) -> dict[str, Any]:
         "duration_ms": int((time.time() - started) * 1000),
         "chain": chain,
     }
+
+
+def _step_command(step: dict[str, Any]) -> str:
+    """A step's command as a shell runs it, with the variables it ran with:
+    `env RUSTFLAGS=-Dwarnings cargo test`."""
+
+    command = shlex.join(str(token) for token in step.get("cmd") or [])
+    env = step.get("env")
+    if not command or not isinstance(env, dict) or not env:
+        return command
+    return f"{shlex.join(['env', *(f'{name}={value}' for name, value in env.items())])} {command}"
+
+
+def _check_step(root: Path, check: CheckScript) -> dict[str, Any]:
+    step: dict[str, Any] = {
+        "id": check.step_id,
+        "working_directory": check.working_directory,
+        "script": check.script,
+        **_run_with(check.argv(), root / check.working_directory, check.environment),
+    }
+    if check.env:
+        step["env"], step["env_from"] = check.environment, check.env_from
+    return step
+
+
+def _mark_toolchain_refusal(step: dict[str, Any], check: CheckScript) -> None:
+    """A Rust check that failed on what this toolchain refuses (a flag the CI passes, code only
+    a nightly toolchain builds) checked nothing: NOT_RUN, with the command that gets the CI's
+    toolchain."""
+
+    if step.get("ok") or check.ecosystem != "rust":
+        return
+    as_suite = TestSuite(check.ecosystem, check.working_directory, (check.command,),
+                         env=check.env, env_from=check.env_from, toolchains=check.toolchains)  # fmt: skip
+    output = f"{step.get('stdout', '')}\n{step.get('stderr', '')}"
+    refused = rust_toolchain_refusal(output, as_suite, rerun="python -m sdetkit gate fast")
+    if refused is not None:
+        _mark_environment_problem(step, refused.reason, refused.next_command)
+
+
+def _run_check(root: Path, check: CheckScript) -> dict[str, Any]:
+    """A check script, run as the CI runs it (clippy with its lint flags and RUSTFLAGS).
+
+    clippy fails the gate on what the CI fails on. Lints differ between clippy versions, so when
+    it fails here and the CI denies some of its lints on another toolchain (semver's nightly
+    clippy job, a stable one here), clippy runs again without them: what still fails blocks,
+    and a pass is a `review` (a person looks; the CI's toolchain may not report those lints).
+    What this toolchain refuses reads NOT_RUN, never a failure of the code.
+    """
+
+    step = _check_step(root, check)
+    if step["ok"] or check.ecosystem != "rust":
+        return step
+    blocking = check.without_toolchain_lints()
+    here = None
+    if check.toolchains and blocking != check:
+        from ..rust_ci import toolchain_matches
+
+        here = local_rust_toolchain(root / check.working_directory)
+        if here is None or not any(toolchain_matches(name, *here) for name in check.toolchains):
+            retried = _check_step(root, blocking)
+            if not retried["ok"]:
+                _mark_toolchain_refusal(retried, blocking)
+                return retried
+            _mark_toolchain_refusal(step, check)
+            if step.get("environment_problem"):
+                return step
+            shown_here = f"{here[0]} {here[1]}" if here else "a version rustc did not name"
+            step["ok"] = True
+            step["review"] = (
+                f"clippy fails here only on lints the CI denies on {', '.join(check.toolchains)}, "
+                f"and passes without them; this toolchain ({shown_here}) may report lints that "
+                "one does not, so look before shipping"
+            )
+            return step
+    _mark_toolchain_refusal(step, check)
+    return step
 
 
 def _write_output(text: str, out: str | None) -> None:
@@ -519,7 +605,7 @@ def _format_text(payload: dict[str, Any]) -> str:
         lines.append(f"python: {environment.get('python', '')} ({environment.get('source', '')})")
     for step in payload.get("steps", []):
         if step.get("ok"):
-            marker = "OK"
+            marker = "REVIEW" if step.get("review") else "OK"
         elif step.get("environment_problem"):
             marker = "NOT RUN"
         else:
@@ -529,6 +615,8 @@ def _format_text(payload: dict[str, Any]) -> str:
         lines.append(f"[{marker}] {step_id} ({dur}ms) rc={step.get('rc')}")
         if step.get("note"):
             lines.append(f"  note: {step['note']}")
+        if step.get("ok") and step.get("review"):
+            lines.append(f"  review: {step['review']}")
     recorded = {step.get("id") for step in payload.get("steps", [])}
     for step_id in payload.get("failed_steps", []):
         if step_id not in recorded:  # a failure with no step record, such as "configuration"
@@ -602,7 +690,7 @@ def _format_md(payload: dict[str, Any]) -> str:
     rows: list[str] = []
     for step in payload.get("steps", []):
         if step.get("ok"):
-            result = ":white_check_mark: passed"
+            result = ":eyes: review" if step.get("review") else ":white_check_mark: passed"
         elif step.get("environment_problem"):
             result = ":white_circle: not run (environment)"
         else:
@@ -620,6 +708,10 @@ def _format_md(payload: dict[str, Any]) -> str:
     notes = [step for step in payload.get("steps", []) if step.get("note")]
     if notes:
         lines += [f"- {_md_code(step.get('id', 'unknown'))}: {step['note']}" for step in notes]
+        lines.append("")
+    reviewed = [step for step in payload.get("steps", []) if step.get("ok") and step.get("review")]
+    if reviewed:
+        lines += [f"- {_md_code(step.get('id', 'unknown'))}: {step['review']}" for step in reviewed]
         lines.append("")
 
     raw_card = payload.get("next_action")
@@ -680,7 +772,7 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
             recommendations.append(str(step.get("next_command") or ""))
             continue
         if step_id.startswith(_WORKSPACE_STEP_PREFIXES):
-            command = shlex.join(str(token) for token in step.get("cmd") or [])
+            command = _step_command(step)
             workdir = str(step.get("working_directory") or ".")
             recommendations.append(command if workdir == "." else f"cd {workdir} && {command}")
             continue
@@ -1042,14 +1134,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
             record_skip(check.step_id, check_plan.skip_reason)
             unrunnable.append({"id": check.step_id, "reason": check_plan.skip_reason})
             continue
-        steps.append(
-            {
-                "id": check.step_id,
-                "working_directory": check.working_directory,
-                "script": check.script,
-                **_run(check.argv(), cwd=root / check.working_directory),
-            }
-        )
+        steps.append(_run_check(root, check))
     if not getattr(ns, "no_tests", False) and should_run("tests"):
         for suite in model.non_python_suites():
             suite_plan = plan_suite(root, suite)
@@ -1060,8 +1145,10 @@ def _run_fast(ns: argparse.Namespace) -> int:
             suite_step = {
                 "id": suite.step_id,
                 "working_directory": suite.working_directory,
-                **_run_chain(suite.argv(), cwd=root / suite.working_directory),
+                **_run_chain(suite.argv(), root / suite.working_directory, suite.environment),
             }
+            if suite.env:  # the CI's RUSTFLAGS: a warning it denies fails here too
+                suite_step["env"], suite_step["env_from"] = suite.environment, suite.env_from
             if not suite_step["ok"]:
                 # A toolchain too old for the project, or dependencies that could not be
                 # downloaded, says nothing about the code: NOT_RUN, naming the cause.
@@ -1134,6 +1221,25 @@ def _run_fast(ns: argparse.Namespace) -> int:
             decision="NOT_RUN",
             reasons=reasons,
             next_action=_INSTALL_AND_RERUN,
+        )
+    reviews = [step for step in steps if step.get("ok") and step.get("review")]
+    if reviews and gate_payload["verdict"].get("decision") == "SHIP":
+        # Nothing blocks, but a check passed only without lints the CI denies on another
+        # toolchain: a person looks first.
+        reasons = [f"{step['id']}: {step['review']}" for step in reviews]
+        command = _step_command(reviews[0])
+        workdir = str(reviews[0].get("working_directory") or ".")
+        command = command if workdir == "." else f"cd {workdir} && {command}"
+        gate_payload["next_action"] = {
+            "decision": "REVIEW",
+            "classification": "toolchain",
+            "first_failure": reasons[0],
+            "affected_file": "",
+            "next_command": command,
+            "authority": "review-first",
+        }
+        gate_payload["verdict"] = build_verdict(
+            source="gate fast", decision="REVIEW", reasons=reasons, next_action=command
         )
 
     if ns.format == "json":
