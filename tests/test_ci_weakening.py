@@ -1713,6 +1713,22 @@ def test_a_finding_blocks_and_says_how_to_fix_and_verify_it() -> None:
     ]
 
 
+def test_a_byte_that_is_not_utf8_reaches_the_finding_as_a_replacement_character() -> None:
+    # git's text keeps such a byte as a lone surrogate (surrogateescape); the report is written
+    # as UTF-8, which refuses one.
+    before = "test:\n\tpytest -q -k caf\udce9\n"
+    after = "test:\n\tpytest -q -k caf\udce9 || true\n"
+
+    [finding] = _found("Makefile", before, after)
+
+    assert finding["items"] == [
+        "Makefile:2: tests now ignore failure (|| true); before: pytest -q -k caf�; "
+        "after: pytest -q -k caf� || true"
+    ]
+    assert finding["evidence"][0]["before"] == "pytest -q -k caf�"
+    assert finding["evidence"][0]["after"] == "pytest -q -k caf� || true"
+
+
 def test_each_rule_reports_under_its_own_code_in_a_fixed_order() -> None:
     after = _swap(WORKFLOW, "  pull_request:\n", "")
     after = _swap(after, LINT_STEP, "")

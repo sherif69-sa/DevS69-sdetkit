@@ -252,6 +252,36 @@ def test_a_failing_test_with_its_step_switched_off_is_failed_not_review(tmp_path
     assert "ci_failure_ignored" in _codes(report)
 
 
+def test_a_weakened_line_that_is_not_utf8_still_reads_review_with_its_report(
+    tmp_path: Path,
+) -> None:
+    # A Makefile in Latin-1: git hands its byte over as it is, and the report is UTF-8.
+    repo = _repo(tmp_path)
+    (repo / "Makefile").write_bytes(b"test:\n\tpython -m pytest -q -k caf\xe9\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a Makefile")
+    (repo / "Makefile").write_bytes(b"test:\n\tpython -m pytest -q -k caf\xe9 || true\n")
+    _git(repo, "add", "-A")
+    patch = subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "diff", "--cached"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    ).stdout.decode("utf-8", errors="surrogateescape")
+    _git(repo, "reset", "-q", "--hard")
+
+    report = _verify(repo, tmp_path, patch)
+
+    assert report["status"] == change_verifier.REVIEW, report["reasons"]
+    [finding] = [f for f in report["findings"] if f["code"] == "ci_failure_ignored"]  # type: ignore[attr-defined]
+    assert finding["items"] == [
+        "Makefile:2: tests now ignore failure (|| true); before: python -m pytest -q -k "
+        "caf�; after: python -m pytest -q -k caf� || true"
+    ]
+    markdown = (tmp_path / "out" / "change-verification.md").read_text(encoding="utf-8")
+    assert "Makefile:2: tests now ignore failure (|| true)" in markdown
+
+
 def test_the_repository_s_workflow_counts_when_only_another_project_is_verified(
     tmp_path: Path,
 ) -> None:

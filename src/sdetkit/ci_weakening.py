@@ -4891,6 +4891,16 @@ def weakening(
     return _findings(evidence, verify)
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _utf8(text: str) -> str:
+    """`text` as UTF-8 can hold it: git's text keeps a byte that is not UTF-8 as a lone
+    surrogate, which the report, written as UTF-8, would refuse."""
+
+    return _SURROGATE.sub("�", text)
+
+
 def _findings(evidence: Iterable[_Evidence], verify: str) -> list[JsonObject]:
     out: list[JsonObject] = []
     for code in CODES:
@@ -4898,7 +4908,13 @@ def _findings(evidence: Iterable[_Evidence], verify: str) -> list[JsonObject]:
         first: dict[tuple[str, int, str, str, str], int] = {}
         for item in evidence:
             if item.code == code:
-                key = (item.path, item.line, item.what, item.before, item.after)
+                key = (
+                    _utf8(item.path),
+                    item.line,
+                    _utf8(item.what),
+                    _utf8(item.before),
+                    _utf8(item.after),
+                )
                 first[key] = min(first.get(key, item.at), item.at)
         items = [
             _Evidence(code, *key, first[key])
