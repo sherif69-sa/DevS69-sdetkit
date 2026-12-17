@@ -149,7 +149,29 @@ python -m sdetkit attack --format md
 The workflow runs `sdetkit attack --format json`, writes the Markdown report to the run summary,
 keeps `build/attack/attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN (exit code 2).
 REVIEW passes: its findings are in the summary. Its job, `sdetkit attack`, is a required check on
-`main` (`enforce-branch-protection.yml`, `docs/contracts/required-checks.v1.json`). The required job skips `test_strength` and `flakiness`; a second job, `sdetkit attack: slow lanes`, runs them on pull requests (90 minutes, not required) and writes the changed lines no test checks and the tests that pass or fail by run order to its summary.
+`main` (`enforce-branch-protection.yml`, `docs/contracts/required-checks.v1.json`). It runs on
+every event of the workflow, with no condition: a skipped job reads as passed. The required job
+skips `test_strength` and `flakiness`; `sdetkit attack: slow lanes` runs them (about 46 minutes,
+a 90-minute limit, not required) and writes the changed lines no test checks and the tests that
+pass or fail by run order to its summary.
+
+The slow lanes run where they can change what they report:
+
+- on a pull request that changes a file they load or install: `SLOW_LANE_PATHS` in the workflow,
+  the import closure of the two lanes and of the commands they run (`verify change --mutate`,
+  `flake-hunter`), with `pyproject.toml`, `locks/test-requirements.txt` and the workflow itself.
+  `tests/test_front_door_workflow.py` recomputes it from the code and fails when it differs;
+- on a pull request with the `slow-lanes` label (adding the label starts a run);
+- nightly on `main` (01:47 UTC), where there is no change for `test_strength` to mutate, so only
+  `flakiness` runs, and by hand (`workflow_dispatch`).
+
+A first job, `sdetkit attack: should the slow lanes run`, decides with `git diff` on the merge
+commit the pull request checks out, and writes why to its summary. On any other pull request the
+slow lanes are skipped; a change it cannot read runs them. Local equivalent of the slow lanes:
+
+```bash
+python -m sdetkit attack --lane test_strength --lane flakiness --format md
+```
 
 ## `.github/workflows/fuzz.yml`
 
