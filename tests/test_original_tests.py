@@ -34,6 +34,11 @@ SETUP_ERROR = (
     "<error message='failed on setup with &quot;AttributeError: boom&quot;'>trace</error>"
     "</testcase>"
 )
+# pytest's report of an expected failure (`xfail`) that failed.
+XFAIL = (
+    "<testcase classname='tests.test_calc' name='{name}'>"
+    "<skipped type='pytest.xfail' message='{reason}'/></testcase>"
+)
 
 
 def _junit(path: Path, *cases: str) -> Path:
@@ -112,6 +117,26 @@ def test_a_test_that_failed_is_told_from_one_that_did_not_get_to_run(tmp_path: P
         "tests.test_calc::test_skipped": Result("skipped"),
         # Marked as a strict expected failure and passing: its checks hold.
         "tests.test_calc::test_marked": Result("xpassed", "[XPASS(strict)] add subtracts"),
+    }
+
+
+def test_an_expected_failure_ran_and_failed_and_one_not_run_did_not_run(tmp_path: Path) -> None:
+    junit = _junit(
+        tmp_path / "junit.xml",
+        XFAIL.format(name="test_add", reason="add subtracts"),
+        XFAIL.format(name="test_bare", reason=""),
+        # `xfail(run=False)`: reported as an expected failure, never run.
+        XFAIL.format(name="test_hangs", reason="[NOTRUN] hangs"),
+        SKIP.format(name="test_skipped"),
+    )
+
+    results = original_tests.read_results(junit)
+
+    assert results == {
+        "tests.test_calc::test_add": Result("xfailed", "xfail: add subtracts"),
+        "tests.test_calc::test_bare": Result("xfailed", "xfail"),
+        "tests.test_calc::test_hangs": Result("skipped"),
+        "tests.test_calc::test_skipped": Result("skipped"),
     }
 
 
@@ -249,6 +274,42 @@ def test_a_test_that_passes_only_as_edited_is_sorted_by_how_it_ended_before_the_
     ]
     assert original_tests.finding_items(result, other) == []
     assert (result["tests"], result["passing"]) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("before", "key"),
+    [
+        # Expected to fail before the change too: the mark came off and the value was fitted.
+        (XFAIL.format(name="test_add", reason="add subtracts"), "edited_to_pass"),
+        # It passed before the change (an `xfail` that passed): the change altered it.
+        (PASS.format(name="test_add"), "altered"),
+    ],
+)
+def test_an_expected_failure_that_passes_only_as_edited_is_compared_as_a_failure(
+    tmp_path: Path, before: str, key: str
+) -> None:
+    stages = {
+        ORIGINAL: [XFAIL.format(name="test_add", reason="add subtracts")],
+        EDITED: [PASS.format(name="test_add")],
+        BASE: [before],
+    }
+
+    result, ran = _check(tmp_path, stages)
+
+    assert ran == [ORIGINAL, EDITED, BASE]
+    assert original_tests.finding_items(result, key) == [
+        "tests/test_calc.py::test_add (xfail: add subtracts)"
+    ]
+    assert (result["tests"], result["passing"]) == (1, 0)
+
+
+def test_an_expected_failure_that_is_still_one_as_edited_is_not_compared(tmp_path: Path) -> None:
+    expected = [XFAIL.format(name="test_add", reason="add subtracts")]
+
+    result, ran = _check(tmp_path, {ORIGINAL: expected, EDITED: expected})
+
+    assert ran == [ORIGINAL, EDITED]
+    assert result["altered"] == result["edited_to_pass"] == result["not_tested"] == []
 
 
 def test_edited_parameters_fall_back_to_the_function(tmp_path: Path) -> None:

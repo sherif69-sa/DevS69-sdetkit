@@ -7,9 +7,9 @@ they were before it, against the changed code:
 
 - a test that passed before the change, fails on the changed code as it was and passes as the
   change edited it pinned behaviour the change altered (`original_tests_fail_on_change`)
-- a test that failed before the change too, still fails on the changed code as it was and
-  passes only as edited was made to pass by the edit to the test
-  (`failing_tests_edited_to_pass`)
+- a test that failed before the change too (an expected failure, `xfail`, included), still
+  fails on the changed code as it was and passes only as edited was made to pass by the
+  edit to the test (`failing_tests_edited_to_pass`)
 
 Both need a person: the new behaviour or the new expectation may be what was wanted. Only a
 test that ran and failed counts. A file that does not load on the changed code, a test that
@@ -67,8 +67,13 @@ FINDINGS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 PASSED, FAILED, ERROR, SKIPPED, XPASSED = "passed", "failed", "error", "skipped", "xpassed"
+# A test marked as an expected failure (`xfail`) that ran and failed: a failing test all the
+# same, which an edit can turn green as it can any other.
+XFAILED = "xfailed"
 # When a report names a test twice (its call, then its teardown), the outcome that says most.
-_WEIGHT = {FAILED: 4, ERROR: 3, XPASSED: 2, SKIPPED: 1, PASSED: 0}
+_WEIGHT = {FAILED: 5, ERROR: 4, XFAILED: 3, XPASSED: 2, SKIPPED: 1, PASSED: 0}
+# pytest's words for an expected failure marked not to run (`xfail(run=False)`).
+_NOT_RUN = "[NOTRUN]"
 # A failure whose first line says a name the test uses is not there (Python's words for a
 # module's, a class's or the test's own scope, and unittest.mock's and pytest monkeypatch's
 # for a name they replace): the test stopped before it checked anything, as when its module
@@ -148,13 +153,17 @@ def read_results(path: Path, clone: Path | None = None) -> dict[str, Result]:
     for case in root.iter("testcase"):
         test = f"{case.get('classname', '')}::{case.get('name', '')}"
         failure, error = case.find("failure"), case.find("error")
+        skipped = case.find("skipped")
         if failure is not None:
             message = failure.get("message") or failure.text or ""
             outcome = XPASSED if message.lstrip().startswith(_STRICT_XPASS) else FAILED
         elif error is not None:
             outcome, message = ERROR, _error_reason(error)
-        elif case.find("skipped") is not None:
-            outcome, message = SKIPPED, ""
+        elif skipped is not None:
+            reason = (skipped.get("message") or "").strip()
+            expected = skipped.get("type") == "pytest.xfail" and not reason.startswith(_NOT_RUN)
+            outcome = XFAILED if expected else SKIPPED
+            message = (f"xfail: {reason}" if reason else "xfail") if expected else ""
         else:
             outcome, message = PASSED, ""
         known = results.get(test)
@@ -225,7 +234,10 @@ def _outcome(results: Mapping[str, Result], test: str) -> str:
         return ""
     if outcomes == {PASSED}:
         return PASSED
-    return FAILED if FAILED in outcomes else ERROR if ERROR in outcomes else SKIPPED
+    for outcome in (FAILED, ERROR, XFAILED):
+        if outcome in outcomes:
+            return outcome
+    return SKIPPED
 
 
 def _no_tests(run: Mapping[str, Any]) -> str:
@@ -309,7 +321,7 @@ def check_original_tests(
     outcomes = [item.outcome for item in original.values()]
     result["ran"] = True
     result["passing"] = outcomes.count(PASSED) + outcomes.count(XPASSED)
-    result["tests"] = result["passing"] + outcomes.count(FAILED)
+    result["tests"] = result["passing"] + outcomes.count(FAILED) + outcomes.count(XFAILED)
     not_tested: list[JsonObject] = []
     for test, item in sorted(original.items()):
         if item.outcome not in {ERROR, NAME_GONE}:
@@ -328,7 +340,10 @@ def check_original_tests(
                 + (f": {item.message}" if item.message else ""),
             }
         )
-    candidates = sorted(test for test, item in original.items() if item.outcome == FAILED)
+    # An expected failure fails as well: as edited, a fitted value can make it pass.
+    candidates = sorted(
+        test for test, item in original.items() if item.outcome in {FAILED, XFAILED}
+    )
     fails = "it fails on the changed code as it was before the change"
     if candidates:
         result["edited_run"], edited, why = stage(EDITED)
@@ -351,7 +366,7 @@ def check_original_tests(
         for test in candidates:
             before = _outcome(base, test)
             node = named(test)
-            if before in {PASSED, FAILED}:
+            if before in {PASSED, FAILED, XFAILED}:
                 result["altered" if before == PASSED else "edited_to_pass"].append(node)
                 result["messages"][node] = original[test].message
                 continue

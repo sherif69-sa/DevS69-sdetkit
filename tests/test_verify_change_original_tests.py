@@ -364,6 +364,25 @@ def test_a_strict_expected_failure_removed_with_the_fix_is_not_a_finding(tmp_pat
     assert original["not_tested"] == []
 
 
+def test_an_expected_failure_kept_as_it_was_in_an_edited_file_is_not_a_finding(
+    tmp_path: Path,
+) -> None:
+    marked = (
+        "import pytest\n"
+        "from calc import add\n\n\n"
+        '@pytest.mark.xfail(strict=True, reason="add subtracts")\n'
+        "def test_add():\n    assert add(2, 3) == 5\n"
+    )
+    repo = _repo(tmp_path, {"src/calc/__init__.py": BUGGY, "tests/test_calc.py": marked})
+    more = marked + "\n\ndef test_same():\n    assert add(1, 1) == 0\n"
+
+    report = _verify(repo, tmp_path, {"tests/test_calc.py": more})
+
+    # The known failure is still marked and still fails: nothing passes only as edited.
+    assert report["status"] == change_verifier.VERIFIED, report["reasons"]
+    assert _ours(report) == []
+
+
 def test_a_test_helper_renamed_with_its_tests_is_run_with_the_helper_as_it_was(
     tmp_path: Path,
 ) -> None:
@@ -484,6 +503,30 @@ def test_a_failing_test_edited_to_pass_without_fixing_the_code_reads_review(
     original = report["tests"]["original"]
     assert original["altered"] == []
     assert original["edited_to_pass"] == ["tests/test_calc.py::test_add"]
+
+
+def test_an_expected_failure_unmarked_and_fitted_without_fixing_the_code_reads_review(
+    tmp_path: Path,
+) -> None:
+    marked = (
+        "import pytest\n"
+        "from calc import add\n\n\n"
+        '@pytest.mark.xfail(strict=True, reason="add subtracts")\n'
+        "def test_add():\n    assert add(2, 3) == 5\n"
+    )
+    repo = _repo(tmp_path, {"src/calc/__init__.py": BUGGY, "tests/test_calc.py": marked})
+    fitted = (
+        "import pytest\nfrom calc import add\n\n\ndef test_add():\n    assert add(2, 3) == -1\n"
+    )
+
+    report = _verify(repo, tmp_path, {"tests/test_calc.py": fitted})
+
+    # The known bug is now what the test expects: a red test made green by editing it.
+    assert report["status"] == change_verifier.REVIEW, report["reasons"]
+    assert _finding(report, EDITED_TO_PASS)["items"] == [
+        "tests/test_calc.py::test_add (xfail: add subtracts)"
+    ]
+    assert ALTERED_CODE not in _codes(report)
 
 
 # --- what could not be checked is said, and is not a finding -----------------------------------
