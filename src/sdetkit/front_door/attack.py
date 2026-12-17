@@ -40,6 +40,7 @@ RELEASE_LANES = (
     "repo_health",
 )
 _NOT_BUILT = "the release profile needs this lane, and it is not built yet"
+_ASKED_NOT_BUILT = "--lane asked for this lane, and it is not built yet"
 _SKIPPED = "the release profile needs this lane, and --skip-lane left it out"
 _UPGRADE = "python -m pip install --upgrade sdetkit"
 _SEVERITY_ORDER = ("blocker", "major", "minor")
@@ -102,7 +103,9 @@ def _register_builtin_lanes() -> None:
 
 
 def _not_built(lane_id: str, evidence_dir: Path, reason: str = _NOT_BUILT) -> dict[str, Any]:
-    setup = _UPGRADE if reason == _NOT_BUILT else f"sdetkit attack --lane {lane_id}"
+    setup = (
+        _UPGRADE if reason in (_NOT_BUILT, _ASKED_NOT_BUILT) else f"sdetkit attack --lane {lane_id}"
+    )
     return lanes.build_lane(
         lane=lane_id,
         status=lanes.LANE_NOT_RUN,
@@ -134,10 +137,15 @@ def build_report(
     chosen = [lane_id for lane_id in (only or lanes.LANES) if lane_id not in set(skip)]
     result = lanes.run_lanes(root, evidence_root=evidence_dir, only=chosen)
     records = list(result.records)
-    if profile == "release":
-        from ..state_dir import project_state_dir
+    from ..state_dir import project_state_dir
 
-        base_dir = evidence_dir or project_state_dir(root.resolve()) / "lanes"
+    base_dir = evidence_dir or project_state_dir(root.resolve()) / "lanes"
+    # A lane asked for by --lane that is not built yet (ci_failure, running_app, database) is
+    # not tested, in every profile: it never just disappears from the report.
+    for lane_id in dict.fromkeys(chosen):
+        if lane_id not in lanes.LANES and lane_id not in RELEASE_LANES:
+            records.append(_not_built(lane_id, base_dir / lane_id, _ASKED_NOT_BUILT))
+    if profile == "release":
         wanted = set(only) if only else set(RELEASE_LANES)
         for lane_id in RELEASE_LANES:
             if lane_id not in wanted:
@@ -146,7 +154,18 @@ def build_report(
                 records.append(_not_built(lane_id, base_dir / lane_id))
             elif lane_id in skipped:
                 records.append(_not_built(lane_id, base_dir / lane_id, _SKIPPED))
-    base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
+    if records:
+        base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
+    else:
+        # No lane ran: nothing was checked, so nothing can read SHIP (plan 3.9, rule 1).
+        named = ", ".join(result.not_applicable) or "no lane"
+        base = build_verdict(
+            source="attack",
+            decision=NOT_RUN,
+            reasons=[f"no lane ran: {named} did not apply to this project"],
+            # Asked for some lanes: run them all. Asked for all: there is nothing to check yet.
+            next_action="python -m sdetkit attack" if only else "",
+        )
     verdict = lanes.extend_verdict(base, records, strength.surviving_mutants(records))
     verdict["not_applicable"] = list(result.not_applicable)
     verdict["skipped"] = skipped
