@@ -558,18 +558,96 @@ def test_a_command_the_ci_runs_through_a_wrapper_is_still_read(tmp_path: Path) -
     assert _suite(tmp_path).environment == {"RUSTFLAGS": "-Dwarnings"}
 
 
-def test_the_strictest_of_the_ci_s_clippy_runs_is_the_one_run_here(tmp_path: Path) -> None:
-    _workflow(
-        _rust(tmp_path),
-        "name: ci\non: [push]\njobs:\n  quick:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - run: cargo clippy\n"
-        "  strict:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - run: cargo clippy --all-targets --all-features -- -D warnings\n",
+_TWO_CLIPPY_RUNS = """\
+name: ci
+on: [push]
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy -- -D warnings
+  strict:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test
+"""
+
+
+def test_each_clippy_run_of_the_ci_is_a_check_of_its_own(tmp_path: Path) -> None:
+    # Each lints code the other does not: the strict one the tests, the quick one the code
+    # behind `#[cfg(not(feature = ...))]`. The CI fails when either does.
+    _workflow(_rust(tmp_path), _TWO_CLIPPY_RUNS)
+
+    assert _lint(tmp_path) == {
+        "lint:rust": "cargo clippy -- -D warnings",
+        "lint:rust#2": "cargo clippy --all-targets --all-features -- -D warnings",
+    }
+
+
+def test_a_clippy_run_of_another_crate_of_the_workspace_runs_in_that_crate(
+    tmp_path: Path,
+) -> None:
+    _rust(tmp_path / "core")
+    _rust(tmp_path / "derive")
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["core", "derive"]\n', encoding="utf-8"
+    )
+    _ci(
+        tmp_path,
+        "cargo clippy --manifest-path core/Cargo.toml -- -Dclippy::all",
+        "cargo clippy --manifest-path=derive/Cargo.toml -- -Dclippy::all",
     )
 
     assert _lint(tmp_path) == {
-        "lint:rust": "cargo clippy --all-targets --all-features -- -D warnings"
+        "lint:rust:core": "cargo clippy -- -Dclippy::all",
+        "lint:rust:derive": "cargo clippy -- -Dclippy::all",
     }
+
+
+@pytest.mark.parametrize(
+    ("other", "toolchains"),
+    [("dtolnay/rust-toolchain@1.70", ("stable", "nightly", "1.70")), ("actions/checkout@v4", ())],
+    ids=["named", "the-ci-s-default"],
+)
+def test_the_same_clippy_run_on_several_toolchains_is_one_check_on_all_of_them(
+    tmp_path: Path, other: str, toolchains: tuple[str, ...]
+) -> None:
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    strategy:\n"
+        "      matrix:\n        rust: [stable, nightly]\n    steps:\n"
+        "      - uses: dtolnay/rust-toolchain@master\n        with:\n"
+        "          toolchain: ${{ matrix.rust }}\n"
+        "      - run: cargo clippy -- -D clippy::pedantic\n"
+        f"  msrv:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: {other}\n"
+        "      - run: cargo clippy -- -D clippy::pedantic\n",
+    )
+
+    [check] = [c for c in repo_model.build_repo_model(tmp_path).check_scripts if c.kind == "lint"]
+
+    assert (check.command, check.toolchains) == ("cargo clippy -- -D clippy::pedantic", toolchains)
+
+
+def test_a_warning_only_one_of_the_ci_s_clippy_runs_lints_fails_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _workflow(_rust(tmp_path), _TWO_CLIPPY_RUNS)
+
+    code, payload, calls = _gate_fast(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda cmd, env: UNUSED_OUTPUT if "--all-targets" in cmd else "",
+    )
+
+    assert [cmd for cmd, _ in calls] == [
+        ["cargo", "clippy", "--", "-D", "warnings"],
+        ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"],
+        ["cargo", "test"],
+    ]
+    assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
+    assert payload["failed_steps"] == ["lint:rust#2"]
 
 
 @pytest.mark.parametrize(

@@ -384,8 +384,9 @@ def _expanded(text: str, known: Mapping[str, str]) -> str:
 # file first (a library commits none), and whether it changed is another check's question.
 _LOCK_OPTIONS = frozenset({"--locked", "--frozen", "--offline"})
 # cargo's options left out with their value: `-Z` (nightly's alone), a `--target` (its standard
-# library may not be installed here) and the output format (sdetkit reads cargo's own words).
-_LEFT_OUT_WITH_VALUE = ("-Z", "--target", "--message-format")
+# library may not be installed here), the output format (sdetkit reads cargo's own words) and
+# the manifest's path (the check runs in the manifest's folder).
+_LEFT_OUT_WITH_VALUE = ("-Z", "--target", "--message-format", "--manifest-path")
 # cargo's options that take a value: one the CI computes when it runs is left out with them.
 _VALUE_OPTIONS = frozenset(
     {
@@ -432,14 +433,17 @@ def _cargo_args(words: Sequence[str]) -> list[str]:
 
 
 def _manifest_folder(args: Sequence[str], folder: str) -> str:
-    """Where `cargo test --manifest-path <dir>/Cargo.toml` runs the tests."""
+    """Where `cargo test --manifest-path <dir>/Cargo.toml` runs the tests (and clippy lints);
+    "" when the CI computes the path when it runs."""
 
     for index, word in enumerate(args):
         option, equals, value = word.partition("=")
         if option != "--manifest-path":
             continue
         path = value if equals else (args[index + 1] if index + 1 < len(args) else "")
-        return _folder(posixpath.join(folder, posixpath.dirname(path))) if folder else ""
+        if not folder or "$" in path:
+            return ""
+        return _folder(posixpath.join(folder, posixpath.dirname(path)))
     return folder
 
 
@@ -484,7 +488,7 @@ def _cargo_run(
         variable=variable,
         rustflags=rustflags,
         toolchains=toolchains,
-        folder=_manifest_folder(own, folder) if subcommand == "test" else folder,
+        folder=_manifest_folder(own, folder),
         source=source,
     )
 
