@@ -283,6 +283,16 @@ def _unrunnable(
     return None
 
 
+def _fixture_keys_summary(counted: int, fixtures: Sequence[str]) -> str:
+    """The secrets scan's detail when it left test fixture keys out of its count: the files that
+    hold them, three named and the rest counted."""
+
+    from .gates.security_gate import fixture_keys_note
+
+    head = f"{counted} finding{'' if counted == 1 else 's'}" if counted else "no findings"
+    return f"{head}; {fixture_keys_note(fixtures)}"
+
+
 def _finish(run: ToolRun, result: _Result, found: list[Finding]) -> ToolRun:
     run.exit_code = result.exit_code
     run.duration_ms = result.duration_ms
@@ -346,12 +356,17 @@ class _Runner:
                 verify=tuple(shown),
             )
             for hit in hits
+            if hit.severity != "info"
         ]
         run = ToolRun("secrets scan", PASSED, shown, read_as="json", guard=True)
         run.exit_code = 1 if found else 0
         run.duration_ms = int((time.monotonic() - started) * 1000)
         run.findings = len(found)
         run.status = FAILED if found else PASSED
+        # A private key under a test directory is a test fixture (info level): named, not counted.
+        fixtures = sorted({hit.path for hit in hits if hit.severity == "info"})
+        if fixtures:
+            run.summary = _fixture_keys_summary(len(found), fixtures)
         self.add(run, found)
 
     # ruff check ---------------------------------------------------------------------------

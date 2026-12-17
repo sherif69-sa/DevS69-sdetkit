@@ -133,7 +133,7 @@ def _secrets_step(root: Path) -> dict[str, Any]:
     the same findings.
     """
 
-    from .security_gate import SecurityScanError, scan_repo
+    from .security_gate import SecurityScanError, fixture_keys_note, scan_repo
 
     started = time.time()
     try:
@@ -147,15 +147,24 @@ def _secrets_step(root: Path) -> dict[str, Any]:
             "stdout": "",
             "stderr": f"the secrets scan could not read the repository: {exc}\n",
         }
-    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in hits]
-    return {
+    # A private key under a test directory is a test fixture (info level): named, not counted.
+    # The counted credentials come first, one line each, and the fixtures in one line after
+    # them, so the first line and the tail of the output are a credential that failed the step.
+    counted = [hit for hit in hits if hit.severity != "info"]
+    lines = [f"{hit.path}:{hit.line}: {hit.rule_id} {hit.message}" for hit in counted]
+    fixtures = [hit.path for hit in hits if hit.severity == "info"]
+    step: dict[str, Any] = {
         "cmd": SECRETS_COMMAND,
-        "rc": 1 if hits else 0,
-        "ok": not hits,
+        "rc": 1 if counted else 0,
+        "ok": not counted,
         "duration_ms": int((time.time() - started) * 1000),
         "stdout": "".join(f"{line}\n" for line in lines),
         "stderr": "",
     }
+    if fixtures:
+        step["note"] = fixture_keys_note(fixtures)
+        step["stdout"] += f"{step['note']}\n"
+    return step
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -518,6 +527,8 @@ def _format_text(payload: dict[str, Any]) -> str:
         dur = step.get("duration_ms", 0)
         step_id = step.get("id", "unknown")
         lines.append(f"[{marker}] {step_id} ({dur}ms) rc={step.get('rc')}")
+        if step.get("note"):
+            lines.append(f"  note: {step['note']}")
     recorded = {step.get("id") for step in payload.get("steps", [])}
     for step_id in payload.get("failed_steps", []):
         if step_id not in recorded:  # a failure with no step record, such as "configuration"
@@ -606,6 +617,10 @@ def _format_md(payload: dict[str, Any]) -> str:
         rows.append(f"| {_md_code(skipped.get('id', 'unknown'))} | skipped: {reason} | |")
     if rows:
         lines += ["| Step | Result | Time |", "| --- | --- | --- |", *rows, ""]
+    notes = [step for step in payload.get("steps", []) if step.get("note")]
+    if notes:
+        lines += [f"- {_md_code(step.get('id', 'unknown'))}: {step['note']}" for step in notes]
+        lines.append("")
 
     raw_card = payload.get("next_action")
     card: dict[str, Any] = raw_card if isinstance(raw_card, dict) else {}
