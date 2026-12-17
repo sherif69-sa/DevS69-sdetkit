@@ -10,6 +10,26 @@ import zipfile
 from pathlib import Path
 from typing import Any, cast
 
+# pyproject.toml's package-data ships the command-surface contract; the installed package reads it
+# next to its own modules, so the wheel must carry it.
+PACKAGE_DATA_PROBE = """\
+import importlib.resources
+import json
+
+resource = importlib.resources.files("sdetkit").joinpath("public_command_surface.json")
+print(type(json.loads(resource.read_text(encoding="utf-8"))).__name__)
+"""
+
+
+def _run_python(cli_python: Path, cwd: Path, code: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(cli_python), "-c", code],
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
 
 def _run(cli_python: Path, repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
@@ -67,6 +87,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"{name} failed with rc={proc.returncode}\n"
                 f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
             )
+
+    # From an empty folder, so `import sdetkit` can only find the installed package.
+    with tempfile.TemporaryDirectory(prefix="sdetkit-wheel-data-") as raw_tmp:
+        data = _run_python(cli_python, Path(raw_tmp), PACKAGE_DATA_PROBE)
+    if data.returncode != 0 or data.stdout.strip() != "dict":
+        failures.append(
+            "the installed package does not ship sdetkit/public_command_surface.json "
+            f"as a JSON object (rc={data.returncode})\n"
+            f"stdout:\n{data.stdout}\nstderr:\n{data.stderr}"
+        )
 
     kits = _run(cli_python, repo_root, "kits", "list", "--format", "json")
     check("kits list", kits)
