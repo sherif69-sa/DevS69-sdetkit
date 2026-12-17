@@ -793,14 +793,70 @@ def _generated(root: Path, filename: str) -> bool:
     return False
 
 
+# What says the build compiles extension modules. Their sources can live anywhere (a C file
+# under csrc/, a Rust crate, a CMake target), so a module of the package that the checkout
+# lacks may be one the install builds.
+_EXTENSION_PROJECT_FILES = ("Cargo.toml", "CMakeLists.txt", "meson.build")
+_EXTENSION_SETUP_CALLS = (
+    "Extension(",
+    "ext_modules",
+    "cythonize(",
+    "cffi_modules",
+    "rust_extensions",
+)
+_EXTENSION_BUILDERS = frozenset(
+    {
+        "cffi",
+        "cython",
+        "maturin",
+        "meson-python",
+        "nanobind",
+        "pybind11",
+        "scikit-build",
+        "scikit-build-core",
+        "setuptools-rust",
+    }
+)
+_EXTENSION_TOOL_TABLES = ("maturin", "meson-python", "scikit-build", "setuptools-rust")
+
+
+def _builds_extensions(root: Path) -> bool:
+    """The project's build compiles extension modules: setuptools ``ext_modules`` (C, Cython,
+    pybind11), cffi, a Rust crate (maturin, setuptools-rust), CMake or Meson."""
+
+    if any((root / name).is_file() for name in _EXTENSION_PROJECT_FILES):
+        return True
+    try:
+        setup_py = (root / "setup.py").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        setup_py = ""
+    if any(call in setup_py for call in _EXTENSION_SETUP_CALLS):
+        return True
+    pyproject = _read_toml(root / "pyproject.toml")
+    requires = _table(pyproject, "build-system").get("requires")
+    builders = {
+        requirement_name(spec)
+        for spec in (requires if isinstance(requires, list) else [])
+        if isinstance(spec, str)
+    }
+    tool = _table(pyproject, "tool")
+    return bool(
+        builders & _EXTENSION_BUILDERS
+        or any(key in tool for key in _EXTENSION_TOOL_TABLES)
+        or _table(tool, "setuptools").get("ext-modules")
+    )
+
+
 def _test_imports_what_the_project_lacks(output: str, root: Path, name: str) -> bool:
     """A test file imports ``name``, a module of the project's own package that nothing provides.
 
     Python names a submodule only once its package loaded, so the project was importable; the
     checkout has no source of the module of any kind beside the package (``.py``, ``.pyx``,
-    ``.c``, a directory), and no build file or .gitignore names it as written by the install (a
-    ``_version.py``). The import is in a test file: when the package's own code imports the
-    module, the install may build it. Then the test's import is wrong: a code failure.
+    ``.c``, a directory), no build file or .gitignore names it as written by the install (a
+    ``_version.py``), and the build compiles no extension module (whose sources can live
+    anywhere: an extension that is not built yet is the environment). The import is in a test
+    file: when the package's own code imports the module, the install may build it. Then the
+    test's import is wrong: a code failure.
     """
 
     parent, _, last = name.rpartition(".")
@@ -810,7 +866,7 @@ def _test_imports_what_the_project_lacks(output: str, root: Path, name: str) -> 
     package = next((path for path in candidates if path.is_dir()), None)
     if package is None or (package / last).exists() or any(package.glob(f"{last}.*")):
         return False
-    if _generated(root, f"{last}.py"):
+    if _generated(root, f"{last}.py") or _builds_extensions(root):
         return False
     error = output.find(f"No module named '{name}'")
     frames = list(_FRAME.finditer(output, 0, max(error, 0)))

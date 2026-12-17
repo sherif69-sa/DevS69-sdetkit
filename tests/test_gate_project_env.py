@@ -303,6 +303,58 @@ def test_a_test_that_imports_a_module_its_package_lacks_is_a_code_failure(
         assert pytest_environment_problem(output, tmp_path, env) is None
 
 
+def test_a_build_that_compiles_nothing_does_not_excuse_the_missing_module(tmp_path: Path) -> None:
+    """A setuptools project with a setup.py and build requirements, none of which compiles an
+    extension: the install writes no module, so the test's import is still the code's fault."""
+
+    _src_layout_repo(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools>=61", "setuptools-scm>=8"]\n'
+        'build-backend = "setuptools.build_meta"\n\n[project]\nname = "demo"\n'
+        'dynamic = ["version"]\n\n[tool.setuptools_scm]\n'
+    )
+    (tmp_path / "setup.py").write_text("from setuptools import setup\n\nsetup()\n")
+    output = _collection_error("tests/test_demo.py", "demo.missing_module")
+    env = ProjectPython("/p/.venv/bin/python", ".venv", frozenset({"pytest"}))
+
+    assert pytest_environment_problem(output, tmp_path, env) is None
+
+
+def test_an_extension_that_is_not_built_yet_reads_not_run_not_no_ship(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A test imports the package's C extension, which setup.py compiles from csrc/: until the
+    project is installed the module does not exist, and the tests say nothing about the code.
+    It read NO_SHIP ("No module named 'demo._speedups'") once a test file's import of a missing
+    module counted as a code failure."""
+
+    root = _src_layout_repo(tmp_path)
+    (root / "uv.lock").unlink()
+    # No [project] name, as in the planted matrix: the checkout is not judged as installed.
+    (root / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
+    (root / "setup.py").write_text(
+        "from setuptools import Extension, setup\n\n"
+        'setup(ext_modules=[Extension("demo._speedups", ["csrc/speedups.c"])])\n'
+    )
+    (root / "csrc").mkdir()
+    (root / "csrc/speedups.c").write_text("/* demo._speedups */\n")
+    # The tests import the package from the checkout, so only the compiled module is missing.
+    (root / "tests/conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))\n'
+    )
+    (root / "tests/test_speedups.py").write_text(
+        "from demo._speedups import fast_add\n\n\ndef test_fast_add():\n"
+        "    assert fast_add(1, 2) == 3\n"
+    )
+
+    rc, payload = _gate(root, "pytest", capsys=capsys)
+
+    assert (rc, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+    [step] = payload["steps"]
+    assert "own package 'demo'" in step["environment_problem"]
+
+
 @pytest.mark.parametrize(
     ("files", "importer"),
     [
@@ -319,8 +371,46 @@ def test_a_test_that_imports_a_module_its_package_lacks_is_a_code_failure(
         ({".gitignore": "build/\n*_module.py\n"}, "tests/test_demo.py"),
         # The package's own code imports it: the install may provide it.
         ({}, "src/demo/__init__.py"),
+        # The build compiles extension modules from sources kept away from the package: the
+        # checkout has no `missing_module.*` beside it until the install builds one.
+        (
+            {
+                "setup.py": "from setuptools import Extension, setup\n\nsetup(ext_modules="
+                '[Extension("demo.missing_module", ["csrc/speedups.c"])])\n',
+                "csrc/speedups.c": "",
+            },
+            "tests/test_demo.py",
+        ),
+        (
+            {
+                "pyproject.toml": '[build-system]\nrequires = ["maturin>=1.5"]\n'
+                'build-backend = "maturin"\n\n[project]\nname = "demo"\nversion = "0.1.0"\n',
+                "Cargo.toml": '[package]\nname = "demo"\n',
+                "rust/lib.rs": "",
+            },
+            "tests/test_demo.py",
+        ),
+        (
+            {
+                "pyproject.toml": "[build-system]\n"
+                'requires = ["scikit-build-core", "pybind11"]\n'
+                'build-backend = "scikit_build_core.build"\n\n'
+                '[project]\nname = "demo"\nversion = "0.1.0"\n',
+                "CMakeLists.txt": "pybind11_add_module(missing_module cpp/bindings.cpp)\n",
+            },
+            "tests/test_demo.py",
+        ),
     ],
-    ids=["extension-source", "stub-package", "version-file", "ignored", "package-import"],
+    ids=[
+        "extension-source",
+        "stub-package",
+        "version-file",
+        "ignored",
+        "package-import",
+        "c-extension-elsewhere",
+        "rust-extension",
+        "cmake-extension",
+    ],
 )
 def test_a_module_the_install_may_provide_is_still_the_environment(
     tmp_path: Path, files: dict[str, str], importer: str
