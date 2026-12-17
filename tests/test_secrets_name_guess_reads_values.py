@@ -693,3 +693,17 @@ def test_a_uuid_secret_reads_random(tmp_path: Path) -> None:
     root = _project(tmp_path / "p", {"app/heroku.py": f'HEROKU_SECRET_KEY = "{key}"\n'})
 
     assert [hit[0] for hit in _secrets(root)] == ["SEC_SECRET_PATTERN"]
+
+
+def test_a_file_with_a_byte_order_mark_is_read_by_every_rule(tmp_path: Path) -> None:
+    # Python runs a UTF-8 file that starts with a byte order mark (editors on Windows write
+    # one), but ast.parse() of the decoded text refused it: no code rule read the file, and the
+    # scan said it did not parse.
+    source = f'\ufeffimport os\nSECRET_KEY = "{_token(32)}"\neval(os.environ["EXPRESSION"])\n'
+    root = _project(tmp_path / "p", {"app/settings.py": source})
+
+    hits = {(h.rule_id, h.line) for h in security_gate.scan_repo(root)}
+
+    assert ("SEC_SECRET_PATTERN", 2) in hits
+    assert ("SEC_DANGEROUS_EVAL", 3) in hits
+    assert not [rule for rule, _line in hits if rule == "SEC_FILE_NOT_PARSED"]

@@ -1517,7 +1517,9 @@ def scan_repo(
         python = file_path.suffix == ".py" and not secrets_only
         file_findings: list[Finding] = []
         try:
-            text = file_path.read_text(encoding="utf-8")
+            # utf-8-sig: a leading byte order mark (editors on Windows write one) is no text;
+            # Python runs such a file, and ast.parse() of text that holds it would refuse it.
+            text = file_path.read_text(encoding="utf-8-sig")
         except (UnicodeDecodeError, OSError) as exc:
             if not python:
                 continue  # not text
