@@ -16,7 +16,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -43,7 +43,8 @@ _SHORT_LINT_OPTIONS = ("-D", "-W", "-A", "-F")
 _FAILING_LEVELS = frozenset({"deny", "warn", "forbid", "force-warn"})
 # rustc's options that take a value and are left out with it: they change how the code is built
 # (`-C`, `-Z`) or which code is built (`--cfg`), not what counts as an error, and some only the
-# CI's toolchain or machine takes (`-Z` is nightly's alone).
+# CI's toolchain or machine takes (`-Z` is nightly's alone). A `--cfg` the whole workflow sets
+# stays (`CargoRun.cfgs`): it is how every job builds the code.
 _SHORT_LEFT_OUT = ("-C", "-Z", "-L", "-l", "-o")
 _LEFT_OUT_OPTIONS = frozenset(
     {
@@ -88,12 +89,11 @@ class LintFlag:
         return self.level in _FAILING_LEVELS and self.lint.replace("-", "_") != "warnings"
 
 
-def lint_flags(words: Sequence[str]) -> tuple[LintFlag, ...]:
-    """The options among rustc's arguments that set a lint's level, as they are written
-    (`-D warnings`, `-Dwarnings`, `--deny warnings`, `--deny=warnings`, `-W clippy::pedantic`).
-    Every other argument is left out, with its value (`--cfg x`, `-Zrandomize-layout`)."""
+def _arguments(words: Sequence[str]) -> Iterator[tuple[tuple[str, ...], str, str]]:
+    """rustc's arguments one at a time: the words as written, the option ("" for a word that is
+    none of the options above) and its value (`-Dwarnings` and `-D warnings` give `-D`,
+    `warnings`)."""
 
-    flags: list[LintFlag] = []
     index = 0
     while index < len(words):
         word = words[index]
@@ -106,30 +106,64 @@ def lint_flags(words: Sequence[str]) -> tuple[LintFlag, ...]:
         else:
             option, value, inline = word, "", False
         if option not in _LINT_OPTIONS and option not in _LEFT_OUT_OPTIONS:
-            continue
-        written: tuple[str, ...] = (word,)
-        if not inline:
-            if index >= len(words):
-                continue
-            value = words[index]
-            written = (word, value)
+            yield (word,), "", ""
+        elif inline or index >= len(words):
+            yield (word,), option, value
+        else:
+            yield (word, words[index]), option, words[index]
             index += 1
-        # A lint the CI names only when it runs (`${{ matrix.lint }}`, `$LINT`) is not known here.
-        if option in _LINT_OPTIONS and value and "$" not in value:
-            flags.append(LintFlag(written, _LINT_OPTIONS[option], value))
-    return tuple(flags)
+
+
+def _lint_flag(written: tuple[str, ...], option: str, value: str) -> LintFlag | None:
+    # A lint the CI names only when it runs (`${{ matrix.lint }}`, `$LINT`) is not known here.
+    if option not in _LINT_OPTIONS or not value or "$" in value:
+        return None
+    return LintFlag(written, _LINT_OPTIONS[option], value)
+
+
+def lint_flags(words: Sequence[str]) -> tuple[LintFlag, ...]:
+    """The options among rustc's arguments that set a lint's level, as they are written
+    (`-D warnings`, `-Dwarnings`, `--deny warnings`, `--deny=warnings`, `-W clippy::pedantic`).
+    Every other argument is left out, with its value (`--cfg x`, `-Zrandomize-layout`)."""
+
+    found = (_lint_flag(*argument) for argument in _arguments(words))
+    return tuple(flag for flag in found if flag is not None)
+
+
+def without_toolchain_lints(words: Sequence[str]) -> list[str]:
+    """rustc's arguments without the lint flags a toolchain decides on (`-D clippy::pedantic`,
+    see `LintFlag.toolchain_bound`); every other word stays as written."""
+
+    kept: list[str] = []
+    for argument in _arguments(words):
+        flag = _lint_flag(*argument)
+        if flag is None or not flag.toolchain_bound:
+            kept.extend(argument[0])
+    return kept
 
 
 def flag_words(flags: Iterable[LintFlag]) -> list[str]:
     return [word for flag in flags for word in flag.words]
 
 
+def variable_words(name: str, value: str) -> list[str]:
+    """The flags a RUSTFLAGS variable holds (the encoded one separates them with \\x1f)."""
+
+    return value.split("\x1f") if name == ENCODED_RUSTFLAGS else value.split()
+
+
+def variable_value(name: str, words: Sequence[str]) -> str:
+    return ("\x1f" if name == ENCODED_RUSTFLAGS else " ").join(words)
+
+
 def variable_flags(name: str, value: str) -> tuple[LintFlag, ...]:
-    return lint_flags(value.split("\x1f") if name == ENCODED_RUSTFLAGS else value.split())
+    return lint_flags(variable_words(name, value))
 
 
-def variable_value(name: str, flags: Sequence[LintFlag]) -> str:
-    return ("\x1f" if name == ENCODED_RUSTFLAGS else " ").join(flag_words(flags))
+def _cfgs(words: Sequence[str]) -> list[tuple[tuple[str, ...], str]]:
+    """Each `--cfg` among rustc's arguments, as written, with the cfg it sets."""
+
+    return [(written, value) for written, option, value in _arguments(words) if option == "--cfg"]
 
 
 _VERSION = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
@@ -159,6 +193,7 @@ class CargoRun:
     toolchains: tuple[str, ...]  # what it runs on; none named: the CI's default toolchain
     folder: str  # where it runs, from the repository root; "" when not known here
     source: str  # the CI file
+    cfgs: tuple[str, ...] = ()  # the `--cfg` words of the variable that the whole workflow sets
 
     def strictness(self) -> tuple[bool, int]:
         """What makes one run of the CI stricter than another: whether it denies warnings, then
@@ -171,9 +206,14 @@ class CargoRun:
         return denies, sum(flag.level in _FAILING_LEVELS for flag in flags)
 
     def env(self) -> tuple[tuple[str, str], ...]:
+        """The variable to run with: the CI's lint flags, beside the `--cfg` the whole workflow
+        builds with (the variable replaces the project's own `build.rustflags`); none when the
+        CI sets no lint flag."""
+
         if not self.rustflags:
             return ()
-        return ((self.variable, variable_value(self.variable, self.rustflags)),)
+        words = [*self.cfgs, *flag_words(self.rustflags)]
+        return ((self.variable, variable_value(self.variable, words)),)
 
 
 def merged_toolchains(each: Iterable[tuple[str, ...]]) -> tuple[str, ...]:
@@ -453,9 +493,11 @@ def _cargo_run(
     toolchains: tuple[str, ...],
     folder: str,
     source: str,
+    workflow_cfgs: frozenset[str] = frozenset(),
 ) -> CargoRun | None:
     """A `cargo clippy` or `cargo test` command (`cargo +nightly clippy`, `cargo nextest run`),
-    read with the variables it runs under; None for any other command."""
+    read with the variables it runs under (keeping the `--cfg` of `workflow_cfgs` they set);
+    None for any other command."""
 
     if list(words[:2]) == ["rustup", "run"] and len(words) > 2:  # rustup run nightly cargo ...
         toolchains, words = (words[2],), words[3:]
@@ -481,6 +523,8 @@ def _cargo_run(
     if subcommand == "clippy" and any(word.partition("=")[0] in _FIXES for word in own):
         return None
     variable, rustflags = _rustflags(env)
+    value = variable_words(variable, env[variable]) if variable else []
+    cfgs = tuple(word for written, cfg in _cfgs(value) if cfg in workflow_cfgs for word in written)
     return CargoRun(
         subcommand=subcommand,
         args=tuple(_cargo_args(own)),
@@ -490,6 +534,7 @@ def _cargo_run(
         toolchains=toolchains,
         folder=_manifest_folder(own, folder),
         source=source,
+        cfgs=cfgs,
     )
 
 
@@ -502,6 +547,11 @@ def _workflow_runs(source: str, workflow: Mapping[str, Any]) -> list[CargoRun]:
         return []
     workflow_env = _env_block(workflow.get("env"), {})
     workflow_folder = _run_default(workflow)
+    # A `--cfg` in the RUSTFLAGS of the whole workflow is how every job builds the code; one a
+    # job or a step adds builds what that job alone tests (semver's node tests).
+    variable = _rustflags(workflow_env)[0]
+    flags = variable_words(variable, workflow_env[variable]) if variable else []
+    workflow_cfgs = frozenset(cfg for _, cfg in _cfgs(flags))
     runs: list[CargoRun] = []
     for job in jobs.values():
         if not isinstance(job, dict):
@@ -547,7 +597,7 @@ def _workflow_runs(source: str, workflow: Mapping[str, Any]) -> list[CargoRun]:
                     toolchains = here = (command[-1],)
                     key = ""
                     continue
-                run = _cargo_run(command, {**env, **assigned}, here, folder, source)
+                run = _cargo_run(command, {**env, **assigned}, here, folder, source, workflow_cfgs)
                 if run is not None:
                     runs.append(run)
     return runs

@@ -252,8 +252,9 @@ def test_flags_that_change_the_build_are_left_out_and_lint_flags_kept(tmp_path: 
     _workflow(
         _rust(tmp_path),
         "name: ci\non: [push]\nenv:\n"
-        "  RUSTFLAGS: --cfg tokio_unstable -Zrandomize-layout -C target-cpu=native -Dwarnings\n"
-        "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "  RUSTFLAGS: -Zrandomize-layout -C target-cpu=native -Dwarnings\n"
+        "jobs:\n  lint:\n    runs-on: ubuntu-latest\n"
+        "    env:\n      RUSTFLAGS: --cfg tokio_unstable ${{ env.RUSTFLAGS }}\n    steps:\n"
         "      - run: cargo +nightly clippy --locked --target wasm32-unknown-unknown -Zbuild-std "
         "--all-targets -- -Z unstable-options --cfg=docsrs -D warnings\n"
         "      - run: cargo test -Zbuild-std --frozen\n",
@@ -264,7 +265,29 @@ def test_flags_that_change_the_build_are_left_out_and_lint_flags_kept(tmp_path: 
     assert clippy.command == "cargo clippy --all-targets -- -D warnings"
     assert clippy.environment == {"RUSTFLAGS": "-Dwarnings"}
     assert clippy.toolchains == ("nightly",)
+    # The job's own --cfg goes too: it builds the code that one job tests.
     assert suite.environment == {"RUSTFLAGS": "-Dwarnings"}
+
+
+def test_a_cfg_the_whole_workflow_builds_with_stays_beside_the_lint_flags(tmp_path: Path) -> None:
+    # RUSTFLAGS replaces the project's own `build.rustflags`: a --cfg every job builds with is
+    # how the code builds, and without it code behind it would not compile here.
+    _workflow(
+        _rust(tmp_path),
+        "name: ci\non: [push]\nenv:\n"
+        "  RUSTFLAGS: --cfg tokio_unstable -Dwarnings -Dclippy::pedantic\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: dtolnay/rust-toolchain@nightly\n"
+        "      - run: cargo clippy\n      - run: cargo test\n",
+    )
+
+    clippy, suite = _clippy(tmp_path), _suite(tmp_path)
+
+    flags = {"RUSTFLAGS": "--cfg tokio_unstable -Dwarnings -Dclippy::pedantic"}
+    assert (clippy.environment, suite.environment) == (flags, flags)
+    assert clippy.without_toolchain_lints().environment == {
+        "RUSTFLAGS": "--cfg tokio_unstable -Dwarnings"
+    }
 
 
 # The shape of dtolnay/semver's .github/workflows/ci.yml at 280ebcb6: RUSTFLAGS for the whole
@@ -1136,6 +1159,31 @@ def test_on_cargo_code_only_a_nightly_toolchain_builds_fails_a_project_built_on_
 
     assert (code, payload["verdict"]["decision"]) == (2, "NO_SHIP")
     assert "environment_problem" not in _steps(payload)["tests:rust"]
+
+
+@_NEEDS_CARGO
+def test_on_cargo_a_cfg_the_whole_workflow_builds_with_still_builds_the_code(
+    tmp_path: Path,
+) -> None:
+    # The project's cargo config sets the --cfg; the CI repeats it in RUSTFLAGS, which replaces
+    # that config, beside -Dwarnings. Without it the test below does not compile.
+    lib = (
+        "#[cfg(docsrs)]\npub fn needed() -> i64 {\n    1\n}\n\n"
+        "#[test]\nfn uses_it() {\n    assert_eq!(needed(), 1);\n}\n"
+    )
+    root = _rust(tmp_path / "app", lib)
+    (root / ".cargo").mkdir()
+    (root / ".cargo" / "config.toml").write_text(
+        '[build]\nrustflags = ["--cfg", "docsrs"]\n', encoding="utf-8"
+    )
+    _workflow(root, 'name: ci\non: [push]\nenv:\n  RUSTFLAGS: "--cfg docsrs -Dwarnings"\n'
+                    "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - run: cargo test\n")  # fmt: skip
+
+    code, payload = _real_gate_fast(root)
+
+    assert (code, payload["verdict"]["decision"]) == (0, "SHIP")
+    assert _steps(payload)["tests:rust"]["env"] == {"RUSTFLAGS": "--cfg docsrs -Dwarnings"}
 
 
 @_NEEDS_CARGO

@@ -218,25 +218,22 @@ class CheckScript:
 
         from .rust_ci import (
             RUSTFLAGS_VARIABLES,
-            flag_words,
-            lint_flags,
-            variable_flags,
             variable_value,
+            variable_words,
+            without_toolchain_lints,
         )
 
         words = self.argv()
         if "--" in words:
             cut = words.index("--")
-            kept = flag_words(
-                flag for flag in lint_flags(words[cut + 1 :]) if not flag.toolchain_bound
-            )
+            kept = without_toolchain_lints(words[cut + 1 :])
             words = [*words[:cut], *(["--", *kept] if kept else [])]
         env: list[tuple[str, str]] = []
         for name, value in self.env:
             if name not in RUSTFLAGS_VARIABLES:
                 env.append((name, value))
                 continue
-            flags = tuple(flag for flag in variable_flags(name, value) if not flag.toolchain_bound)
+            flags = without_toolchain_lints(variable_words(name, value))
             if flags:
                 env.append((name, variable_value(name, flags)))
         return replace(self, command=shlex.join(words), env=tuple(env))
