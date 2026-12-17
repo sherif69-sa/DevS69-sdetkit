@@ -1048,7 +1048,7 @@ class HistoryRead:
     """What the history scan read of the git history, and, when not all of it, why not.
 
     ``status`` is `read` (every commit), `not_read` (none, or only the commits a shallow clone
-    holds) or `no_repository` (no git repository at the root: there is no history to read).
+    holds) or `no_repository` (no git repository holds the root: there is no history to read).
     """
 
     status: str
@@ -1083,8 +1083,10 @@ def _git_failed(
     said = lines[first:] or [f"git exited {rc} without a message"]
     advice = next((line for line in lines if _GIT_ADVICE.match(line)), _FIX_GIT)
     folder = advice.removeprefix(_SAFE_DIRECTORY)
-    if folder != advice and any(char.isspace() for char in folder):
-        advice = f'{_SAFE_DIRECTORY}"{folder}"'  # git prints the folder unquoted
+    quoted = folder.startswith(("'", '"'))
+    if folder != advice and not quoted and any(char.isspace() for char in folder):
+        # git quotes a folder with a space itself; a git older than that prints it as it is.
+        advice = f'{_SAFE_DIRECTORY}"{folder}"'
     exited = "could not run" if rc is None else f"exited {rc}"
     return HistoryRead(
         HISTORY_NOT_READ,
@@ -1134,21 +1136,26 @@ def scan_git_history(
     fetches one commit by default) has its commits read, and reads `not_read`, with
     `git fetch --unshallow` to read the rest. So does a repository with no git to read it, and
     every git failure (a repository git refuses to read, a partial clone that cannot fetch what
-    it lacks), with git's message: an unread history is never "no secrets in history". Outside
-    a repository there is no history to read (`no_repository`).
+    it lacks), with git's message: an unread history is never "no secrets in history". A root
+    inside a repository (a folder of a monorepo) has the history of its own files read, with
+    paths from the root. Only a root that no repository holds has no history to read
+    (`no_repository`).
     """
 
-    if not (root / ".git").exists():
+    resolved = root.resolve()
+    holder = next((folder for folder in (resolved, *resolved.parents)
+                   if (folder / ".git").exists()), None)  # fmt: skip
+    if holder is None:
         return [], HistoryRead(
             HISTORY_NO_REPOSITORY,
-            reason="no git repository at the root: there is no history to read",
+            reason="not in a git repository: there is no history to read",
         )
     git = shutil.which("git")
     if git is None:
         return [], HistoryRead(
             HISTORY_NOT_READ,
             reason="history not read: git was not found on PATH",
-            evidence="the project is a git repository (it has a .git), and no git is on PATH",
+            evidence=f"{holder} is a git repository (it has a .git), and no git is on PATH",
             command="git",
             setup_command=_INSTALL_GIT,
         )
@@ -1156,8 +1163,13 @@ def scan_git_history(
     if isinstance(shallow, HistoryRead):
         return [], shallow
     tests = TestDirectories(root)
+    # The diff's shape is fixed here, whatever the person's git settings: `diff.noprefix` or
+    # their own prefixes would hide every path, and `log.showRoot=false` the first commit's diff
+    # (and a shallow clone's oldest), so the scan would read "read" and see nothing. --relative
+    # keeps a folder inside a repository to its own files, with paths from the folder.
     command = [git, "-c", "core.quotepath=off", "log", "--all", "--no-color", "--no-ext-diff",
-               "--no-renames", "--unified=0", "-p", "--format=commit:%H"]  # fmt: skip
+               "--no-renames", "--unified=0", "-p", "--root", "--relative", "--src-prefix=a/",
+               "--dst-prefix=b/", "--format=commit:%H"]  # fmt: skip
     found: dict[tuple[str, str, str], tuple[str, int]] = {}
     commit, path, line_no, commits = "", "", 0, 0
     # git's messages go to a file: a pipe nobody reads while the history streams could fill up

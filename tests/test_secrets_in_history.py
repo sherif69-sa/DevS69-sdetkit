@@ -13,6 +13,7 @@ lane lists what it did not; the release profile reads it as not tested (plan 3.9
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -261,6 +262,107 @@ def test_a_repository_git_refuses_names_the_command_git_gives(
     assert _in_history(payload) == []
 
 
+def test_the_command_for_a_refused_folder_with_a_space_in_its_path_makes_it_readable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _repo(tmp_path / "a folder")
+    # The command writes to this file, not to the person's own git settings.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+
+    setup = _report(root, capsys)["history"]["setup_command"]
+    # Run as a shell reads it. git quotes such a folder itself: quoted twice, the command names a
+    # folder that does not exist, and git goes on refusing the repository.
+    subprocess.run(shlex.split(setup), check=True, capture_output=True)
+    payload = _report(root, capsys)
+
+    assert payload["history"]["status"] == "read"
+    assert _in_history(payload) == ["src/settings.py"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "[diff]\n\tnoprefix = true\n",
+        "[diff]\n\tsrcPrefix = old/\n\tdstPrefix = new/\n",
+        "[log]\n\tshowRoot = false\n",
+    ],
+    ids=["no-prefix", "own-prefixes", "no-first-commit-diff"],
+)
+def test_the_person_s_git_settings_do_not_hide_a_key_in_history(
+    settings: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    # In the first commit: git leaves a first commit's diff out when log.showRoot is false.
+    (root / "src" / "settings.py").write_text(SETTINGS, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "start")
+    (root / "src" / "settings.py").write_text('REGION = "eu-west-1"\n', encoding="utf-8")
+    _git(root, "commit", "-qam", "drop the key")
+    config = tmp_path / "gitconfig"
+    config.write_text(settings, encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+
+    payload = _report(root, capsys)
+
+    # A history read with every added line skipped would say "read" and find nothing.
+    assert payload["history"]["status"] == "read"
+    assert _in_history(payload) == ["src/settings.py"]
+
+
+def _monorepo(tmp_path: Path) -> Path:
+    """A repository whose `services/api` folder is the project: a key was added and deleted
+    there, and another in the folder next to it."""
+
+    repo = tmp_path / "mono"
+    folders = ("services/api", "services/web")
+    for folder in folders:
+        (repo / folder).mkdir(parents=True)
+        (repo / folder / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "start")
+    for folder in folders:
+        (repo / folder / "settings.py").write_text(SETTINGS, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "settings")
+    for folder in folders:
+        (repo / folder / "settings.py").write_text('REGION = "eu-west-1"\n', encoding="utf-8")
+    _git(repo, "commit", "-qam", "drop the keys")
+    return repo
+
+
+def test_a_folder_inside_a_repository_has_the_history_of_its_files_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _monorepo(tmp_path) / "services" / "api"
+
+    payload = _report(project, capsys)
+
+    # The folder has no .git of its own: its history is the repository's, read for its files,
+    # with paths from the folder. The key next to it is not this project's.
+    assert (payload["history"]["status"], payload["history"]["commits"]) == ("read", 3)
+    found = [f for f in payload["findings"] if f["rule_id"] == "SEC_SECRET_IN_HISTORY"]
+    assert [(f["path"], f["line"]) for f in found] == [("settings.py", 2)]
+
+
+def test_a_folder_inside_a_shallow_clone_says_the_history_was_not_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shallow = _clone(_monorepo(tmp_path), tmp_path / "shallow", "--depth", "1")
+
+    history = _report(shallow / "services" / "api", capsys)["history"]
+
+    assert history["status"] == "not_read"
+    assert history["reason"] == "history not read: shallow clone"
+    assert history["setup_command"] == "git fetch --unshallow"
+
+
 def test_a_partial_clone_that_cannot_fetch_the_history_reads_not_read(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -308,7 +410,7 @@ def test_outside_a_repository_the_report_says_there_is_no_history(
     history = _report(root, capsys)["history"]
 
     assert history["status"] == "no_repository"
-    assert history["reason"] == "no git repository at the root: there is no history to read"
+    assert history["reason"] == "not in a git repository: there is no history to read"
     assert history["setup_command"] is None
 
 
@@ -415,6 +517,21 @@ def test_the_release_profile_keeps_a_found_credential_a_blocker(
     rules = [f["rule_id"] for f in record["findings"]]
     assert "security.SEC_SECRET_PATTERN" in rules
     assert "security.history_not_read" in rules
+
+
+def test_the_lane_fails_a_folder_whose_history_in_the_repository_holds_a_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    project = (_monorepo(tmp_path) / "services" / "api").resolve()
+
+    for profile in ("default", "release"):
+        record = _lane(project, monkeypatch, profile=profile)
+
+        assert record["status"] == "failed", profile
+        found = [f for f in record["findings"] if f["rule_id"] == "security.SEC_SECRET_IN_HISTORY"]
+        assert [f["location"] for f in found] == [{"file": "settings.py", "line": 2}]
+        assert _history_notes(record) == []
 
 
 def test_the_release_profile_reads_a_git_failure_as_not_run(
