@@ -22,7 +22,7 @@ Read `decision`, not an exit code alone: a command can exit 0 with a `NOT_RUN` v
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema_version` | string | `sdetkit.verdict.v1` |
-| `source` | string | What made the verdict: `attack`, `gate fast`, `gate release`, `doctor`, `verify change`. Inside `attack`, each lane's own verdict has the source `lane:<lane id>` (see [Lane](#lane-sdetkitlanev1)). |
+| `source` | string | What made the verdict: `attack`, `gate fast`, `gate release`, `doctor`, `verify change`. Experimental commands that write a verdict, such as `mission-control` and `release-room`, name themselves. Inside `attack`, each lane's own verdict has the source `lane:<lane id>` (see [Lane](#lane-sdetkitlanev1)). |
 | `decision` | string | One of `SHIP`, `REVIEW`, `NOT_RUN`, `NO_SHIP`. |
 | `source_decision` | string | The word the command decided with, before it was mapped to `decision`. For example, `gate fast` writes `CONTINUE` for `SHIP` and `NO-SHIP` for `NO_SHIP`. `attack` writes the decision it starts from (`SHIP` when it has any lane record, `NOT_RUN` when it has none) and does not change it after the lanes are merged, so it can read `SHIP` next to a `REVIEW` decision. |
 | `reasons` | list of strings | Why. Empty when there is nothing to say (a `SHIP` from `attack`). |
