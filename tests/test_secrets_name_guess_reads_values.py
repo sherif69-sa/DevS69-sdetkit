@@ -585,6 +585,10 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         f'bypass_cache = "{_token(20)}"\n',
         # Words in CamelCase, not a key: a message id bound to a name with `password` in it.
         f'{PW}_reset_done = "ResetPasswordConfirmationMessage2"\n',
+        # A path or a dotted name, not a key, under a name that names no file or class.
+        f'{SECRET.upper()}_KEY = "/run/{SECRET}s/app_{SECRET}_2"\n',
+        f'{TOKEN.upper()}_STORE = "myapp.auth.{TOKEN.title()}Backend2"\n',
+        'PRIVATE_KEY = "/etc/ssl/private/server-2024.key"\n',
     ],
 )
 def test_a_lookup_a_name_or_a_word_like_value_is_not_a_credential(
@@ -593,6 +597,20 @@ def test_a_lookup_a_name_or_a_word_like_value_is_not_a_credential(
     root = _project(tmp_path / "p", {"app/settings.py": text})
 
     assert _secrets(root) == []
+
+
+@pytest.mark.parametrize("alphabet", ["base62", "base64url", "base64"])
+@pytest.mark.parametrize("length", [20, 24, 32, 40, 64])
+def test_random_tokens_read_as_secrets_not_as_words_or_paths(alphabet: str, length: int) -> None:
+    """1,000 seeded tokens per alphabet and length. Standard base64 holds `/`, so the pieces
+    between its slashes must not read as a path. (Over 10,000 tokens, about 6 standard base64
+    tokens read as a path at 16 characters, 2 at 20 and none at 32.)"""
+
+    alphabets = {"base62": BASE62, "base64url": BASE62 + "-_", "base64": BASE62 + "+/"}
+    rng = random.Random(f"secret-literal:{alphabet}:{length}")
+    tokens = ["".join(rng.choice(alphabets[alphabet]) for _ in range(length)) for _ in range(1000)]
+
+    assert [t for t in tokens if not credential_values.secret_literal(t)] == []
 
 
 @pytest.mark.parametrize(

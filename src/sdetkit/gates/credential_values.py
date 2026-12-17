@@ -93,11 +93,24 @@ def _random_word(word: str) -> bool:
 
 # Characters no key holds: space, template and pattern syntax, quotes.
 _NOT_IN_A_KEY = re.compile(r"[\s{}\[\]<>|\\`'\"]")
-# Capitalized words and numbers, a name or a message id (`ResetPasswordConfirmation2`): random
-# tokens do not read as words.
 _CAPITALIZED_WORDS = re.compile(r"(?:[A-Z][a-z]{2,}|[0-9]{1,4})+")
+_CAPITALIZED_WORD = re.compile(r"[A-Z][a-z]{2,}")
+_VOWEL = re.compile(r"[AEIOUYaeiouy]")
+# A part of a path or a dotted name: words in one case (`app_secret_2`, `reset2`, `SIGNING_KEY`)
+# or capitalized words (`TokenBackend2`). The pieces between the slashes of a random base64 token
+# mix the cases inside a word.
+_NAME_PART = re.compile(r"[a-z0-9_\-]+|[A-Z0-9_\-]+|(?:[A-Z][a-z]+|[0-9]+|[_\-])+")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LOWER_WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
+
+
+def _capitalized_words(value: str) -> bool:
+    """Capitalized words and numbers, a vowel in each word: a name or a message id
+    (`ResetPasswordConfirmation2`). Random letters rarely make words."""
+
+    return _CAPITALIZED_WORDS.fullmatch(value) is not None and all(
+        _VOWEL.search(word) for word in _CAPITALIZED_WORD.findall(value)
+    )
 
 
 def _a_path_or_a_dotted_name(value: str) -> bool:
@@ -106,7 +119,9 @@ def _a_path_or_a_dotted_name(value: str) -> bool:
     parts = [part for part in re.split(r"[/.]", value) if part]
     if len(parts) < 2:
         return False
-    if not any(looks_random(part) for part in parts):
+    if not any(looks_random(part) for part in parts) and all(
+        _NAME_PART.fullmatch(part) for part in parts
+    ):
         return True
     names = value.split(".")
     return (
@@ -122,7 +137,7 @@ def secret_literal(value: str) -> bool:
 
     if "://" in value or _NOT_IN_A_KEY.search(value) or not looks_random(value):
         return False
-    return not (_CAPITALIZED_WORDS.fullmatch(value) or _a_path_or_a_dotted_name(value))
+    return not (_capitalized_words(value) or _a_path_or_a_dotted_name(value))
 
 
 def holds_a_digit(value: str) -> bool:
