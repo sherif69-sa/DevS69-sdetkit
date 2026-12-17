@@ -104,11 +104,16 @@ _VOWEL = re.compile(r"[AEIOUYaeiouy]")
 _NAME_PART = re.compile(r"[a-z0-9_\-]+|[A-Z0-9_\-]+|(?:[A-Z][a-z]+|[0-9]+(?![0-9])|[_\-])+")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LOWER_WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
-# The pieces of a class or function name besides numbers: a capitalized word and an acronym
-# (`Token2`, `HTTP`), and a function's first word (`get` in `getTokenFromHeader`).
-_WORD_PIECE = re.compile(r"[A-Z][a-z]{2,}[0-9]*")
-_ACRONYM = re.compile(r"[A-Z]{2,5}[0-9]*")
-_FIRST_WORD = re.compile(r"[a-z]{2,}[0-9]*")
+# A name of a dotted name this long that looks random must be made of words (_made_of_words):
+# a Vault token (`hvs.` and 90 random characters) or a Terraform Cloud one (`atlasv1.` and 67)
+# is a short word and a dot before random characters, and a class or a function is seldom
+# named with 40 characters or more.
+_LONG_NAME = 40
+# The pieces of a name in snake_case or CamelCase: a word (`Token`, `get`, `Utf8`), a short
+# word or a letter (`To`, `X`), an acronym (`HTTP`, `SHA256`, `V4`) and a number.
+_WORD_PIECE = re.compile(r"[A-Z]?[a-z]{2,}[0-9]*")
+_SHORT_PIECE = re.compile(r"[A-Z]?[a-z]?")
+_ACRONYM = re.compile(r"[A-Z]{2,5}[0-9]*|[A-Z][0-9]+")
 # A password hash names its algorithm before a `$`: Django's `pbkdf2_sha256$...` (what dumpdata
 # writes for each user), Werkzeug's `pbkdf2:sha256:600000$...`, and the modular crypt format's
 # `$2b$...` (bcrypt), `$6$...` (sha512-crypt) and `$argon2id$...`. The rest is base64, hex or
@@ -131,33 +136,30 @@ def _capitalized_words(value: str) -> bool:
     )
 
 
-def _class_name(name: str) -> bool:
-    """A name made as a class or a function is named (`HTTPTokenAuthentication`,
-    `OAuth2PasswordBearer`, `getTokenFromHeader`), which reads random alone when it is long:
-    words with a vowel, capitalized but the first, numbers, and at most two acronyms, the words
-    holding most of its letters. Random letters seldom make words."""
+def _made_of_words(name: str) -> bool:
+    """Words, short words, numbers and at most three acronyms, in snake_case or CamelCase, the
+    words with a vowel holding most of the letters, as a class or a function is named
+    (`HTTPTokenAuthenticationWithRefreshBackend`, `test_loadTestsFromNames__relative`).
+    Random characters seldom make words: a digit inside a word (`P2m`) is none of these."""
 
-    pieces = [piece for piece in _CAMEL.split(name) if piece]
-    if len(pieces) > 1 and len(pieces[0]) == 1 and pieces[0].isupper():
-        pieces = pieces[1:]  # OAuth: a capital before a word
     acronyms = in_words = letters = 0
-    for index, piece in enumerate(pieces):
-        count = sum(char.isalpha() for char in piece)
-        letters += count
-        word = _WORD_PIECE.fullmatch(piece) or (index == 0 and _FIRST_WORD.fullmatch(piece))
-        if word and _VOWEL.search(piece):
-            in_words += count
-        elif _ACRONYM.fullmatch(piece):
-            acronyms += 1
-        elif not piece.isdigit():
-            return False
-    return bool(pieces) and acronyms <= 2 and in_words >= 0.6 * letters
+    for segment in name.split("_"):
+        for piece in _CAMEL.split(segment):
+            count = sum(char.isalpha() for char in piece)
+            letters += count
+            if _WORD_PIECE.fullmatch(piece):
+                in_words += count if _VOWEL.search(piece) else 0
+            elif _ACRONYM.fullmatch(piece):
+                acronyms += 1
+            elif not (piece.isdigit() or _SHORT_PIECE.fullmatch(piece)):
+                return False
+    return letters > 0 and acronyms <= 3 and in_words >= 0.7 * letters
 
 
 def _a_path_or_a_dotted_name(value: str) -> bool:
-    """`/run/secrets/app_secret_2`, `templates/reset2.html`, `myapp.auth.TokenBackend2`. A name
-    of a dotted name that looks random must be a class name: the random part of a token behind
-    a prefix and a dot (Vault's `hvs.<random>`) is none."""
+    """`/run/secrets/app_secret_2`, `templates/reset2.html`, `myapp.auth.TokenBackend2`. A long
+    name of a dotted name that looks random must be made of words (see _LONG_NAME): the random
+    part of a token behind a word and a dot (Vault's `hvs.<random>`) is none."""
 
     parts = [part for part in re.split(r"[/.]", value) if part]
     if len(parts) < 2:
@@ -171,7 +173,10 @@ def _a_path_or_a_dotted_name(value: str) -> bool:
         "/" not in value
         and all(_IDENTIFIER.fullmatch(name) for name in names)
         and any(_LOWER_WORD.fullmatch(name) for name in names)
-        and all(not looks_random(name) or _class_name(name) for name in names)
+        and all(
+            len(name) < _LONG_NAME or not looks_random(name) or _made_of_words(name)
+            for name in names
+        )
     )
 
 

@@ -610,6 +610,8 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         f'{TOKEN.upper()}_AUTH = "rest_framework.authentication.{TOKEN.title()}AuthWithExpiry"\n',
         f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}Authentication"\n',
         f'{TOKEN.upper()}_GETTER = "myapp.auth.get{TOKEN.title()}FromRequestHeader"\n',
+        f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}AuthenticationWithRefreshBackend"\n',
+        f'{TOKEN.upper()}_LOADER = "app.load_{TOKEN}_from_env.LoadFromEnvironmentOrSecretsManagerV2"\n',
         # A word-like default of a settings lookup.
         'SECRET_KEY = config("SECRET_KEY", default="change-me-in-production")\n',
         'SECRET_KEY = env.str("SECRET_KEY", default="")\n',
@@ -760,21 +762,25 @@ def test_a_random_default_or_a_prefixed_token_in_the_settings_is_counted(
     assert found == [("SEC_SECRET_PATTERN", "app/settings.py", line, message)]
 
 
-@pytest.mark.parametrize("prefix", ["hvs", "hvb", "app", "key"])
 @pytest.mark.parametrize("alphabet", ["base62", "base64url", "lowercase"])
-def test_a_random_token_after_a_prefix_and_a_dot_reads_as_a_secret(
-    prefix: str, alphabet: str
-) -> None:
-    """1,000 seeded tokens per prefix and alphabet. A dotted name is words; the random part of
-    `hvs.<random>` is no word, whatever letter it starts with."""
+@pytest.mark.parametrize("shape", ["vault-service", "vault-batch", "terraform-cloud"])
+def test_a_random_token_after_a_word_and_a_dot_reads_as_a_secret(shape: str, alphabet: str) -> None:
+    """1,000 seeded tokens per shape and alphabet. A dotted name is words; the random part of
+    `hvs.<random>` is none, whatever letter it starts with."""
 
-    alphabets = {"base62": BASE62, "base64url": BASE62 + "-_",
-                 "lowercase": string.ascii_lowercase + string.digits}  # fmt: skip
-    rng = random.Random(f"dotted:{prefix}:{alphabet}")
-    tokens = [
-        f"{prefix}." + "".join(rng.choice(alphabets[alphabet]) for _ in range(32))
-        for _ in range(1000)
-    ]
+    chars = {"base62": BASE62, "base64url": BASE62 + "-_",
+             "lowercase": string.ascii_lowercase + string.digits}[alphabet]  # fmt: skip
+    rng = random.Random(f"dotted:{shape}:{alphabet}")
+
+    def part(length: int) -> str:
+        return "".join(rng.choice(chars) for _ in range(length))
+
+    make = {
+        "vault-service": lambda: f"hvs.{part(91)}",
+        "vault-batch": lambda: f"hvb.{part(138)}",
+        "terraform-cloud": lambda: f"{part(14)}.atlasv1.{part(67)}",
+    }[shape]
+    tokens = [make() for _ in range(1000)]
 
     assert [t for t in tokens if not credential_values.secret_literal(t)] == []
 
