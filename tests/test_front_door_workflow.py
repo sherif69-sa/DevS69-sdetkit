@@ -4,8 +4,8 @@
 It takes about 46 minutes and no merge waits for it (plan item Q12), so it runs on a pull request
 that changes a file those lanes load or install, or that carries the `slow-lanes` label, nightly
 on main and by hand. The files are `SLOW_LANE_PATHS` in the decision step. The tests below
-recompute them from the code: the modules the lanes and the commands they run import, so a
-module they come to load cannot fall outside the list.
+recompute them from the code: the modules the lanes and the commands they start import, as they
+load, in a function or by name, so a module they come to load cannot fall outside the list.
 """
 
 from __future__ import annotations
@@ -27,9 +27,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "front-door.yml"
 SRC = ROOT / "src"
 # `python -m sdetkit <command>` runs sdetkit/__main__.py, which hands the command to sdetkit.cli.
-# The imports inside their functions serve other commands (cassette-get, investigate, doctor's
-# report contract), so only what they import as they load counts.
-DISPATCH = ("sdetkit.__main__", "sdetkit.cli")
+# What a function imports counts, as in every module (a lazy import in `main` runs on every
+# command), but in these, which only other commands run (cassette-get, investigate, doctor's
+# report contract).
+OTHER_COMMANDS = {
+    "sdetkit.__main__": frozenset({"_cassette_get", "_investigate"}),
+    "sdetkit.cli": frozenset({"_run_doctor_report_contract", "_run_cassette_get"}),
+}
 
 
 def _workflow() -> dict[str, Any]:
@@ -127,6 +131,10 @@ def _path(name: str) -> str:
     return found.relative_to(ROOT).as_posix()
 
 
+def _source(name: str) -> str:
+    return (ROOT / _path(name)).read_text(encoding="utf-8")
+
+
 def _packages(name: str) -> list[str]:
     """The packages ``name`` is in: Python imports each of them before it."""
 
@@ -140,32 +148,49 @@ def _type_checking(test: ast.expr) -> bool:
     )
 
 
-def _nodes(tree: ast.AST, *, in_functions: bool) -> Iterator[ast.AST]:
-    """The nodes that can run: a function's body only with ``in_functions``, and nothing under
-    `if TYPE_CHECKING:` (its `else:` does)."""
+def _nodes(name: str) -> tuple[ast.AST, ...]:
+    """The nodes of module ``name`` that can run on the way to the slow lanes: not the functions
+    OTHER_COMMANDS names, and nothing under `if TYPE_CHECKING:` (its `else:` does)."""
 
-    for node in ast.iter_child_nodes(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and not in_functions:
-            continue
-        children: list[ast.AST] = [node]
-        if isinstance(node, ast.If) and _type_checking(node.test):
-            children = list(node.orelse)
-        for child in children:
-            yield child
-            yield from _nodes(child, in_functions=in_functions)
+    return _runnable(_source(name), OTHER_COMMANDS.get(name, frozenset()))
 
 
-def _imports(name: str, *, in_functions: bool = True) -> set[str]:
-    """The sdetkit modules ``name`` imports as it loads, and with ``in_functions`` anywhere."""
+@cache
+def _runnable(source: str, skip: frozenset[str]) -> tuple[ast.AST, ...]:
+    def walk(tree: ast.AST) -> Iterator[ast.AST]:
+        for node in ast.iter_child_nodes(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in skip:
+                continue
+            children: list[ast.AST] = [node]
+            if isinstance(node, ast.If) and _type_checking(node.test):
+                children = list(node.orelse)
+            for child in children:
+                yield child
+                yield from walk(child)
+
+    return tuple(walk(ast.parse(source)))
+
+
+def _literal(node: ast.AST) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _imports(name: str) -> set[str]:
+    """The sdetkit modules ``name`` imports, as it loads or in a function: by an import statement,
+    or by a name `importlib.import_module`, `__import__` or `runpy.run_module` gets literally."""
 
     import sdetkit
 
     path = _path(name)
     package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
     found: set[str] = set()
-    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
-    for node in _nodes(tree, in_functions=in_functions):
-        if isinstance(node, ast.Import):
+    for node in _nodes(name):
+        if isinstance(node, ast.Call) and node.args:
+            func = node.func
+            called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if called in ("import_module", "__import__", "run_module"):
+                found.add(_literal(node.args[0]) or "")
+        elif isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
@@ -185,8 +210,47 @@ def _imports(name: str, *, in_functions: bool = True) -> set[str]:
     return {item for item in found if item.split(".")[0] == "sdetkit" and _module_file(item)}
 
 
-def _loaded(names: Iterable[str]) -> set[str]:
-    """``names``, the packages they are in, and every sdetkit module they import, anywhere."""
+def _run_by(tokens: Sequence[str | None]) -> list[str]:
+    """The sdetkit modules each `-m sdetkit <command>` or `-m sdetkit.<module>` in ``tokens``
+    runs, from the CLI's own tables (None: not a literal)."""
+
+    from sdetkit.cli import COMMANDS, SUBCOMMANDS
+
+    modules = []
+    for at in range(len(tokens) - 1):
+        target = tokens[at + 1] or ""
+        if tokens[at] == "-m" and target.startswith("sdetkit."):
+            # A package runs its __main__.py.
+            modules += [name for name in (target, f"{target}.__main__") if _module_file(name)]
+        elif tokens[at] == "-m" and target == "sdetkit":
+            words: list[str] = []
+            for token in tokens[at + 2 :]:
+                if token is None or token.startswith("-"):
+                    break
+                words.append(token)
+            if words and words[0] in SUBCOMMANDS:
+                assert len(words) > 1, f"read the `{words[0]}` subcommand of {tokens} here"
+                modules.append(SUBCOMMANDS[words[0]][words[1]][0])
+            elif words and words[0] in COMMANDS:
+                modules.append(COMMANDS[words[0]].module)
+    return modules
+
+
+def _started(name: str) -> list[str]:
+    """The sdetkit modules that module ``name`` runs in a new process, from the commands it
+    spells out (`[python, "-m", "sdetkit", "verify", "change", ...]`)."""
+
+    return [
+        started
+        for node in _nodes(name)
+        if isinstance(node, ast.List | ast.Tuple)
+        for started in _run_by([_literal(item) for item in node.elts])
+    ]
+
+
+def _loaded(names: Iterable[str], idle: frozenset[str]) -> set[str]:
+    """``names``, the packages they are in, and every sdetkit module they import or start in a
+    new process; an ``idle`` module loads and does not run, so what it starts does not count."""
 
     seen: set[str] = set()
     todo = list(names)
@@ -196,50 +260,8 @@ def _loaded(names: Iterable[str]) -> set[str]:
             seen.add(name)
             todo.extend(_packages(name))
             todo.extend(_imports(name))
+            todo.extend(() if name in idle else _started(name))
     return seen
-
-
-def _sdetkit_commands(tokens: Sequence[str | None]) -> list[list[str]]:
-    """The command words after each `-m sdetkit` in ``tokens`` (None: not a literal)."""
-
-    commands = []
-    for at in range(len(tokens) - 1):
-        if tokens[at] == "-m" and tokens[at + 1] == "sdetkit":
-            words: list[str] = []
-            for token in tokens[at + 2 :]:
-                if token is None or token.startswith("-"):
-                    break
-                words.append(token)
-            if words:
-                commands.append(words)
-    return commands
-
-
-def _commands_in(module: str) -> list[list[str]]:
-    """Each sdetkit command ``module`` runs, from its `[python, "-m", "sdetkit", ...]` lists."""
-
-    commands = []
-    for node in ast.walk(ast.parse((ROOT / _path(module)).read_text(encoding="utf-8"))):
-        if isinstance(node, ast.List | ast.Tuple):
-            commands += _sdetkit_commands(
-                [
-                    item.value
-                    if isinstance(item, ast.Constant) and isinstance(item.value, str)
-                    else None
-                    for item in node.elts
-                ]
-            )
-    return commands
-
-
-def _command_module(words: Sequence[str]) -> str:
-    """The module `python -m sdetkit <words>` runs, from the CLI's own tables."""
-
-    from sdetkit.cli import COMMANDS, SUBCOMMANDS
-
-    if words[0] in SUBCOMMANDS:
-        return SUBCOMMANDS[words[0]][words[1]][0]
-    return COMMANDS[words[0]].module
 
 
 @cache
@@ -250,23 +272,20 @@ def _needed() -> frozenset[str]:
     from sdetkit import lanes
 
     script = _slow_lanes_script()
-    # The command the job runs, the modules its inline Python imports, and the lanes it asks for
-    # with the commands each of them runs.
-    commands = _sdetkit_commands(script.split())
+    # The command the job runs, the modules its inline Python imports, and the lanes it asks for.
+    entry = _run_by(script.split())
     lane_ids = re.findall(r"--lane (\w+)", script)
-    assert commands and lane_ids, "read the slow-lanes job's sdetkit command here"
-    entry = [_command_module(words) for words in commands]
+    assert entry and lane_ids, "read the slow-lanes job's sdetkit command here"
     entry += re.findall(r"^\s*(?:from|import) (sdetkit[\w.]*)", script, flags=re.MULTILINE)
     for lane_id in lane_ids:
-        module = lanes.LANES[lane_id].run.__module__
-        runs = _commands_in(module)
-        assert runs, f"read the sdetkit command {module} runs here"
-        entry += [module, *(_command_module(words) for words in runs)]
-    # `python -m sdetkit` loads the dispatch modules, the packages they are in, and what those
-    # import as they load.
-    dispatch = {*DISPATCH, *(package for module in DISPATCH for package in _packages(module))}
-    loading = [name for module in dispatch for name in _imports(module, in_functions=False)]
-    modules = _loaded([*entry, *loading]) | dispatch
+        entry.append(lanes.LANES[lane_id].run.__module__)
+        assert _started(entry[-1]), f"read the sdetkit command {entry[-1]} runs here"
+    # Importing sdetkit.front_door loads every lane, and the job runs two: what the others start
+    # does not count. What every other module that loads starts does, and what that starts.
+    idle = frozenset(
+        lane.run.__module__ for lane_id, lane in lanes.LANES.items() if lane_id not in lane_ids
+    )
+    modules = _loaded([*OTHER_COMMANDS, *entry], idle)
     # What the job installs: the locked set, and the project (`pip install -e .` builds from
     # pyproject.toml, which also holds pytest's settings); and the workflow itself.
     locks = re.findall(r"--require-hashes -r (\S+)", script)
@@ -333,6 +352,75 @@ def test_the_list_names_nothing_the_slow_lanes_do_not_load_or_install() -> None:
 def test_the_list_is_spelled_as_the_code_gives_it() -> None:
     # One entry per line, sorted, so the list reads and diffs the same as the failure messages.
     assert _listed() == _as_listed(_needed())
+
+
+def _needed_with(monkeypatch: pytest.MonkeyPatch, module: str, code: str) -> frozenset[str]:
+    """What the slow lanes load or install once ``module`` also holds ``code``."""
+
+    real = _source
+    monkeypatch.setitem(
+        globals(), "_source", lambda name: real(name) + ("\n" + code if name == module else "")
+    )
+    return _needed.__wrapped__()
+
+
+@pytest.mark.parametrize(
+    ("module", "code", "loaded"),
+    [
+        pytest.param(
+            "sdetkit.cli",
+            "def _stamp():\n    from .. import atomicio\n",
+            "src/sdetkit/atomicio.py",
+            id="a-lazy-import-on-the-way-to-every-command",
+        ),
+        pytest.param(
+            "sdetkit.change_verifier",
+            "def _gate(python):\n    return [python, '-m', 'sdetkit', 'gate', 'fast']\n",
+            "src/sdetkit/gates/gate.py",
+            id="a-command-a-module-they-load-starts",
+        ),
+        pytest.param(
+            "sdetkit.flake_hunter.hunt",
+            "def _mutate(python):\n    return (python, '-m', 'sdetkit.mutation_cli', 'run')\n",
+            "src/sdetkit/mutation_cli.py",
+            id="a-module-run-by-its-name",
+        ),
+        pytest.param(
+            "sdetkit.changed_mutation",
+            "import importlib\nATOMIC = importlib.import_module('sdetkit.atomicio')\n",
+            "src/sdetkit/atomicio.py",
+            id="importlib",
+        ),
+    ],
+)
+def test_a_file_counts_however_the_slow_lanes_come_to_load_it(
+    monkeypatch: pytest.MonkeyPatch, module: str, code: str, loaded: str
+) -> None:
+    assert loaded not in _needed()
+    assert loaded in _needed_with(monkeypatch, module, code)
+
+
+@pytest.mark.parametrize(
+    ("module", "code"),
+    [
+        # Only `cassette-get` runs this function.
+        pytest.param(
+            "sdetkit.cli",
+            "def _run_cassette_get(args):\n    from .. import atomicio\n",
+            id="a-function-only-another-command-runs",
+        ),
+        # Importing sdetkit.front_door loads every lane; the job runs two of them.
+        pytest.param(
+            "sdetkit.front_door.code_security",
+            "def _gate(python):\n    return [python, '-m', 'sdetkit', 'gate', 'fast']\n",
+            id="a-command-a-lane-they-do-not-run-starts",
+        ),
+    ],
+)
+def test_what_loads_with_the_slow_lanes_but_never_runs_does_not_count(
+    monkeypatch: pytest.MonkeyPatch, module: str, code: str
+) -> None:
+    assert _needed_with(monkeypatch, module, code) == _needed()
 
 
 # The decision step, run the way GitHub runs it ----------------------------------------------
