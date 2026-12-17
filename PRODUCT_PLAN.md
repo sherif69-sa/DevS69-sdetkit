@@ -55,8 +55,8 @@ Checkpoints:
 | Last weekly corpus run on main | failed on 2026-12-14 (run 49412805928): requests read NO_SHIP from its test TLS keys, semver NOT_RUN without clippy. semver is fixed (#2686); requests is Q2 | `field-corpus.yml` |
 | The front door on real repositories | never run by CI: the corpus runs `gate fast` and `doctor` only (Q4) | `scripts/field_corpus.py` |
 | Known false verdicts | attack read SHIP when no lane ran (Q1); attack read NO_SHIP on click, uuid and commander (Q5, fixed by #2692); verify change reads SHIP on an expected-value edit and on a CI step weakened with `\|\| true` (Q6) | the audit, reproduced on main |
-| Planted matrix | Python 18 of 18, JavaScript 17 of 19, Go 15 of 19, Rust 16 of 19 (17 with #2688), Java 16 of 19; some catches need `--online` (Q9) | `docs/planted-defect-proof.md` |
-| Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm; Rust in #2688), repo_health | `src/sdetkit/front_door/__init__.py` |
+| Planted matrix | Python 18 of 18, JavaScript 17 of 19, Go 15 of 19, Rust 17 of 19, Java 16 of 19; some catches need `--online` (Q9) | `docs/planted-defect-proof.md` |
+| Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm, Rust), repo_health | `src/sdetkit/front_door/__init__.py` |
 | Release | 2.0.0 of 2026-11-16 is the latest; main is 190 commits ahead, so no false-SHIP fix has reached users (Q7) | `gh release list` |
 | Trust signals | Scorecard 8.1 (2026-12-16); OpenSSF Best Practices passing (project 17932, 2026-12-10) | api.scorecard.dev, bestpractices.dev |
 
@@ -823,11 +823,11 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | 2.1 the lane registry | done | #2636 |
 | 2.2 wrap the engines as lanes | part: project_checks (#2637), repo_health (#2638), code_security (#2639), dependencies (#2640), test_integrity (#2642), test_strength, flakiness, install | |
 | 2.3 the front door command and its report | part: `sdetkit attack` (#2641); Markdown PR comment and attestation left | |
-| 3.8 the planted-defect matrix | part: Python, caught 18 of 18 (#2644, #2642, secrets in history, test strength, flakiness, install); JavaScript, caught 17 of 19, 2 gaps named; Go 15 of 19, Rust 16 of 19, Java 16 of 19 (the vulnerable pins and Java's build cases are network tests), gaps named | |
+| 3.8 the planted-defect matrix | part: Python, caught 18 of 18 (#2644, #2642, secrets in history, test strength, flakiness, install); JavaScript, caught 17 of 19, 2 gaps named; Go 15 of 19, Rust 17 of 19, Java 16 of 19 (the vulnerable pins and Java's build cases are network tests), gaps named | |
 | 2.2 install lane, npm half | done | #2687 |
-| 2.2 install lane, Rust half | PR open | #2688 |
+| 2.2 install lane, Rust half | done | #2688 |
 | corpus: semver's clippy step, Maven download cache | done | #2686, #2685 |
-| Q1 attack never SHIP when no lane ran | PR open | #2689 |
+| Q1 attack never SHIP when no lane ran | done | #2689 |
 | Q2 requests: test fixture keys listed, not counted | PR open | #2690 |
-| Q3 the Now section and the queue | PR open | this PR |
+| Q3 the Now section and the queue | done | #2691 |
 | Q5 healthy projects read SHIP: CI without a linter or scanner and missing governance files are minor in repo_health, no CI at all is major; four code-smell scan rules are minor in code_security; lockfile integrity values are not secrets | done | #2692 |
