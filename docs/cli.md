@@ -156,6 +156,11 @@ points to, runs without that line.
 
 `python -m sdetkit --help` lists every command that is not experimental. Run `python -m sdetkit <command> --help` for its options. [Exit codes](exit-codes.md) lists what each stable command exits with, and [Verdict, lane and finding records](verdict-contract.md) the JSON they write.
 
+!!! note "New in 2.1.0"
+    `attack`, `flake-hunter` and `experimental` are on `main` and not in a release yet: PyPI
+    serves 2.0.0, which does not have them. To try them, install from the repository:
+    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+
 ### Release confidence
 
 | Command | What it does |
