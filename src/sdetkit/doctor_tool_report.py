@@ -11,8 +11,9 @@ import sys
 from collections.abc import Sequence
 from typing import Any, TextIO
 
-from .doctor_tools import FAILED, NOT_RUN, PASSED, ToolReport, ToolRun
+from .doctor_tools import FAILED, NOT_RUN, PASSED, RERUN, ToolReport, ToolRun
 from .findings import Finding, at_or_above
+from .gates.project_env import merge_setup_commands
 from .verdict import NO_SHIP, REVIEW, SHIP, build_verdict
 from .verdict import NOT_RUN as VERDICT_NOT_RUN
 
@@ -45,6 +46,14 @@ def could_not_run(report: ToolReport) -> list[ToolRun]:
     return [
         run for run in report.runs if run.status == NOT_RUN and run.applies and not run.left_out
     ]
+
+
+def _setup_command(runs: Sequence[ToolRun]) -> str:
+    """One command that sets up every tool that could not run, then runs doctor again. The
+    first tool's command alone left the others NOT_RUN (python-attrs/attrs: mypy's install
+    without the tag fetch the tests needed)."""
+
+    return merge_setup_commands([run.next_command for run in runs], rerun=RERUN)
 
 
 def build_doctor_verdict(
@@ -82,9 +91,7 @@ def build_doctor_verdict(
             source="doctor",
             decision=VERDICT_NOT_RUN,
             reasons=reasons,
-            next_action=next(
-                (run.next_command for run in unchecked if run.next_command), next_action
-            ),
+            next_action=_setup_command(unchecked) or next_action,
         )
     return build_verdict(
         source="doctor",
@@ -106,7 +113,7 @@ def next_action_card(data: dict[str, Any], report: ToolReport) -> dict[str, str]
             "classification": "environment",
             "first_failure": f"{first_run.tool} did not run: {first_run.reason}",
             "affected_file": "",
-            "next_command": first_run.next_command or "python -m sdetkit doctor",
+            "next_command": _setup_command(unrunnable) or RERUN,
             "authority": "review-first",
         }
     findings = data.get("findings")

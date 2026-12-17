@@ -247,6 +247,10 @@ def test_a_conforming_record_has_no_problems(tmp_path: Path) -> None:
             {"status": lane.LANE_NOT_RUN, "not_run_reason": "pytest is not installed."},
             "a not_run lane has no setup_command",
         ),
+        (
+            {"not_run_reason": "mypy did not run: mypy is not installed."},
+            "a lane that names what did not run has no setup_command",
+        ),
         ({"tool_runs": [{"command": ["tool"]}]}, "tool_runs[0] lacks cwd, rc"),
         ({"engine": {"name": "tool"}}, "engine lacks version, installed, install_command"),
         ({"evidence_dir": ""}, "evidence_dir is empty"),
@@ -358,6 +362,34 @@ def test_a_lane_that_did_not_run_turns_ship_into_not_run(tmp_path: Path) -> None
     ]
     assert [item["lane"] for item in extended["lanes"]] == ["project_checks", "dependencies"]
     assert extended["surviving_mutants"] == [{"id": "m1"}]
+
+
+def test_a_failed_lane_lists_the_part_that_did_not_run_as_not_tested(tmp_path: Path) -> None:
+    """A real failure outranks a missing tool (plan 3.3), but the check that did not run must
+    still be named, with its setup command, or the report would hide that it never ran."""
+    failed = lane.build_lane(
+        lane="project_checks",
+        status=lane.FAILED,
+        engine=_engine(),
+        evidence_dir=tmp_path,
+        tool_runs=[_run(tmp_path)],
+        findings=[_finding(severity="blocker")],
+        not_run_reason="mypy did not run against this repository: mypy is not installed.",
+        setup_command="uv sync --group mypy && python -m sdetkit gate fast",
+    )
+
+    extended = lane.extend_verdict(build_verdict(source="front-door", decision=SHIP), [failed])
+
+    assert lane.validate_lane(failed) == []
+    assert extended["decision"] == NO_SHIP
+    assert extended["next_action"] == "tool --fix src/app.py"
+    assert extended["not_tested"] == [
+        {
+            "lane": "project_checks",
+            "reason": "mypy did not run against this repository: mypy is not installed.",
+            "setup_command": "uv sync --group mypy && python -m sdetkit gate fast",
+        }
+    ]
 
 
 def test_lanes_never_soften_a_failing_verdict(tmp_path: Path) -> None:

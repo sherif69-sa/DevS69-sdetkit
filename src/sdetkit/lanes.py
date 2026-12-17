@@ -337,6 +337,10 @@ def validate_lane(record: Mapping[str, Any], *, project_root: Path | None = None
             problems.append("a not_run lane has no not_run_reason")
         if not _text(record.get("setup_command")):
             problems.append("a not_run lane has no setup_command")
+    elif _text(record.get("not_run_reason")) and not _text(record.get("setup_command")):
+        # A lane that ran can still name a part of it that did not (a tool that is not
+        # installed): that part is listed as not tested, with the command that sets it up.
+        problems.append("a lane that names what did not run has no setup_command")
 
     tool_runs = record.get("tool_runs")
     if not isinstance(tool_runs, list):
@@ -414,7 +418,10 @@ def extend_verdict(
     """Add the lane records to a verdict; it stays `sdetkit.verdict.v1`.
 
     The decision becomes the most severe of the verdict's own and every lane's, so a lane that
-    did not run turns a SHIP into NOT_RUN, never the other way round.
+    did not run turns a SHIP into NOT_RUN, never the other way round. ``not_tested`` lists
+    every lane that did not run, and every lane that ran but names a part of it that did not
+    (``project_checks`` when ruff failed and mypy is not installed): a failure outranks a
+    missing tool, and the report must still say the tool never ran.
     """
 
     combined = combine_verdicts(
@@ -433,7 +440,7 @@ def extend_verdict(
             "setup_command": lane.get("setup_command"),
         }
         for lane in lanes
-        if lane.get("status") == LANE_NOT_RUN
+        if lane.get("status") == LANE_NOT_RUN or _text(lane.get("not_run_reason"))
     ]
     extended["surviving_mutants"] = [dict(mutant) for mutant in surviving_mutants]
     return extended
