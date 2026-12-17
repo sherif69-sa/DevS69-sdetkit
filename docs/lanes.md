@@ -115,11 +115,15 @@ uncommitted change; see [Verify a change](verify-change.md) for what verify chan
   `assertions_loosened`, `assertions_reduced`, `assertions_removed`,
   `changed_code_not_supported`, `changed_code_without_tests`, `changed_files_not_measured`,
   `changed_lines_not_checked`, `changed_lines_not_measured`, `changed_lines_not_mutated`,
-  `changed_lines_not_run`, `changed_projects_not_tested`, `coverage_threshold_lowered`,
-  `credential_added`, `only_added`, `skip_added`, `test_config_changed`,
-  `test_harness_changed`, `test_tampering_detected`, `tests_do_not_prove_the_change`,
-  `tests_removed`, `tests_renamed` and `unquarantined_skip`. The lane adds
-  `verify_change.failed` when verify change fails for a reason that is not a finding.
+  `changed_lines_not_run`, `changed_projects_not_tested`, `ci_change_not_read`,
+  `ci_check_removed`, `ci_condition_added`, `ci_failure_ignored`, `ci_tests_deselected`,
+  `ci_trigger_narrowed`, `coverage_threshold_lowered`, `credential_added`, `only_added`,
+  `skip_added`, `test_config_changed`, `test_harness_changed`, `test_tampering_detected`,
+  `tests_do_not_prove_the_change`, `tests_removed`, `tests_renamed` and `unquarantined_skip`.
+  The six `ci_` codes are what the change weakens in CI (see
+  [A change that weakens CI](verify-change.md#a-change-that-weakens-ci)); verify change marks each
+  blocking. The lane adds `verify_change.failed` when verify change fails for a reason that is
+  not a finding.
 - **Not run:** "verify change read ...: ..." with its reasons, and its next action as the setup
   command.
 - **Alone:** `sdetkit attack --lane test_integrity`.
