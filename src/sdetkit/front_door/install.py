@@ -12,9 +12,10 @@ checkout:
 
 Each failure is a blocker. When pip cannot reach the package index the lane is `not_run` with
 the reason, never a pass. It applies to a Python project with packaging metadata
-(`[project]` or `[build-system]` in pyproject.toml, setup.py or setup.cfg), and to an npm
-package someone installs (a package.json with a name, not private), which `install_npm` packs
-and installs the same way. A project that is both gets both, in one record.
+(`[project]` or `[build-system]` in pyproject.toml, setup.py or setup.cfg); to an npm package
+someone installs (a package.json with a name, not private), which `install_npm` packs and
+installs the same way; and to a crate someone publishes, which `install_cargo` packages and
+builds on its own. A project that is more than one gets each, in one record.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from typing import Any
 
 from .. import lanes
 from ..repo_model import RepoModel
-from . import common, install_npm
+from . import common, install_cargo, install_npm
 
 LANE_ID = "install"
 VERIFY = "python -m sdetkit attack --lane install"
@@ -78,7 +79,12 @@ def _python_package(root: Path) -> bool:
 def applies(model: RepoModel) -> bool:
     """The project is a package someone installs."""
 
-    return _python_package(model.root) or install_npm.package(model.root) is not None
+    root = model.root
+    return (
+        _python_package(root)
+        or install_npm.package(root) is not None
+        or install_cargo.crate(root) is not None
+    )
 
 
 def _tail(path: str, limit: int = 1500) -> str:
@@ -124,13 +130,16 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     manifest = install_npm.package(ctx.root)
     if manifest is not None:
         halves.append(("npm", install_npm.run(ctx, manifest)))
+    package = install_cargo.crate(ctx.root)
+    if package is not None:
+        halves.append(("Rust", install_cargo.run(ctx, package)))
     if not halves:
         return common.not_run(
-            LANE_ID, ctx, common.engine("pip install . or npm pack into a new environment"),
+            LANE_ID, ctx, common.engine("pip install ., npm pack or cargo package"),
             "Not a package someone installs: no Python packaging metadata ([project] or "
-            "[build-system] in pyproject.toml, setup.py, setup.cfg) and no package.json with a "
-            "name that is not private.",
-            setup="Run the lane on a Python or npm package.",
+            "[build-system] in pyproject.toml, setup.py, setup.cfg), no package.json with a "
+            "name that is not private, and no published crate in Cargo.toml.",
+            setup="Run the lane on a Python, npm or Rust package.",
         )  # fmt: skip
     if len(halves) == 1:
         return halves[0][1]

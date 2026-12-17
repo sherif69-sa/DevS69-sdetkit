@@ -11,7 +11,7 @@ from typing import Any
 from .doctor import _scan_non_ascii
 from .import_hazards import find_stdlib_shadowing
 from .repo import run_repo_audit
-from .security_gate import scan_repo
+from .security_gate import NOT_COUNTED_RULES, scan_repo
 
 SCHEMA_VERSION = "sdetkit.policy.v2"
 EXIT_OK = 0
@@ -37,6 +37,8 @@ def _snapshot(root: Path) -> dict[str, Any]:
     findings = scan_repo(root)
     sec_counts: dict[str, int] = {}
     for item in findings:
+        if item.rule_id in NOT_COUNTED_RULES:
+            continue  # a test fixture key: listed by the scan, not counted anywhere
         sec_counts[item.rule_id] = sec_counts.get(item.rule_id, 0) + 1
     audit = run_repo_audit(root)
     non_ascii, _ = _scan_non_ascii(root)
