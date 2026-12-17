@@ -933,10 +933,11 @@ def test_every_corpus_verdict_is_the_hand_checked_one_or_a_declared_gap() -> Non
     for entry in fc.load_corpus(CORPUS):
         record = json.loads(fc.expected_path(CORPUS, entry.name).read_text(encoding="utf-8"))
         problems += fc.verdict_problems(entry, record)
-        for block in ("attack", "attack_release"):
-            assert record[block]["decision"] in fc.DECISIONS, (entry.name, block)
-        assert record["attack"]["profile"] == "default", entry.name
-        assert record["attack_release"]["profile"] == "release", entry.name
+        # Each attack ran with its own profile (a TIMEOUT left no report to say so).
+        for block, profile in (("attack", "default"), ("attack_release", "release")):
+            verdict = record.get(block) or {}
+            if verdict.get("decision") in fc.DECISIONS:
+                assert verdict.get("profile") == profile, (entry.name, block)
 
     assert problems == []
 
@@ -978,12 +979,12 @@ def test_the_verdict_table_is_made_from_the_corpus_and_the_records(tmp_path: Pat
         "`attack --profile release` on 1 of 2." in block
     )
     assert (
-        "- **x**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`: "
-        "flakiness cannot shuffle here" in block
+        "- **x**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. "
+        "Flakiness cannot shuffle here" in block
     )
     assert (
-        "- **y**, `gate fast` reads `SHIP`, hand-checked `NO_SHIP`: "
-        "reads SHIP: the failing test is skipped" in block
+        "- **y**, `gate fast` reads `SHIP`, hand-checked `NO_SHIP`. "
+        "Reads SHIP: the failing test is skipped" in block
     )
     assert "- **x**: `SHIP`. its own CI passed at this commit" in block
     assert block.endswith("\n") and not block.endswith("\n\n")

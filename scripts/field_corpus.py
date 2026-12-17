@@ -170,8 +170,8 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
             if not _one_line(raw[key]):
                 raise CorpusError(f"{where}: {key} must be one line of text")
             gaps[block] = str(raw[key])
-    known = {"name", "url", "commit", "ecosystem", "install", "env", "hand_checked"}
-    unknown = sorted(set(raw) - known - {"hand_checked_why", *GAP_KEYS})
+    known = {"name", "url", "commit", "ecosystem", "install", "env"}
+    unknown = sorted(set(raw) - known - {"hand_checked", "hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
     return Entry(
@@ -878,9 +878,10 @@ def render_verdicts(corpus: Path) -> str:
         for block, command in VERDICT_BLOCKS:
             decision = _decision(record, block)
             if decision != entry.hand_checked:
+                why = entry.gaps.get(block) or "no gap declared"
                 gaps.append(
                     f"- **{entry.name}**, `{command}` reads `{decision}`, hand-checked "
-                    f"`{entry.hand_checked}`: {entry.gaps.get(block) or 'no gap declared'}"
+                    f"`{entry.hand_checked}`. {why[:1].upper()}{why[1:]}"
                 )
     total = len(entries)
     matched = {
