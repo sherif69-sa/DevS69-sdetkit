@@ -4,7 +4,7 @@ A pull request's author controls what its CI jobs print, and sdetkit reads those
 extract a failure vector and to triage the failure. Whatever a log holds, both return a
 result that serialises to JSON, and neither raises.
 
-    python fuzz/fuzz_ci_logs.py -max_total_time=60 -timeout=10 fuzz/corpus/ci_logs
+    python tests/fuzz/fuzz_ci_logs.py -max_total_time=60 -timeout=10 tests/fuzz/corpus/ci_logs
 
 `check` is the contract; tests/test_fuzz_contracts.py runs it on the corpus and on every
 input the fuzzer has found.
