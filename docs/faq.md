@@ -20,7 +20,7 @@ Every run ends in one decision:
 - **`NOT_RUN`**: the checks could not run against this repository, so nothing was proven either way.
 - **`NO_SHIP`**: a check failed.
 
-In the JSON reports the decision is `verdict.decision` for `gate` and `doctor`, and `decision` for `sdetkit attack`. The [home page](index.md#one-verdict-per-run) has a table of what to do for each.
+In the JSON reports the decision is `verdict.decision` for `gate` and `doctor`, and `decision` for `sdetkit attack`. Doctor's verdict is new in 2.1.0: in 2.0.0, doctor's JSON has no verdict. The [home page](index.md#one-verdict-per-run) has a table of what to do for each.
 
 ## Why did I get `NOT_RUN`?
 
@@ -40,7 +40,7 @@ Otherwise `next_action.next_command` gives the setup command for your repository
 
 The stable commands change your files only with these options: `gate fast --fix` (or `--fix-only`) and `doctor --treat` (or `--treat-only`, or `--apply-plan`) run `ruff check --fix` and `ruff format`, and `security fix --apply` makes three rewrites in `.py` files.
 
-What the stable commands record about a project (the latest gate run, the evidence of `sdetkit attack`, the reports of `verify change`) goes to one folder per project in your user cache, and a report goes into the project only where an option such as `--out` points. A few things are written into the project all the same: when a test fails in one of its runs, `flake-hunter` (new in 2.1.0, and run by the flakiness lane of `sdetkit attack`) writes a replay capsule to `.sdetkit/capsules/`; doctor's upgrade audit, when an option turns it on, keeps PyPI's answers in `.sdetkit/cache/`; and the hidden `gate baseline check` and `doctor baseline check` commands leave an empty `.sdetkit/` folder behind.
+What the stable commands record about a project (the latest gate run, the evidence of `sdetkit attack`, the reports of `verify change`) goes to one folder per project in your user cache, and a report goes into the project only where an option such as `--out` points. The user cache is new in 2.1.0: 2.0.0 writes these records under `.sdetkit/` and `build/` in the project. A few things are written into the project all the same: when a test fails in one of its runs, `flake-hunter` (new in 2.1.0, and run by the flakiness lane of `sdetkit attack`) writes a replay capsule to `.sdetkit/capsules/`; doctor's upgrade audit, when an option turns it on, keeps PyPI's answers in `.sdetkit/cache/`; and the hidden `gate baseline check` and `doctor baseline check` commands leave an empty `.sdetkit/` folder behind.
 
 The checks run your project's own tools, which write what they write when you run them yourself, such as `.pytest_cache` and `.ruff_cache`. Experimental commands are not held to this rule: several write into the folder they run from. The [security model](security-model.md#what-writes-into-your-project) lists every command that writes into a project.
 
@@ -74,7 +74,7 @@ To change a step permanently, set `pytest_args`, `mypy_args` or `ruff_paths` und
 
 ## What exit codes does the gate use?
 
-`gate fast` and `gate release` exit `0` when every step passed and `2` when a step failed or could not run. A check that could not run against the repository, such as tests without the project installed or a non-Python suite whose tool is not installed, reads `NOT_RUN` and exits `2`, so a broken CI setup never turns green. One `NOT_RUN` exits `0`: a repository with nothing to check (no tests, and no ruff or mypy configuration). Read `verdict.decision`, not only the exit code.
+`gate fast` and `gate release` exit `0` when every step passed and `2` when a step failed or could not run. A check that could not run against the repository, such as tests without the project installed or a non-Python suite whose tool is not installed, reads `NOT_RUN` and exits `2`, so a broken CI setup never turns green. One `NOT_RUN` exits `0`: a repository with nothing to check (no tests, and no ruff or mypy configuration). In 2.0.0, a non-Python suite whose tool is not installed also exits `0` with `NOT_RUN`; its exit `2` is new in 2.1.0. Read `verdict.decision`, not only the exit code.
 
 `sdetkit attack` exits `0` on `SHIP`, `1` on `REVIEW`, and `2` on `NO_SHIP` or `NOT_RUN`.
 

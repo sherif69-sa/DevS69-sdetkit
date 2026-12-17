@@ -40,7 +40,7 @@ python -m pip install sdetkit==2.0.0
 python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
 ```
 
-`gate fast` exits `0` when every step passed and `2` when a step failed or could not run. A repository with nothing to check (no tests, and no ruff or mypy configuration) reads `NOT_RUN` and exits `0`, so a job that must prove something reads `verdict.decision` in the report, as the action does. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have ready-made jobs.
+`gate fast` exits `0` when every step passed and `2` when a step failed or could not run. Two `NOT_RUN` results exit `0` in 2.0.0: a repository with nothing to check (no tests, and no ruff or mypy configuration), and a non-Python suite whose tool is not installed, which exits `2` from 2.1.0 on. So a job that must prove something reads `verdict.decision` in the report, as the action does. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have ready-made jobs.
 
 ## Pull requests with 2.1.0: `sdetkit attack`
 

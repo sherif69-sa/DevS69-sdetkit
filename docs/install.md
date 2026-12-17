@@ -48,7 +48,7 @@ SDETKit runs your project's own tools, in your project's own environment, so tho
 | .NET | `dotnet` |
 | C++ | The tools its CMake presets, CI files or build scripts run: CMake (`cmake` and `ctest`), or Meson and Ninja (`meson` and `ninja`) |
 
-A tool that is not installed never passes: its check reads `NOT_RUN`, and the report says which tool is missing. For a Python project, [which Python runs the checks](configuration.md#which-python-runs-the-checks) lists the order in which SDETKit looks for the project's environment.
+A tool that is not installed never passes: its check reads `NOT_RUN`, and the report says which tool is missing. The run exits `2`; in 2.0.0, a non-Python suite whose tool is missing exits `0` with `NOT_RUN`, so read the verdict, not only the exit code. For a Python project, [which Python runs the checks](configuration.md#which-python-runs-the-checks) lists the order in which SDETKit looks for the project's environment.
 
 `verify change`, and the `sdetkit attack` lanes that look at a change, also need `git`. So does the code security lane's scan of past commits: without `git` it reads no history and reports nothing from it.
 

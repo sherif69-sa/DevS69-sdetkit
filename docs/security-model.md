@@ -17,7 +17,7 @@ SDETKit is built to be safe to run on a repository it does not trust, and to nev
 
 ## What writes into your project
 
-What the stable commands record about a project goes to one folder per project in your user cache: `$SDETKIT_CACHE_DIR` when it is set, otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS and `$XDG_CACHE_HOME/sdetkit` (by default `~/.cache/sdetkit`) elsewhere. That covers the latest gate run, doctor's history, the code-scanning SARIF of `gate release`, the evidence of `sdetkit attack` and the reports of `verify change`.
+What the stable commands record about a project goes to one folder per project in your user cache: `$SDETKIT_CACHE_DIR` when it is set, otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS and `$XDG_CACHE_HOME/sdetkit` (by default `~/.cache/sdetkit`) elsewhere. That covers the latest gate run, doctor's history, the code-scanning SARIF of `gate release`, the evidence of `sdetkit attack` and the reports of `verify change`. The user cache is new in 2.1.0, which is not on PyPI yet: 2.0.0 writes these into the project, the latest gate run to `.sdetkit/runs/gate-latest.json`, doctor's workspace to `.sdetkit/workspace/`, the SARIF to `build/code-scanning.sarif` and the reports of `verify change` to `build/sdetkit/change-verification/`.
 
 The stable commands write into the project only here:
 
@@ -49,7 +49,7 @@ Experimental commands are not held to this rule. These change files in your proj
 
 Many experimental commands also write their reports and their history under `build/`, `.sdetkit/` or `artifacts/` in the folder they run from, when you do not name another place. For example: `repo audit` (`.sdetkit/cache/`), `maintenance` (`.sdetkit/out/`), `ops` (`.sdetkit/` and `artifacts/`), `diagnose run` and `diagnose decide` (`build/sdetkit/remediation-loop/` and `.sdetkit/memory/`), `adoption-surface` and `workflow-governance-report` (`build/sdetkit/`), `index build` (`build/sdetkit-index/`), `adaptive` (`.sdetkit/adaptive.db`), `evidence pack` (`.sdetkit/out/evidence.zip`), `policy snapshot` (`.sdetkit/policies/`) and `report` (`.sdetkit/audit-history/`). `chaos` writes a replay capsule to `.sdetkit/capsules/` when a run fails.
 
-Among the tools of the [MCP server](mcp.md), three are made to change your files, and only when asked: `auto_fix` and `heal_workspace` with `apply` set, and `manage_test_quarantine` with the `add` or `graduate` action. A tool that runs a command also writes what that command writes: `hunt_flakes` writes flake-hunter's replay capsule when a test fails, and `run_mutation` with a `path` writes its mutants into that file while the tests run, as `verify mutation --path` does.
+Among the tools of the [MCP server](mcp.md), three are made to change your files, and only when asked: `auto_fix` and `heal_workspace` with `apply` set, and `manage_test_quarantine` with the `add` or `graduate` action. A tool that runs a command also writes what that command writes: `hunt_flakes` writes flake-hunter's replay capsule when a test fails, and `run_mutation` with a `path` writes its mutants into that file while the tests run, as `verify mutation --path` does. `heal_workspace`, `manage_test_quarantine` and `hunt_flakes` are new in 2.1.0.
 
 ## What the experimental commands promise
 
