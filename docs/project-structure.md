@@ -7,7 +7,6 @@ This page is the quickest way to understand **where things are**, **where new fi
 ```text
 .
 ├── .github/                 # CI, issue templates, automation workflows
-├── .sdetkit/                # repo-local generated outputs and automation assets
 ├── artifacts/               # generated platform-problem artifacts and snapshots
 ├── docs/                    # MkDocs site pages
 ├── examples/                # sample inputs, outputs, and runnable examples

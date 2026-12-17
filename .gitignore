@@ -8,17 +8,10 @@ __pycache__/
 htmlcov/
 mutants/
 # local quality artifacts
-htmlcov/
 coverage.xml
-.coverage
 .coverage.*
-mutants/
-.mutmut-cache/
 .mutmut-cache*
 mutmut_cache/
-src/*.egg-info/
-.pytest_cache/
-.hypothesis/
 dist/
 build/
 *.egg-info/
@@ -31,20 +24,9 @@ doctor.json
 
 # local tooling
 .sdetkit/
-!.sdetkit/
-.sdetkit/*
-!.sdetkit/gate.fast.snapshot.json
-!.sdetkit/gate.release.snapshot.json
-!.sdetkit/premium-remediation-scripts.json
-!.sdetkit/benchmark-control-baseline.json
-!.sdetkit/workflows/
-
-# docs build output
-site/
 
 # Local CI/gate scratch
 sdet_check.json
-src/sdetkit.egg-info/
 
 .tmp/
 
