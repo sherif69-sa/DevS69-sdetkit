@@ -9,9 +9,9 @@ distlib==0.4.3 \
     --hash=sha256:4b0ce306c966eb73bc3a7b6abad017c556dadd92c44701562cd528ac7fde4d5b \
     --hash=sha256:f152097224a0ae24be5a0f6bae1b9359af82133bce63f98a95f86cae1aede9ed
     # via virtualenv
-filelock==4.5.3 \
-    --hash=sha256:06886998a31a109eba424856c325ba935bc3a3d4c78e902b64a0179780f33ea9 \
-    --hash=sha256:d61a1ef06e7eb38e07eff592fc365bbb57e1811fc3f916cd571518a1f2743f60
+filelock==4.6.0 \
+    --hash=sha256:2551a23c23cc31420d022ffcbba97c6fc6999a1abb40a2ddeda38a72b91028c5 \
+    --hash=sha256:3ace890db0e3a1ac9491681fc86467f5f48cef4c90ffb82a2692aedd52f6fb15
     # via
     #   python-discovery
     #   virtualenv

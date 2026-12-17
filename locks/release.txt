@@ -472,9 +472,9 @@ execnet==2.1.2 \
     --hash=sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd \
     --hash=sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec
     # via pytest-xdist
-filelock==4.5.3 \
-    --hash=sha256:06886998a31a109eba424856c325ba935bc3a3d4c78e902b64a0179780f33ea9 \
-    --hash=sha256:d61a1ef06e7eb38e07eff592fc365bbb57e1811fc3f916cd571518a1f2743f60
+filelock==4.6.0 \
+    --hash=sha256:2551a23c23cc31420d022ffcbba97c6fc6999a1abb40a2ddeda38a72b91028c5 \
+    --hash=sha256:3ace890db0e3a1ac9491681fc86467f5f48cef4c90ffb82a2692aedd52f6fb15
     # via
     #   python-discovery
     #   virtualenv
