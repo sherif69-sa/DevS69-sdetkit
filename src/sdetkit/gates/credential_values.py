@@ -299,7 +299,8 @@ def _pairs(target: ast.AST, value: ast.AST) -> list[Binding]:
 
 def _nodes(tree: ast.AST, rows: Collection[int] | None) -> list[ast.AST]:
     """The tree's nodes, less those whose lines hold none of `rows` (None: every node). A name
-    is bound on its own line, so a subtree without one of those lines binds none of them."""
+    is bound on its own line, so a subtree without one of those lines binds none of them. A
+    function or class starts at its first decorator, above the line its `lineno` gives."""
 
     wanted = None if rows is None else sorted(rows)
     nodes: list[ast.AST] = []
@@ -309,6 +310,8 @@ def _nodes(tree: ast.AST, rows: Collection[int] | None) -> list[ast.AST]:
         first = getattr(node, "lineno", None)
         if wanted is not None and isinstance(first, int):
             last = getattr(node, "end_lineno", None) or first
+            for decorator in getattr(node, "decorator_list", ()):
+                first = min(first, decorator.lineno)
             index = bisect.bisect_left(wanted, first)
             if index == len(wanted) or wanted[index] > last:
                 continue

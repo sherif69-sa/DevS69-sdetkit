@@ -545,6 +545,12 @@ def test_a_random_secret_key_in_settings_is_a_credential_and_attack_reads_no_shi
         ("deploy/db.env", f"DB_PASS={_token(24)}\n", "DB_PASS", 1),
         ("manage.py", f'os.environ.setdefault("DJANGO_SECRET_KEY", "{_token(50, DJANGO)}")\n',
          "DJANGO_SECRET_KEY", 1),
+        # A keyword of a decorator, which sits above the line its function or class starts on.
+        ("app/routes.py", f'@app.route("/", secret_key="{_token(32)}")\ndef index():\n    pass\n',
+         "secret_key", 1),
+        ("app/client.py",
+         f'@configure(\n    private_key="{_token(40)}",\n)\nclass Client:\n    pass\n',
+         "private_key", 2),
     ],
 )  # fmt: skip
 def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
