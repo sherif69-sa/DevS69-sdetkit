@@ -763,14 +763,20 @@ def test_a_command_past_its_budget_is_a_timeout_in_the_record(
         entry, workdir=tmp_path / "work", out_dir=out_dir, sdetkit_python="py", python="py"
     )
 
-    # Each command runs within its own budget, and the ones after a timeout still run.
-    assert budgets == [fc.SDETKIT_BUDGETS[label] for label, _args in fc.SDETKIT_RUNS]
-    budget = fc.SDETKIT_BUDGETS["attack"]
-    assert f"[x]   timed out: stopped at its budget of {budget}s" in capsys.readouterr().out
+    # attack runs within its budget and the time gate fast and doctor left (each took 1 s), and
+    # the command after a timeout still runs, within its own budget.
+    gate, doctor, attack, release = (fc.SDETKIT_BUDGETS[label] for label, _a in fc.SDETKIT_RUNS)
+    stopped = attack + (gate - 1) + (doctor - 1)
+    assert budgets == [gate, doctor + gate - 1, stopped, release]
+    assert f"[x]   timed out: stopped at {stopped}s" in capsys.readouterr().out
     # The output a killed run printed is not its report.
     assert not (out_dir / "raw" / "x.attack.json").exists()
+    run = json.loads((out_dir / "raw" / "x.run.json").read_text(encoding="utf-8"))
+    assert run["timeouts"] == {"attack": stopped}
     record = fc.reduce_entry(entry, out_dir)
-    assert record["attack"] == {"exit_code": None, "decision": "TIMEOUT", "budget_seconds": budget}
+    # The record holds the command's own budget: when it was stopped depends on how long the
+    # commands before it took, which a record leaves out.
+    assert record["attack"] == {"exit_code": None, "decision": "TIMEOUT", "budget_seconds": attack}
     assert record["gate_fast"]["decision"] == "SHIP"
     assert record["attack_release"]["decision"] == "NOT_RUN"
     # The machine's Node version, kept beside the reports, reads as a token in the record.
@@ -782,6 +788,41 @@ def test_a_command_past_its_budget_is_a_timeout_in_the_record(
             "findings": [],
         }
     ]
+
+
+def test_a_command_that_finishes_early_hands_its_unused_time_to_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    took = {"gate": 100.0, "doctor": 50.0, "attack": 2000.0}
+    budgets: list[float] = []
+
+    def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> Any:
+        budgets.append(timeout)
+        report = {"decision": "SHIP", "profile": "default", "lanes": [], "verdict": {}}
+        Path(argv[argv.index("--out") + 1]).write_text(json.dumps(report), encoding="utf-8")
+        return fc.CommandResult(0, "", "", took[argv[3]])
+
+    monkeypatch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
+    monkeypatch.setattr(fc, "install", lambda *args, **kwargs: "")
+    monkeypatch.setattr(fc, "machine_versions", lambda env: {})
+    monkeypatch.setattr(fc, "run_command", fake_run)
+    entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "go")
+
+    fc.run_entry(
+        entry, workdir=tmp_path / "work", out_dir=tmp_path / "out", sdetkit_python="py", python="py"
+    )
+
+    gate, doctor, attack, release = (fc.SDETKIT_BUDGETS[label] for label, _a in fc.SDETKIT_RUNS)
+    # A slow runner then stops a long attack no sooner than the whole budget does: typer's
+    # attack --profile release took 26 minutes on one runner and more than 40 on another.
+    assert budgets == [
+        gate,
+        doctor + gate - 100,
+        attack + doctor + gate - 150,
+        release + attack + doctor + gate - 2150,
+    ]
+    # The four together never run longer than the sum of their budgets.
+    assert 100 + 50 + 2000 + budgets[-1] == sum(fc.SDETKIT_BUDGETS.values())
 
 
 def test_the_budgets_fit_in_the_corpus_job() -> None:
@@ -802,14 +843,17 @@ def test_the_summary_shows_how_long_each_command_ran_and_where_one_stopped() -> 
         "attack": {"decision": "TIMEOUT", "exit_code": None, "budget_seconds": 2400},
         "attack_release": {"decision": "REVIEW", "exit_code": 1},
     }
-    seconds = {"gate-fast": 8.8, "doctor": 5.8, "attack": 2400.2}
+    # attack ran 1 s past its own budget: the time gate fast and doctor left was its too.
+    seconds = {"gate-fast": 1787.8, "doctor": 5.8, "attack": 2401.2}
 
     row = fc._summary_row(entry, record, "matches", seconds)
 
     assert row == (
-        "| x | SHIP | SHIP (exit 0, 9 s) | SHIP (exit 0, 6 s) | TIMEOUT (stopped at 2400 s) "
+        "| x | SHIP | SHIP (exit 0, 1788 s) | SHIP (exit 0, 6 s) | TIMEOUT (stopped at 2401 s) "
         "| REVIEW (exit 1) | matches |"
     )
+    # Without the run's times, the record's own budget.
+    assert "| TIMEOUT (stopped at 2400 s) |" in fc._summary_row(entry, record, "matches")
 
 
 def test_the_machine_s_node_version_reads_as_a_token() -> None:

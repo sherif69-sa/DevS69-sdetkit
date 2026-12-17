@@ -675,11 +675,13 @@ SDETKIT_RUNS = (
     ("attack", ("attack", "--format", "json")),
     ("attack-release", ("attack", "--profile", "release", "--format", "json")),
 )
-# How long each command may run, in seconds. With the job's setup, the fetch and the install
-# they fit in the corpus job's timeout-minutes (tests/test_field_corpus.py holds that), so a
-# command that runs past its budget is a TIMEOUT in its record, never a job cancelled before
-# the record is made. The front door runs a project's tests several times: on click and on
-# typer one attack takes about 30 minutes.
+# How long each command may run, in seconds, besides the time the commands before it did not
+# use. The four together never run longer than the sum, which with the job's setup, the fetch
+# and the install fits in the corpus job's timeout-minutes (tests/test_field_corpus.py holds
+# that), so a command still running at its budget is a TIMEOUT in its record, never a job
+# cancelled before the record is made. The front door runs a project's tests several times: one
+# attack takes 30 minutes on click and 20 to 40 on typer, and a slow runner takes 1.7 to 1.8
+# times as long as a fast one.
 SDETKIT_BUDGETS = {"gate-fast": 900, "doctor": 900, "attack": 2400, "attack-release": 2400}
 
 
@@ -695,9 +697,9 @@ def run_entry(
     """Fetch, install and run sdetkit on one entry, leaving the raw reports in out_dir/raw.
 
     Beside them, raw/<name>.run.json keeps each exit code, how long each run took, the runs
-    stopped at their budget, and the paths and toolchain versions the reports may quote, so the
-    record can be made again (``--from-raw``) on another machine. A Python project's installed
-    versions go to out_dir/constraints/<name>.txt.
+    stopped at their budget and when, and the paths and toolchain versions the reports may
+    quote, so the record can be made again (``--from-raw``) on another machine. A Python
+    project's installed versions go to out_dir/constraints/<name>.txt.
     """
 
     clone = workdir / entry.name
@@ -725,22 +727,25 @@ def run_entry(
     exit_codes: dict[str, int | None] = {}
     seconds: dict[str, float] = {}
     timeouts: dict[str, int] = {}
+    # What the commands so far left of their budgets: the next command may use it too.
+    unused = 0.0
     for label, args in SDETKIT_RUNS:
         raw_path = raw_dir / f"{entry.name}.{label}.json"
         raw_path.unlink(missing_ok=True)
         argv = [sdetkit_python, "-m", "sdetkit", *args, "--out", str(raw_path)]
-        budget = SDETKIT_BUDGETS[label]
+        budget = SDETKIT_BUDGETS[label] + unused
         print(f"[{entry.name}] sdetkit {' '.join(args)}", flush=True)
         result = run_command(argv, cwd=clone, env=env, timeout=budget)
         write_text(log_dir / f"{entry.name}.{label}.log", _log_block(argv, result))
         exit_codes[label] = result.exit_code
         seconds[label] = round(result.seconds, 1)
+        unused = max(0.0, budget - result.seconds)
         if result.timed_out:
             # Whatever a stopped run left is not its report: the record says TIMEOUT, and the
             # commands after it still run.
             raw_path.unlink(missing_ok=True)
-            timeouts[label] = budget
-            print(f"[{entry.name}]   timed out: stopped at its budget of {budget}s", flush=True)
+            timeouts[label] = round(budget)
+            print(f"[{entry.name}]   timed out: stopped at {budget:.0f}s", flush=True)
             continue
         if not raw_path.is_file() and result.stdout.strip():
             write_text(raw_path, result.stdout)
@@ -784,7 +789,9 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     blocks: dict[str, dict[str, Any]] = {}
     for label, _args in SDETKIT_RUNS:
         if label in timeouts:
-            budget = int(timeouts[label])
+            # The command's own budget: when it was stopped (raw/<name>.run.json) depends on how
+            # long the commands before it took.
+            budget = SDETKIT_BUDGETS[label]
             blocks[label] = {"exit_code": None, "decision": TIMEOUT, "budget_seconds": budget}
             continue
         report = _read_report(raw_dir / f"{entry.name}.{label}.json")
@@ -933,11 +940,13 @@ def _summary_row(
     cells = []
     for block, _command in VERDICT_BLOCKS:
         verdict = _mapping(record.get(block))
-        if verdict.get("decision") == TIMEOUT:
-            cells.append(f"{TIMEOUT} (stopped at {verdict.get('budget_seconds')} s)")
-            continue
         # The run's label in SDETKIT_RUNS: gate_fast is gate-fast.
         took = (seconds or {}).get(block.replace("_", "-"))
+        if verdict.get("decision") == TIMEOUT:
+            stopped = took if isinstance(took, int | float) else verdict.get("budget_seconds")
+            at = f"{stopped:.0f} s" if isinstance(stopped, int | float) else "its budget"
+            cells.append(f"{TIMEOUT} (stopped at {at})")
+            continue
         took_text = f", {took:.0f} s" if isinstance(took, int | float) else ""
         cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')}{took_text})")
     return f"| {entry.name} | {entry.hand_checked} | {' | '.join(cells)} | {outcome} |"

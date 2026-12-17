@@ -64,9 +64,13 @@ Durations, test counts, how often and where a rule fired, and the wording of fin
 out: they change without the verdict changing.
 
 Each command has a time budget: 15 minutes for `gate fast` and for `doctor`, 40 for each
-`attack`. A command still running at its budget is stopped, its record block reads `TIMEOUT`
-with the budget, and the commands after it still run, so a slow command never costs the record
-of the others. Together the budgets fit in the job's time limit, and a test keeps them so.
+`attack`, and the time the commands before it did not use. The four together never run longer
+than the sum, 110 minutes, which fits in the job's time limit, and a test keeps it so. A
+command still running at its budget is stopped, its record block reads `TIMEOUT` with the
+command's own budget (the job summary says when it was stopped), and the commands after it
+still run, so a slow command never costs the record of the others. The handed-on time is there
+because runners differ: typer's `attack --profile release` took 26 minutes on one and did not
+finish in 40 on another, where the other commands took 1.7 to 1.8 times as long.
 
 The four commands share one clone. The front door judges it as `gate fast` and `doctor` left
 it, and the release profile as the default profile left it: what a second run on a person's
