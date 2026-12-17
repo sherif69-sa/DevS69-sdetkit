@@ -1,4 +1,133 @@
 {
+  "attack": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment; pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
+        "status": "not_run"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.always_fails",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "failed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_DANGEROUS_EVAL",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NO_SHIP",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment; pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "test_strength",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "test_integrity",
+        "status": "review"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.always_fails",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "failed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_DANGEROUS_EVAL",
+            "severity": "blocker"
+          },
+          {
+            "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
+            "severity": "blocker"
+          }
+        ],
+        "lane": "code_security",
+        "status": "failed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [],
+    "profile": "release"
+  },
   "commit": "cfc9a33b8f8624b8d02075b18a1984fa2f367377",
   "doctor": {
     "decision": "NOT_RUN",
@@ -96,5 +225,5 @@
   },
   "name": "attrs",
   "repository": "https://github.com/python-attrs/attrs",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

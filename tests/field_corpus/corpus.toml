@@ -34,6 +34,8 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests --group typing"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on CPython 3.11 to 3.15t, PyPy, macOS and Windows, typing, and the random-order and stress jobs; ruff, mypy and pytest pass in the corpus."
+attack_gap = "a false NOT_RUN: flake-hunter runs pytest with `-o addopts=`, which drops click's `-m 'not stress'`, so its 30,000-iteration stress tests run and each of the 3 runs stops at 600 s; click's own random-order CI jobs pass."
+attack_release_gap = "the same false NOT_RUN as `attack`: flake-hunter drops click's addopts, and every run times out on its stress tests."
 
 [[repository]]
 name = "attrs"
@@ -42,9 +44,11 @@ commit = "cfc9a33b8f8624b8d02075b18a1984fa2f367377"
 ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests --group lint"]
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit: tests and mypy on 3.10 to 3.15, PyPy, linters, type checkers and docs. In the corpus clone 3 tests fail only because a clone without tags installs attrs as 0.1.dev1."
-gate_fast_gap = "NOT_RUN, with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in tests/test_packaging.py fail on that version, and mypy is in the mypy dependency group, which the corpus does not install (Q8)."
-doctor_gap = "NOT_RUN, for the same reasons as gate fast: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs."
+hand_checked_why = "Its CI is green at this commit: tests and mypy on 3.10 to 3.15, PyPy, linters, type checkers and docs. The 3 tests that fail in the corpus fail only because a clone without tags installs attrs as 0.1.dev1, and the `eval`, `exec` and `pickle.loads` that code security flags are attrs' code generation and its tests."
+gate_fast_gap = "NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8)."
+doctor_gap = "NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs."
+attack_gap = "a false NO_SHIP: `flakiness.always_fails` counts the 3 tests the tagless clone fails, which `project_checks` reads as an environment problem, and `code_security` makes blockers of attrs' own codegen `eval` (`src/attr/_make.py:228`) and of `exec` and `pickle.loads` in its tests."
+attack_release_gap = "the same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding."
 
 [[repository]]
 name = "httpx"
@@ -53,7 +57,9 @@ commit = "e347fb5e93b91f7cf63a575f595f33db8d90fe20"
 ecosystem = "python"
 install = ["{python} -m pip install -e . -r requirements.txt"]
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit: tests on Python 3.10 to 3.14; ruff, mypy and pytest pass in the corpus."
+hand_checked_why = "Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords)."
+attack_gap = "a false NO_SHIP: the corpus's `.venv`, which httpx's `.gitignore` (`venv*/`) does not cover, is read as the change (`test_integrity` blockers on site-packages files, `repo_health` `clean_tree`), and `SEC_SECRET_PATTERN` makes blockers of password variables, docs examples and test passwords."
+attack_release_gap = "the same false NO_SHIP as `attack`: the untracked `.venv` read as the change, and password names read as hardcoded credentials."
 
 [[repository]]
 name = "requests"
@@ -62,9 +68,11 @@ commit = "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
 ecosystem = "python"
 install = ["{python} -m pip install -e . --group test -r requirements-dev.txt"]
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests; tests on 3.10 to 3.15, lint and typecheck pass."
-gate_fast_gap = "NOT_RUN, with a true reason: ruff is configured but not in requirements-dev.txt (requests lints with pre-commit), so it cannot run in the environment the corpus installs."
-doctor_gap = "NOT_RUN, for the same reason as gate fast: ruff is not installed in the project's environment."
+hand_checked_why = "Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests. No line code security flags holds a credential: each assigns a password variable."
+gate_fast_gap = "NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs."
+doctor_gap = "NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment."
+attack_gap = "a false NO_SHIP: `SEC_SECRET_PATTERN` makes blockers of password variables with no literal (`src/requests/adapters.py:284`, `src/requests/auth.py:69`), and majors flag Digest auth's md5 and sha1 (`usedforsecurity=False`) and test calls without a timeout; that `project_checks` cannot run ruff is true."
+attack_release_gap = "the same false NO_SHIP as `attack`: password variables read as hardcoded credentials."
 
 [[repository]]
 name = "typer"
@@ -73,7 +81,9 @@ commit = "ee53314c1a832640a440b857f74d3f886ca521d5"
 ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests"]
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit: test-latest-python, CodeQL and the docs build; its pytest suite passes in the corpus."
+hand_checked_why = "Its CI is green at this commit: test-latest-python, CodeQL, deploy-docs and smokeshow. Its pytest suite passes in the corpus, and no line code security flags holds a credential (a fake docs token, password parameter names)."
+attack_gap = "a false NO_SHIP: `flakiness.always_fails` although the same clone's pytest passes in `gate fast` (flake-hunter's runs, the first as collected, all fail; it runs pytest with `-o addopts=`, an order plugin and its own `PYTHONHASHSEED`), and `SEC_SECRET_PATTERN` blockers on a fake docs token and password parameter names."
+attack_release_gap = "the same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding."
 
 [[repository]]
 name = "commander"
@@ -83,6 +93,8 @@ ecosystem = "node"
 install = ["npm ci"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on Node 22, 24 and 26 on Linux, macOS and Windows, and CodeQL; eslint, prettier, tsc and npm test pass in the corpus."
+attack_gap = "NOT_RUN with a true reason: `node --test` shuffles from Node 26.1 and the corpus runs Node 22. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a newer Node."
+attack_release_gap = "NOT_RUN with the same true reason as `attack`: Node 22 cannot shuffle `node --test`."
 
 [[repository]]
 name = "semver"
@@ -91,7 +103,9 @@ commit = "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe"
 ecosystem = "rust"
 install = []
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions (one of 169 daily 1.68.0 runs failed once); clippy and cargo test pass in the corpus."
+hand_checked_why = "Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus."
+attack_gap = "NOT_RUN with a true reason: `cargo test` shuffles only on a nightly toolchain and the corpus runs stable Rust. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a nightly toolchain."
+attack_release_gap = "NOT_RUN with the same true reason as `attack`: stable cargo cannot shuffle the tests."
 
 [[repository]]
 name = "uuid"
@@ -100,6 +114,6 @@ commit = "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
 ecosystem = "go"
 install = []
 hand_checked = "REVIEW"
-hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). go test passes in order, but TestSetRand and TestRandPool replace the random source and never restore it, so TestClockSeq panics in any order that runs it after them."
-gate_fast_gap = "SHIP: gate fast runs go test in its own order only, where the order-dependent TestClockSeq passes; reordering the tests is the flakiness lane's, in attack."
-doctor_gap = "SHIP: doctor runs go test in its own order only, as gate fast does."
+hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them."
+gate_fast_gap = "a false SHIP: `gate fast` runs `go test` in its declared order only, where the order-dependent `TestClockSeq` passes; only `attack`'s flakiness lane reorders the tests."
+doctor_gap = "a false SHIP: `doctor` runs `go test` in its declared order only, as `gate fast` does."

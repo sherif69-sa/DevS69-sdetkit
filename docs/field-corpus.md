@@ -59,8 +59,14 @@ and keeps:
 The commands are there because a passing step says nothing about what it checked: ruff on
 `src tests` and ruff on `.` both pass on a project whose package sits at the root. Paths of the
 machine read `<repo>` (the clone), `<python>` (the interpreter that made the project's `.venv`)
-and `~`. Durations, test counts, how often and where a rule fired, and the wording of findings
-are left out: they change without the verdict changing.
+and `~`, and the machine's Node version, which a reason may quote, reads `<node-version>`.
+Durations, test counts, how often and where a rule fired, and the wording of findings are left
+out: they change without the verdict changing.
+
+Each command has a time budget: 15 minutes for `gate fast` and for `doctor`, 40 for each
+`attack`. A command still running at its budget is stopped, its record block reads `TIMEOUT`
+with the budget, and the commands after it still run, so a slow command never costs the record
+of the others. Together the budgets fit in the job's time limit, and a test keeps them so.
 
 The four commands share one clone. The front door judges it as `gate fast` and `doctor` left
 it, and the release profile as the default profile left it: what a second run on a person's
@@ -87,10 +93,12 @@ A verdict is judged this way:
 
 - A false `NO_SHIP` is `NO_SHIP`, or a blocker, on a project whose hand-checked verdict is
   `SHIP`.
-- A false `SHIP` is `SHIP` where a check that applies failed or did not run.
+- A false `SHIP` is `SHIP` where a check that applies failed or did not run, or where the
+  hand-checked verdict is not `SHIP`.
 - A false `REVIEW` is `REVIEW` with no finding a careful engineer would want to look at.
 - `NOT_RUN` with a true reason is not a false verdict. It is still a gap: sdetkit could not
   say what a person could.
+- `TIMEOUT` is a gap too: the command did not finish in the time the job gives it.
 
 `tests/test_field_corpus.py` fails when an entry has no hand-checked verdict, when a record has
 no `attack` or `attack --profile release` verdict, when a verdict differs from the hand-checked
@@ -121,6 +129,53 @@ git diff tests/field_corpus/
 ## The corpus today
 
 <!-- field-corpus:verdicts:start -->
+
+| Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
+| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | `NO_SHIP` | no |
+| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
+| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | `NO_SHIP` | no |
+| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
+| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
+| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | yes |
+
+`attack` gives the hand-checked verdict on 1 of 8 entries, and `attack --profile release` on 1 of 8.
+
+Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
+
+- **click**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. A false NOT_RUN: flake-hunter runs pytest with `-o addopts=`, which drops click's `-m 'not stress'`, so its 30,000-iteration stress tests run and each of the 3 runs stops at 600 s; click's own random-order CI jobs pass.
+- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The same false NOT_RUN as `attack`: flake-hunter drops click's addopts, and every run times out on its stress tests.
+- **attrs**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8).
+- **attrs**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs.
+- **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `flakiness.always_fails` counts the 3 tests the tagless clone fails, which `project_checks` reads as an environment problem, and `code_security` makes blockers of attrs' own codegen `eval` (`src/attr/_make.py:228`) and of `exec` and `pickle.loads` in its tests.
+- **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding.
+- **httpx**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: the corpus's `.venv`, which httpx's `.gitignore` (`venv*/`) does not cover, is read as the change (`test_integrity` blockers on site-packages files, `repo_health` `clean_tree`), and `SEC_SECRET_PATTERN` makes blockers of password variables, docs examples and test passwords.
+- **httpx**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`: the untracked `.venv` read as the change, and password names read as hardcoded credentials.
+- **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
+- **requests**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment.
+- **requests**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `SEC_SECRET_PATTERN` makes blockers of password variables with no literal (`src/requests/adapters.py:284`, `src/requests/auth.py:69`), and majors flag Digest auth's md5 and sha1 (`usedforsecurity=False`) and test calls without a timeout; that `project_checks` cannot run ruff is true.
+- **requests**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`: password variables read as hardcoded credentials.
+- **typer**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `flakiness.always_fails` although the same clone's pytest passes in `gate fast` (flake-hunter's runs, the first as collected, all fail; it runs pytest with `-o addopts=`, an order plugin and its own `PYTHONHASHSEED`), and `SEC_SECRET_PATTERN` blockers on a fake docs token and password parameter names.
+- **typer**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding.
+- **commander**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: `node --test` shuffles from Node 26.1 and the corpus runs Node 22. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a newer Node.
+- **commander**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `attack`: Node 22 cannot shuffle `node --test`.
+- **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: `cargo test` shuffles only on a nightly toolchain and the corpus runs stable Rust. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a nightly toolchain.
+- **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `attack`: stable cargo cannot shuffle the tests.
+- **uuid**, `gate fast` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `gate fast` runs `go test` in its declared order only, where the order-dependent `TestClockSeq` passes; only `attack`'s flakiness lane reorders the tests.
+- **uuid**, `doctor` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `doctor` runs `go test` in its declared order only, as `gate fast` does.
+
+The hand-checked verdicts and their evidence:
+
+- **click**: `SHIP`. Its CI is green at this commit: tests on CPython 3.11 to 3.15t, PyPy, macOS and Windows, typing, and the random-order and stress jobs; ruff, mypy and pytest pass in the corpus.
+- **attrs**: `SHIP`. Its CI is green at this commit: tests and mypy on 3.10 to 3.15, PyPy, linters, type checkers and docs. The 3 tests that fail in the corpus fail only because a clone without tags installs attrs as 0.1.dev1, and the `eval`, `exec` and `pickle.loads` that code security flags are attrs' code generation and its tests.
+- **httpx**: `SHIP`. Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords).
+- **requests**: `SHIP`. Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests. No line code security flags holds a credential: each assigns a password variable.
+- **typer**: `SHIP`. Its CI is green at this commit: test-latest-python, CodeQL, deploy-docs and smokeshow. Its pytest suite passes in the corpus, and no line code security flags holds a credential (a fake docs token, password parameter names).
+- **commander**: `SHIP`. Its CI is green at this commit: tests on Node 22, 24 and 26 on Linux, macOS and Windows, and CodeQL; eslint, prettier, tsc and npm test pass in the corpus.
+- **semver**: `SHIP`. Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus.
+- **uuid**: `REVIEW`. No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them.
 
 <!-- field-corpus:verdicts:end -->
 
@@ -162,11 +217,12 @@ finds.
   It fetches and runs nothing.
 
 The exit code is 0 when every record matches its expected file, 1 when one differs (or has no
-expected file), and 2 when a record could not be made: a fetch or an install failed, or sdetkit
-ran past its time limit.
+expected file), and 2 when a record could not be made: a fetch or an install failed. A command
+stopped at its budget is a `TIMEOUT` in the record, compared like any other verdict.
 
 The front door runs a project's tests several times (the flakiness lane shuffles them), so an
-entry takes several times as long as its `gate fast`.
+entry takes several times as long as its `gate fast`. `summary.md` and the job summary show how
+long each command ran, and `raw/<name>.run.json` keeps it.
 
 ## When the job fails
 
@@ -230,7 +286,7 @@ python -m pytest -q tests/test_field_corpus.py
    # What a careful engineer says of this commit (SHIP, REVIEW or NO_SHIP), and on what
    # evidence, in one line.
    hand_checked = "SHIP"
-   hand_checked_why = "its CI is green at the commit; tests, lint and types read by hand"
+   hand_checked_why = "Its CI is green at this commit; ruff, mypy and pytest pass in the corpus."
    ```
 
    An optional `env` table adds environment variables for the install and for sdetkit.
@@ -241,8 +297,8 @@ python -m pytest -q tests/test_field_corpus.py
    its tests, linter and type checker, and read each blocker, each major finding and each lane
    that did not run in the raw `attack` reports against the file it names. Write the verdict
    you reach as `hand_checked`, with its evidence in `hand_checked_why`. Where sdetkit prints
-   another verdict, fix sdetkit first, or declare the gap on the entry
-   (`attack_gap = "false NO_SHIP: ..."`).
+   another verdict, fix sdetkit first, or declare the gap on the entry, naming the false
+   verdict and its cause (`attack_gap = "a false NO_SHIP: ..."`).
 5. Write the page's table again (`python scripts/field_corpus.py --write-page`) and commit the
    entry, `tests/field_corpus/expected/<name>.json`, this page and, for a Python entry,
    `tests/field_corpus/constraints/<name>.txt` together: `tests/test_field_corpus.py` fails when
