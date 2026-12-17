@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -44,6 +45,9 @@ _ASKED_NOT_BUILT = "--lane asked for this lane, and it is not built yet"
 _SKIPPED = "the release profile needs this lane, and --skip-lane left it out"
 _UPGRADE = "python -m pip install --upgrade sdetkit"
 _SEVERITY_ORDER = ("blocker", "major", "minor")
+# A sentence ends in `.`, `!` or `?` straight after a word, a bracket, a quote or a code span.
+# A path does not, so `pip install .` and `go test ./...` stay commands.
+_SENTENCE_END = re.compile(r"""[\w)\]"'`][.!?]$""")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -174,13 +178,45 @@ def build_report(
     return verdict
 
 
+def _is_command(text: str) -> bool:
+    """True for one line to type (`npm ci`), False for a sentence that says what to do."""
+
+    if not text or "\n" in text:
+        return False
+    first = text.split(maxsplit=1)[0]
+    # A sentence begins with a capital. So do `PYTHONPATH=src python ...` and
+    # `C:\venv\Scripts\python.exe ...`: the `=` or the path separator in the first word
+    # tells them apart.
+    begins_a_sentence = first[0].isupper() and not set(first) & set("=/\\")
+    return not begins_a_sentence and not _SENTENCE_END.search(text)
+
+
+def _code(text: str) -> str:
+    """``text`` as one Markdown code span.
+
+    The fence is one backtick longer than the longest run of backticks in the text, so none of
+    them ends the span; a space keeps a backtick at either end apart from the fence.
+    """
+
+    fence = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _shown(value: object) -> str:
+    """A command in a code span, to copy; a sentence as written, with the code spans it has."""
+
+    text = str(value).strip()
+    return _code(text) if _is_command(text) else text
+
+
 def _location(finding: Mapping[str, Any]) -> str:
     location = finding.get("location") or {}
     if location.get("file"):
         return f"{location['file']}:{location.get('line', 1)}"
     if location.get("package"):
         return f"{location['package']} {location.get('version', '')}".strip()
-    return f"`{location.get('command', '')}`"
+    return _code(str(location.get("command", "")))
 
 
 def _problems(verdict: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
@@ -199,7 +235,7 @@ def render_markdown(verdict: Mapping[str, Any]) -> str:
     for reason in (verdict.get("reasons") or [])[:5]:
         lines.append(f"- {reason}")
     if verdict.get("next_action"):
-        lines.append(f"- next: `{verdict['next_action']}`")
+        lines.append(f"- next: {_shown(verdict['next_action'])}")
     lines.extend(["", "## Problems", ""])
     problems = _problems(verdict)
     if not problems:
@@ -215,13 +251,13 @@ def render_markdown(verdict: Mapping[str, Any]) -> str:
             if finding.get("fix"):
                 lines.append(f"  - fix: {finding['fix']}")
             if finding.get("verify"):
-                lines.append(f"  - verify: `{finding['verify']}`")
+                lines.append(f"  - verify: {_shown(finding['verify'])}")
         lines.append("")
     lines.extend(["## Not tested", ""])
     not_tested = verdict.get("not_tested") or []
     for item in not_tested:
         lines.append(f"- **{item.get('lane')}**: {item.get('reason')}")
-        lines.append(f"  - set it up: `{item.get('setup_command')}`")
+        lines.append(f"  - set it up: {_shown(item.get('setup_command'))}")
     if not not_tested:
         lines.append("Every lane that applies ran.")
     if verdict.get("not_applicable"):

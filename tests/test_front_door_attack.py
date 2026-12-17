@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,7 +27,15 @@ from sdetkit.front_door import attack
 ENGINE = {"name": "fake", "version": "1", "installed": True, "install_command": "pip install x"}
 
 
-def _fake(lane_id: str, status: str, *, severity: str = "blocker") -> lane.Lane:
+def _fake(
+    lane_id: str,
+    status: str,
+    *,
+    severity: str = "blocker",
+    fix: str = "do the right thing",
+    verify: str = "python -m pytest -q tests/test_app.py",
+    setup: str = "pip install the-tool",
+) -> lane.Lane:
     def run(_model: Any, ctx: lane.LaneContext) -> dict[str, Any]:
         tool = lane.run_tool(
             ["git", "--version"], cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="git"
@@ -39,8 +48,8 @@ def _fake(lane_id: str, status: str, *, severity: str = "blocker") -> lane.Lane:
                     location={"file": "src/app.py", "line": 7},
                     message=f"{lane_id} found a problem",
                     evidence="line 7 does the wrong thing",
-                    fix="do the right thing",
-                    verify="python -m pytest -q tests/test_app.py",
+                    fix=fix,
+                    verify=verify,
                     rule_id=f"{lane_id}.rule",
                 )
             ]
@@ -51,7 +60,7 @@ def _fake(lane_id: str, status: str, *, severity: str = "blocker") -> lane.Lane:
                 engine=ENGINE,
                 evidence_dir=ctx.evidence_dir,
                 not_run_reason="its tool is not installed",
-                setup_command="pip install the-tool",
+                setup_command=setup,
             )
         return lane.build_lane(
             lane=lane_id,
@@ -160,6 +169,186 @@ def test_the_report_has_the_plan_s_four_parts_in_order(
     assert "src/app.py:7" in out
     assert "`python -m pytest -q tests/test_app.py`" in out
     assert "pip install the-tool" in out
+
+
+def _code_spans(text: str) -> list[str]:
+    """The code spans a Markdown reader finds in ``text`` (CommonMark 6.1).
+
+    A run of backticks opens a span, and only the next run of the same length closes it. One
+    space on each side is dropped when both are there.
+    """
+
+    runs = list(re.finditer("`+", text))
+    spans = []
+    index = 0
+    while index < len(runs):
+        length = len(runs[index].group())
+        close = next(
+            (at for at in range(index + 1, len(runs)) if len(runs[at].group()) == length), None
+        )
+        if close is None:
+            index += 1
+            continue
+        inside = text[runs[index].end() : runs[close].start()]
+        if inside[:1] == inside[-1:] == " " and inside.strip(" "):
+            inside = inside[1:-1]
+        spans.append(inside)
+        index = close + 1
+    return spans
+
+
+def _shown(report: str, label: str) -> str:
+    """What the report says after its one ``- <label>:``."""
+
+    [line] = [line.strip() for line in report.splitlines() if line.strip().startswith(label)]
+    return line.removeprefix(label).strip()
+
+
+def _report(*, next_action: str = "", verify: str = "", setup: str = "") -> str:
+    """The Markdown report of a verdict that carries these three texts."""
+
+    finding = lane.build_finding(
+        severity="blocker",
+        location={"file": "src/app.py", "line": 7},
+        message="line 7 is wrong",
+        evidence="line 7 does the wrong thing",
+        fix="Do the right thing.",
+        verify=verify,
+        rule_id="project_checks.rule",
+    )
+    return attack.render_markdown(
+        {
+            "decision": "NO_SHIP",
+            "reasons": ["project_checks: line 7 is wrong"],
+            "next_action": next_action,
+            "lanes": [{"lane": "project_checks", "status": lane.FAILED, "findings": [finding]}],
+            "not_tested": [{"lane": "install", "reason": "no npm", "setup_command": setup}],
+        }
+    )
+
+
+_SLOTS = [("next_action", "- next:"), ("verify", "- verify:"), ("setup", "- set it up:")]
+_COMMANDS = [
+    "python -m pytest -q tests/test_app.py",
+    "npm ci",
+    "python -m pip install --upgrade sdetkit",
+    # A command may end in a dot, begin with a variable or a path, or chain two commands.
+    "pip install .",
+    "go test ./...",
+    "PYTHONPATH=src python -m pytest -q",
+    "C:\\venv\\Scripts\\python.exe -m pytest -q tests/test_app.py",
+    "/usr/bin/python3 -m pytest -q",
+    "cd packages/api && npm test",
+]
+_SENTENCES = [
+    "Run it where npm can reach the registry.",
+    "Install Node.js, which brings npm: https://nodejs.org",
+    "Install the missing tools and re-run: python -m sdetkit gate fast",
+    # A sentence may begin with a command's name.
+    "npm login, or set the registry token, then run it again.",
+    "npm run build, then run the lane again.",
+]
+_SENTENCES_WITH_CODE = [
+    # The fix of a license finding, and the text the gate lane's fix had.
+    ("Replace the package, or rerun with `--policy allow-copyleft`.", ["--policy allow-copyleft"]),
+    ("Fix what `ruff` reports, then run the verify command.", ["ruff"]),
+    ("Pin it (`==` in a requirements file, a `rev` on a git dependency).", ["==", "rev"]),
+]
+_COMMANDS_WITH_A_BACKTICK = [
+    "python -m pytest -q 'tests/test_md.py::test_span[`x`]'",
+    "echo `date`",
+    "`which python` -m pytest -q",
+    "grep -c '``' README.md",
+]
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize("command", _COMMANDS)
+def test_the_report_shows_a_command_in_one_code_span(slot: str, label: str, command: str) -> None:
+    shown = _shown(_report(**{slot: command}), label)
+
+    assert shown == f"`{command}`"
+    assert _code_spans(shown) == [command]
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize("sentence", _SENTENCES)
+def test_the_report_shows_a_sentence_as_it_is_written(slot: str, label: str, sentence: str) -> None:
+    shown = _shown(_report(**{slot: sentence}), label)
+
+    assert shown == sentence
+    assert _code_spans(shown) == []
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize(("sentence", "its_code"), _SENTENCES_WITH_CODE)
+def test_the_report_keeps_the_code_spans_a_sentence_has(
+    slot: str, label: str, sentence: str, its_code: list[str]
+) -> None:
+    shown = _shown(_report(**{slot: sentence}), label)
+
+    # No span around it: a backtick inside would close that span and turn the code into prose.
+    assert shown == sentence
+    assert _code_spans(shown) == its_code
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize("command", _COMMANDS_WITH_A_BACKTICK)
+def test_a_backtick_in_a_command_does_not_end_its_code_span(
+    slot: str, label: str, command: str
+) -> None:
+    shown = _shown(_report(**{slot: command}), label)
+
+    # One span, the whole command in it: the fence is longer than any run of backticks inside.
+    assert _code_spans(shown) == [command]
+    assert shown.startswith("`") and shown.endswith("`")
+
+
+def test_the_report_shows_a_finding_s_command_in_one_code_span() -> None:
+    def where(command: str) -> str:
+        finding = lane.build_finding(
+            severity="blocker",
+            location={"command": command},
+            message="the step failed",
+            evidence="exit code 1",
+            rule_id="project_checks.rule",
+        )
+        record = {"lane": "project_checks", "status": lane.FAILED, "findings": [finding]}
+        report = attack.render_markdown({"decision": "NO_SHIP", "lanes": [record]})
+        return _shown(report, "- **project_checks**: the step failed")
+
+    assert where("python -m pytest -q") == "(`python -m pytest -q`)"
+    assert _code_spans(where("echo `date`")) == ["echo `date`"]
+
+
+def test_what_a_lane_says_reaches_the_report_through_the_verdict(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The verdict's next action is the first finding's fix: a sentence, here with code in it.
+    fix = "Replace the package, or rerun with `--policy allow-copyleft`."
+    _with(
+        monkeypatch,
+        _fake("project_checks", lane.FAILED, fix=fix, verify="python -m sdetkit attack"),
+        _fake("install", lane.LANE_NOT_RUN, setup="Run it where npm can reach the registry."),
+    )
+
+    _rc, out = _attack(project, "--format", "md")
+
+    assert _shown(out, "- next:") == fix
+    assert _shown(out, "- fix:") == fix
+    assert _shown(out, "- verify:") == "`python -m sdetkit attack`"
+    assert _shown(out, "- set it up:") == "Run it where npm can reach the registry."
+
+
+def test_a_lane_that_only_needs_a_command_to_run_shows_it_as_code(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with(monkeypatch, _fake("install", lane.LANE_NOT_RUN, setup="npm ci"))
+
+    _rc, out = _attack(project, "--format", "md")
+
+    assert _shown(out, "- next:") == "`npm ci`"
+    assert _shown(out, "- set it up:") == "`npm ci`"
 
 
 def test_lane_picks_the_lanes_to_run(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
