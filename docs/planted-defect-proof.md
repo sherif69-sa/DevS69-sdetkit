@@ -10,15 +10,15 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 
 | language | project | caught |
 |---|---|---|
-| Python | a Python package tested with pytest | 18 of 18 |
-| JavaScript | an npm package tested with `node --test` | 17 of 19 |
-| Go | a Go module tested with `go test` | 15 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 17 of 19 |
-| Java | a Maven project tested with JUnit 5 | 16 of 19 |
+| Python | a Python package tested with pytest | 20 of 20 |
+| JavaScript | an npm package tested with `node --test` | 18 of 21 |
+| Go | a Go module tested with `go test` | 16 of 21 |
+| Rust | a cargo crate tested with `cargo test` | 18 of 21 |
+| Java | a Maven project tested with JUnit 5 | 17 of 21 |
 
 ## Python
 
-A Python package tested with pytest. Caught 18 of 18.
+A Python package tested with pytest. Caught 20 of 20.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -27,6 +27,8 @@ A Python package tested with pytest. Caught 18 of 18.
 | A lint error | project checks | caught: `gate_fast.ruff` |
 | A type error | project checks | caught: `gate_fast.mypy` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random token bound to a credential name in the source | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random secret key in the settings | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
@@ -43,7 +45,7 @@ A Python package tested with pytest. Caught 18 of 18.
 
 ## JavaScript
 
-An npm package tested with `node --test`. Caught 17 of 19.
+An npm package tested with `node --test`. Caught 18 of 21.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -52,6 +54,8 @@ An npm package tested with `node --test`. Caught 17 of 19.
 | A lint error | project checks | missed: gate fast runs the project's lint script; the matrix runs offline, without `npm ci`, and a real eslint comes from the dependencies |
 | A type error | project checks | missed: gate fast runs the project's typecheck script; the matrix runs offline, without `npm ci`, and a real tsc comes from the dependencies |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random token bound to a credential name in the source | code security | missed: the name-based credential guess reads Python, configuration and text files; in JavaScript source it finds a credential with a fixed shape only |
+| A random secret key in the settings | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
@@ -69,7 +73,7 @@ An npm package tested with `node --test`. Caught 17 of 19.
 
 ## Go
 
-A Go module tested with `go test`. Caught 15 of 19.
+A Go module tested with `go test`. Caught 16 of 21.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -78,6 +82,8 @@ A Go module tested with `go test`. Caught 15 of 19.
 | A lint error | project checks | caught: `gate_fast.lint:go` |
 | A type error | project checks | caught: `gate_fast.tests:go` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random token bound to a credential name in the source | code security | missed: the name-based credential guess reads Python, configuration and text files; in Go source it finds a credential with a fixed shape only |
+| A random secret key in the settings | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
@@ -95,7 +101,7 @@ A Go module tested with `go test`. Caught 15 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 17 of 19.
+A cargo crate tested with `cargo test`. Caught 18 of 21.
 
 | planted problem | lane | result |
 |---|---|---|
@@ -104,6 +110,8 @@ A cargo crate tested with `cargo test`. Caught 17 of 19.
 | A lint error | project checks | caught: `gate_fast.lint:rust` |
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random token bound to a credential name in the source | code security | missed: the name-based credential guess reads Python, configuration and text files; in Rust source it finds a credential with a fixed shape only |
+| A random secret key in the settings | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | caught: `provenance.SUSPICIOUS_NAME` |
@@ -121,7 +129,7 @@ A cargo crate tested with `cargo test`. Caught 17 of 19.
 
 ## Java
 
-A Maven project tested with JUnit 5. Caught 16 of 19.
+A Maven project tested with JUnit 5. Caught 17 of 21.
 
 The cases whose lane runs the build download the test framework, so they run in CI's network step.
 
@@ -132,6 +140,8 @@ The cases whose lane runs the build download the test framework, so they run in 
 | A lint error | project checks | missed: gate fast runs no Java linter (checkstyle, spotbugs) |
 | A type error | project checks | caught: `gate_fast.tests:java` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
+| A random token bound to a credential name in the source | code security | missed: the name-based credential guess reads Python, configuration and text files; in Java source it finds a credential with a fixed shape only |
+| A random secret key in the settings | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
 | A dependency pinned to a vulnerable version | code security | caught: `security.SEC_DEP_VULN` (with `--online`: asks OSV) |
 | A look-alike (typosquatted) package | dependencies | missed: no documented Maven typosquat is in the look-alike list yet |

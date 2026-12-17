@@ -267,6 +267,7 @@ module = [
   "sdetkit.front_door.repo_health",
   "sdetkit.front_door.shuffled",
   "sdetkit.front_door.strength",
+  "sdetkit.gates.credential_values",
   "sdetkit.gates.gate",
   "sdetkit.gates.gate_config",
   "sdetkit.gates.security_gate",

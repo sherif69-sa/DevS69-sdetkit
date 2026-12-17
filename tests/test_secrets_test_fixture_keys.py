@@ -268,7 +268,7 @@ def test_an_allowlist_entry_made_for_the_old_rule_still_covers_the_key(tmp_path:
 def test_an_old_entry_with_a_fingerprint_still_covers_the_key(tmp_path: Path) -> None:
     root = _project(tmp_path / "p", {"tests/certs/server.key": _pem(), **_TESTS})
     [hit] = security_gate.scan_repo(root, secrets_only=True)
-    old = security_gate._as_reported_before(hit, root)
+    [old] = security_gate._as_reported_before(hit, root)
     allowlist = tmp_path / "allow.json"
     entry = {"rule_id": old.rule_id, "path": old.path, "fingerprint": old.fingerprint}
     allowlist.write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
@@ -295,9 +295,10 @@ def test_the_command_lists_a_fixture_key_and_exits_0(
     out = capsys.readouterr().out
     assert rc == 0
     assert "[info] SEC_TEST_FIXTURE_KEY tests/certs/server.key:1" in out
-    # `--fail-on low` fails on any finding, info included.
+    # `--fail-on low` fails on any counted finding, info included; a fixture key is not counted
+    # (it failed `--fail-on low` before 2026-12-17, against the rule's own promise).
     assert (
-        security_gate.main(["scan", "--root", str(root), "--secrets-only", "--fail-on", "low"]) == 1
+        security_gate.main(["scan", "--root", str(root), "--secrets-only", "--fail-on", "low"]) == 0
     )
 
 

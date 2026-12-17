@@ -12,11 +12,12 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ..lockfiles import pinned_python_packages
+from . import credential_values
 
 SEVERITY_RANK = {"info": 1, "warn": 2, "error": 3}
 # Findings have three levels, so `critical` fails on the highest one, as `high` does.
@@ -109,6 +110,8 @@ class Finding:
     message: str
     suggestion: str = ""
     fingerprint: str = ""
+    # Listed, not counted (False): no exit code, budget or policy count reads the finding.
+    counted: bool = True
 
 
 @dataclass(frozen=True)
@@ -194,6 +197,20 @@ RULES: dict[str, RuleMeta] = {
         "info",
         "Private key in a test directory",
         "A private key under a test directory is read as a test fixture: listed, not counted.",
+    ),
+    "SEC_TEST_FIXTURE_CREDENTIAL": RuleMeta(
+        "SEC_TEST_FIXTURE_CREDENTIAL",
+        "info",
+        "Made-up credential in a test or docs file",
+        "A word-like value for a credential name in a test directory or a docs file is read as "
+        "made up for them: listed, not counted.",
+    ),
+    "SEC_FILE_NOT_PARSED": RuleMeta(
+        "SEC_FILE_NOT_PARSED",
+        "info",
+        "Python file not read by the code rules",
+        "A .py file that does not parse, or is not UTF-8 text: no code rule could read it. "
+        "Listed, not counted.",
     ),
     "SEC_HIGH_ENTROPY_STRING": RuleMeta(
         "SEC_HIGH_ENTROPY_STRING",
@@ -292,14 +309,17 @@ def credential_label(message: str) -> str:
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     *(("SEC_SECRET_PATTERN", shape.pattern, shape.message) for shape in CREDENTIAL_SHAPES),
+    # The guesses by name. In Python, credential_values reads whether `value` is one.
     (
         "SEC_SECRET_PATTERN",
-        re.compile(r"(?i)api[_-]?key\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"),
+        re.compile(r"(?i)api[_-]?key\s*[:=]\s*(?P<quote>['\"]?)(?P<value>[A-Za-z0-9_\-]{8,})"),
         "Potential hardcoded API key",
     ),
     (
         "SEC_SECRET_PATTERN",
-        re.compile(r"(?i)(token|secret|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"),
+        re.compile(
+            r"(?i)(token|secret|password)\s*[:=]\s*(?P<quote>['\"]?)(?P<value>[A-Za-z0-9_\-]{8,})"
+        ),
         "Potential hardcoded credential",
     ),
 ]
@@ -342,12 +362,35 @@ _NOT_CODE_DIRECTORIES = frozenset(
 _CODE_WALK_LIMIT = 20_000
 _PRIVATE_KEY = next(shape for shape in CREDENTIAL_SHAPES if shape.label == "private_key_header")
 # Rules a scan lists and nothing counts: no exit code, budget or policy count reads them.
-NOT_COUNTED_RULES = frozenset({"SEC_TEST_FIXTURE_KEY"})
+NOT_COUNTED_RULES = frozenset(
+    {"SEC_TEST_FIXTURE_KEY", "SEC_TEST_FIXTURE_CREDENTIAL", "SEC_FILE_NOT_PARSED"}
+)
 TEST_FIXTURE_KEY_MESSAGE = "Private key in a test directory, read as a test fixture"
 TEST_FIXTURE_KEY_FIX = (
     "Nothing, if the tests made it for themselves. If it signs or serves anything outside the "
     "tests, remove it from the repository and replace it."
 )
+# A guess by name (`password = "..."`) whose value is word-like, in a test directory or a docs
+# file: tests and docs make credentials up (`password123`, a placeholder token). A random-looking
+# value stays a counted error everywhere: a machine made it, and it may be live.
+MADE_UP_VALUE_MESSAGE = (
+    "Made-up credential in a test or docs file: the value is word-like, not random"
+)
+MADE_UP_VALUE_FIX = (
+    "Nothing, if the value was made up for the tests or docs; if it is real, remove it, "
+    "rotate it, and load it from the environment."
+)
+# A random-looking value in a test or docs file stays counted: sdetkit cannot tell a key the
+# tests made up from a live one pasted in. The fix says how to keep one the tests made up.
+RANDOM_IN_TESTS_FIX = (
+    "A random-looking value bound to a credential name, in a test or docs file: a machine made "
+    "it, so it may be live. If it is real, remove it, rotate it, and load it from the "
+    "environment. If it was made up, replace it with a word-like dummy (such as "
+    "test-secret-key), or accept it with `# sdetkit: allow-security SEC_SECRET_PATTERN` on its "
+    "line or an entry in tools/security_allowlist.json."
+)
+CREDENTIAL_BINDING_MESSAGE = "Potential hardcoded credential: a random-looking value bound to"
+_GUESS_MESSAGES = frozenset({"Potential hardcoded API key", "Potential hardcoded credential"})
 
 
 def _holds_code(directory: Path) -> bool:
@@ -421,6 +464,7 @@ def fixture_keys(
             column=0,
             message=TEST_FIXTURE_KEY_MESSAGE,
             suggestion=TEST_FIXTURE_KEY_FIX,
+            counted=False,
         )
         for i, line in enumerate(text.splitlines(), start=1)
         if _PRIVATE_KEY.pattern.search(line)
@@ -1323,6 +1367,127 @@ def _scan_text_patterns(
     return findings
 
 
+# The name-based guesses, by message: credential_values reads what each one found.
+_GUESS_PATTERNS = {
+    msg: pattern for _rule, pattern, msg in SECRET_PATTERNS if msg in _GUESS_MESSAGES
+}
+
+
+def _made_up(finding: Finding) -> Finding:
+    return Finding(
+        rule_id="SEC_TEST_FIXTURE_CREDENTIAL",
+        severity=RULES["SEC_TEST_FIXTURE_CREDENTIAL"].severity,
+        path=finding.path,
+        line=finding.line,
+        column=0,
+        message=MADE_UP_VALUE_MESSAGE,
+        suggestion=MADE_UP_VALUE_FIX,
+        counted=False,
+    )
+
+
+def _scan_credentials(
+    rel_path: str, text: str, tests: Callable[[str], bool], tree: ast.Module | None = None
+) -> list[Finding]:
+    """The line reading of a file the guesses read (see _should_scan_file), each guess by name
+    read for its value.
+
+    - A guess stays when credential_values keeps its value: every guess on a line of text, and
+      in Python the ones the code binds to a literal or a comment or string holds (see
+      credential_values.PythonBlock.kept). The rest (a name, a call, an annotation, prose) go.
+    - In a test directory or a docs location (never a named env file), a guess whose values are
+      all word-like is SEC_TEST_FIXTURE_CREDENTIAL: listed, not counted. A random-looking one
+      stays a counted error, with a fix that says how to keep it if the tests made it up.
+    - A credential-named variable or key bound to a random-looking literal is a credential too
+      (`SECRET_KEY = "..."`, `client_secret: ...`), once per line.
+
+    `tree` is the parsed .py file when the caller has it. Fixed shapes and the quoted-token
+    heuristic are read as before.
+    """
+
+    reading = credential_values.FileReading(rel_path, text, tree)
+    env = credential_values.env_file(rel_path)
+    made_up = not env and (tests(rel_path) or credential_values.docs_location(rel_path))
+    findings: list[Finding] = []
+    for finding in _scan_text_patterns(rel_path, text, tests):
+        pattern = _GUESS_PATTERNS.get(finding.message)
+        if pattern is None:
+            findings.append(finding)
+            continue
+        values = reading.kept_values(finding.line, pattern)
+        if not values:
+            continue  # a name, a call, an annotation or prose: no value
+        if not made_up:
+            findings.append(finding)
+        elif any(credential_values.looks_random(value) for value in values):
+            findings.append(replace(finding, suggestion=RANDOM_IN_TESTS_FIX))
+        else:
+            findings.append(_made_up(finding))
+
+    counted_lines = {f.line for f in findings if f.rule_id == "SEC_SECRET_PATTERN"}
+    for binding in reading.bindings():
+        if (
+            binding.line in counted_lines
+            or not credential_values.credential_name(binding.name)
+            or not credential_values.secret_literal(binding.value)
+            or _is_test_fixture_secret(rel_path, reading.lines[binding.line - 1])
+        ):
+            continue
+        counted_lines.add(binding.line)
+        findings.append(
+            Finding(
+                rule_id="SEC_SECRET_PATTERN",
+                severity=RULES["SEC_SECRET_PATTERN"].severity,
+                path=rel_path,
+                line=binding.line,
+                column=0,
+                message=f"{CREDENTIAL_BINDING_MESSAGE} {binding.name}",
+                suggestion=RANDOM_IN_TESTS_FIX if made_up else "",
+            )
+        )
+    # One finding a line: a made-up value next to a counted credential is not listed again.
+    listed: set[int] = set()
+    kept: list[Finding] = []
+    for finding in findings:
+        if finding.rule_id == "SEC_TEST_FIXTURE_CREDENTIAL":
+            if finding.line in counted_lines or finding.line in listed:
+                continue
+            listed.add(finding.line)
+        kept.append(finding)
+    return kept
+
+
+def _not_parsed(rel_path: str, line: int, message: str, suggestion: str) -> Finding:
+    return Finding(
+        rule_id="SEC_FILE_NOT_PARSED",
+        severity=RULES["SEC_FILE_NOT_PARSED"].severity,
+        path=rel_path,
+        line=max(line, 1),
+        column=0,
+        message=message,
+        suggestion=suggestion,
+        counted=False,
+    )
+
+
+def _syntax_error(rel_path: str, exc: Exception) -> Finding:
+    """A .py file that does not parse: no code rule reads it, so the scan says so."""
+
+    line = getattr(exc, "lineno", None) or 1
+    detail = str(getattr(exc, "msg", "") or type(exc).__name__)
+    # The parser's hint can quote the source ("Did you mean print(...)?"): leave it out.
+    detail = detail.split(" Did you mean", 1)[0].split("\n", 1)[0][:80]
+    detail = detail.encode("ascii", "backslashreplace").decode("ascii")
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    return _not_parsed(
+        rel_path,
+        line,
+        f"Not read by the code rules: the file does not parse (line {line}: {detail})",
+        f"The scan parsed it with Python {version}. If the file is a template or needs a newer "
+        "Python, nothing; otherwise fix the syntax error, and the code rules read it again.",
+    )
+
+
 def _entropy(text: str) -> float:
     if not text:
         return 0.0
@@ -1348,19 +1513,43 @@ def scan_repo(
     findings: list[Finding] = []
     for file_path in _iter_files(root):
         rel = file_path.relative_to(root).as_posix()
-        try:
-            text = file_path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue  # not text
-        if "\x00" in text:
-            continue  # a binary file that happens to decode
-        lines = text.splitlines()
+        # A .py file no rule can read is listed (SEC_FILE_NOT_PARSED), not passed in silence.
+        python = file_path.suffix == ".py" and not secrets_only
         file_findings: list[Finding] = []
-        if file_path.suffix == ".py" and not secrets_only:
+        try:
+            # utf-8-sig: a leading byte order mark (editors on Windows write one) is no text;
+            # Python runs such a file, and ast.parse() of text that holds it would refuse it.
+            text = file_path.read_text(encoding="utf-8-sig")
+        except (UnicodeDecodeError, OSError) as exc:
+            if not python:
+                continue  # not text
+            text = ""
+            if isinstance(exc, UnicodeDecodeError):
+                reason = "the file is not UTF-8 text"
+                fix = "Save it as UTF-8, Python's source encoding, and the scan reads it."
+            else:
+                reason = f"the file could not be read ({type(exc).__name__})"
+                fix = "Make the file readable, and the scan reads it."
+            file_findings.append(_not_parsed(rel, 1, f"Not read by any rule: {reason}", fix))
+        if "\x00" in text:
+            if not python:
+                continue  # a binary file that happens to decode
+            text = ""
+            file_findings.append(
+                _not_parsed(
+                    rel,
+                    1,
+                    "Not read by any rule: the file holds a NUL byte, which Python source cannot",
+                    "If the file is data, give it a name that does not end in .py.",
+                )
+            )
+        lines = text.splitlines()
+        tree: ast.Module | None = None
+        if python and not file_findings:
             try:
                 tree = ast.parse(text)
-            except SyntaxError:
-                tree = None
+            except (SyntaxError, ValueError, RecursionError) as exc:
+                file_findings.append(_syntax_error(rel, exc))
             if tree is not None:
                 visitor = _RuleVisitor(rel, lines)
                 visitor.visit(tree)
@@ -1374,7 +1563,7 @@ def scan_repo(
         if secrets_only or not _should_scan_file(file_path):
             file_findings.extend(_exact_secrets(rel, text, tests))
         else:
-            file_findings.extend(_scan_text_patterns(rel, text, tests))
+            file_findings.extend(_scan_credentials(rel, text, tests, tree))
         # The private keys the credential scans leave out as test fixtures, listed at info.
         file_findings.extend(fixture_keys(rel, text, tests))
 
@@ -1385,16 +1574,18 @@ def scan_repo(
                     "fingerprint": _fingerprint(
                         finding.rule_id, finding.path, finding.line, finding.message, root=root
                     ),
+                    "counted": finding.counted and finding.rule_id not in NOT_COUNTED_RULES,
                 }
             )
             if _inline_allowed(lines, with_fp):
                 continue
             if _repo_allowed(allow_entries, with_fp):
                 continue
-            if with_fp.rule_id == "SEC_TEST_FIXTURE_KEY":
-                before = _as_reported_before(with_fp, root)
-                if _inline_allowed(lines, before) or _repo_allowed(allow_entries, before):
-                    continue
+            if any(
+                _inline_allowed(lines, before) or _repo_allowed(allow_entries, before)
+                for before in _as_reported_before(with_fp, root)
+            ):
+                continue
             file_line = lines[with_fp.line - 1] if 0 < with_fp.line <= len(lines) else ""
             if with_fp.rule_id == "SEC_WEAK_HASH" and INLINE_ALLOW_PREFIX in file_line:
                 continue
@@ -1404,22 +1595,35 @@ def scan_repo(
     return findings
 
 
-def _as_reported_before(finding: Finding, root: Path) -> Finding:
-    """A test fixture key as the scan reported it before it read test fixtures apart, a
-    SEC_SECRET_PATTERN error: an allow comment or allowlist entry made for that still covers
-    it."""
+# What a listed finding was reported as before the scan read it apart: a test fixture key and a
+# made-up credential were SEC_SECRET_PATTERN errors, with one of these messages.
+_REPORTED_BEFORE = {
+    "SEC_TEST_FIXTURE_KEY": (_PRIVATE_KEY.message,),
+    "SEC_TEST_FIXTURE_CREDENTIAL": tuple(sorted(_GUESS_MESSAGES)),
+}
 
-    return Finding(
-        **{
-            **asdict(finding),
-            "rule_id": "SEC_SECRET_PATTERN",
-            "severity": RULES["SEC_SECRET_PATTERN"].severity,
-            "message": _PRIVATE_KEY.message,
-            "fingerprint": _fingerprint(
-                "SEC_SECRET_PATTERN", finding.path, finding.line, _PRIVATE_KEY.message, root=root
-            ),
-        }
-    )
+
+def _as_reported_before(finding: Finding, root: Path) -> list[Finding]:
+    """A listed finding as the scan reported it before it read test fixtures and made-up
+    credentials apart, a SEC_SECRET_PATTERN error: an allow comment or allowlist entry made for
+    that still covers it. A made-up credential was either guess, so both are candidates; other
+    findings have no earlier form."""
+
+    return [
+        Finding(
+            **{
+                **asdict(finding),
+                "rule_id": "SEC_SECRET_PATTERN",
+                "severity": RULES["SEC_SECRET_PATTERN"].severity,
+                "message": message,
+                "fingerprint": _fingerprint(
+                    "SEC_SECRET_PATTERN", finding.path, finding.line, message, root=root
+                ),
+                "counted": True,
+            }
+        )
+        for message in _REPORTED_BEFORE.get(finding.rule_id, ())
+    ]
 
 
 def _scan_dependency_vulns_offline(root: Path) -> list[Finding]:
@@ -1569,8 +1773,12 @@ def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
         "top findings:",
     ]
     # The counted ones first: fifteen test fixture keys must not hide the key that failed.
-    for item in sorted(findings, key=lambda f: _SEVERITY_ORDER.get(f.severity, 3))[:15]:
-        lines.append(f"- [{item.severity}] {item.rule_id} {item.path}:{item.line} {item.message}")
+    ordered = sorted(findings, key=lambda f: (not f.counted, _SEVERITY_ORDER.get(f.severity, 3)))
+    for item in ordered[:15]:
+        listed = "" if item.counted else " (not counted)"
+        lines.append(
+            f"- [{item.severity}] {item.rule_id} {item.path}:{item.line} {item.message}{listed}"
+        )
     if not findings:
         lines.append("- none")
     return "\n".join(lines) + "\n"
@@ -1634,10 +1842,13 @@ def _write_output(text: str, output: str | None) -> None:
 
 
 def _severity_trips(findings: list[Finding], threshold: str) -> bool:
+    """Whether a counted finding is at or above `--fail-on`: a listed one (counted: false)
+    never trips it, whatever its level."""
+
     if threshold == "none":
         return False
     gate = FAIL_ON_TO_SEVERITY[threshold]
-    return any(SEVERITY_TO_FAIL_LEVEL[f.severity] >= gate for f in findings)
+    return any(f.counted and SEVERITY_TO_FAIL_LEVEL[f.severity] >= gate for f in findings)
 
 
 def _parse_rule_budgets(items: list[str]) -> dict[str, int]:
@@ -1676,9 +1887,11 @@ def _enforce_budgets(
     max_error: int | None,
     rule_budgets: dict[str, int],
 ) -> tuple[dict[str, Any], bool]:
+    # A listed finding (counted: false) is in no budget: `not_counted` reports how many there are.
+    counted = [item for item in findings if item.counted]
     sev_counts = {"info": 0, "warn": 0, "error": 0}
     rule_counts: dict[str, int] = {}
-    for item in findings:
+    for item in counted:
         sev_counts[item.severity] += 1
         rule_counts[item.rule_id] = rule_counts.get(item.rule_id, 0) + 1
 
@@ -1690,7 +1903,7 @@ def _enforce_budgets(
     }
     exceeded: list[dict[str, Any]] = []
 
-    total = len(findings)
+    total = len(counted)
     if max_total is not None and total > max_total:
         exceeded.append({"metric": "total", "count": total, "limit": max_total})
     for sev in ("info", "warn", "error"):
@@ -1709,6 +1922,7 @@ def _enforce_budgets(
     payload: dict[str, Any] = {
         "ok": ok,
         "counts": {"total": total, **sev_counts},
+        "not_counted": len(findings) - total,
         "limits": {k: v for k, v in limits.items() if v is not None},
         "rule_limits": rule_budgets,
         "exceeded": exceeded,
@@ -1770,6 +1984,9 @@ def _load_scan_json(path: Path) -> tuple[list[Finding], dict[str, Any] | None]:
                 message=str(item.get("message", "")),
                 suggestion=str(item.get("suggestion", "")),
                 fingerprint=str(item.get("fingerprint", "")),
+                # Only an explicit `false` is not counted: a scan written before the flag
+                # existed counts every finding, as it did then.
+                counted=item.get("counted", True) is not False,
             )
         )
 
@@ -2211,6 +2428,7 @@ def main(argv: list[str] | None = None) -> int:
                         "security enforce: "
                         f"ok={payload['ok']} total={payload['counts']['total']} "
                         f"error={payload['counts']['error']} warn={payload['counts']['warn']} info={payload['counts']['info']}"
+                        f" not_counted={payload['not_counted']}"
                     )
                 ]
                 if payload["exceeded"]:
