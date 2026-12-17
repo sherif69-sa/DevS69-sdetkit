@@ -742,6 +742,22 @@ def test_the_projects_report_options_never_hide_which_test_failed(
     assert result["runs"][1]["failed_tests"] == ["test_order.py::test_uses_setup"]
 
 
+def test_a_test_whose_name_is_not_ascii_is_named_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Windows the project's interpreter writes to a pipe in the locale's code page (cp1252),
+    # not UTF-8: read as UTF-8, `test_cafe` with an acute e came out with a replacement character.
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    name = "test_caf\u00e9"
+    root = _project(tmp_path, {"test_order.py": _ORDER_DEPENDENT.replace("test_uses_setup", name)})
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == [f"test_order.py::{name}"]
+
+
 def test_a_plugin_that_shuffles_the_tests_in_every_run_makes_the_order_unknown(
     tmp_path: Path,
 ) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import locale
 import math
 import os
 import random
@@ -309,9 +310,6 @@ class _ProjectRuns:
                 env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=self.timeout,
                 check=False,
             )
@@ -322,8 +320,8 @@ class _ProjectRuns:
         return (
             proc.returncode == 0,
             time.monotonic() - t0,
-            proc.stdout,
-            proc.stderr,
+            _decoded(proc.stdout),
+            _decoded(proc.stderr),
             proc.returncode,
         )
 
@@ -376,6 +374,17 @@ class _ProjectRuns:
                 f"{order_unknown}: {run} ran the tests in another order than flake-hunter set"
             )
         return facts
+
+
+def _decoded(output: bytes) -> str:
+    """A run's output as text: UTF-8, or else the locale's encoding, in which the project's
+    interpreter writes to a pipe on Windows (cp1252), so a test named with a non-ASCII letter
+    keeps its name. Bytes neither reads are replaced, never an error."""
+
+    try:
+        return output.decode("utf-8")
+    except UnicodeDecodeError:
+        return output.decode(locale.getpreferredencoding(False), errors="replace")
 
 
 def _read_record(path: Path) -> JsonObject | None:
