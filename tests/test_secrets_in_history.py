@@ -519,6 +519,29 @@ def test_the_release_profile_keeps_a_found_credential_a_blocker(
     assert "security.history_not_read" in rules
 
 
+def test_the_release_profile_reads_a_lane_in_review_with_an_unread_history_as_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    root, _ = _repo(tmp_path)
+    digest = "import hashlib\n\n\ndef f(b):\n    return hashlib.md5(b)\n"
+    (root / "src" / "digest.py").write_text(digest, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "digest")
+    shallow = _clone(root, tmp_path / "shallow", "--depth", "1").resolve()
+
+    default = _lane(shallow, monkeypatch)
+    release = _lane(shallow, monkeypatch, profile="release")
+
+    assert default["status"] == "review"
+    # REVIEW exits 1, which a pipeline may let through: a release with the history unread
+    # reads not tested, and the major finding stays listed.
+    assert release["status"] == "not_run"
+    rules = [f["rule_id"] for f in release["findings"]]
+    assert "security.SEC_WEAK_HASH" in rules
+    assert "security.history_not_read" in rules
+
+
 def test_the_lane_fails_a_folder_whose_history_in_the_repository_holds_a_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
