@@ -27,6 +27,8 @@ from .planted_slice import SLICE, build, clean_env
 
 # Each command as a person types it, after `python -m sdetkit`.
 COMMANDS: dict[str, list[str]] = {
+    "attack": ["attack", "--format", "json"],
+    "attack release": ["attack", "--profile", "release", "--format", "json"],
     "gate fast": ["gate", "fast", "--format", "json"],
     "gate release": ["gate", "release", "--format", "json"],
     "doctor": ["doctor", "--format", "json"],
