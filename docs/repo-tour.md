@@ -39,6 +39,10 @@ python -m sdetkit doctor
 | `tests/` | Regression + behavior checks | `tests/test_cli_sdetkit.py` |
 | `docs/` | User + engineering documentation | `docs/index.md` |
 | `scripts/` | Environment bootstrap and contract checks | `scripts/bootstrap.sh` |
+| `examples/` | Adopter samples and reference CI templates | `examples/ci/` |
+| `.github/workflows/` | The CI workflows | `.github/workflows/ci.yml` |
+
+Every entry at the repository root, and why it is there: [root directory guide](project-structure.md#root-directory-guide).
 
 ## 4) Secondary and advanced references
 

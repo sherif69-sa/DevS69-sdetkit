@@ -22,14 +22,7 @@ This page defines a practical structure standard for keeping the repository easy
 
 ## Root-level policy
 
-Keep only project-wide files at repository root.
-
-### Allowed at root
-
-- Core docs: `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/roadmap/product-roadmap.md`, `docs/project/release-process.md`
-- Governance/policy: `LICENSE`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`
-- Build/config: `pyproject.toml`, `uv.lock`, `mkdocs.yml`, `noxfile.py`, `Makefile`
-- Entrypoint scripts: `quality.sh`, `ci.sh`, `premium-gate.sh`, `security.sh`
+Keep only project-wide files at repository root. The entries allowed there, each with the reason it is there, are in the [root directory guide](project-structure.md#root-directory-guide); `scripts/check_repo_layout.py` fails on any other tracked root entry.
 
 ### Prefer moving out of root
 
