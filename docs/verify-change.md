@@ -357,6 +357,12 @@ A test command's options count wherever pytest takes them from: its command line
 `PYTEST_ADDOPTS=` in front of it, or `PYTEST_ADDOPTS` in the `env` of the workflow, the job
 or the step.
 
+A check written after an `exit` that always ends its script (`exit 0` on a line of its own,
+or `exit 0; pytest`) no longer runs, and the item names the line of that `exit`. An `exit`
+that runs only when something holds (`[ -n "$SKIP" ] && exit 0`, inside an `if`), one in a
+subshell, a pipeline or a function, and one on a Makefile line of its own (make runs each
+line in a shell of its own) do not count.
+
 Left alone: an action version bump, a changed cache key, an added job or workflow, a
 renamed or reordered step, `continue-on-error` on an upload or a notification, `|| true`
 after a command that checks nothing (`docker rm`, `mkdir`, `pip install`), `|| true` in a

@@ -556,6 +556,98 @@ def test_a_deleted_target_or_script_is_left_to_the_ci_that_calls_it(
     assert _found(path, before, _swap(before, old, "")) == []
 
 
+@pytest.mark.parametrize(
+    ("path", "before", "old", "new", "line", "after"),
+    [
+        (
+            GHA,
+            WORKFLOW,
+            TEST_RUN,
+            "        run: |\n          exit 0\n          python -m pytest -q\n",
+            18,
+            "python -m pytest -q (line 20, after exit 0 at line 19)",
+        ),
+        (
+            # A command of unknown content that never runs does not stand for the tests.
+            GHA,
+            WORKFLOW,
+            TEST_RUN,
+            "        run: |\n          exit 0\n          $TEST_CMD\n          python -m pytest -q\n",
+            18,
+            "python -m pytest -q (line 21, after exit 0 at line 19)",
+        ),
+        (
+            ".gitlab-ci.yml",
+            GITLAB,
+            "    - pytest -q\n",
+            "    - exit 0\n    - pytest -q\n",
+            10,
+            "pytest -q (line 11, after exit 0 at line 10)",
+        ),
+        (
+            "Jenkinsfile",
+            JENKINS,
+            "sh 'python -m pytest -q'",
+            "sh 'exit 0; python -m pytest -q'",
+            11,
+            "python -m pytest -q (line 11, after exit 0 at line 11)",
+        ),
+        (
+            "Makefile",
+            MAKEFILE,
+            "\t$(PYTHON) -m pytest -q\n",
+            "\texit 0; $(PYTHON) -m pytest -q\n",
+            9,
+            "python3 -m pytest -q (line 9, after exit 0 at line 9)",
+        ),
+    ],
+)
+def test_a_check_after_an_exit_that_always_ends_its_script_no_longer_runs(
+    path: str, before: str, old: str, new: str, line: int, after: str
+) -> None:
+    [evidence] = _evidence(_found(path, before, _swap(before, old, new)), "ci_check_removed")
+
+    assert (evidence["line"], evidence["after"]) == (line, after)
+    assert evidence["what"].startswith("tests no longer run (")
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # After the tests, or only when something holds.
+        "python -m pytest -q\n          exit 0\n",
+        '[ -n "$SKIP" ] && exit 0\n          python -m pytest -q\n',
+        'if [ -n "$SKIP" ]; then exit 0; fi\n          python -m pytest -q\n',
+        "test -f .skip || python -m pytest -q\n          exit 0\n",
+        # In a subshell, a pipeline or a function: only that ends.
+        "(exit 0)\n          python -m pytest -q\n",
+        "exit 0 | cat\n          python -m pytest -q\n",
+        "skip() { exit 0; }\n          python -m pytest -q\n",
+        # Written, not run.
+        "echo exit 0\n          python -m pytest -q\n",
+        "# exit 0\n          python -m pytest -q\n",
+    ],
+)
+def test_an_exit_the_tests_still_run_past_is_quiet(script: str) -> None:
+    after = _swap(WORKFLOW, TEST_RUN, "        run: |\n          " + script)
+
+    assert _found(GHA, WORKFLOW, after) == []
+
+
+def test_a_makefile_exit_on_its_own_line_ends_only_that_line() -> None:
+    # make runs each line of a recipe in a shell of its own.
+    after = _swap(MAKEFILE, "\t$(PYTHON) -m pytest -q\n", "\texit 0\n\t$(PYTHON) -m pytest -q\n")
+
+    assert _found("Makefile", MAKEFILE, after) == []
+
+
+def test_an_exit_that_was_already_there_is_not_blamed_on_the_change() -> None:
+    before = _swap(WORKFLOW, TEST_RUN, "        run: |\n          exit 0\n          pytest -q\n")
+    after = _swap(before, "          pytest -q\n", "          pytest -q --tb=short\n")
+
+    assert _found(GHA, before, after) == []
+
+
 def test_a_deleted_workflow_takes_its_checks_with_it() -> None:
     evidence = _evidence(_found(GHA, WORKFLOW, None), "ci_check_removed")
 

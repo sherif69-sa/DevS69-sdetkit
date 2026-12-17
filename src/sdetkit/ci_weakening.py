@@ -1325,6 +1325,22 @@ def _always_succeeds(pipeline: _Pipeline) -> bool:
     return words[0] in _NO_OPS or (words[0] in ("exit", "return") and words[1:] == ["0"])
 
 
+def _ends(statement: _AndOr) -> bool:
+    """Whether `statement` ends the script whenever it is reached: an `exit` on its own, not
+    one that depends on another command (`... && exit 0`), one in a pipeline (which runs in a
+    shell of its own) or one in the background."""
+
+    if statement.background or len(statement.pipelines) != 1:
+        return False
+    commands = statement.pipelines[0].commands
+    return (
+        len(commands) == 1
+        and isinstance(commands[0], _Simple)
+        and bool(commands[0].words)
+        and commands[0].words[0].text == "exit"
+    )
+
+
 _Causes = tuple[tuple[int, str], ...]
 
 
@@ -1423,10 +1439,26 @@ class _Shell:
         self.reads_pipe = max(self.source.rfind("PIPESTATUS"), self.source.rfind("pipestatus"))
         self.hits: list[_Hit] = []
         self.opaque: list[str] = []
+        # The checks after an `exit` that always ends the script, which never run, and the
+        # line and text of that `exit`.
+        self.unreached: list[_Hit] = []
+        self.ended = (0, "")
         tree = _ShellParser(self.source).parse()
         if tree:
-            self.tail = tree[-1]
-            self.walk(tree, True, ())
+            end = next(
+                (place for place, part in enumerate(tree) if self.operators and _ends(part)),
+                len(tree) - 1,
+            )
+            self.tail = tree[end]
+            self.walk(tree[: end + 1], True, ())
+            if end < len(tree) - 1:
+                stop = tree[end]
+                self.ended = (self.line(stop.start), _one_line(self.source[stop.start : stop.end]))
+                reached, opaque = self.hits, len(self.opaque)
+                self.hits = []
+                self.walk(tree[end + 1 :], True, ())
+                self.unreached, self.hits = self.hits, reached
+                del self.opaque[opaque:]  # what never runs adds nothing unknown to CI
 
     def line(self, offset: int) -> int:
         return self.numbers[max(bisect.bisect_right(self.starts, offset) - 1, 0)]
@@ -3171,6 +3203,9 @@ class _Model:
     # The file runs steps defined in other files (GitLab's `include`, a Jenkins shared library
     # or `load`): a check gone from it may run from there.
     external: bool = False
+    # The checks written after an `exit` that ends their script first, each with the line and
+    # the text of that `exit`: they never run.
+    unreached: list[tuple[_Check, int, str]] = field(default_factory=list)
 
 
 class _Where(NamedTuple):
@@ -3252,6 +3287,11 @@ def _add_script(
                 directory=hit.directory,
             )
         )
+    for hit in shell.unreached:
+        check = _check(
+            hit.command, where, line=hit.line, text=hit.text, causes=(), directory=hit.directory
+        )
+        model.unreached.append((check, *shell.ended))
 
 
 def _add_command(
@@ -4872,9 +4912,18 @@ def _removed(
             continue
         subject, _ignores, runs = _SUBJECTS[check.kind]
         what, after = f"{subject} no longer {runs} ({check.place})", side.gone
+        # Still written there, after an `exit` that ends its script first.
+        late = [
+            (new, line, text)
+            for new, line, text in (side.after.unreached if side.after is not None else ())
+            if new.container == check.container and _match(check, new)
+        ]
         # The same tool still runs there, in another folder or on other paths: say where.
         moved = added.get((side.file.path, check.container, check.family), [])
-        if moved and moved[0].directory != check.directory:
+        if late:
+            new, line, text = late[0]
+            after = f"{new.text} (line {new.line}, after {text} at line {line})"
+        elif moved and moved[0].directory != check.directory:
             what = f"{subject} no longer {runs} in {check.directory or '.'} ({check.place})"
             after = f"{moved[0].text} (in {moved[0].directory or '.'})"
         elif moved:
