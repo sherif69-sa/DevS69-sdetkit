@@ -136,8 +136,8 @@ def test_made_up_passwords_in_a_test_are_listed_and_the_scan_exits_0(
     assert [(h.path, h.line, h.severity, h.counted) for h in hits] == [
         ("tests/test_auth.py", line, "info", False) for line in (5, 6, 7, 11)
     ]
-    assert hits[0].message == security_gate.TEST_FIXTURE_CREDENTIAL_MESSAGE
-    assert hits[0].suggestion == security_gate.TEST_FIXTURE_CREDENTIAL_FIX
+    assert hits[0].message == security_gate.MADE_UP_VALUE_MESSAGE
+    assert hits[0].suggestion == security_gate.MADE_UP_VALUE_FIX
     assert security_gate.main(["scan", "--root", str(root)]) == 0
     assert security_gate.main(["scan", "--root", str(root), "--fail-on", "low"]) == 0
     out = capsys.readouterr().out
@@ -155,7 +155,7 @@ def test_the_lane_lists_made_up_passwords_as_one_minor_finding_and_passes(tmp_pa
     [finding] = record["findings"]
     assert (finding["rule_id"], finding["severity"]) == (f"security.{FIXTURE}", "minor")
     assert finding["message"].startswith("4 info-level findings")
-    assert finding["fix"] == security_gate.TEST_FIXTURE_CREDENTIAL_FIX
+    assert finding["fix"] == security_gate.MADE_UP_VALUE_FIX
 
 
 def test_a_placeholder_token_in_the_docs_is_listed_and_attack_reads_ship(tmp_path: Path) -> None:

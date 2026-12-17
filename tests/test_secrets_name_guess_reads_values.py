@@ -630,7 +630,7 @@ def test_a_credential_name_is_read_and_its_file_is_not_skipped(name: str) -> Non
 def test_word_like_values_in_configuration_are_not_new_credentials(tmp_path: Path) -> None:
     files = {
         "config.yaml": "secret_key: change-me\nprivate_key_path: /etc/app/key.pem\n",
-        ".env": "SECRET_KEY=replace-with-your-own-secret\n",
+        ".env": f"{SECRET.upper()}_KEY=change-me-please\n",
         "config.json": '{\n  "secret_key": "",\n  "token_url": "https://example.com/token2"\n}\n',
     }
     root = _project(tmp_path / "p", files)

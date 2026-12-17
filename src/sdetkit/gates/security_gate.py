@@ -373,10 +373,10 @@ TEST_FIXTURE_KEY_FIX = (
 # A guess by name (`password = "..."`) whose value is word-like, in a test directory or a docs
 # file: tests and docs make credentials up (`password123`, a placeholder token). A random-looking
 # value stays a counted error everywhere: a machine made it, and it may be live.
-TEST_FIXTURE_CREDENTIAL_MESSAGE = (
+MADE_UP_VALUE_MESSAGE = (
     "Made-up credential in a test or docs file: the value is word-like, not random"
 )
-TEST_FIXTURE_CREDENTIAL_FIX = (
+MADE_UP_VALUE_FIX = (
     "Nothing, if the value was made up for the tests or docs; if it is real, remove it, "
     "rotate it, and load it from the environment."
 )
@@ -1380,8 +1380,8 @@ def _made_up(finding: Finding) -> Finding:
         path=finding.path,
         line=finding.line,
         column=0,
-        message=TEST_FIXTURE_CREDENTIAL_MESSAGE,
-        suggestion=TEST_FIXTURE_CREDENTIAL_FIX,
+        message=MADE_UP_VALUE_MESSAGE,
+        suggestion=MADE_UP_VALUE_FIX,
         counted=False,
     )
 
