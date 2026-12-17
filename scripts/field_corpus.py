@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run sdetkit on real public repositories and compare its verdicts with the expected ones.
 
-Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit and how the
-project installs its development environment. For each entry this script:
+Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit, how the
+project installs its development environment, and the verdict a careful engineer gives that
+commit (``hand_checked``). For each entry this script:
 
 1. fetches that one commit into a work directory (no history);
 2. installs the project the way it documents (a ``.venv`` of its own for Python, ``npm ci``
@@ -15,6 +16,10 @@ project installs its development environment. For each entry this script:
    findings counted by tool, kind and file, and for each attack every lane's status, why it
    did not run, and the rule ids of its findings;
 5. compares the record with tests/field_corpus/expected/<name>.json.
+
+A verdict in an expected record that is not the entry's hand-checked one is a known gap: the
+entry says why in ``<block>_gap`` (``verdict_problems``), and ``--write-page`` puts the
+verdicts, the matches and the gaps in docs/field-corpus.md.
 
 A Python project installs with tests/field_corpus/constraints/<name>.txt as PIP_CONSTRAINT: the
 ``pip freeze`` of its .venv when its expected record was made. So a new release of one of its
@@ -52,10 +57,23 @@ from typing import Any
 SCHEMA_VERSION = "sdetkit.field_corpus.record.v2"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "tests" / "field_corpus" / "corpus.toml"
+DEFAULT_PAGE = ROOT / "docs" / "field-corpus.md"
 DEFAULT_OUT_DIR = ROOT / "build" / "field-corpus"
 DEFAULT_WORKDIR = Path(tempfile.gettempdir()) / "sdetkit-field-corpus"
 
 ECOSYSTEMS = ("python", "node", "rust", "go")
+DECISIONS = ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
+# The verdict a careful engineer gives a commit. NOT_RUN is what sdetkit says when it could
+# not check; a person who checked says one of these.
+HAND_CHECKED = ("SHIP", "REVIEW", "NO_SHIP")
+# The record's verdict blocks, and the command each one is the verdict of.
+VERDICT_BLOCKS = (
+    ("gate_fast", "gate fast"),
+    ("doctor", "doctor"),
+    ("attack", "attack"),
+    ("attack_release", "attack --profile release"),
+)
+GAP_KEYS = tuple(f"{block}_gap" for block, _command in VERDICT_BLOCKS)
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 FETCH_ATTEMPTS = 3
@@ -92,6 +110,12 @@ class Entry:
     ecosystem: str
     install: tuple[str, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    hand_checked: str = ""
+    """SHIP, REVIEW or NO_SHIP: the verdict a careful engineer gives this commit."""
+    hand_checked_why: str = ""
+    """One line: the project's own CI result at the commit, and what was verified."""
+    gaps: Mapping[str, str] = field(default_factory=dict)
+    """By verdict block: why sdetkit's decision is not the hand-checked one today."""
 
 
 @dataclass(frozen=True)
@@ -104,6 +128,10 @@ class CommandResult:
 
 
 # --- the corpus file ------------------------------------------------------------------------
+
+
+def _one_line(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value
 
 
 def _entry(raw: Mapping[str, Any], index: int) -> Entry:
@@ -129,10 +157,25 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
         isinstance(k, str) and isinstance(v, str) for k, v in env.items()
     ):
         raise CorpusError(f"{where}: env must be a table of strings")
-    unknown = sorted(set(raw) - {"name", "url", "commit", "ecosystem", "install", "env"})
+    hand_checked = raw.get("hand_checked")
+    if hand_checked not in HAND_CHECKED:
+        raise CorpusError(f"{where}: hand_checked must be one of {', '.join(HAND_CHECKED)}")
+    why = raw.get("hand_checked_why")
+    if not _one_line(why):
+        raise CorpusError(f"{where}: hand_checked_why must be one line of text")
+    gaps = {}
+    for (block, _command), key in zip(VERDICT_BLOCKS, GAP_KEYS, strict=True):
+        if key in raw:
+            if not _one_line(raw[key]):
+                raise CorpusError(f"{where}: {key} must be one line of text")
+            gaps[block] = str(raw[key])
+    known = {"name", "url", "commit", "ecosystem", "install", "env", "hand_checked"}
+    unknown = sorted(set(raw) - known - {"hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
-    return Entry(name, url, commit, ecosystem, tuple(install), dict(env))
+    return Entry(
+        name, url, commit, ecosystem, tuple(install), dict(env), hand_checked, str(why), gaps
+    )
 
 
 def load_corpus(path: Path) -> list[Entry]:
@@ -691,26 +734,138 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     )
 
 
+# --- the hand-checked verdicts and the page ---------------------------------------------------
+
+
+def verdict_problems(entry: Entry, record: Mapping[str, Any]) -> list[str]:
+    """Every way the record's verdicts and the entry's hand-checked verdict disagree without
+    the entry saying so; empty when each verdict is the hand-checked one or a declared gap.
+
+    A gap whose verdict now matches is a problem too: it is removed with the fix, so the list
+    of gaps only shrinks when sdetkit got something right."""
+
+    problems: list[str] = []
+    for block, command in VERDICT_BLOCKS:
+        verdict = record.get(block)
+        if not isinstance(verdict, Mapping):
+            problems.append(f"{entry.name}: the record has no {command} verdict (no {block} block)")
+            continue
+        decision = verdict.get("decision")
+        if decision not in DECISIONS:
+            problems.append(f"{entry.name}: the record has no {command} verdict ({decision})")
+            continue
+        gap = entry.gaps.get(block)
+        if decision != entry.hand_checked and not gap:
+            problems.append(
+                f"{entry.name}: {command} reads {decision} and the hand-checked verdict is "
+                f"{entry.hand_checked}: fix sdetkit, or say why in {block}_gap"
+            )
+        elif decision == entry.hand_checked and gap:
+            problems.append(
+                f"{entry.name}: {block}_gap is stale: {command} now reads the hand-checked "
+                f"{decision}; remove the gap"
+            )
+    return problems
+
+
+PAGE_START = "<!-- field-corpus:verdicts:start -->"
+PAGE_END = "<!-- field-corpus:verdicts:end -->"
+ECOSYSTEM_LABELS = {"python": "Python", "node": "Node", "rust": "Rust", "go": "Go"}
+
+
+def _decision(record: Mapping[str, Any], block: str) -> str:
+    return str(_mapping(record.get(block)).get("decision"))
+
+
+def _attack_matches(entry: Entry, record: Mapping[str, Any]) -> str:
+    default = _decision(record, "attack") == entry.hand_checked
+    release = _decision(record, "attack_release") == entry.hand_checked
+    if default and release:
+        return "yes"
+    if default:
+        return "default profile only"
+    return "release profile only" if release else "no"
+
+
+def render_verdicts(corpus: Path) -> str:
+    """The verdict table of docs/field-corpus.md, the count of entries attack matches, each
+    gap and each hand-checked verdict's evidence: all from the corpus file and the expected
+    records, so the page cannot say more than they do."""
+
+    entries = load_corpus(corpus)
+    records: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
+        expected = _read_report(expected_path(corpus, entry.name))
+        if expected is None:
+            raise CorpusError(f"no expected record for {entry.name}")
+        records[entry.name] = expected
+    commands = [command for _block, command in VERDICT_BLOCKS]
+    lines = [
+        f"| Repository | Ecosystem | Hand-checked | {' | '.join(commands)} | attack matches |",
+        f"| --- | --- | --- |{' --- |' * len(commands)} --- |",
+    ]
+    gaps = []
+    for entry in entries:
+        record = records[entry.name]
+        link = entry.url.removeprefix("https://").removeprefix("github.com/")
+        decisions = [f"`{_decision(record, block)}`" for block, _command in VERDICT_BLOCKS]
+        lines.append(
+            f"| [{link}]({entry.url}) | {ECOSYSTEM_LABELS[entry.ecosystem]} "
+            f"| `{entry.hand_checked}` | {' | '.join(decisions)} "
+            f"| {_attack_matches(entry, record)} |"
+        )
+        for block, command in VERDICT_BLOCKS:
+            decision = _decision(record, block)
+            if decision != entry.hand_checked:
+                gaps.append(
+                    f"- **{entry.name}**, `{command}` reads `{decision}`, hand-checked "
+                    f"`{entry.hand_checked}`: {entry.gaps.get(block) or 'no gap declared'}"
+                )
+    total = len(entries)
+    matched = {
+        block: sum(_decision(records[e.name], block) == e.hand_checked for e in entries)
+        for block in ("attack", "attack_release")
+    }
+    lines += [
+        "",
+        f"`attack` gives the hand-checked verdict on {matched['attack']} of {total} entries, "
+        f"and `attack --profile release` on {matched['attack_release']} of {total}.",
+        "",
+    ]
+    if gaps:
+        lines += [
+            "Each verdict that is not the hand-checked one is a known gap, declared in "
+            "`corpus.toml`:",
+            "",
+            *gaps,
+        ]
+    else:
+        lines.append("Every verdict is the hand-checked one: no gap is declared.")
+    lines += ["", "The hand-checked verdicts and their evidence:", ""]
+    lines += [f"- **{e.name}**: `{e.hand_checked}`. {e.hand_checked_why}" for e in entries]
+    return "\n".join(lines) + "\n"
+
+
+def with_verdicts(page: str, block: str) -> str:
+    """The page with what is between its two markers replaced by ``block``."""
+
+    start, end = page.find(PAGE_START), page.find(PAGE_END)
+    if start < 0 or end < start:
+        raise CorpusError(f"the page has no {PAGE_START} ... {PAGE_END} block")
+    return f"{page[: start + len(PAGE_START)]}\n\n{block}\n{page[end:]}"
+
+
 # --- the command line -------------------------------------------------------------------------
 
 
-# The record's verdict blocks, and the command each one is the verdict of.
-VERDICT_BLOCKS = (
-    ("gate_fast", "gate fast"),
-    ("doctor", "doctor"),
-    ("attack", "attack"),
-    ("attack_release", "attack --profile release"),
-)
-
-
-def _summary_row(name: str, record: Mapping[str, Any] | None, outcome: str) -> str:
+def _summary_row(entry: Entry, record: Mapping[str, Any] | None, outcome: str) -> str:
     if record is None:
-        return f"| {name} |{' |' * len(VERDICT_BLOCKS)} {outcome} |"
+        return f"| {entry.name} | {entry.hand_checked} |{' |' * len(VERDICT_BLOCKS)} {outcome} |"
     cells = []
     for block, _command in VERDICT_BLOCKS:
         verdict = _mapping(record.get(block))
         cells.append(f"{verdict.get('decision')} (exit {verdict.get('exit_code')})")
-    return f"| {name} | {' | '.join(cells)} | {outcome} |"
+    return f"| {entry.name} | {entry.hand_checked} | {' | '.join(cells)} | {outcome} |"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -766,6 +921,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the entry names as a JSON list (for a CI matrix) and exit.",
     )
+    parser.add_argument(
+        "--write-page",
+        action="store_true",
+        help="Rewrite the verdict table of --page from the corpus file and the expected "
+        "records, and exit. Nothing is fetched or run.",
+    )
+    parser.add_argument(
+        "--page",
+        type=Path,
+        default=DEFAULT_PAGE,
+        help="The page whose verdict table --write-page rewrites (default: docs/field-corpus.md).",
+    )
     return parser
 
 
@@ -778,6 +945,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.list_json:
         print(json.dumps([entry.name for entry in entries]))
+        return 0
+    if args.write_page:
+        try:
+            page = args.page.read_text(encoding="utf-8")
+            updated = with_verdicts(page, render_verdicts(args.corpus))
+        except (OSError, CorpusError) as exc:
+            print(f"field_corpus: {args.page}: {exc}", file=sys.stderr)
+            return 2
+        if updated != page:
+            write_text(args.page, updated)
+            print(f"wrote {args.page}")
         return 0
     unknown = sorted(set(args.only) - {entry.name for entry in entries})
     if unknown:
@@ -813,7 +991,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except CorpusError as exc:
             print(f"[{entry.name}] could not make a record: {exc}", file=sys.stderr)
             failed.append(entry.name)
-            rows.append(_summary_row(entry.name, None, "no record"))
+            rows.append(_summary_row(entry, None, "no record"))
             continue
         actual = render(record)
         write_text(out_dir / "records" / f"{entry.name}.json", actual)
@@ -833,7 +1011,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     write_text(held, frozen)
                     print(f"[{entry.name}] wrote {held}")
                     changed = True
-            rows.append(_summary_row(entry.name, record, "updated" if changed else "same"))
+            rows.append(_summary_row(entry, record, "updated" if changed else "same"))
             continue
         changes = diff(expected, actual, entry.name)
         if changes:
@@ -841,18 +1019,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_text(out_dir / f"{entry.name}.diff", "".join(changes))
             print(f"[{entry.name}] differs from its expected file:")
             sys.stdout.writelines(changes)
-            rows.append(_summary_row(entry.name, record, "**differs**"))
+            rows.append(_summary_row(entry, record, "**differs**"))
         else:
             print(f"[{entry.name}] matches its expected file")
-            rows.append(_summary_row(entry.name, record, "matches"))
+            rows.append(_summary_row(entry, record, "matches"))
 
     summary = "\n".join(
         [
             "### SDETKit field corpus",
             "",
-            f"| Repository | {' | '.join(command for _block, command in VERDICT_BLOCKS)} "
-            "| Result |",
-            f"| --- |{' --- |' * len(VERDICT_BLOCKS)} --- |",
+            "| Repository | Hand-checked "
+            f"| {' | '.join(command for _block, command in VERDICT_BLOCKS)} | Result |",
+            f"| --- | --- |{' --- |' * len(VERDICT_BLOCKS)} --- |",
             *rows,
             "",
         ]

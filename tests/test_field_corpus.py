@@ -3,7 +3,8 @@
 The script itself fetches real repositories and runs their tests, which only the weekly
 workflow does. These tests hold what runs without the network: the corpus file and its
 expected records agree, the reports reduce to the record they should, a record that differs
-fails, and the workflow stays off pull requests.
+fails, each verdict is the hand-checked one or a declared gap, the page's verdict table is
+the one the corpus and the records make, and the workflow stays off pull requests.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests" / "field_corpus" / "corpus.toml"
+PAGE = ROOT / "docs" / "field-corpus.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "field-corpus.yml"
 
 
@@ -108,7 +110,11 @@ def test_the_corpus_starts_with_the_hand_field_tested_repositories() -> None:
     } <= urls
 
 
-_GOOD = 'name = "x"\nurl = "https://example.invalid/x"\ncommit = "' + "a" * 40 + '"\n'
+_HAND = 'hand_checked = "SHIP"\n'
+_WHY = 'hand_checked_why = "its own CI passed at this commit"\n'
+_GOOD = (
+    'name = "x"\nurl = "https://example.invalid/x"\ncommit = "' + "a" * 40 + '"\n' + _HAND + _WHY
+)
 
 
 @pytest.mark.parametrize(
@@ -120,6 +126,17 @@ _GOOD = 'name = "x"\nurl = "https://example.invalid/x"\ncommit = "' + "a" * 40 +
         (_GOOD.replace('"x"', '"X Y"', 1) + 'ecosystem = "go"\n', "name must match"),
         (_GOOD + 'ecosystem = "go"\nbranch = "main"\n', "unknown keys branch"),
         (_GOOD + 'ecosystem = "go"\ninstall = "npm ci"\n', "install must be a list"),
+        # The verdict a careful engineer gives the commit: an entry without one is not a
+        # corpus entry, and NOT_RUN is what sdetkit says, never what a person concludes.
+        (_GOOD.replace(_HAND, "") + 'ecosystem = "go"\n', "hand_checked must be one of SHIP"),
+        (_GOOD.replace('"SHIP"', '"NOT_RUN"') + 'ecosystem = "go"\n', "hand_checked must be one"),
+        (_GOOD.replace(_WHY, "") + 'ecosystem = "go"\n', "hand_checked_why must be one line"),
+        (
+            _GOOD.replace(_WHY, 'hand_checked_why = "one\\ntwo"\n') + 'ecosystem = "go"\n',
+            "hand_checked_why must be one line",
+        ),
+        (_GOOD + 'ecosystem = "go"\nattack_gap = ""\n', "attack_gap must be one line"),
+        (_GOOD + 'ecosystem = "go"\nflakiness_gap = "x"\n', "unknown keys flakiness_gap"),
     ],
 )
 def test_a_bad_entry_is_refused(tmp_path: Path, body: str, message: str) -> None:
@@ -128,6 +145,21 @@ def test_a_bad_entry_is_refused(tmp_path: Path, body: str, message: str) -> None
 
     with pytest.raises(fc.CorpusError, match=message):
         fc.load_corpus(corpus)
+
+
+def test_an_entry_holds_its_hand_checked_verdict_and_its_gaps(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus.toml"
+    gaps = "".join(f'{key}_gap = "why {key} differs"\n' for key in ("gate_fast", "attack_release"))
+    corpus.write_text("[[repository]]\n" + _GOOD + 'ecosystem = "go"\n' + gaps, encoding="utf-8")
+
+    [entry] = fc.load_corpus(corpus)
+
+    assert entry.hand_checked == "SHIP"
+    assert entry.hand_checked_why == "its own CI passed at this commit"
+    assert entry.gaps == {
+        "gate_fast": "why gate_fast differs",
+        "attack_release": "why attack_release differs",
+    }
 
 
 def test_duplicate_names_are_refused(tmp_path: Path) -> None:
@@ -546,8 +578,8 @@ def test_update_then_compare_from_raw_reports(
     assert fc.main(args) == 0
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert (
-        "| NO_SHIP (exit 2) | NOT_RUN (exit 2) | NO_SHIP (exit 2) | NO_SHIP (exit 2) | matches |"
-        in summary
+        "| x | SHIP | NO_SHIP (exit 2) | NOT_RUN (exit 2) | NO_SHIP (exit 2) | NO_SHIP (exit 2) "
+        "| matches |" in summary
     )
 
     record["gate_fast"]["decision"] = "SHIP"
@@ -644,6 +676,8 @@ def test_a_run_without_the_attack_reports_makes_a_record_that_says_so(
     record = json.loads((out / "records" / "x.json").read_text(encoding="utf-8"))
     assert record["attack"] == {"exit_code": None, "decision": "NO_REPORT"}
     assert record["attack_release"] == {"exit_code": None, "decision": "NO_REPORT"}
+    [entry] = fc.load_corpus(corpus)
+    assert "x: the record has no attack verdict (NO_REPORT)" in fc.verdict_problems(entry, record)
 
 
 def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
@@ -729,6 +763,170 @@ def test_the_environment_drops_the_callers_interpreter() -> None:
 
     assert env["PATH"] == "/bin" and env["GOFLAGS"] == "-mod=mod" and env["CI"] == "true"
     assert "VIRTUAL_ENV" not in env and "PYTHONPATH" not in env
+
+
+# --- the hand-checked verdicts, the gaps and the page ----------------------------------------
+
+
+def _record(**decisions: str) -> dict[str, Any]:
+    blocks = {"gate_fast": "SHIP", "doctor": "SHIP", "attack": "SHIP", "attack_release": "SHIP"}
+    blocks.update(decisions)
+    return {block: {"decision": decision, "exit_code": 0} for block, decision in blocks.items()}
+
+
+def _hand_entry(hand_checked: str = "SHIP", **gaps: str) -> Any:
+    return fc.Entry(
+        "x",
+        "https://github.com/example/x",
+        "a" * 40,
+        "go",
+        hand_checked=hand_checked,
+        hand_checked_why="its own CI passed at this commit",
+        gaps={key.removesuffix("_gap"): why for key, why in gaps.items()},
+    )
+
+
+def test_a_record_whose_verdicts_are_the_hand_checked_one_has_no_problem() -> None:
+    assert fc.verdict_problems(_hand_entry(), _record()) == []
+    review = _record(gate_fast="REVIEW", doctor="REVIEW", attack="REVIEW", attack_release="REVIEW")
+    assert fc.verdict_problems(_hand_entry("REVIEW"), review) == []
+
+
+def test_a_record_without_an_attack_block_is_a_problem() -> None:
+    record = _record()
+    del record["attack"]
+    record["attack_release"] = {"decision": "NO_VERDICT", "exit_code": 2}
+
+    assert fc.verdict_problems(_hand_entry(), record) == [
+        "x: the record has no attack verdict (no attack block)",
+        "x: the record has no attack --profile release verdict (NO_VERDICT)",
+    ]
+
+
+def test_a_verdict_that_differs_from_the_hand_checked_one_needs_a_declared_gap() -> None:
+    record = _record(attack="NO_SHIP", attack_release="NOT_RUN")
+
+    assert fc.verdict_problems(_hand_entry(), record) == [
+        "x: attack reads NO_SHIP and the hand-checked verdict is SHIP: fix sdetkit, or say "
+        "why in attack_gap",
+        "x: attack --profile release reads NOT_RUN and the hand-checked verdict is SHIP: fix "
+        "sdetkit, or say why in attack_release_gap",
+    ]
+    declared = _hand_entry(attack_gap="a false NO_SHIP", attack_release_gap="flakiness not run")
+    assert fc.verdict_problems(declared, record) == []
+
+
+def test_a_gap_whose_verdict_now_matches_is_stale() -> None:
+    entry = _hand_entry(gate_fast_gap="ruff is not in its dev requirements")
+
+    assert fc.verdict_problems(entry, _record()) == [
+        "x: gate_fast_gap is stale: gate fast now reads the hand-checked SHIP; remove the gap"
+    ]
+
+
+def test_every_corpus_verdict_is_the_hand_checked_one_or_a_declared_gap() -> None:
+    problems = []
+    for entry in fc.load_corpus(CORPUS):
+        record = json.loads(fc.expected_path(CORPUS, entry.name).read_text(encoding="utf-8"))
+        problems += fc.verdict_problems(entry, record)
+        for block in ("attack", "attack_release"):
+            assert record[block]["decision"] in fc.DECISIONS, (entry.name, block)
+        assert record["attack"]["profile"] == "default", entry.name
+        assert record["attack_release"]["profile"] == "release", entry.name
+
+    assert problems == []
+
+
+def _two_entry_corpus(tmp_path: Path) -> Path:
+    corpus = tmp_path / "corpus.toml"
+    second = _GOOD.replace('"x"', '"y"', 1).replace("/x", "/y").replace('"SHIP"', '"NO_SHIP"')
+    corpus.write_text(
+        "[[repository]]\n"
+        + _GOOD.replace("https://example.invalid/x", "https://github.com/example/x")
+        + 'ecosystem = "go"\nattack_release_gap = "flakiness cannot shuffle here"\n'
+        + "[[repository]]\n"
+        + second
+        + 'ecosystem = "node"\ngate_fast_gap = "reads SHIP: the failing test is skipped"\n',
+        encoding="utf-8",
+    )
+    expected = tmp_path / "expected"
+    expected.mkdir()
+    (expected / "x.json").write_text(json.dumps(_record(attack_release="NOT_RUN")), "utf-8")
+    y = _record(doctor="NO_SHIP", attack="NO_SHIP", attack_release="NO_SHIP")
+    (expected / "y.json").write_text(json.dumps(y), encoding="utf-8")
+    return corpus
+
+
+def test_the_verdict_table_is_made_from_the_corpus_and_the_records(tmp_path: Path) -> None:
+    block = fc.render_verdicts(_two_entry_corpus(tmp_path))
+
+    assert block.splitlines()[:4] == [
+        "| Repository | Ecosystem | Hand-checked | gate fast | doctor | attack "
+        "| attack --profile release | attack matches |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| [example/x](https://github.com/example/x) | Go | `SHIP` | `SHIP` | `SHIP` | `SHIP` "
+        "| `NOT_RUN` | default profile only |",
+        "| [example.invalid/y](https://example.invalid/y) | Node | `NO_SHIP` | `SHIP` "
+        "| `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | yes |",
+    ]
+    assert (
+        "`attack` gives the hand-checked verdict on 2 of 2 entries, and "
+        "`attack --profile release` on 1 of 2." in block
+    )
+    assert (
+        "- **x**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`: "
+        "flakiness cannot shuffle here" in block
+    )
+    assert (
+        "- **y**, `gate fast` reads `SHIP`, hand-checked `NO_SHIP`: "
+        "reads SHIP: the failing test is skipped" in block
+    )
+    assert "- **x**: `SHIP`. its own CI passed at this commit" in block
+    assert block.endswith("\n") and not block.endswith("\n\n")
+
+
+def test_write_page_replaces_only_what_is_between_the_markers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corpus = _two_entry_corpus(tmp_path)
+    page = tmp_path / "page.md"
+    page.write_text(
+        f"# Title\n\nabove\n\n{fc.PAGE_START}\nstale\n{fc.PAGE_END}\n\nbelow\n", encoding="utf-8"
+    )
+    args = ["--corpus", str(corpus), "--page", str(page), "--write-page"]
+
+    assert fc.main(args) == 0
+    text = page.read_text(encoding="utf-8")
+    assert text == (
+        f"# Title\n\nabove\n\n{fc.PAGE_START}\n\n{fc.render_verdicts(corpus)}\n{fc.PAGE_END}"
+        "\n\nbelow\n"
+    )
+    assert f"wrote {page}" in capsys.readouterr().out
+
+    assert fc.main(args) == 0
+    assert "wrote" not in capsys.readouterr().out
+
+    page.write_text("# Title\n\nno markers\n", encoding="utf-8")
+    assert fc.main(args) == 2
+    assert "has no" in capsys.readouterr().err
+
+
+def test_the_page_s_verdict_table_is_the_one_the_corpus_and_the_records_make() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+
+    assert fc.with_verdicts(page, fc.render_verdicts(CORPUS)) == page, (
+        "docs/field-corpus.md is out of date: run python scripts/field_corpus.py --write-page"
+    )
+
+
+def test_the_page_names_what_a_record_holds_for_the_front_door() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+
+    for command in ("sdetkit attack --format json", "sdetkit attack --profile release --format"):
+        assert command in page
+    for key in ("hand_checked", "hand_checked_why", "attack_gap", "attack_release_gap"):
+        assert f"`{key}`" in page, key
+    assert fc.SCHEMA_VERSION in page
 
 
 # --- the workflow -----------------------------------------------------------------------------
