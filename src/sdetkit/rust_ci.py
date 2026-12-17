@@ -7,8 +7,10 @@ warnings` or `--deny=warnings` after clippy's `--`, or in a `RUSTFLAGS` (or
 `RUSTFLAGS: -Dwarnings` for its whole workflow). This module reads each `cargo clippy` and
 `cargo test` a CI file runs, with the variables and the toolchain it runs under. It keeps the
 flags that set a lint's level, as the CI wrote them, and leaves out those that change how or
-which code is built (`-Z...`, `--cfg`, `-C`, `--target`), which only the CI's toolchain or
-machine may take.
+which code is built (`-Z...`, a job's own `--cfg`, `-C`, `--target`), which only the CI's
+toolchain or machine may take; a `--cfg` the whole workflow sets stays, since every job builds
+the code with it. An argument the CI computes when it runs (`${{ matrix.features }}`, `$CRATE`)
+is not known here and is left out.
 """
 
 from __future__ import annotations

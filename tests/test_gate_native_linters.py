@@ -3,22 +3,24 @@
 It runs the repository's own checks, so a linter runs only when the project uses it:
 - Go: `go vet ./...` when the CI runs `go vet` or `golangci-lint`, or a `.golangci.*` config
   exists (go vet ships with Go; golangci-lint runs it by default).
-- Rust: clippy when the CI runs it (with the CI's targets and lint flags) or a `clippy.toml`
-  exists (`cargo clippy --all-targets`). Without the clippy component the step cannot run, and
-  says so, never reading as a failure of the code.
+- Rust: each clippy run of the CI (with its folder, targets and lint flags), or
+  `cargo clippy --all-targets` when only a `clippy.toml` asks for clippy. Without the clippy
+  component the step cannot run, and says so, never reading as a failure of the code.
 
 The CI's rule that warnings are errors reaches clippy and `cargo test` however the CI spells it:
 `-D warnings`, `-Dwarnings`, `--deny warnings` or `--deny=warnings` after clippy's `--`, or
 RUSTFLAGS (or CARGO_ENCODED_RUSTFLAGS) in the workflow's, the job's or the step's env. semver
 sets `RUSTFLAGS: -Dwarnings` for its whole workflow, and clippy and `cargo test` ran without it,
 so a warning its CI rejects read passed. Lint flags are kept as the CI wrote them; flags that
-change how the code is built (`-Z`, `--cfg`, `-C`) are left out.
+change how the code is built (`-Z`, a job's own `--cfg`, `-C`) are left out, and so is an
+argument the CI computes when it runs.
 
 A lint or lint group that a CI job on another toolchain denies (semver's nightly clippy job, with
 `-Dclippy::pedantic`) can fail here and not there, since lints differ between clippy versions:
 when only it fails, the check reads REVIEW with a major finding, not NO_SHIP. `-D warnings` and
 the denies of a job on this toolchain block. A flag this toolchain refuses reads NOT_RUN: the
-toolchain, not the code, refused it.
+toolchain, not the code, refused it. A lint the CI names that the code breaks is the code's
+failure, never a refusal.
 """
 
 from __future__ import annotations
