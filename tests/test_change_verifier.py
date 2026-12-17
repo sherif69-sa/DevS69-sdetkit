@@ -9,11 +9,13 @@ import shutil
 import site
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from sdetkit import change_verifier
+from sdetkit.state_dir import project_state_dir
 from tests._cli_inprocess import run_cli
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -1104,6 +1106,261 @@ def test_a_missing_pytest_names_the_interpreter_why_it_ran_and_what_to_do() -> N
             "the project's environment"
         ],
     )
+
+
+def _fix_uncommitted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, str]:
+    """A project with an uncommitted fix, its reports folder in a cache that is the test's own,
+    and what git says about the project before anything runs."""
+
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    repo = _repo(tmp_path)
+    (repo / "src" / "calc" / "__init__.py").write_text(FIXED, encoding="utf-8")
+    reports = project_state_dir(repo) / "change-verification"
+    assert reports.is_relative_to(tmp_path / "cache")
+    return repo, reports, _git(repo, "status", "--short", "--ignored")
+
+
+def test_a_run_without_out_dir_leaves_the_project_as_it_was_and_says_where_the_reports_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, reports, before = _fix_uncommitted(tmp_path, monkeypatch)
+    summary = tmp_path / "summary.md"
+
+    result = run_cli(
+        "verify",
+        "change",
+        "--working-tree",
+        "--python",
+        sys.executable,
+        "--summary-out",
+        str(summary),
+        cwd=repo,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # Hands off the project: the fix is the only thing git sees, ignored files included.
+    assert before.split() == ["M", "src/calc/__init__.py"]
+    assert _git(repo, "status", "--short", "--ignored") == before
+    # The reports are in the project's folder in the user's cache.
+    report = json.loads((reports / "change-verification.json").read_text(encoding="utf-8"))
+    assert report["status"] == "VERIFIED"
+    for name in (
+        "change-verification.md",
+        "change.patch",
+        "tests-head.xml",
+        "change-verification.intoto.json",
+        "change-verification.predicate.json",
+    ):
+        assert (reports / name).is_file(), name
+    # The text output names the files where they are.
+    assert f"report: {(reports / 'change-verification.md').as_posix()}\n" in result.stdout
+    assert (
+        f"attestation: {(reports / 'change-verification.intoto.json').as_posix()}\n"
+        in result.stdout
+    )
+    # The summary is posted where this machine's path means nothing: it names the folder as
+    # every stable report shows the cache.
+    text = summary.read_text(encoding="utf-8")
+    assert (
+        "\n**Reports:** `<sdetkit-cache>/change-verification`, where `<sdetkit-cache>` is the "
+        "project's folder in the user's cache.\n"
+    ) in text
+    assert "cache/projects" not in text.replace("\\", "/")
+    # Nothing in the project is another run's report.
+    assert "note:" not in result.stderr
+
+
+def test_out_dir_is_honoured_and_nothing_goes_to_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _reports, before = _fix_uncommitted(tmp_path, monkeypatch)
+    out, summary = tmp_path / "chosen", tmp_path / "summary.md"
+
+    result = run_cli(
+        "verify",
+        "change",
+        "--working-tree",
+        "--python",
+        sys.executable,
+        "--base-run",
+        "none",
+        "--no-coverage",
+        "--out-dir",
+        str(out),
+        "--summary-out",
+        str(summary),
+        cwd=repo,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (out / "change-verification.json").is_file()
+    assert (out / "change.patch").is_file()
+    assert f"report: {(out / 'change-verification.md').as_posix()}\n" in result.stdout
+    assert not (tmp_path / "cache").exists()
+    assert _git(repo, "status", "--short", "--ignored") == before
+    # Whoever chose the folder knows where it is and what becomes of it (CI uploads it, the MCP
+    # server deletes it): the summary names only a folder that verify change chose.
+    assert "**Reports:**" not in summary.read_text(encoding="utf-8")
+
+
+def test_the_python_api_keeps_its_reports_out_of_the_project_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    repo = _repo(tmp_path)
+    patch = _patch(repo, {"src/calc/__init__.py": FIXED})
+    # Where a default relative to the working directory would land.
+    monkeypatch.chdir(repo)
+
+    report = change_verifier.verify_change(
+        repo_root=repo,
+        patch_text=patch,
+        python=sys.executable,
+        timeout_seconds=120,
+        base_mode="none",
+        measure_coverage=False,
+    )
+
+    assert report["status"] == change_verifier.VERIFIED, report["reasons"]
+    assert _git(repo, "status", "--short", "--ignored") == ""
+    reports = project_state_dir(repo) / "change-verification"
+    assert (reports / "change-verification.json").is_file()
+    assert change_verifier.default_out_dir(repo) == reports
+
+
+def _a_file_where_the_cache_would_be(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "cache").write_text("not a folder", encoding="utf-8")
+
+
+def _no_home_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing names a cache folder, and the machine has no home directory to default to.
+    for name in ("SDETKIT_CACHE_DIR", "LOCALAPPDATA", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+    def no_home(cls: type[Path]) -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", classmethod(no_home))
+
+
+@pytest.mark.parametrize("break_the_cache", [_a_file_where_the_cache_would_be, _no_home_directory])
+def test_a_cache_that_cannot_hold_the_reports_stops_the_run_and_names_the_way_out(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    break_the_cache: Callable[[Path, pytest.MonkeyPatch], None],
+) -> None:
+    repo, _reports, before = _fix_uncommitted(tmp_path, monkeypatch)
+    break_the_cache(tmp_path, monkeypatch)
+
+    result = run_cli("verify", "change", "--working-tree", "--python", sys.executable, cwd=repo)
+
+    # NOT_RUN, before any test ran, and never a fallback into the project.
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith(
+        "verify change error: the reports cannot be kept in the user's cache ("
+    )
+    assert "pass --out-dir DIR, or set SDETKIT_CACHE_DIR to a folder" in result.stderr
+    assert _git(repo, "status", "--short", "--ignored") == before
+
+
+def _reports_left_in_the_project(repo: Path) -> Path:
+    """What a run with no --out-dir left behind before: it wrote to
+    build/sdetkit/change-verification under the folder it ran from."""
+
+    old = repo / "build" / "sdetkit" / "change-verification"
+    (old / "projects" / "root").mkdir(parents=True)
+    (old / "change-verification.json").write_text('{"status": "FAILED"}', encoding="utf-8")
+    (old / "change.patch").write_text("old patch", encoding="utf-8")
+    (old / "projects" / "root" / "tests-head.xml").write_text("<testsuite/>", encoding="utf-8")
+    return old
+
+
+def _changed_paths(result: subprocess.CompletedProcess[str]) -> list[str]:
+    assert result.returncode == 0, result.stdout + result.stderr
+    return sorted(item["path"] for item in json.loads(result.stdout)["change"]["changed"])
+
+
+def test_reports_an_earlier_run_left_in_the_project_are_still_not_part_of_the_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A run with no --out-dir left its own reports out of the next change. They go to the
+    # cache now, and the ones it left in the project are still not the person's change.
+    repo, _reports, _before = _fix_uncommitted(tmp_path, monkeypatch)
+    old = _reports_left_in_the_project(repo)
+    # What is not such a report counts, as it did: a person's own file in that folder, a
+    # report staged there, and the same file name anywhere else.
+    (old / "notes.txt").write_text("mine", encoding="utf-8")
+    (old / "change-verification.md").write_text("kept on purpose", encoding="utf-8")
+    _git(repo, "add", "build/sdetkit/change-verification/change-verification.md")
+    (repo / "reports").mkdir()
+    (repo / "reports" / "change.patch").write_text("someone's patch", encoding="utf-8")
+    run = ("verify", "change", "--working-tree", "--python", sys.executable, "--base-run", "none")
+    run += ("--no-coverage", "--format", "json")
+
+    default = run_cli(*run, cwd=repo)
+
+    assert _changed_paths(default) == [
+        "build/sdetkit/change-verification/change-verification.md",
+        "build/sdetkit/change-verification/notes.txt",
+        "reports/change.patch",
+        "src/calc/__init__.py",
+    ]
+    # Left out of the change, not deleted or rewritten: the folder is the person's to remove.
+    assert (old / "change.patch").read_text(encoding="utf-8") == "old patch"
+    assert (old / "change-verification.json").read_text(encoding="utf-8") == '{"status": "FAILED"}'
+    # A run with a folder of its own leaves out that folder's reports only, as it did: files
+    # an agent drops in the old folder are not hidden from it.
+    chosen = run_cli(*run, "--out-dir", str(tmp_path / "chosen"), cwd=repo)
+    assert _changed_paths(chosen) == [
+        "build/sdetkit/change-verification/change-verification.json",
+        "build/sdetkit/change-verification/change-verification.md",
+        "build/sdetkit/change-verification/change.patch",
+        "build/sdetkit/change-verification/notes.txt",
+        "build/sdetkit/change-verification/projects/root/tests-head.xml",
+        "reports/change.patch",
+        "src/calc/__init__.py",
+    ]
+
+
+def _notes(result: subprocess.CompletedProcess[str]) -> list[str]:
+    # No such commit: the run stops (NOT_RUN) once it has said where its reports go.
+    assert result.returncode == 2
+    assert "not a commit" in result.stderr
+    return [line for line in result.stderr.splitlines() if line.startswith("note: ")]
+
+
+def test_a_run_says_that_a_report_left_in_the_project_is_not_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    repo = _repo(tmp_path)
+    old = repo / "build" / "sdetkit" / "change-verification"
+    old.mkdir(parents=True)
+    run = ("verify", "change", "--head", "no-such-ref")
+    # A folder with no report in it holds no verdict to take for this run's.
+    (old / "notes.txt").write_text("mine", encoding="utf-8")
+    (old / "change.patch").write_text("old patch", encoding="utf-8")
+    assert _notes(run_cli(*run, cwd=repo)) == []
+
+    for report in ("change-verification.json", "change-verification.md"):
+        (old / report).write_text("status: VERIFIED", encoding="utf-8")
+
+        assert _notes(run_cli(*run, cwd=repo)) == [
+            "note: the report in build/sdetkit/change-verification is another run's: without "
+            "--out-dir, verify change no longer writes there. This run's folder is "
+            f"{(project_state_dir(repo) / 'change-verification').as_posix()}. "
+            "Remove the old folder to end this note."
+        ], report
+        (old / report).unlink()
+    (old / "change-verification.md").write_text("status: VERIFIED", encoding="utf-8")
+    # Whoever chose the folder knows where the reports are: that folder itself, as the CI
+    # templates choose it, or any other.
+    assert _notes(run_cli(*run, "--out-dir", "build/sdetkit/change-verification", cwd=repo)) == []
+    assert _notes(run_cli(*run, "--out-dir", str(tmp_path / "chosen"), cwd=repo)) == []
+    # The old default was under the folder the command ran from: from elsewhere, no run wrote
+    # there.
+    assert _notes(run_cli(*run, "--repo-root", str(repo), cwd=tmp_path)) == []
 
 
 def test_working_tree_repeated_report_does_not_verify_its_own_evidence(tmp_path):

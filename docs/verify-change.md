@@ -22,13 +22,22 @@ python -m sdetkit verify change --base origin/main --head my-branch -- tests/tes
 
 ## Repeat a working-tree check
 
-Run the same `--working-tree` command after editing your fix, even when the output
-folder is not in `.gitignore`. Untracked evidence generated under the selected
-`--out-dir` is left out of the next patch. Tracked or staged files are still
-included, as are other untracked files. Nothing is removed from disk and the
-repository's index is not changed. Use a dedicated output folder, not the
-repository root. Reports from a different output folder are ordinary untracked
-files, so keep the same `--out-dir` or ignore old output folders yourself.
+Run the same `--working-tree` command after editing your fix. Without `--out-dir`
+the reports go to your user cache, outside the repository (see
+[What you get](#what-you-get)), so the next run sees only your change.
+
+With an `--out-dir` inside the repository, the same holds even when that folder is
+not in `.gitignore`: untracked evidence generated under the selected `--out-dir` is
+left out of the next patch. Tracked or staged files are still included, as are
+other untracked files. Nothing is removed from disk and the repository's index is
+not changed. Use a dedicated output folder, not the repository root. Reports from a
+different output folder are ordinary untracked files, so keep the same `--out-dir`
+or ignore old output folders yourself.
+
+Release 2.0.0 writes to `build/sdetkit/change-verification/` under the folder it runs
+from when there is no `--out-dir`. Such a run no longer writes there. It still leaves
+reports found there out of your change, as 2.0.0 does, and says that the report there
+is another run's, until you remove the folder.
 
 Try a complete disposable example with Python, Git, SDETKit, pytest and coverage
 installed in the same environment:
@@ -71,7 +80,7 @@ The exit code is 0 for `VERIFIED`, 1 for `REVIEW`, and 2 for `FAILED`, `NOT_RUN`
 
 ## What you get
 
-Everything is written to `build/sdetkit/change-verification/` unless you pass `--out-dir`:
+Without `--out-dir`, the reports go to `change-verification/` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)), so nothing is written into your checkout. The text output prints the paths of the report and the attestation, and the Markdown summary (`--summary-out`) names the folder as `<sdetkit-cache>/change-verification`. `--out-dir DIR` writes them to a folder you choose, as the GitHub action and the GitLab CI and Jenkins templates below do. Release 2.0.0 writes them to `build/sdetkit/change-verification/` under the folder it runs from.
 
 | File | What it holds |
 | --- | --- |
@@ -86,7 +95,7 @@ When the status is `FAILED`, the report's `tests.failures` (and a **Why they fai
 
 The Statement's subject is the SHA-256 of `change.patch` and, for `--head`, the head commit. Its predicate (`https://sherif69-sa.github.io/DevS69-sdetkit/attestations/change-verification/v1`) records the base and head commits, the status, the test counts, the finding codes, the SDETKit version and the SHA-256 of every evidence file.
 
-SDETKit does not sign it itself. In GitHub Actions the action below can sign it with GitHub artifact attestations (`attest: "true"`); elsewhere use the tool you already have, for example `cosign attest-blob --predicate build/sdetkit/change-verification/change-verification.predicate.json --type <predicate type> build/sdetkit/change-verification/change.patch`.
+SDETKit does not sign it itself. In GitHub Actions the action below can sign it with GitHub artifact attestations (`attest: "true"`); elsewhere use the tool you already have, for example, after a run with `--out-dir evidence`, `cosign attest-blob --predicate evidence/change-verification.predicate.json --type <predicate type> evidence/change.patch`.
 
 ## In GitHub Actions
 
@@ -336,7 +345,7 @@ python -m sdetkit verify change --network deny --base origin/main --head agent-b
 | `--pr NUMBER` | | A GitHub pull request: its head from `origin`'s `refs/pull/NUMBER/head`, from where it left the default branch |
 | `--base REF` | `HEAD` | The commit the change starts from (with `--pr`, used as given instead of the branch point) |
 | `--repo-root DIR` | `.` | The repository to verify |
-| `--out-dir DIR` | `build/sdetkit/change-verification` | Where the report, the patch, the JUnit files and the attestation go |
+| `--out-dir DIR` | `change-verification/` in the project's folder in your user cache | Where the report, the patch, the JUnit files and the attestation go (see [What you get](#what-you-get)) |
 | `--python PATH` | the project's own | The interpreter for the tests |
 | `--project FOLDER` | every project the change touches | Folder whose tests run, in a repository of several projects (see [Several projects in one repository](#several-projects-in-one-repository)) |
 | `--runner` | `auto` | `pytest`, `vitest`, `jest`, `node`, `go`, `maven` or `gradle` (see [JavaScript and TypeScript](#javascript-and-typescript), [Go](#go), [Java](#java)) |
