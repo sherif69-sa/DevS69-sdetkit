@@ -18,9 +18,10 @@ from sdetkit.front_door.shuffled import node_cannot_shuffle
 from tests.planted_matrix import build
 from tests.planted_matrix_js import DEFECTS, NOT_RUN_YET, base
 
-# The lanes that run the project's tests need node and npm (GitHub's Ubuntu runners have them);
+# The lanes that run the project's tests, or pack and install it, need node and npm (GitHub's
+# Ubuntu runners have them);
 # the others read files and run anywhere.
-_RUNS_TESTS = {"project_checks", "test_integrity", "test_strength"}
+_RUNS_TESTS = {"project_checks", "test_integrity", "test_strength", "install"}
 needs_node = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("npm") is None,
     reason="needs node and npm (GitHub's Ubuntu runners have them)",
@@ -44,7 +45,7 @@ _CASES = [
     for defect in COVERED
 ]
 # The number of planted problems the front door catches in a JavaScript project: it may only grow.
-CAUGHT_AT_LEAST = 16
+CAUGHT_AT_LEAST = 17
 
 
 @pytest.fixture(autouse=True)

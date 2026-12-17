@@ -54,6 +54,17 @@ _ORDER_DEPENDENT_TEST = (
     "test('sets up', () => {\n  ready = true;\n});\n"
     + "".join(f"test('uses it {i}', () => {{\n  assert.ok(ready);\n}});\n" for i in range(5))
 )
+# Published (not private), its entry point src/add.js, and `files` naming that file alone.
+_PUBLISHED = {
+    **{key: value for key, value in _PACKAGE.items() if key != "private"},
+    "main": "src/add.js",
+    "files": ["src/add.js"],
+}
+_SUM = "function sum(a, b) {\n  return a + b;\n}\n\nmodule.exports = { sum };\n"
+_ADD_WITH_SUM = (
+    "const { sum } = require('./sum');\n\n"
+    "function add(a, b) {\n  return sum(a, b);\n}\n\nmodule.exports = { add };\n"
+)
 _LOOK_ALIKE = "".join(("cross", "env"))
 # child_process.exec runs its command through a shell.
 _RUN = (
@@ -189,9 +200,15 @@ DEFECTS: tuple[Defect, ...] = (
         lambda r: _write(r, "test/state.test.js", _ORDER_DEPENDENT_TEST),
         caught_as=("review",), rule_prefix="flakiness.flaky_test",
     ),
-    Defect("broken_fresh_install", "install", "install", None, covered=False,
-           why_not="the install lane installs Python packages only; npm packages are not "
-                   "installed fresh yet"),
+    Defect(
+        # src/add.js loads src/sum.js, which `files` leaves out: the checkout's tests pass, the
+        # package a user installs from npm cannot load.
+        "broken_fresh_install", "install", "install",
+        lambda r: (_write(r, "package.json", json.dumps(_PUBLISHED, indent=2) + "\n"),
+                   _write(r, "src/sum.js", _SUM),
+                   _write(r, "src/add.js", _ADD_WITH_SUM))[-1],
+        rule_prefix="install.import_fails",
+    ),
 )  # fmt: skip
 
 # Lanes that may report "not tested" on the clean JavaScript project, and nothing else: the

@@ -78,8 +78,11 @@ jobs:
           cache: false
 
       - name: Set up Rust
+        # With clippy, as a Rust developer's toolchain has it: gate fast runs `cargo clippy` on
+        # a project that lints with it, and reads NOT_RUN where clippy is missing.
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy \
+            --no-self-update
           rustup default "$RUST_VERSION"
 
       - name: Install sdetkit
