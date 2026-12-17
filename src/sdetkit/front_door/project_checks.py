@@ -89,7 +89,7 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
                 location={"command": command or step_id},
                 message=f"{step_id} failed (exit code {step.get('rc')})",
                 evidence=_evidence(step),
-                fix=f"Fix what `{step_id}` reports, then run the verify command.",
+                fix=f"Fix what {step_id} reports, then run the verify command.",
                 verify=verify,
                 rule_id=f"gate_fast.{step_id}",
             )

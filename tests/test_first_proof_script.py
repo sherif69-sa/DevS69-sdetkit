@@ -12,6 +12,12 @@ first_proof = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = first_proof
 _SPEC.loader.exec_module(first_proof)
 
+_CONTRACT_PATH = _SCRIPT_PATH.with_name("check_first_proof_summary_contract.py")
+_CONTRACT_SPEC = importlib.util.spec_from_file_location("first_proof_contract", _CONTRACT_PATH)
+assert _CONTRACT_SPEC is not None and _CONTRACT_SPEC.loader is not None
+first_proof_contract = importlib.util.module_from_spec(_CONTRACT_SPEC)
+_CONTRACT_SPEC.loader.exec_module(first_proof_contract)
+
 
 def test_first_proof_writes_decision_line_for_ship(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.setattr(first_proof, "_resolve_python", lambda _explicit: "python3.11")
@@ -47,8 +53,10 @@ def test_first_proof_writes_decision_line_for_no_ship(monkeypatch, tmp_path: Pat
     rc = first_proof.main(["first_proof.py", "--strict", "--out-dir", str(tmp_path)])
     assert rc == 1
     payload = json.loads((tmp_path / "first-proof-summary.json").read_text(encoding="utf-8"))
-    assert payload["decision"] == "NO-SHIP"
-    assert payload["decision_line"] == "FIRST_PROOF_DECISION=NO-SHIP"
+    assert payload["decision"] == "NO_SHIP"
+    assert payload["decision_line"] == "FIRST_PROOF_DECISION=NO_SHIP"
+    # `make first-proof-verify` checks this summary next: the two scripts share the words.
+    assert first_proof_contract.check_contract(payload) == []
 
 
 def test_first_proof_release_dry_run_flag_is_forwarded(monkeypatch, tmp_path: Path) -> None:
