@@ -39,7 +39,6 @@ python -m sdetkit doctor
 | `tests/` | Regression + behavior checks | `tests/test_cli_sdetkit.py` |
 | `docs/` | User + engineering documentation | `docs/index.md` |
 | `scripts/` | Environment bootstrap and contract checks | `scripts/bootstrap.sh` |
-| `artifacts/` | Generated evidence packs | `artifacts/` |
 
 ## 4) Secondary and advanced references
 

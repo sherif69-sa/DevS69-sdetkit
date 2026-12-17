@@ -32,7 +32,7 @@ from real_repo_adoption_projection import (  # noqa: E402
     project_release_contract,
 )
 
-GOLDEN_ROOT = REPO_ROOT / "artifacts" / "adoption" / "real-repo-golden"
+GOLDEN_ROOT = REPO_ROOT / "tests" / "golden" / "real-repo-adoption"
 CANONICAL_REPLAY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "adoption-real-repo-canonical.yml"
 CANONICAL_FAST_COMMAND = (
     "python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json"

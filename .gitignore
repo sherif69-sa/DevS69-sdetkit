@@ -21,6 +21,7 @@ site/
 /tools/git-pushit
 .ruff_cache/
 doctor.json
+!tests/golden/real-repo-adoption/doctor.json
 
 # local tooling
 .sdetkit/

@@ -20,7 +20,6 @@ This page defines a practical structure standard for keeping the repository easy
 | `scripts/` | reusable local automation helpers | product business logic |
 | `templates/` | reusable document/code templates | ad hoc one-time notes |
 | `.sdetkit/` | local generated outputs for workflows | hand-authored docs or code |
-| `artifacts/` | generated evidence packs and reports | source-of-truth docs |
 
 ## Root-level policy
 
@@ -37,7 +36,7 @@ Keep only project-wide files at repository root.
 
 - Feature-specific markdown docs → `docs/`
 - Temporary scripts → `scripts/` or `tools/`
-- Generated JSON/MD evidence → `.sdetkit/out/` or `artifacts/`
+- Generated JSON/MD evidence -> `.sdetkit/out/` or `build/`
 
 ## Naming and placement conventions
 

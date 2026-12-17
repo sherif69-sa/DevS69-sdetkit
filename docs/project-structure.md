@@ -7,7 +7,6 @@ This page is the quickest way to understand **where things are**, **where new fi
 ```text
 .
 ├── .github/                 # CI, issue templates, automation workflows
-├── artifacts/               # generated platform-problem artifacts and snapshots
 ├── docs/                    # MkDocs site pages
 ├── examples/                # sample inputs, outputs, and runnable examples
 ├── scripts/                 # developer shell/check/bootstrap helpers
@@ -53,7 +52,7 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 | Long-form documentation | `docs/` |
 | Examples and sample payloads | `examples/` |
 | Reusable templates | `templates/` |
-| Generated outputs/evidence | `.sdetkit/out/` or `artifacts/` |
+| Generated outputs/evidence | `.sdetkit/out/` or `build/` (both ignored by git) |
 | One-off helper scripts | `scripts/` or `tools/` |
 
 ## Placement rules of thumb
@@ -61,7 +60,7 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 1. Add a **new top-level file only** if it affects the entire project.
 2. Add **new code** under `src/sdetkit/` and mirror its coverage in `tests/`.
 3. Add **deep explanations** under `docs/` and link from `README.md` instead of expanding root docs forever.
-4. Put **generated content** in `.sdetkit/out/` or `artifacts/`, not beside hand-maintained source files.
+4. Put **generated content** in `.sdetkit/out/` or `build/`, not beside hand-maintained source files.
 5. Put **templates/examples** in `templates/` and `examples/`, not mixed with production code.
 
 ## Key source modules (`src/sdetkit/`)
@@ -93,7 +92,7 @@ Maintained long-form project docs live under `docs/project/` and `docs/roadmap/`
 Use this before introducing a new file or folder:
 
 - Is this file **project-wide**? If not, keep it out of the root.
-- Is this file **written by humans**? If not, prefer `.sdetkit/out/` or `artifacts/`.
+- Is this file **written by humans**? If not, prefer `.sdetkit/out/` or `build/`.
 - Is this content **documentation**? If yes, prefer `docs/`.
 - Is this content **an example/template**? If yes, prefer `examples/` or `templates/`.
 - Can the change be explained by linking from an existing page instead of adding another root file?

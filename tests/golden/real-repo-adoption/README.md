@@ -35,5 +35,5 @@ python ../../../scripts/real_repo_adoption_projection.py --fixture-root . --repo
 ## Truth notes
 
 - `gate release` intentionally omits `--stable-json` because command support differs from `gate fast`.
-- `gate fast` and `gate release` are expected to fail in this fixture; this is intentional first-run triage evidence, not a broken replay lane.
+- `gate fast` passes in this fixture (`gate-fast.rc` is 0 and its `ok` is true); only `gate release` fails (`release-preflight.rc` is 2), because `doctor --release` finds no CHANGELOG entry for the fixture's version. This is intentional first-run triage evidence, not a broken replay lane.
 - `doctor` is expected to succeed while reporting actionable quality checks.

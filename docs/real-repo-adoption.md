@@ -43,7 +43,7 @@ Both local replay and CI replay produce the same canonical files:
 - `build/doctor.rc`
 - `build/adoption-proof-summary.json`
 
-Checked-in golden references live at `artifacts/adoption/real-repo-golden/` with the same filenames.
+Checked-in golden references live at `tests/golden/real-repo-adoption/` with the same filenames.
 
 ## Truthful expected outcomes (not theatrical)
 
