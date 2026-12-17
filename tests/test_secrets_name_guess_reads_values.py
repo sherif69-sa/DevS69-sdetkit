@@ -887,3 +887,24 @@ def test_a_file_with_a_byte_order_mark_is_read_by_every_rule(tmp_path: Path) -> 
     assert ("SEC_SECRET_PATTERN", 2) in hits
     assert ("SEC_DANGEROUS_EVAL", 3) in hits
     assert not [rule for rule, _line in hits if rule == "SEC_FILE_NOT_PARSED"]
+
+
+@pytest.mark.parametrize(
+    ("before", "line"),
+    [("DEBUG = False\n\x0c\n", 4), ("DEBUG = False\n\x0c", 3), ("X = 1  # \x0b\n", 3)],
+    ids=["form-feed-line", "form-feed-before-the-name", "vertical-tab-in-a-comment"],
+)
+def test_a_random_key_after_a_form_feed_is_a_credential_on_the_line_the_scan_counts(
+    tmp_path: Path, before: str, line: int
+) -> None:
+    # Python reads a form feed as whitespace; str.splitlines(), which numbers the scan's lines,
+    # as a line break. The file's guesses are read as text, and its bindings were not read at
+    # all: a random SECRET_KEY after a form feed read SHIP.
+    source = f'{before}SECRET_KEY = "{_token(32)}"\n'
+    root = _project(tmp_path / "p", {"app/settings.py": source})
+
+    found = [hit for hit in _secrets(root) if hit[0] == "SEC_SECRET_PATTERN"]
+
+    message = "Potential hardcoded credential: a random-looking value bound to SECRET_KEY"
+    assert found == [("SEC_SECRET_PATTERN", "app/settings.py", line, message)]
+    assert source.splitlines()[line - 1].startswith("SECRET_KEY")

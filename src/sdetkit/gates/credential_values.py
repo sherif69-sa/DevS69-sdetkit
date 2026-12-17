@@ -539,8 +539,24 @@ def _spans(source: str, docstrings: set[tuple[int, int]]) -> dict[int, list[tupl
 
 
 # Line breaks str.splitlines() counts and Python does not: with one of these, the lines the scan
-# numbers and the lines Python numbers differ, so the file is read line by line, as text.
+# numbers and the lines Python numbers differ, so the file's guesses are read line by line, as
+# text, and the literals its Python binds are moved to the lines the scan numbers (_scan_lines).
 _OTHER_LINE_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+_PYTHON_LINE_BREAK = re.compile("\r\n|\r|\n")
+_BREAK_IN_A_PYTHON_LINE = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def _scan_lines(python_lines: Sequence[str]) -> list[int]:
+    """For each line Python numbers, the line str.splitlines() numbers that holds its first
+    text: a form feed splits Python's line `\\fSECRET_KEY = ...` in two for the scan."""
+
+    numbers: list[int] = []
+    scan_line = 1
+    for line in python_lines:
+        pieces = _BREAK_IN_A_PYTHON_LINE.split(line)
+        numbers.append(scan_line + next((i for i, p in enumerate(pieces) if p.strip()), 0))
+        scan_line += len(pieces)
+    return numbers
 
 
 class PythonBlock:
@@ -672,11 +688,16 @@ class FileReading:
         self.lines = text.splitlines()
         self._block_of: dict[int, PythonBlock] = {}
         self.blocks: list[PythonBlock] = []
+        self._scan_line: list[int] | None = None  # by Python's line, when the two differ
         self.hinted = hinted(text)
         if not self.hinted:
             return  # names no credential: nothing to read
         if _OTHER_LINE_BREAKS.search(text):
-            return  # read as text
+            if reads_as_python(rel_path):  # guesses read as text; bindings read, moved
+                python_lines = _PYTHON_LINE_BREAK.split(text)
+                self._scan_line = _scan_lines(python_lines)
+                self.blocks.append(PythonBlock(1, python_lines, tree))
+            return
         if reads_as_python(rel_path):
             block = PythonBlock(1, self.lines, tree)
             self._add(block, range(1, len(self.lines) + 1))
@@ -689,6 +710,11 @@ class FileReading:
         self.blocks.append(block)
         for line in lines:
             self._block_of[line] = block
+
+    def _file_line(self, block: PythonBlock, row: int) -> int:
+        if self._scan_line is not None and row <= len(self._scan_line):
+            return self._scan_line[row - 1]
+        return block.first + row - 1
 
     def kept_values(self, line_no: int, pattern: re.Pattern[str]) -> list[str]:
         """The values of the guesses `pattern` makes on a line that the reading keeps: every one
@@ -712,7 +738,7 @@ class FileReading:
         configuration file, with file lines."""
 
         found = [
-            Binding(block.first + row - 1, b.name, b.value)
+            Binding(self._file_line(block, row), b.name, b.value)
             for block in self.blocks
             for row, bound in sorted(block.bindings().items())
             for b in bound
