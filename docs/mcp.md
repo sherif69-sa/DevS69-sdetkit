@@ -82,7 +82,7 @@ Runs `sdetkit attack`, the front door: every lane that applies to the project ru
 
 The result text is the report `sdetkit attack --format md` prints. The structured result carries `verdict` (`SHIP`, `REVIEW`, `NOT_RUN` or `NO_SHIP`), `reasons`, `next_action`, `findings` (every lane's findings, blockers first, each with its `lane`, `severity`, `location`, `message`, `evidence`, `fix`, `verify` and `rule_id`), `not_tested` (each lane that could not run, why, and the command that sets it up), `surviving_mutants`, `lanes` (each lane's status and the folder that keeps its evidence), `not_applicable`, `skipped` and `profile`.
 
-The tool never reads better than the command. `REVIEW` and `NOT_RUN` come back as they are, and only `SHIP` is a pass. When the command leaves no report, when its exit code is not the one of the verdict in its report, or when it does not finish in time, the result is `NOT_RUN` and an error. The lanes keep their evidence in the user's cache folder, not in the project. The tool never passes `--online`, so no lane makes a network request of its own.
+The tool never reads better than the command. `REVIEW` and `NOT_RUN` come back as they are, and only `SHIP` is a pass. An argument the tool does not know, an unknown lane id or another profile is refused before anything runs, so a misspelt argument cannot run another attack than the one asked for. When the command leaves no report, when its exit code is not the one of the verdict in its report, or when it does not finish in time, the result is `NOT_RUN` and an error. The lanes keep their evidence in the user's cache folder, not in the project. The tool never passes `--online`, so no lane makes a network request of its own.
 
 ### `verify_change`
 
