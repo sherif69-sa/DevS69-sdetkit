@@ -33,14 +33,19 @@ The `sdetkit security` command provides an offline-first, deterministic security
 
 `security scan --secrets-only` reads every text file for credentials with a fixed shape: AWS access and secret keys, GitHub tokens and PEM private keys. `gate fast`, `doctor` and `polyglot` run this scan, and any credential it counts fails them. `security scan --history` also reads the git history, because a deleted key stays in every clone.
 
-A private key under a test directory is a test fixture: TLS and signing tests need a key, and projects commit a throwaway one for them (requests keeps four under `tests/certs/`). The test directories are any directory above the file named `test`, `tests`, `testdata`, `test_data`, `test-data`, `__tests__`, `__fixtures__`, `spec` or `specs`, matched without regard to case.
+A private key in a test directory is a test fixture: TLS and signing tests need a key, and projects commit a throwaway one for them (requests keeps four under `tests/certs/`). A test directory is one of these, above the file, matched without regard to case:
+
+- a directory named `testdata`, `test_data`, `test-data`, `__tests__` or `__fixtures__`, which mean tests wherever they are;
+- a directory named `test`, `tests`, `spec` or `specs` that holds code (a `.py`, `.js`, `.ts`, `.go`, `.rs`, `.java`, `.rb` file and the like, at any depth). These names also name a deployment's `test` environment, such as `deploy/test/` or `k8s/overlays/test/`, whose keys are live and which holds configuration, not code: a key there is counted.
 
 Such a key is reported as `SEC_TEST_FIXTURE_KEY` at info level. It is listed but not counted:
 
-- `gate fast` shows it in the secrets step's output, marked `(not counted)`.
-- `doctor` names its file in the secrets scan's detail.
+- `gate fast` passes the secrets step and adds a note, in its text output, its Markdown summary and the step's record: `not counted, as test fixtures: the private keys in tests/certs/server.key`. A credential that fails the step is listed before the note.
+- `doctor` names the files in the secrets scan's detail.
+- `security scan` lists it (the text output lists the counted findings first) and exits 0 at the default `--fail-on`.
 - `sdetkit attack` lists it as a minor finding.
-- `--history` and `verify change` leave it out.
+- `--history`, `verify change`, `polyglot` and `policy snapshot` leave it out.
+- An allow comment or an allowlist entry made for it as `SEC_SECRET_PATTERN`, the rule it had before, still covers it.
 
 A key that protects anything real must not live in a test directory. Every other credential is counted wherever it is: a token in a test is as live as one anywhere else.
 

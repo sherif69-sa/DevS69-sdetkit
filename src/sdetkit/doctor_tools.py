@@ -287,11 +287,10 @@ def _fixture_keys_summary(counted: int, fixtures: Sequence[str]) -> str:
     """The secrets scan's detail when it left test fixture keys out of its count: the files that
     hold them, three named and the rest counted."""
 
+    from .gates.security_gate import fixture_keys_note
+
     head = f"{counted} finding{'' if counted == 1 else 's'}" if counted else "no findings"
-    files = ", ".join(fixtures[:3])
-    if len(fixtures) > 3:
-        files += f" and {len(fixtures) - 3} more"
-    return f"{head}; not counted, as test fixtures: the private keys in {files}"
+    return f"{head}; {fixture_keys_note(fixtures)}"
 
 
 def _finish(run: ToolRun, result: _Result, found: list[Finding]) -> ToolRun:

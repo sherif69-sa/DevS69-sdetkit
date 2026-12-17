@@ -661,11 +661,11 @@ def added_credentials(workspace: Path, change: Mapping[str, Any]) -> list[str]:
         before = "" if status == "A" else _file_at(workspace, base_sha, old_path) or ""
         before_lines = before.splitlines()
         kept: dict[str, int] = {}
-        for hit in exact_secrets(old_path, before):
+        for hit in exact_secrets(old_path, before, workspace):
             text = before_lines[hit.line - 1].strip()
             kept[text] = kept.get(text, 0) + 1
         after_lines = after.splitlines()
-        for hit in exact_secrets(path, after):
+        for hit in exact_secrets(path, after, workspace):
             text = after_lines[hit.line - 1].strip()
             if kept.get(text, 0):
                 kept[text] -= 1
