@@ -611,7 +611,7 @@ def test_a_random_literal_bound_to_a_credential_named_variable_is_counted(
         f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}Authentication"\n',
         f'{TOKEN.upper()}_GETTER = "myapp.auth.get{TOKEN.title()}FromRequestHeader"\n',
         f'{TOKEN.upper()}_AUTH = "myapp.auth.HTTP{TOKEN.title()}AuthenticationWithRefreshBackend"\n',
-        f'{TOKEN.upper()}_LOADER = "app.load_{TOKEN}_from_env.LoadFromEnvironmentOrSecretsManagerV2"\n',
+        f'{TOKEN.upper()}_LOADER = "app.load_{TOKEN}_from_env.LoadFromTheEnvironmentOrFromTheVault"\n',
         # A word-like default of a settings lookup.
         'SECRET_KEY = config("SECRET_KEY", default="change-me-in-production")\n',
         'SECRET_KEY = env.str("SECRET_KEY", default="")\n',
@@ -783,6 +783,22 @@ def test_a_random_token_after_a_word_and_a_dot_reads_as_a_secret(shape: str, alp
     tokens = [make() for _ in range(1000)]
 
     assert [t for t in tokens if not credential_values.secret_literal(t)] == []
+
+
+def test_a_long_class_or_function_name_in_a_dotted_name_is_a_name() -> None:
+    # Names of 40 or more characters, as real code writes them: CamelCase with acronyms (one
+    # with a digit), snake_case mixed with CamelCase, and short words.
+    names = [
+        "HTTPTokenAuthenticationWithRefreshBackend",
+        "Load" + "CredentialsFromEnvironmentOrSecretsManager" + "V2",
+        "S3" + "BucketCredentialsProviderWithAutomaticRefresh",
+        "test_loadTestsFromNames__relative_testmethod",
+        "visit_SimpleStatementSuite_leading_whitespace",
+        "NotRunningInTheConsoleOrInTTYExceptionHandler",
+    ]
+
+    assert [n for n in names if len(n) < 40] == []
+    assert [n for n in names if credential_values.secret_literal(f"myapp.auth.{n}")] == []
 
 
 def test_django_secret_keys_read_as_secrets() -> None:
