@@ -264,9 +264,12 @@ class ProjectPytest:
     env_from: str = ""
 
     def command(self, *extra: str) -> list[str]:
-        """``<python> -m pytest <args> <extra>``."""
+        """``<python> -m pytest <args> <extra>``, with ``extra`` ahead of a ``--`` in ``args``:
+        pytest reads every word after it as a path."""
 
-        return [self.executable, "-m", "pytest", *self.args, *extra]
+        args = list(self.args)
+        at = args.index("--") if "--" in args else len(args)
+        return [self.executable, "-m", "pytest", *args[:at], *extra, *args[at:]]
 
     def past_collection_errors(self, output: str) -> ProjectPytest | None:
         """The same run past a loading error that stopped every test, or None when ``output``

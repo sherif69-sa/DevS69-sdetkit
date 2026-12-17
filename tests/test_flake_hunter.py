@@ -849,6 +849,26 @@ def test_the_runs_select_the_tests_gate_fast_runs(tmp_path: Path) -> None:
     assert [run["selected"] for run in result["pytest"]["runs"]] == [1, 1]
 
 
+def test_flake_hunters_options_go_before_a_double_dash_in_the_gates_selection(
+    tmp_path: Path,
+) -> None:
+    # gate fast runs `pytest -q -- tests`; flake-hunter's options after the `--` read as paths
+    # ("file or directory not found: -p"), so every run failed: a test that always fails.
+    root = _project(
+        tmp_path,
+        {
+            "pyproject.toml": '[tool.sdetkit.gate]\npytest_args = ["-q", "--", "tests"]\n',
+            "tests/test_order.py": _ORDER_DEPENDENT,
+        },
+    )
+
+    result = flake_hunter.hunt_flakes(root, runs=2)
+
+    assert result["verdict"] == "flaky", result["reasons"]
+    assert result["flaky_tests"] == ["tests/test_order.py::test_uses_setup"]
+    assert result["pytest"]["command"][-2:] == ["--", "tests"]
+
+
 def test_a_target_names_the_tests_in_place_of_the_gates_selection(tmp_path: Path) -> None:
     root = _project(
         tmp_path,
