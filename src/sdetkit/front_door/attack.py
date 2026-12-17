@@ -48,6 +48,10 @@ _SEVERITY_ORDER = ("blocker", "major", "minor")
 # A sentence ends in `.`, `!` or `?` straight after a word, a bracket, a quote or a code span.
 # A path does not, so `pip install .` and `go test ./...` stay commands.
 _SENTENCE_END = re.compile(r"""[\w)\]"'`][.!?]$""")
+# Outside a code span, `<` before a letter, `/`, `!` or `?` opens an HTML tag to a Markdown
+# reader, and GitHub drops the tag: "Add timeout=<seconds> argument." read "Add timeout=
+# argument.". A backslash keeps the `<` as it is written.
+_TAG_START = re.compile(r"<(?=[A-Za-z/!?])")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -203,11 +207,35 @@ def _code(text: str) -> str:
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+def _prose(text: str) -> str:
+    """``text`` as written: its code spans as they are, and no `<` outside them opens a tag."""
+
+    runs = list(re.finditer("`+", text))
+    parts: list[str] = []
+    start = index = 0
+    while index < len(runs):
+        opening = runs[index]
+        # A run of backticks opens a code span only when a later run of the same length closes it.
+        closing = next(
+            (at for at in range(index + 1, len(runs)) if len(runs[at][0]) == len(opening[0])),
+            None,
+        )
+        if closing is None:
+            index += 1
+            continue
+        parts.append(_TAG_START.sub(r"\\<", text[start : opening.start()]))
+        parts.append(text[opening.start() : runs[closing].end()])
+        start = runs[closing].end()
+        index = closing + 1
+    parts.append(_TAG_START.sub(r"\\<", text[start:]))
+    return "".join(parts)
+
+
 def _shown(value: object) -> str:
     """A command in a code span, to copy; a sentence as written, with the code spans it has."""
 
     text = str(value).strip()
-    return _code(text) if _is_command(text) else text
+    return _code(text) if _is_command(text) else _prose(text)
 
 
 def _location(finding: Mapping[str, Any]) -> str:
@@ -249,7 +277,7 @@ def render_markdown(verdict: Mapping[str, Any]) -> str:
             lines.append(f"- **{lane_id}**: {finding.get('message')} ({_location(finding)})")
             lines.append(f"  - evidence: {str(finding.get('evidence'))[:300]}")
             if finding.get("fix"):
-                lines.append(f"  - fix: {finding['fix']}")
+                lines.append(f"  - fix: {_prose(str(finding['fix']))}")
             if finding.get("verify"):
                 lines.append(f"  - verify: {_shown(finding['verify'])}")
         lines.append("")

@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,9 @@ import pytest
 
 from sdetkit import cli
 from sdetkit import lanes as lane
-from sdetkit.front_door import attack
+from sdetkit.front_door import attack, code_security
+from sdetkit.gates import security_gate
+from sdetkit.verdict import SHIP, build_verdict
 
 ENGINE = {"name": "fake", "version": "1", "installed": True, "install_command": "pip install x"}
 
@@ -239,6 +242,8 @@ _COMMANDS = [
     "C:\\venv\\Scripts\\python.exe -m pytest -q tests/test_app.py",
     "/usr/bin/python3 -m pytest -q",
     "cd packages/api && npm test",
+    # The code span shows a placeholder as it is written.
+    "python -m pytest -q <first-failing-test> -vv",
 ]
 _SENTENCES = [
     "Run it where npm can reach the registry.",
@@ -247,12 +252,42 @@ _SENTENCES = [
     # A sentence may begin with a command's name.
     "npm login, or set the registry token, then run it again.",
     "npm run build, then run the lane again.",
+    # And end in a bracket or a quote before its full stop.
+    "cargo build failed (see its output).",
+    "pytest found one failure [tests/test_app.py].",
+    "npm ci needs the token in 'NPM_TOKEN'.",
+    'npm ci needs the token in "NPM_TOKEN".',
 ]
 _SENTENCES_WITH_CODE = [
     # The fix of a license finding, and the text the gate lane's fix had.
     ("Replace the package, or rerun with `--policy allow-copyleft`.", ["--policy allow-copyleft"]),
     ("Fix what `ruff` reports, then run the verify command.", ["ruff"]),
     ("Pin it (`==` in a requirements file, a `rev` on a git dependency).", ["==", "rev"]),
+    ("cargo build, then run `cargo test`.", ["cargo test"]),
+]
+# Outside a code span, `<` before a letter, `/`, `!` or `?` opens an HTML tag to a Markdown reader,
+# and GitHub drops the tag: the fix `security scan` gives for a network call without a timeout
+# read "Add timeout= argument.". A backslash keeps the `<` as it is written.
+_SENTENCES_WITH_A_TAG = [
+    ("Add timeout=<seconds> argument.", "Add timeout=\\<seconds> argument."),
+    (
+        "Approve it with --reviewer <you>, then rerun.",
+        "Approve it with --reviewer \\<you>, then rerun.",
+    ),
+    ("Close the </details> it opens.", "Close the \\</details> it opens."),
+    (
+        "Keep `<seconds>` in the span, not <seconds>.",
+        "Keep `<seconds>` in the span, not \\<seconds>.",
+    ),
+    # A backtick that no run of its length closes opens no span.
+    ("A lone ` does not hide <b>.", "A lone ` does not hide \\<b>."),
+]
+# No tag: a comparison, and a placeholder in the sentence's own code span, which runs to the next
+# run of as many backticks.
+_SENTENCES_WITHOUT_A_TAG = [
+    "Keep each file under 500 lines (< 500).",
+    "Pin it (`<version>` in pom.xml).",
+    "Quote it as ``a`<b>`` in Markdown.",
 ]
 _COMMANDS_WITH_A_BACKTICK = [
     "python -m pytest -q 'tests/test_md.py::test_span[`x`]'",
@@ -290,6 +325,40 @@ def test_the_report_keeps_the_code_spans_a_sentence_has(
     # No span around it: a backtick inside would close that span and turn the code into prose.
     assert shown == sentence
     assert _code_spans(shown) == its_code
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize(("sentence", "markdown"), _SENTENCES_WITH_A_TAG)
+def test_a_sentence_keeps_what_a_reader_would_take_for_a_tag(
+    slot: str, label: str, sentence: str, markdown: str
+) -> None:
+    assert _shown(_report(**{slot: sentence}), label) == markdown
+
+
+@pytest.mark.parametrize(("slot", "label"), _SLOTS)
+@pytest.mark.parametrize("sentence", _SENTENCES_WITHOUT_A_TAG)
+def test_a_sentence_with_no_tag_in_it_is_not_escaped(slot: str, label: str, sentence: str) -> None:
+    assert _shown(_report(**{slot: sentence}), label) == sentence
+
+
+def test_the_fix_for_a_network_call_without_a_timeout_reads_as_written(tmp_path: Path) -> None:
+    # What the code security lane reads from `security scan` for `requests.get(url)`.
+    (tmp_path / "client.py").write_text(
+        "import requests\n\n\ndef fetch(url):\n    return requests.get(url)\n", encoding="utf-8"
+    )
+    items = [asdict(item) for item in security_gate.scan_repo(tmp_path)]
+    record = {
+        "lane": "code_security",
+        "status": lane.LANE_REVIEW,
+        "findings": code_security._findings(items),
+    }
+    base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
+
+    report = attack.render_markdown(lane.extend_verdict(base, [record]))
+
+    assert [item["suggestion"] for item in items] == ["Add timeout=<seconds> argument."]
+    assert _shown(report, "- next:") == "Add timeout=\\<seconds> argument."
+    assert _shown(report, "- fix:") == "Add timeout=\\<seconds> argument."
 
 
 @pytest.mark.parametrize(("slot", "label"), _SLOTS)
