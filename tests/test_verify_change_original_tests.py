@@ -908,11 +908,13 @@ def test_a_test_file_the_change_adds_removes_or_only_renames_is_not_an_edited_on
     tmp_path: Path,
 ) -> None:
     other = "from calc import add\n\n\ndef test_one():\n    assert add(1, 1) == 2\n"
-    repo = _repo(tmp_path, {"tests/test_other.py": other, "tests/test_gone.py": other})
+    gone = "import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\ndef test_gone(n):\n    pass\n"
+    new = "import calc\n\n\nclass TestNew:\n    def test_two(self):\n        assert calc.add(2, 2) == 4\n"
+    repo = _repo(tmp_path, {"tests/test_other.py": other, "tests/test_gone.py": gone})
     patch = _patch(
         repo,
         {
-            "tests/test_new.py": other,
+            "tests/test_new.py": new,
             "tests/test_gone.py": None,
             "tests/test_other.py": None,
             "tests/test_moved.py": other,
@@ -924,6 +926,13 @@ def test_a_test_file_the_change_adds_removes_or_only_renames_is_not_an_edited_on
         repo_root=repo, workspace=clone, base="HEAD", patch_text=patch
     )
 
+    # A test file added, one removed and one renamed as it is: each kind is there.
+    assert sorted((entry["status"], entry["path"]) for entry in change["changed"]) == [
+        ("A", "tests/helpers.py"),
+        ("A", "tests/test_new.py"),
+        ("D", "tests/test_gone.py"),
+        ("R", "tests/test_moved.py"),
+    ]
     # Nothing to run as it was, and a file renamed as it is has nothing to compare.
     assert change_verifier.edited_test_files(clone, change, "pytest") == ([], [])
 
