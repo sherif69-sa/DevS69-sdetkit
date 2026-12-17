@@ -1,79 +1,76 @@
 # Install SDETKit
 
-Use this page to choose an install mode quickly before your first run.
+SDETKit needs Python 3.11 or later; CI tests it on 3.11 and 3.12. The latest release on PyPI is 2.0.0, of November 16, 2026.
 
-Python 3.11+ is required.
+## Install the release
 
-After install, continue with:
-- Fast onboarding: [Quickstart (copy-paste)](quickstart-copy-paste.md)
+Install it in a virtual environment, so it stays out of the system Python:
 
-## Choose an install mode
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python -m pip install -U pip
+python -m pip install sdetkit==2.0.0
+python -m sdetkit --help
+```
 
-| If you need... | Use this mode |
+Or install it as an application of its own, with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/):
+
+```bash
+pipx install sdetkit==2.0.0
+uv tool install sdetkit==2.0.0
+```
+
+Do not install it with the system `pip` on Ubuntu or WSL: it may stop with an externally-managed-environment error. Use a virtual environment, pipx or uv instead.
+
+## Install from `main` for what is new in 2.1.0
+
+`sdetkit attack` and `sdetkit flake-hunter` are new in 2.1.0, which is not on PyPI yet; 2.0.0 does not have them. To use them now, install from the `main` branch:
+
+```bash
+python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"
+python -m sdetkit attack --help
+```
+
+The `Unreleased` section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) lists the changes on `main` since 2.0.0.
+
+## What your project needs installed
+
+SDETKit runs your project's own tools, in your project's own environment, so those tools must be installed where it runs:
+
+| Your project | Needs |
 | --- | --- |
-| Project-local, repeatable setup (recommended for most users/teams) | `venv` |
-| Isolated global CLI-style install | `pipx` |
-| Local development of this repository | Local source install |
+| Python | The project installed in its environment (`.venv`, `venv`, Poetry's, Pipenv's or an activated virtualenv), with pytest, and ruff or mypy where the project configures them |
+| JavaScript or TypeScript | Node.js and the package manager the project uses (npm, pnpm, yarn or bun), with its dependencies installed in `node_modules` |
+| Go | `go` |
+| Rust | `cargo`, and clippy (`rustup component add clippy`) where the project's checks run `cargo clippy` |
+| Java | Maven (`mvn`) or Gradle (`gradle`, or the project's `./gradlew`), and a JDK |
+| .NET | `dotnet` |
+| C++ | CMake (`cmake` and `ctest`) |
 
-Do **not** rely on bare system `pip install ...` on Ubuntu/WSL; it may fail with an externally-managed-environment error. Use `venv` or `pipx` instead.
+A tool that is not installed never passes: its check reads `NOT_RUN`, and the report says which tool is missing. For a Python project, [which Python runs the checks](configuration.md#which-python-runs-the-checks) lists the order in which SDETKit looks for the project's environment.
 
-## Recommended: `venv` (project-local, first-time friendly)
+`verify change`, and the `sdetkit attack` lanes that look at a change, also need `git`.
 
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install -U pip
-python -m pip install sdetkit==1.2.0
-python -m sdetkit --help
-```
+The install lane of `sdetkit attack` (new in 2.1.0) installs your package the way a user would: `pip install` into a new virtual environment for a Python package, `npm pack` (npm 7.18 or later) for an npm package, and `cargo package` for a Rust crate. They download what the package needs from the package registries; when a registry cannot be reached, the lane reads `NOT_RUN`, never a pass.
 
-## `pipx` (isolated app-style install)
+## First run
 
-```bash
-pipx install sdetkit==1.2.0
-pipx run sdetkit --help
-```
-
-## Local source install (contributors in this repo)
-
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install -U pip
-python -m pip install .
-python -m sdetkit --help
-```
-
-## Runtime contract check (adopters and CI)
-
-Use the runtime contract command to confirm stable install/run surfaces:
-
-```bash
-python -m sdetkit contract runtime --format json
-```
-
-## External repository usage (canonical handoff)
-
-From the root of the repository you want to gate:
+From the root of the repository you want to check:
 
 ```bash
 python -m sdetkit gate fast
-python -m sdetkit gate release
 python -m sdetkit doctor
 ```
 
-Then continue with:
-- [Quickstart (copy-paste)](quickstart-copy-paste.md)
-- [Release confidence explainer](release-confidence.md)
-
-## Development setup (this repository only)
-
-If you are contributing to SDETKit itself:
+With an install from `main`, one command runs every check that applies:
 
 ```bash
-bash scripts/bootstrap.sh
-source .venv/bin/activate
-python -m pip install -e .[dev,test,docs]
+python -m sdetkit attack
 ```
 
-This setup is for contributors/maintainers and is not required for external adoption.
+Then continue with [Start here in 5 minutes](start-here-5-minutes.md), and with [first-failure triage](first-failure-triage.md) when the verdict is not `SHIP`.
+
+## Working on SDETKit itself
+
+To change SDETKit, set up the repository as [Contributing](contributing.md) describes.

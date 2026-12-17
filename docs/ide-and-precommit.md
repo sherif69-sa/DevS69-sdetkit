@@ -29,61 +29,67 @@ Which interpreter runs your checks: pre-commit installs SDETKit in an environmen
 
 CI's `Pre-commit hook (self)` job runs this hook with `pre-commit try-repo` on every change to this repository: on a project whose tests pass, one whose test fails, and one with no environment.
 
-## Write a local hook with `dev precommit install`
+## Experimental: a repository audit hook and IDE diagnostics
 
-Use the developer helper to plan first, then apply:
+The rest of this page uses `dev` and `repo`, which are experimental: they are not yet proven against planted defects, their output and options may change, and what they print is not a verdict. On `main` they print a line saying so on stderr, and they also run as `sdetkit experimental dev ...` and `sdetkit experimental repo ...`. They write files in your repository, as each section says. The `experimental` command is new in 2.1.0, which is not on PyPI yet; `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"` installs it from `main`.
 
-- Dry-run plan: `sdetkit dev precommit install . --dry-run --diff`
-- Write file: `sdetkit dev precommit install . --apply`
+### Write a local hook with `dev precommit install`
 
-Default hook command is optimized for local speed:
+Plan first, then write:
+
+- Dry run: `sdetkit dev precommit install . --dry-run --diff`
+- Write `.pre-commit-config.yaml`: `sdetkit dev precommit install . --apply`
+
+Without `--apply` nothing is written. The hook it adds runs, by default:
 
 - `sdetkit repo audit --pack core --changed-only --fail-on error`
 
-You can customize profile/pack/mode:
+You can choose the profile, packs and mode:
 
 - `sdetkit dev precommit install . --profile enterprise --pack core,security --mode full --apply`
 
-## Recommended hook modes
+Hook modes:
 
-- `changed-only` (default): fast feedback on staged/changed files.
-- `full`: slower but catches full-repo issues before commit.
+- `changed-only` (default): audits the changed files: unstaged, staged and untracked ones, and those changed since `HEAD~1` (`--since-ref`).
+- `full`: audits the whole repository; slower.
 
-In monorepos, keep pre-commit on `changed-only` and run a full scheduled/CI audit.
+In monorepos, keep pre-commit on `changed-only` and run a full audit on a schedule or in CI.
 
-## IDE diagnostics output
+### IDE diagnostics output
 
-`repo audit` can write deterministic IDE JSON diagnostics:
+`repo audit` can write IDE diagnostics as JSON:
 
 - `sdetkit repo audit --ide generic --ide-output .sdetkit/diag.json`
 - `sdetkit repo audit --ide vscode --ide-output .sdetkit/diag.json`
 
-Output schema:
+Output schema (one diagnostic from a repository without a `SECURITY.md`):
 
 ```json
 {
   "schema_version": "sdetkit.ide.diagnostics.v1",
   "diagnostics": [
     {
-      "path": "src/pkg/file.py",
-      "line": 12,
-      "col": 4,
-      "severity": "error",
-      "code": "missing_repo_hygiene_item",
-      "message": "required repository hygiene item is missing: LICENSE",
-      "fixable": false
+      "code": "CORE_MISSING_SECURITY_MD",
+      "col": 1,
+      "fixable": true,
+      "line": 1,
+      "message": "missing required file: SECURITY.md",
+      "path": "SECURITY.md",
+      "severity": "error"
     }
   ]
 }
 ```
 
-By default, suppressed findings are not emitted. Use `--include-suppressed` to inspect everything in IDE tooling.
+By default, suppressed findings are left out. Use `--include-suppressed` to see everything in IDE tooling.
 
-SARIF remains available for compatible IDEs:
+SARIF is also available:
 
 - `sdetkit repo audit --format sarif --output .sdetkit/repo-audit.sarif --force`
 
-## VS Code task example
+`repo audit` exits `1` when a finding reaches its fail-on level (`--fail-on`, or the configured `fail_on`), and it keeps a cache under `.sdetkit/cache/` unless you pass `--no-cache`.
+
+### VS Code task example
 
 ```json
 {
@@ -93,8 +99,8 @@ SARIF remains available for compatible IDEs:
 }
 ```
 
-## Monorepo tips
+### Monorepo tips
 
-- For project-level audits, pair `--all-projects` with `--ide-output` for aggregated diagnostics.
+- For project-level audits, pair `--all-projects` with `--ide-output` for one diagnostics file across the projects.
 - Keep baseline and policy files per project where practical.
-- Use `sdetkit dev audit` for day-to-day local checks and `sdetkit dev fix` for quick fix previews.
+- Use `sdetkit dev audit` for day-to-day local checks and `sdetkit dev fix` to preview fixes; `sdetkit dev fix --apply` writes them.

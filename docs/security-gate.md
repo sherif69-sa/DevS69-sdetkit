@@ -15,9 +15,9 @@ The `sdetkit security` command provides an offline-first, deterministic security
 - `python -m sdetkit security baseline --output tools/security.baseline.json`
   - writes a baseline snapshot.
 - `python -m sdetkit security fix --dry-run`
-  - safe deterministic fix preview with unified diff.
+  - previews the [three rewrites](#what-security-fix-rewrites) as a unified diff and writes nothing. This is the default.
 - `python -m sdetkit security fix --apply`
-  - applies safe fixes only.
+  - writes the three rewrites into the `.py` files under `--root`.
 
 ## Thresholds and exit codes
 
@@ -61,17 +61,21 @@ Use `--format text|json|sarif` and optional `--output <path>`.
 - `json`: structured payload (`findings`, `counts`, `sbom`)
 - `sarif`: GitHub code-scanning compatible
 
-## Safe auto-fix scope
+## What `security fix` rewrites
 
-`security fix` currently auto-fixes conservative patterns only:
+`security fix` reads the project's `.py` files under `--root`: the ones `security scan` reads (it skips `.git`, `.venv`, `build`, `dist`, `node_modules`, caches and files over 1 MB, among others), but never one in a virtual environment (a folder that holds `pyvenv.cfg`, such as `venv/` or `.tox/py312/`) or a `site-packages` folder. It makes three rewrites, no others:
 
-- PyYAML unsafe loader calls -> `yaml.safe_load(...)`
-- simple one-line requests timeout insertion
+- PyYAML unsafe loader calls -> `yaml.safe_load(...)`, where the call passes the text and nothing else. A call that names a loader is left alone.
+- A `timeout=10` keyword on a call to `requests.get`, `requests.post`, `requests.put`, `requests.patch`, `requests.delete`, `requests.head` or `requests.request` that has no timeout. `--timeout N` sets the number.
+- `shell=False` in a `subprocess` call that `security scan` reports as `SEC_SUBPROCESS_SHELL_TRUE`, where the command is a list or tuple written in the call that starts with a program name, such as `["git", "status"]`, and the call does not set `executable=`.
 
-Not auto-applied:
+Without the shell, such a call runs the same program with the list's items as its arguments. On Linux and macOS that is a change in what runs: with the shell on, only the first item reached the shell as the command, and the other items went to the shell, not to the program. Read the preview before you run `--apply`.
 
-- risky/ambiguous subprocess rewrites
-- dynamic code execution transforms
+The other subprocess calls the scan reports stay on the shell, and the output lists them under "needs a person" with their file and line: a command in a string, one built at run time, one whose first item the shell would expand (a space, a variable, `~` and the like), and any call that sets `executable=`. On Linux and macOS, without the shell, a command in a string is taken as the name of one program, so the call would fail. To take such a call off the shell, pass the command as a list, program first.
+
+A subprocess call that the inline allow comment (`# sdetkit: allow-security SEC_SUBPROCESS_SHELL_TRUE`) or the allowlist covers is left alone and not listed. That is how to keep the shell where a call needs it. On Windows, a `.cmd` or `.bat` program named without its extension, such as `npm`, and a builtin of `cmd.exe`, such as `dir`, are found only through the shell: allow such calls before you run `--apply`.
+
+A file that does not parse is left as it is. `--run-ruff` runs `ruff check --fix` on `--root` after the rewrites, and only together with `--apply`. Dynamic code execution, such as `eval` and `exec`, is reported as `SEC_DANGEROUS_EVAL` and never rewritten.
 
 ## Info-level findings
 

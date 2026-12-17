@@ -1,12 +1,18 @@
 # Investigation operator guide
 
-Use the investigation front door when a CI log, PR check, or maintenance run needs human triage before any remediation is attempted. Start here from [Operator essentials](operator-essentials.md), then use the [Artifact reference and generated sample map](artifact-reference.md) when you need exact runtime or workflow-uploaded paths.
+Use the `investigate` commands when a CI log, a pull request check or a maintenance run needs a person's triage before anything is fixed. Start here from [Operator essentials](operator-essentials.md), and use the [Artifact reference and generated sample map](artifact-reference.md) when you need exact runtime or workflow-uploaded paths.
 
-The investigation lane is intentionally report-only. It explains the failure, recommends the next proof command, and records the safety posture. It does not create branches, push commits, open pull requests, or apply fixes.
+`investigate` only reports. It explains the failure, recommends the next proof command and records the safety posture. It does not create branches, push commits, open pull requests or apply fixes, and it writes files only where you name them (`--out`, and the folders of `investigate evidence --out-dir` and `investigate failure --failure-bundle-out-dir`).
+
+Each subcommand takes `--format json` (the default) or `--format markdown`. `--out FILE` writes the report to a file in a folder that already exists, so create the folder first:
+
+```bash
+mkdir -p build/investigation
+```
 
 ## Failure log triage
 
-Start with the failure command when you have a saved log:
+Start with the failure command when you have a saved log. `--log` is required:
 
 ```bash
 python -m sdetkit investigate failure --log build/quality.log --format markdown
@@ -28,13 +34,14 @@ Read these fields first:
 - `why_it_matters`
 - `next_actions`
 - `proof_commands`
+- `triage`: `actual_failure`, `likely_owner_files`, `noise_to_ignore` and `verification_commands`
 - `memory_lookup_key`
 - `diagnostic_only`
 - `automation_allowed`
 - `safe_to_auto_fix`
 - `requires_human_review`
 
-A normal operator-facing investigation should keep `diagnostic_only` set to `true` and `automation_allowed` set to `false`.
+`investigate failure` always reports `diagnostic_only` as `true` and `automation_allowed` as `false`.
 
 ## Repository and surface narrowing
 
@@ -44,21 +51,23 @@ Use the repository summary when you do not yet know which area owns the failure:
 python -m sdetkit investigate repo --root . --format json --out build/investigation/repo.json
 ```
 
-Use the surface command after the repo summary points at a likely area:
+It counts the Python source files under `src/` (and `sdetkit/`), the test files (`.py` files under a `tests` folder or named `test_*.py`) and the workflows under `.github/workflows/`, and lists the top surfaces, each with the `investigate surface` command that probes it. It reads no other layout: in a project whose code is not under `src/`, it shows no source files.
+
+Use the surface command after the repo summary points at a likely area, with the surface name it gave:
 
 ```bash
 python -m sdetkit investigate surface \
   --root . \
-  --surface netclient \
+  --surface <surface> \
   --format markdown \
-  --out build/investigation/netclient.md
+  --out build/investigation/surface.md
 ```
 
-The surface result should help narrow the next focused test or proof command. It is still diagnostic-only.
+The surface result lists the production and test files for that name, their public symbols and any sync/async parity risks, to narrow the next focused test. It is diagnostic only.
 
-## Maintenance autopilot artifacts
+## This repository's maintenance autopilot
 
-Maintenance autopilot uploads the investigation and safe-fix audit artifacts when they are produced. The full upload map lives in [Artifact reference and generated sample map](artifact-reference.md#maintenance-autopilot-upload-set). Start with:
+The `maintenance-autopilot` workflow of the SDETKit repository runs `tools/maintenance_autopilot.py` and uploads its investigation and safe-fix audit artifacts when they are produced. The full upload map lives in [Artifact reference and generated sample map](artifact-reference.md#maintenance-autopilot-upload-set). Start with:
 
 - `build/maintenance/autopilot/autopilot-report.json`
 - `build/maintenance/autopilot/autopilot-report.md`
@@ -70,33 +79,33 @@ Maintenance autopilot uploads the investigation and safe-fix audit artifacts whe
 - `.sdetkit/maintenance/failure-memory.jsonl`
 - `.sdetkit/maintenance/adaptive-safe-fix-memory.jsonl`
 
-Treat safe-fix, candidate, probation, policy proposal, dry-run, and guardrail outputs as audit evidence unless a separate reviewed policy path explicitly authorizes the next step.
+Treat safe-fix, candidate, probation, policy proposal, dry-run and guardrail outputs as audit evidence unless a separate reviewed policy path explicitly authorizes the next step.
 
 ## Safety interpretation
 
-The investigation chain may recommend commands, list candidate classes, or build a dry-run plan. Those outputs are not permission to mutate the repository.
+The investigation chain may recommend commands, list candidate classes or build a dry-run plan. Those outputs are not permission to change the repository.
 
 Use this rule of thumb:
 
 ```text
-diagnose and plan first; mutate only after explicit reviewed guardrails allow it
+diagnose and plan first; change files only after reviewed guardrails allow it
 ```
 
 Before any fix is applied, confirm:
 
 1. the payload still says `automation_allowed: false` unless a specific guarded lane is being reviewed;
-2. `auto_fix_allowed_now` is not treated as approval unless the policy and PR-only guardrails are also satisfied;
+2. `auto_fix_allowed_now`, where a payload carries it, is not treated as approval unless the policy and PR-only guardrails are also satisfied;
 3. the proof command is run on the exact branch being reviewed;
-4. generated artifacts are attached to the PR or workflow run;
+4. generated artifacts are attached to the pull request or workflow run;
 5. no direct push to `main` is part of the investigation path.
 
 ## Common operator flow
 
 ```bash
+mkdir -p build/investigation
 python -m sdetkit investigate failure --log build/quality.log --format markdown
 python -m sdetkit investigate repo --root . --format json --out build/investigation/repo.json
-python -m sdetkit investigate surface --root . --surface netclient --format markdown
-PYTHONPATH=src python -m pytest -q tests/test_netclient_envelope_parity.py
+python -m sdetkit investigate surface --root . --surface <surface> --format markdown
 ```
 
-If the focused proof passes, update the PR with the investigation summary and proof command. If it fails, keep the failure log and rerun `investigate failure` on the new evidence.
+Then run the proof command the failure report gave (its `proof_commands`, or the `reproduce` line of its triage section). If the focused proof passes, update the pull request with the investigation summary and the proof command. If it fails, keep the failure log and rerun `investigate failure` on the new evidence.
