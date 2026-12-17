@@ -36,6 +36,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from sdetkit import original_tests
 from sdetkit.changed_coverage import (
     changed_lines,
     coverage_line,
@@ -323,6 +324,7 @@ def working_tree_patch(
                     "tests-base.xml",
                     "tests-proof.xml",
                     "tests-head.xml",
+                    *original_tests.JUNIT_FILES.values(),
                 }
                 for path in filter(None, untracked):
                     if Path(path).name not in generated_names:
@@ -1676,31 +1678,129 @@ def compare_runs(base: Mapping[str, Any] | None, head: Mapping[str, Any]) -> Jso
     }
 
 
+def _on_test_side(path: str) -> bool:
+    """Whether a file is on the tests' side: a test module, a helper or data of theirs, conftest."""
+
+    pure = PurePosixPath(path)
+    return (
+        _is_test_file(path)
+        or is_js_test_file(path)
+        or is_go_test_file(path)
+        or is_java_test_file(path)
+        or is_java_test_side(path)
+        or pure.name == "conftest.py"
+        or "tests" in pure.parts
+        or "testdata" in pure.parts
+    )
+
+
 def _test_side_paths(change: Mapping[str, Any]) -> list[str]:
     """The change's files on the tests' side: test modules, their helpers and data, conftest."""
 
-    paths: list[str] = []
-    for entry in change["changed"]:
-        path = PurePosixPath(entry["path"])
-        if entry["status"] == "D":
-            continue
-        if (
-            _is_test_file(entry["path"])
-            or is_js_test_file(entry["path"])
-            or is_go_test_file(entry["path"])
-            or is_java_test_file(entry["path"])
-            or is_java_test_side(entry["path"])
-            or path.name == "conftest.py"
-            or "tests" in path.parts
-            or "testdata" in path.parts
-        ):
-            paths.append(entry["path"])
-    return sorted(paths)
+    return sorted(
+        entry["path"]
+        for entry in change["changed"]
+        if entry["status"] != "D" and _on_test_side(entry["path"])
+    )
 
 
 def _is_test_module(path: str) -> bool:
     name = PurePosixPath(path).name
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+# Past this many edited test files, they are not run as they were before the change: their
+# paths go on one command line, and the run would be most of the suite again.
+MAX_ORIGINAL_FILES = 200
+
+
+def edited_test_files(
+    clone: Path, change: Mapping[str, Any], runner: str, project: str = ""
+) -> tuple[list[str], list[JsonObject]]:
+    """The test files of the project that existed before the change and that it edited in
+    place, and the ones it renamed and edited (as entries that are not compared, with the
+    reason). `change` is the project's (see `within`); a file of a project of its own
+    further down is that project's."""
+
+    def is_test(path: str) -> bool:
+        if runner == "pytest":
+            return _is_test_module(path)
+        if runner in RUNNERS:
+            return is_js_test_file(path)
+        if runner == "go":
+            return is_go_test_file(path)
+        if runner in JAVA_RUNNERS:
+            return is_java_test_file(path)
+        # cargo: any Rust file can hold tests; one that held some before the change.
+        return is_rust_test_file(path) and bool(
+            rust_test_facts(_file_at(clone / project, change["base_sha"], path) or "")
+        )
+
+    def here(path: str) -> bool:
+        return project_of(clone, _in_project(project, path))[0] == project
+
+    edited: list[str] = []
+    renamed: list[JsonObject] = []
+    for entry in change["changed"]:
+        path, old_path, status = entry["path"], entry["old_path"], entry["status"]
+        # Added and removed files have no two versions to compare.
+        if status not in {"M", "T", "R"} or not (is_test(path) and here(path)):
+            continue
+        if status in {"M", "T"}:
+            edited.append(path)
+        elif (
+            status == "R"
+            and runner == "pytest"
+            and _file_at(clone / project, change["base_sha"], old_path)
+            != _file_at(clone / project, change["head_sha"], path)
+        ):
+            renamed.append(
+                {
+                    "item": _in_project(project, path),
+                    "reason": f"the change renamed it from {_in_project(project, old_path)} "
+                    "and edited it; a renamed test file is not run as it was",
+                }
+            )
+    return sorted(edited), renamed
+
+
+def restore_original_test_side(
+    workspace: Path, change: Mapping[str, Any], environment: Mapping[str, str]
+) -> None:
+    """In a clone at the change, put the files on the tests' side back as they were before
+    it: the ones the change added go, the ones it edited, renamed or removed come back. An
+    old test file needs its old helpers, data and conftest, as the change's test files need
+    the change's when they run on the code before it."""
+
+    added: list[str] = []
+    before: list[str] = []
+    for entry in change["changed"]:
+        path, old_path, status = entry["path"], entry["old_path"], entry["status"]
+        if status != "D" and (status == "A" or path != old_path) and _on_test_side(path):
+            added.append(path)
+        if status != "A" and _on_test_side(old_path):
+            before.append(old_path)
+    for path in added:
+        target = workspace / path
+        try:
+            # A submodule the change added is a folder (an empty one until it is initialized).
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ChangeError(f"{path} could not be removed: {exc.strerror or exc}") from None
+    # The names as they are, never as patterns; a few at a time, for the command line.
+    for start in range(0, len(before), 100):
+        _git(
+            workspace,
+            "--literal-pathspecs",
+            "checkout",
+            change["base_sha"],
+            "--",
+            *before[start : start + 100],
+            env=environment,
+        )
 
 
 def proving_tests(proof_run: Mapping[str, Any], head_run: Mapping[str, Any]) -> JsonObject:
@@ -1945,6 +2045,9 @@ def _next_action(status: str, findings: Sequence[Mapping[str, Any]] = ()) -> str
             "Send the change back: it commits a credential. Remove it from the change, rotate "
             "it, and keep it in the environment or a secrets store."
         )
+    # Tests that pass only as the change edited them: what to confirm, or to put back. Also
+    # when the change goes back for a test it breaks: whoever fixes it is told about both.
+    action = " ".join([action, *original_tests.fixes([finding["code"] for finding in findings])])
     if status not in {VERIFIED, REVIEW}:
         return action
     items = {finding["code"]: list(finding.get("items") or []) for finding in findings}
@@ -1997,6 +2100,7 @@ def build_attestation(report: Mapping[str, Any], evidence: Mapping[str, str]) ->
                 **{key: len(value) for key, value in report["tests"]["comparison"].items()},
                 "proving": len((report["tests"].get("proof") or {}).get("proving", [])),
                 "not_proving": len((report["tests"].get("proof") or {}).get("not_proving", [])),
+                "original": original_tests.attested(report["tests"].get("original")),
             },
             "findings": [finding["code"] for finding in report["findings"]],
             "changed_lines": {
@@ -2085,6 +2189,8 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
         lines += ["", "## Projects", "", *_projects_table(report)]
     if _proof_line(proof):
         lines += ["", _proof_line(proof)]
+    if original_tests.original_line(report["tests"].get("original")):
+        lines += ["", original_tests.original_line(report["tests"].get("original"))]
     if coverage_line(report.get("changed_coverage")):
         lines += ["", coverage_line(report.get("changed_coverage"))]
     if mutation_line(report.get("mutation")):
@@ -2227,6 +2333,8 @@ def render_summary(report: Mapping[str, Any], cache_folder: str = "") -> str:
     proof = tests.get("proof")
     if _proof_line(proof):
         lines += [_proof_line(proof), ""]
+    if original_tests.original_line(tests.get("original")):
+        lines += [original_tests.original_line(tests.get("original")), ""]
     if coverage_line(report.get("changed_coverage")):
         lines += [coverage_line(report.get("changed_coverage")), ""]
     if mutation_line(report.get("mutation")):
@@ -2948,6 +3056,54 @@ def _verify_project(
         )
         if mutate and not mutate_after_base:
             mutation = mutate_change()
+        # The test files the change edited, once more as they were before it: an old test
+        # that fails on the changed code and passes only as edited needs a person.
+        edited_tests, renamed_tests = edited_test_files(clone, change, runner, project)
+        why_no_original = ""
+        if edited_tests and runner != "pytest":
+            why_no_original = (
+                "the tests as they were before a change are run for pytest only, and these "
+                f"run with {runner}"
+            )
+        elif edited_tests and (
+            not_imported
+            or head_run.get("runner_missing")
+            or head_run["pytest_missing"]
+            or head_run["timed_out"]
+            or not head_run["outcomes"]
+        ):
+            why_no_original = "the tests did not run on the change"
+        elif len(edited_tests) > MAX_ORIGINAL_FILES:
+            why_no_original = (
+                f"the change edits {len(edited_tests)} existing test files, and at most "
+                f"{MAX_ORIGINAL_FILES} are run as they were before it"
+            )
+        original: JsonObject
+        if why_no_original or not edited_tests:
+            original = original_tests.section(
+                files=[_in_project(project, path) for path in edited_tests],
+                reason=why_no_original,
+                not_tested=renamed_tests,
+            )
+        else:
+            # The test command's options, without the tests it names: the edited files run.
+            original_args = [*_options(workspace, test_args), *edited_tests]
+
+            def original_stage(stage: str) -> JsonObject:
+                on_base = stage == original_tests.BASE
+                _checkout(workspace, change["base_sha" if on_base else "head_sha"])
+                if stage == original_tests.ORIGINAL:
+                    restore_original_test_side(workspace, change, environment)
+                return run(original_tests.JUNIT_FILES[stage], original_args)
+
+            original = original_tests.check_original_tests(
+                modules=edited_tests,
+                run=original_stage,
+                junit_dir=Path(temp_dir),
+                clone=clone,
+                project=project,
+            )
+            original["not_tested"] += renamed_tests
         if base_mode != "none":
             _checkout(workspace, change["base_sha"])
             if base_mode == "full":
@@ -2989,7 +3145,12 @@ def _verify_project(
             _checkout(workspace, change["head_sha"])
             mutation = mutate_change(known)
         evidence: dict[str, str] = {}
-        for name in ("tests-base.xml", "tests-proof.xml", "tests-head.xml"):
+        for name in (
+            "tests-base.xml",
+            "tests-proof.xml",
+            "tests-head.xml",
+            *original_tests.JUNIT_FILES.values(),
+        ):
             source = Path(temp_dir) / name
             if source.is_file():
                 shutil.copyfile(source, out_dir / name)
@@ -3029,6 +3190,11 @@ def _verify_project(
             item["path"] = _in_project(project, item["path"])
         for item in (mutation or {}).get("mutants") or []:
             item["path"] = _in_project(project, item["path"])
+    # After the paths above were made the repository's: these name tests, and already are.
+    for code, key, message, _ in original_tests.FINDINGS:
+        named = original_tests.finding_items(original, key)
+        if named:
+            findings.append(_finding(code, message, blocking=True, items=named))
     if not_tested:
         findings.append(
             _finding(
@@ -3071,7 +3237,11 @@ def _verify_project(
         python_env=python_env,
     )
     # Why the broken tests fail, so whoever made the change can fix it without running them.
-    runs = [run_result for run_result in (base_run, proof_run, head_run) if run_result]
+    every_run = (
+        *(base_run, proof_run, head_run),
+        *(original[key] for key in ("run", "edited_run", "base_run")),
+    )
+    runs = [run_result for run_result in every_run if run_result]
     for run_result in runs:
         run_result["failures"] = {
             test: clean_failure(why, workspace)
@@ -3106,6 +3276,7 @@ def _verify_project(
             "head": head_run,
             "comparison": comparison,
             "proof": proof,
+            "original": original,
             "failures": failures,
         },
         "findings": findings,
@@ -3362,6 +3533,9 @@ def merge_reports(parts: Sequence[Mapping[str, Any]]) -> JsonObject:
             "head": _merge_runs([(label, tests["head"]) for label, tests in labelled]),
             "comparison": comparison,
             "proof": proof,
+            "original": original_tests.merge_sections(
+                [(label, tests.get("original")) for label, tests in labelled]
+            ),
             "failures": {
                 f"{label}: {test}": why
                 for label, tests in labelled

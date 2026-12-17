@@ -177,6 +177,10 @@ module = "sdetkit.changed_mutation"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
+module = "sdetkit.original_tests"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
 module = "sdetkit.auto_fix"
 ignore_errors = false
 
