@@ -143,7 +143,7 @@ GO = Matrix(
                                              "require github.com/ethereum/go-ethereum v1.13.0\n"),
                rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
-               rule_prefix="doctor.ci_workflows"),
+               caught_as=("review",), rule_prefix="doctor.ci_workflows"),
         _gap("weakened_assertion", "test integrity", "test_integrity",
              "a plain Go check is a comparison already (if got != want); a loosened testify "
              "assertion (Equal to NotNil) is caught, but planting one needs a testify download"),
@@ -269,7 +269,7 @@ RUST = Matrix(
                                 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'),
                rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
-               rule_prefix="doctor.ci_workflows"),
+               caught_as=("review",), rule_prefix="doctor.ci_workflows"),
         # assert_eq!(x, 4) became assert!(x.is_positive()): one assertion still, no comparison.
         Defect("weakened_assertion", "test integrity", "test_integrity",
                lambda r: _write(r, "src/lib.rs", _RUST_LIB.replace(
@@ -461,7 +461,7 @@ JAVA = Matrix(
                    "    </dependency>\n  </dependencies>")),
                rule_prefix="provenance.LICENSE_RISK", network=True),
         Defect("no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
-               rule_prefix="doctor.ci_workflows"),
+               caught_as=("review",), rule_prefix="doctor.ci_workflows"),
         # assertEquals(4, x) became assertNotNull(x): one assertion still, no comparison.
         Defect("weakened_assertion", "test integrity", "test_integrity",
                lambda r: _write(r, _TEST_FILE, _JAVA_TEST.replace(

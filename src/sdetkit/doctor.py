@@ -465,6 +465,14 @@ def _scan_non_ascii(root: Path) -> tuple[list[str], list[str]]:
     return bad_rel, bad_stderr
 
 
+# The fix for each CI group `_check_ci_workflows` finds missing.
+_CI_GROUP_FIX = {
+    "ci": "Add minimal CI workflow",
+    "quality": "Add a CI step that runs a linter or formatter",
+    "security": "Add a CI step that runs a security scanner",
+}
+
+
 def _check_ci_workflows(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """Require CI that tests, lints and scans, on whichever CI system the repo uses."""
 
@@ -506,6 +514,15 @@ def _check_ci_workflows(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
             }
         )
     return evidence, missing_groups
+
+
+# The fix for each file `_check_security_files` finds missing.
+_SECURITY_FILE_FIX = {
+    "SECURITY.md": "Add SECURITY.md",
+    "CONTRIBUTING.md": "Add CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md": "Add CODE_OF_CONDUCT.md",
+    "LICENSE": "Add a LICENSE file",
+}
 
 
 def _check_security_files(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -1129,9 +1146,9 @@ def _run_selected_checks(
             if ci_ok
             else f"missing workflow groups: {', '.join(ci_missing_groups)}",
             evidence=ci_evidence,
-            fix=[]
-            if ci_ok
-            else ["Add minimal CI workflow", "Add quality workflow", "Add security workflow"],
+            # One fix per missing group: a project whose CI runs its tests is not told to add
+            # a CI workflow.
+            fix=[_CI_GROUP_FIX[group] for group in ci_missing_groups],
             skipped=False,
         )
         score_items.append(ci_ok)
@@ -1144,14 +1161,7 @@ def _run_selected_checks(
             if sec_ok
             else f"missing files: {', '.join(sec_missing)}",
             evidence=sec_evidence,
-            fix=[]
-            if sec_ok
-            else [
-                "Add SECURITY.md",
-                "Add CONTRIBUTING.md",
-                "Add CODE_OF_CONDUCT.md",
-                "Add a LICENSE file",
-            ],
+            fix=[_SECURITY_FILE_FIX[name] for name in sec_missing],
             skipped=False,
         )
         score_items.append(sec_ok)

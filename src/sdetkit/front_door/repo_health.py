@@ -2,9 +2,14 @@
 
 It adds no checks of its own (plan 2.2): it runs `doctor --checkup --ci --deps --clean-tree
 --release` and reads the report. Each failed check is a finding at doctor's own severity (high a
-blocker, medium major, low minor), except an uncommitted working tree, which is major at most:
-the front door often runs mid-change. By plan 3.3 a blocker fails the lane and a major finding
-makes it `review`.
+blocker, medium major, low minor), with caps for checks that point at no defect in the change:
+- an uncommitted working tree is major at most: the front door often runs mid-change;
+- a CI that runs no linter or security scanner doctor knows, and missing governance files
+  (SECURITY.md and the like), are minor at most: a healthy project whose CI runs its tests is
+  no reason to hold a change back (Q5);
+- no CI at all is major at most: nothing tests a change before it merges, so a person should
+  look, but the change itself is not broken.
+By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 """
 
 from __future__ import annotations
@@ -20,8 +25,9 @@ LANE_ID = "repo_health"
 CHECKUP = ["doctor", "--checkup", "--ci", "--deps", "--clean-tree", "--release"]
 VERIFY = "python -m sdetkit doctor --checkup --ci --deps --clean-tree --release"
 _SEVERITY = {"high": "blocker", "medium": "major", "low": "minor"}
-# Checks that point at work in progress, not at a defect: major at most.
-_AT_MOST_MAJOR = frozenset({"clean_tree"})
+_RANK = {"minor": 0, "major": 1, "blocker": 2}
+# The most a check's finding can weigh. `ci_workflows` is capped by what is missing.
+_CAP = {"clean_tree": "major", "security_files": "minor"}
 
 
 def applies(model: RepoModel) -> bool:
@@ -39,10 +45,21 @@ def _evidence(check: Mapping[str, Any]) -> str:
     return "; ".join(m for m in messages if m) or str(check.get("summary") or "check failed")
 
 
-def _finding(check_id: str, check: Mapping[str, Any]) -> dict[str, Any]:
+def _cap(check_id: str, report: Mapping[str, Any]) -> str | None:
+    if check_id != "ci_workflows":
+        return _CAP.get(check_id)
+    missing = report.get("ci_missing")
+    # No CI at all, or a report that does not say which groups are missing: major.
+    if not isinstance(missing, list) or "ci" in missing:
+        return "major"
+    return "minor"
+
+
+def _finding(check_id: str, check: Mapping[str, Any], report: Mapping[str, Any]) -> dict[str, Any]:
     severity = _SEVERITY.get(str(check.get("severity")), "major")
-    if check_id in _AT_MOST_MAJOR and severity == "blocker":
-        severity = "major"
+    cap = _cap(check_id, report)
+    if cap is not None and _RANK[severity] > _RANK[cap]:
+        severity = cap
     fixes = [str(item) for item in check.get("fix") or [] if item]
     return lanes.build_finding(
         severity=severity,
@@ -79,7 +96,9 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         return common.not_run(
             LANE_ID, ctx, engine, "sdetkit doctor ran no check here.", runs=[tool_run]
         )
-    findings = [_finding(cid, check) for cid, check in ran.items() if check["status"] == "fail"]
+    findings = [
+        _finding(cid, check, report) for cid, check in ran.items() if check["status"] == "fail"
+    ]
     severities = {finding["severity"] for finding in findings}
     if "blocker" in severities:
         status = lanes.FAILED

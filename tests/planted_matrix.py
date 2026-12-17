@@ -30,10 +30,11 @@ _CONFTEST = (
     'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))\n'
 )
 _TEST = "from planted import add\n\n\ndef test_add() -> None:\n    assert add(2, 2) == 4\n"
+# A CI that runs the tests and nothing else, as on click and other healthy projects: no linter or
+# scanner in CI is no reason to hold a change back (Q5), so the clean project still reads SHIP.
 _CI = (
     "name: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
     "    steps:\n      - uses: actions/checkout@v4\n      - run: python -m pytest -q\n"
-    "      - run: ruff check .\n      - run: pip-audit\n"
 )
 _DISCOUNT = (
     "\n\ndef discount(price: int, percent: int) -> int:\n"
@@ -161,8 +162,9 @@ DEFECTS: tuple[Defect, ...] = (
         rule_prefix="provenance.LICENSE_RISK",
     ),
     Defect(
+        # Nothing tests a change before it merges: a person looks (Q5); the change is not broken.
         "no_ci", "repository health", "repo_health", _remove(".github/workflows/ci.yml"),
-        rule_prefix="doctor.ci_workflows",
+        caught_as=("review",), rule_prefix="doctor.ci_workflows",
     ),
     Defect(
         "weakened_assertion", "test integrity", "test_integrity",
