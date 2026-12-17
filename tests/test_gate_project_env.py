@@ -810,6 +810,88 @@ def test_a_missing_ruff_reads_not_run_with_the_command_that_installs_the_pinned_
     assert calls and not any("install" in cmd or "sync" in cmd for cmd in calls)
 
 
+class _RecordingPopen(subprocess.Popen):  # type: ignore[type-arg]
+    """subprocess.Popen that keeps the command of every process it starts in ``started``."""
+
+    started: list[list[str]] = []
+
+    def __init__(self, args: Any, *rest: Any, **kwargs: Any) -> None:
+        words = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
+        self.started.append([os.fsdecode(word) for word in words])
+        super().__init__(args, *rest, **kwargs)
+
+
+def _record_processes(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Every process any code in this interpreter starts from here on (subprocess.run and its
+    kin all go through subprocess.Popen), not only the ones a module's own runner starts."""
+
+    started: list[list[str]] = []
+    monkeypatch.setattr(_RecordingPopen, "started", started)
+    monkeypatch.setattr(subprocess, "Popen", _RecordingPopen)
+    return started
+
+
+def _installs(command: list[str]) -> bool:
+    """A command that adds packages to an environment: pip, uv, Poetry, PDM or Pipenv."""
+
+    programs = {Path(word).name.lower().removesuffix(".exe") for word in command[:1]}
+    return bool(
+        {"install", "sync", "add"} & set(command)
+        or programs & {"pip", "pip3", "uv", "poetry", "pdm", "pipenv"}
+        or "pip" in command
+    )
+
+
+def test_gate_fast_doctor_and_the_lane_run_none_of_the_commands_they_print(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The spec's policy: sdetkit prints the install and runs none of it. A ruff installed by
+    sdetkit itself would run on requests while its strict pyright is never modeled (a false
+    SHIP), and could be another version than the one the project pins."""
+
+    from sdetkit import doctor_tools
+    from sdetkit.front_door import common, project_checks
+    from sdetkit.gates.gate_config import GateConfig
+    from sdetkit.lanes import LaneContext
+    from sdetkit.repo_model import build_repo_model
+
+    root = _requests_like(tmp_path / "requests")
+    env = ProjectPython(str(root / ".venv/bin/python"), ".venv", frozenset({"pytest"}))
+    _project_env(monkeypatch, env)
+    _ruff_is_missing(monkeypatch, [])
+    model = build_repo_model(root)
+    started = _record_processes(monkeypatch)
+
+    rc, payload = _gate(root, "ruff,ruff_format", capsys=capsys)
+
+    assert (rc, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+    assert PIN_RUFF in payload["verdict"]["next_action"]
+
+    def doctor_ruff_missing(
+        cmd: list[str], root: Path, timeout: int | None, extra_env: dict[str, str] | None = None
+    ) -> doctor_tools._Result:
+        return doctor_tools._Result(1, "", f"{cmd[0]}: No module named ruff\n", 1)
+
+    monkeypatch.setattr(doctor_tools, "_run", doctor_ruff_missing)
+    runner = doctor_tools._Runner(root, timeout=None, progress=None)
+    runner.ruff(env, GateConfig(), f"{setup_command(root)} && python -m sdetkit doctor")
+    [ruff] = runner.report.runs
+    assert ruff.status == doctor_tools.NOT_RUN and PIN_RUFF in ruff.next_command
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    tool_run = {"command": ["python", "-m", "sdetkit", "gate", "fast"], "cwd": str(root),
+                "rc": 2, "duration": 0.1, "stdout": "", "stderr": "", "interpreter": "python"}  # fmt: skip
+    monkeypatch.setattr(
+        common, "run_report", lambda ctx, args, name: (tool_run, tool_run["command"], payload)
+    )
+    record = project_checks.LANE.run(model, LaneContext(root=root, evidence_dir=evidence))
+    assert record["status"] == "not_run" and PIN_RUFF in record["setup_command"]
+
+    assert started, "gate fast started no process at all: the recorder is not in place"
+    assert [command for command in started if _installs(command)] == []
+
+
 def test_without_a_project_environment_the_command_creates_it_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
