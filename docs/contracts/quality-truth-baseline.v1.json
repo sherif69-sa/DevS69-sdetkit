@@ -103,6 +103,7 @@
       "sdetkit.flake_hunter.genome",
       "sdetkit.flake_hunter.hunt",
       "sdetkit.flake_hunter.mock_purity",
+      "sdetkit.flake_hunter.order_plugin",
       "sdetkit.flake_hunter.quarantine",
       "sdetkit.flake_hunter.replay",
       "sdetkit.front_door",
@@ -166,7 +167,7 @@
     ],
     "migration_complete": false,
     "new_unrecorded_suppression_allowed": false,
-    "source_module_count": 278,
+    "source_module_count": 279,
     "typing_debt_artifact_path": "build/quality/typing-debt-inventory.json",
     "typing_debt_inventory_sha256": "d8f243f463ce2853941715d16fe3f316934ee727ce0cc289e855536c1c244ee3",
     "typing_debt_module_count": 164

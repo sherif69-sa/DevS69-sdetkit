@@ -330,6 +330,7 @@ module = [
   "sdetkit.flake_hunter.genome",
   "sdetkit.flake_hunter.hunt",
   "sdetkit.flake_hunter.mock_purity",
+  "sdetkit.flake_hunter.order_plugin",
   "sdetkit.flake_hunter.quarantine",
   "sdetkit.flake_hunter.replay",
   "sdetkit.gates.latest_run",

@@ -33,9 +33,9 @@ from .hunt import _FAILED_TEST_RE as _FAILED_TEST_RE
 from .hunt import _RACE_KEYWORDS as _RACE_KEYWORDS
 from .hunt import _STATE_KEYWORDS as _STATE_KEYWORDS
 from .hunt import CAPSULE_SCHEMA_VERSION as CAPSULE_SCHEMA_VERSION
-from .hunt import DEFAULT_CAPSULES_DIR as DEFAULT_CAPSULES_DIR
 from .hunt import DEFAULT_FLAKE_RUNS as DEFAULT_FLAKE_RUNS
 from .hunt import DEFAULT_PER_RUN_TIMEOUT as DEFAULT_PER_RUN_TIMEOUT
+from .hunt import LEGACY_CAPSULES_DIR as LEGACY_CAPSULES_DIR
 from .hunt import JsonObject as JsonObject
 from .hunt import _classify_cause as _classify_cause
 from .hunt import _compute_stats as _compute_stats
@@ -43,7 +43,9 @@ from .hunt import _extract_failures as _extract_failures
 from .hunt import _run_single_test_iteration as _run_single_test_iteration
 from .hunt import create_replay_capsule as create_replay_capsule
 from .hunt import hunt_flakes as hunt_flakes
+from .hunt import project_capsules_dir as project_capsules_dir
 from .hunt import render_markdown as render_markdown
+from .hunt import replay_command as replay_command
 from .mock_purity import _SAFE_ASCII_MAP as _SAFE_ASCII_MAP
 from .mock_purity import _SENSITIVE_SUBSTRINGS as _SENSITIVE_SUBSTRINGS
 from .mock_purity import KNOWN_TYPO_ASSERTIONS as KNOWN_TYPO_ASSERTIONS
