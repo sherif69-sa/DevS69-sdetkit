@@ -4,7 +4,7 @@
 
 # Runtime dependency
 httpx==0.28.1
-filelock==4.6.0
+filelock==4.6.1
 
 # Dev + QA tooling
 ruff==0.17.7
