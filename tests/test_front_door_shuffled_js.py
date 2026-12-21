@@ -131,6 +131,84 @@ def test_an_installed_vitest_suite_is_shuffled(
 
 
 @pytest.mark.usefixtures("only_flakiness")
+def test_a_clean_vitest_suite_passes_with_one_tool_run_per_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Before, the shuffled runs were no tool runs, and the contract turned the pass into not_run.
+    root = _web(tmp_path, "vitest run")
+    (root / "node_modules" / ".bin").mkdir(parents=True)
+    (root / "node_modules" / ".bin" / "vitest").write_text("", encoding="utf-8")
+    run_tests, calls = _fake({None: {"a.test.js::x": "passed"}})
+    real = shuffled.run_shuffled
+    monkeypatch.setattr(shuffled, "run_shuffled",
+                        lambda runner, r, ev: real(runner, r, ev, run_tests=run_tests))  # fmt: skip
+
+    record = _record(root)
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+    assert len(record["tool_runs"]) == len(calls) == 1 + len(shuffled.SEEDS)
+    assert record["tool_runs"][1]["command"] == [
+        "npx", "vitest", "run", "--sequence.shuffle", f"--sequence.seed={shuffled.SEEDS[0]}"
+    ]  # fmt: skip
+    assert lane.validate_lane(record, project_root=root) == []
+
+
+@pytest.mark.usefixtures("only_flakiness")
+def test_a_node_test_run_that_exits_non_zero_with_no_failing_test_reads_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An error outside every test, in one order only: node --test exits 1, no test failed.
+    monkeypatch.setattr(shuffled, "node_cannot_shuffle", lambda: "")
+    root = _web(tmp_path, "node --test")
+    bad = shuffled.SEEDS[4]
+
+    def run_tests(**kwargs: Any) -> dict[str, Any]:
+        seed = next((int(a.split("=")[-1]) for a in kwargs["test_args"] if "seed=" in a), None)
+        return {"outcomes": {"a.test.js::x": "passed"}, "timed_out": False,
+                "exit_code": 1 if seed == bad else 0}  # fmt: skip
+
+    real = shuffled.run_shuffled
+    monkeypatch.setattr(shuffled, "run_shuffled",
+                        lambda runner, r, ev: real(runner, r, ev, run_tests=run_tests))  # fmt: skip
+
+    record = _record(root)
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.does_not_finish"
+    assert finding["location"] == {"command": f"node --test --test-random-seed={bad}"}
+    assert f"run 6 (shuffled, seed {bad}): exit code 1 and no failing test" in finding["evidence"]
+
+
+@pytest.mark.usefixtures("only_flakiness")
+def test_a_jest_that_cannot_shuffle_is_not_tested_never_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Jest before 29.2 has no --randomize: every other order stops at the option, before any
+    # test, so no order was compared. Nothing is known about the tests: not tested.
+    root = _web(tmp_path, "jest")
+    (root / "node_modules" / ".bin").mkdir(parents=True)
+    (root / "node_modules" / ".bin" / "jest").write_text("", encoding="utf-8")
+    refused = 'Unrecognized CLI Parameter:\n\n  Unrecognized option "randomize".'
+
+    def run_tests(**kwargs: Any) -> dict[str, Any]:
+        if not kwargs["test_args"]:
+            return {"outcomes": {"a.test.js::x": "passed"}, "timed_out": False, "exit_code": 0}
+        return {"outcomes": {}, "timed_out": False, "exit_code": 1, "output_tail": refused}
+
+    real = shuffled.run_shuffled
+    monkeypatch.setattr(shuffled, "run_shuffled",
+                        lambda runner, r, ev: real(runner, r, ev, run_tests=run_tests))  # fmt: skip
+
+    record = _record(root)
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    assert record["setup_command"] == f"npx jest --randomize --seed={shuffled.SEEDS[0]}"
+    assert record["not_run_reason"].endswith(f"see the output: {refused}")
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
+
+
+@pytest.mark.usefixtures("only_flakiness")
 def test_a_jest_suite_that_is_not_installed_is_not_tested(tmp_path: Path) -> None:
     record = _record(_web(tmp_path, "jest"))
 
