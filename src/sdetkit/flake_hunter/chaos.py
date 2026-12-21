@@ -14,7 +14,7 @@ from pathlib import Path
 
 from sdetkit.gates.project_env import resolve_project_python
 
-from .hunt import JsonObject, _run_single_test_iteration, create_replay_capsule
+from .hunt import JsonObject, _run_single_test_iteration, create_replay_capsule, replay_command
 
 # =============================================================================
 # Chaos Resilience & Flakiness Injection Engine
@@ -289,7 +289,7 @@ def inject_chaos(
     if not recommendations and verdict != "BULLETPROOF":
         recommendations.append("Stabilize test fixtures and eliminate environmental coupling.")
 
-    replay_cap_rel: str | None = None
+    replay_cap: str | None = None
     replay_cmd: str | None = None
     if passed_count < total_runs:
         try:
@@ -298,17 +298,18 @@ def inject_chaos(
                 "thread_preempt_interval_ms": max(1, active_interval // 1000),
                 "fault_reset_seq": [1, 2] if active_fault > 0 else [],
             }
+            # In the project's folder in the user's cache, never in the project.
             cap_p = create_replay_capsule(
                 resolved_root,
                 node_id=str(target or "all"),
                 prng_seed=42,
                 chaos_profile=chaos_prof,
             )
-            replay_cap_rel = str(cap_p.relative_to(resolved_root)).replace("\\", "/")
-            replay_cmd = f"sdetkit replay {replay_cap_rel}"
+            replay_cap = str(cap_p)
+            replay_cmd = replay_command(cap_p)
         except Exception as exc:
             # Fallback if capsule generation fails; record none and continue reporting chaos metrics
-            replay_cap_rel = None
+            replay_cap = None
             replay_cmd = f"sdetkit chaos (capsule unavailable: {exc})"
 
     return {
@@ -336,7 +337,7 @@ def inject_chaos(
         "policy_decision": policy_decision,
         "recommendations": recommendations,
         "runs": run_records,
-        "replay_capsule": replay_cap_rel,
+        "replay_capsule": replay_cap,
         "replay_cmd": replay_cmd,
     }
 

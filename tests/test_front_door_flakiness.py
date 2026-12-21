@@ -8,6 +8,7 @@ suite that fails in every run is a blocker; a suite it cannot run is `not_run`, 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,103 @@ def test_a_suite_that_always_fails_is_a_blocker(project: Path) -> None:
 
     assert record["status"] == "failed"
     assert [f["rule_id"] for f in record["findings"]] == ["flakiness.always_fails"]
+
+
+# The runs are the project's own pytest run: its options and its test script's environment, as
+# gate fast (project_checks) runs it (Q13, planned PR 2).
+
+
+def _set_addopts(root: Path, options: str, markers: str = "") -> None:
+    pyproject = root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").replace(
+            'testpaths = ["tests"]\n',
+            f'testpaths = ["tests"]\naddopts = {json.dumps(options)}\n{markers}',
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_the_test_scripts_environment_reaches_every_run(project: Path) -> None:
+    # typer: flake-hunter dropped the exports of scripts/test.sh that gate fast applies, its
+    # tests failed in all 5 runs, and the lane read a false blocker.
+    (project / "scripts").mkdir()
+    (project / "scripts" / "test.sh").write_text(
+        '#!/usr/bin/env bash\nset -e\nexport SYNTH_OUTPUT=plain\npytest "$@"\n', encoding="utf-8"
+    )
+    (project / "tests" / "test_output.py").write_text(
+        "import os\n\n\ndef test_plain_output() -> None:\n"
+        "    assert os.environ.get('SYNTH_OUTPUT') == 'plain'\n",
+        encoding="utf-8",
+    )
+
+    record = _record(project)
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+    [run] = record["tool_runs"]
+    assert run["pytest"]["env_from"] == "scripts/test.sh"
+    assert run["pytest"]["env"] == ["SYNTH_OUTPUT"]
+
+
+def test_the_projects_addopts_keep_its_slow_tests_out_of_the_runs(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # click: `-o addopts=` brought back the stress tests its addopts deselect, and 3 runs timed
+    # out at 600 s each.
+    monkeypatch.setattr(flakiness, "RUNS", 2)
+    monkeypatch.setattr(flakiness, "RUN_TIMEOUT", 10)
+    _set_addopts(project, "-m 'not stress'", 'markers = ["stress: slow tests"]\n')
+    (project / "tests" / "test_stress.py").write_text(
+        "import time\n\nimport pytest\n\n\n@pytest.mark.stress\n"
+        "def test_stress() -> None:\n    time.sleep(60)\n",
+        encoding="utf-8",
+    )
+
+    record = _record(project)
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+    [run] = record["tool_runs"]
+    assert [(r["selected"], r["deselected"]) for r in run["pytest"]["runs"]] == [(1, 1), (1, 1)]
+
+
+def test_an_order_dependent_test_reads_review_when_the_project_runs_its_tests_in_parallel(
+    project: Path,
+) -> None:
+    # Kept as written, `-n 2` would run the tests in worker processes, in no order the lane
+    # names: the order-dependent test could pass in every run.
+    _set_addopts(project, "-n 2")
+    (project / "tests" / "test_state.py").write_text(_ORDER_DEPENDENT, encoding="utf-8")
+
+    record = _record(project)
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.flaky_test"
+    assert "run 2 (reversed)" in finding["evidence"]
+
+
+def test_a_failing_run_leaves_the_project_as_it_was(project: Path) -> None:
+    # attrs: flake-hunter wrote its replay capsule into the clone (.sdetkit/capsules), and
+    # attack --profile release then saw a changed tree.
+    (project / "tests" / "test_add.py").write_text(
+        "def test_add() -> None:\n    assert 1 == 2\n", encoding="utf-8"
+    )
+    git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    subprocess.run([*git, "commit", "-qam", "break it"], cwd=project, check=True)
+
+    record = _record(project)
+
+    assert record["status"] == "failed"
+    assert not (project / ".sdetkit").exists()
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--ignored", "--untracked-files=all"],
+        cwd=project, capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert [line for line in status.splitlines() if "cache" not in line] == []
+    evidence = Path(record["evidence_dir"])
+    report = json.loads((evidence / "flake-hunter.json").read_text(encoding="utf-8"))
+    capsule = Path(report["replay_capsule"])
+    assert capsule.parent == evidence / "capsules" and capsule.is_file()
 
 
 def test_a_suite_flake_hunter_cannot_run_is_not_tested(

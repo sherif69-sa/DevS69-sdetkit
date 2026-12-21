@@ -19,14 +19,14 @@ from ..suite_readers import suite_environment_problem
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
 from .gate_config import (
+    ProjectPytest,
     load_gate_config,
     plan_check,
     plan_mypy,
     plan_pytest,
     plan_ruff,
     plan_suite,
-    project_test_env,
-    rerun_past_collection_errors,
+    project_pytest,
 )
 from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
@@ -987,7 +987,9 @@ def _run_fast(ns: argparse.Namespace) -> int:
         pytest_plan = plan_pytest(
             root, config, ns.pytest_args, ns.full_pytest, force="pytest" in only, model=model
         )
-        pytest_cmd = [env.executable, "-m", "pytest", *pytest_plan.args]
+        # The project's own pytest run: flake-hunter's runs start from it too.
+        project_run = project_pytest(root, env.executable, pytest_plan)
+        pytest_cmd = project_run.command()
         if pytest_plan.skipped:
             record_skip("pytest", pytest_plan.skip_reason)
         elif "pytest" not in env.tools and not env.is_sdetkit:
@@ -1000,22 +1002,21 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 )
             )
         else:
-            test_env, test_env_from = project_test_env(root)
 
-            def run_pytest(cmd: list[str]) -> dict[str, Any]:
-                if not test_env:
-                    return {"id": "pytest", **_run(cmd, cwd=root)}
-                step = {"id": "pytest", **_run(cmd, cwd=root, env=test_env)}
+            def run_pytest(run: ProjectPytest) -> dict[str, Any]:
+                if not run.env:
+                    return {"id": "pytest", **_run(run.command(), cwd=root)}
+                step = {"id": "pytest", **_run(run.command(), cwd=root, env=run.env)}
                 # The project's own test script sets these before pytest; its tests need them.
-                step["env_from"], step["env"] = test_env_from, test_env
+                step["env_from"], step["env"] = run.env_from, run.env
                 return step
 
-            pytest_step = run_pytest(pytest_cmd)
+            pytest_step = run_pytest(project_run)
             pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
-            rerun = rerun_past_collection_errors(pytest_plan.args, pytest_output)
+            rerun = project_run.past_collection_errors(pytest_output)
             if rerun is not None:
                 # A loading error stopped every test: run the rest, so a failure is not hidden.
-                pytest_step = run_pytest([env.executable, "-m", "pytest", *rerun])
+                pytest_step = run_pytest(rerun)
                 pytest_output = f"{pytest_step.get('stdout', '')}\n{pytest_step.get('stderr', '')}"
             _mark_environment_problem(
                 pytest_step, pytest_environment_problem(pytest_output, root, env), setup_then_rerun

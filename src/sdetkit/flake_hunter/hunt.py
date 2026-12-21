@@ -3,20 +3,31 @@
 from __future__ import annotations
 
 import json
+import locale
 import math
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
 import time
 import uuid
 from collections.abc import Mapping, Sequence
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from sdetkit.gates.gate_config import (
+    ProjectPytest,
+    StepPlan,
+    load_gate_config,
+    plan_pytest,
+    project_pytest,
+)
 from sdetkit.gates.project_env import resolve_project_python
+from sdetkit.state_dir import project_state_dir
 
 JsonObject = dict[str, Any]
 
@@ -27,30 +38,40 @@ DEFAULT_FLAKE_RUNS = 5
 DEFAULT_PER_RUN_TIMEOUT = 60
 TIMED_OUT = "test execution timed out"
 
-# A pytest plugin that imports nothing of sdetkit, so it loads in the project's own interpreter
-# too: it runs the collected tests in the order SDETKIT_FLAKE_ORDER names, `reversed` or
-# `shuffled:<seed>`. Varying the hash seed alone never reorders the tests, so it never finds a
-# test that needs another to run first. The first run keeps the collected order; the second
-# reverses it, which puts every such pair the wrong way round; the others shuffle it. A string seed is hashed, so the order does
-# not follow from the run seeds drawn from one generator.
+# The pytest plugin in every run (order_plugin.py, loaded by this name from a temporary folder,
+# so it loads in the project's own interpreter too). Varying the hash seed alone never reorders
+# the tests, so it never finds a test that needs another to run first: the plugin runs the
+# collected tests in the order SDETKIT_FLAKE_ORDER names. The first run keeps the collected
+# order; the second reverses it, which puts every such pair the wrong way round; the others
+# shuffle it. It also leaves out the options that would hide a flaky test, counts a failure a
+# rerun plugin hid as a failure, and writes what each run selected and ran to
+# SDETKIT_FLAKE_RECORD. The two names are order_plugin.py's.
 ORDER_PLUGIN = "_sdetkit_flake_order"
 ORDER_ENV = "SDETKIT_FLAKE_ORDER"
-_ORDER_PLUGIN_SOURCE = f'''"""Written by sdetkit flake-hunter: run the tests in another order."""
-
-import os
-import random
-
-import pytest
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(session, config, items):
-    order = os.environ.get("{ORDER_ENV}", "")
-    if order == "reversed":
-        items.reverse()
-    elif order.startswith("shuffled:"):
-        random.Random("sdetkit-order-" + order.split(":", 1)[1]).shuffle(items)
-'''
+RECORD_ENV = "SDETKIT_FLAKE_RECORD"
+# Added to the project's own pytest command in every run. `-p no:randomly` keeps
+# pytest-randomly, installed or named in addopts, from shuffling the tests first; with it, a
+# project whose `required_plugins` lists pytest-randomly would stop every run ("Missing required
+# plugins"), so that check is off. `-rfE` and `--color=no` replace the project's report options
+# (`-rxXs`, `--color=yes`), which would leave the `FAILED <id>` lines that name a failing test
+# out of the output or colour them.
+_RUN_ARGS = ("-p", "no:randomly", "-o", "required_plugins=", "-p", ORDER_PLUGIN, "--tb=short",
+             "-rfE", "--color=no")  # fmt: skip
+# Set by whoever runs sdetkit, not by the project: sdetkit's own CI sets PYTEST_ADDOPTS="-n auto".
+_CALLERS_OWN = ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")
+# Plugins a run never loads through PYTEST_PLUGINS: they rerun a failing test until it passes,
+# or reorder or distribute the tests.
+_HIDING_PLUGINS = frozenset(
+    {
+        "pytest_rerunfailures",
+        "flaky",
+        "pytest_retry",
+        "pytest_randomly",
+        "random_order",
+        "pytest_random_order",
+        "xdist",
+    }
+)
 
 
 # Regex patterns to detect failure causes and test ids from pytest output
@@ -155,6 +176,244 @@ def _run_single_test_iteration(
         return False, duration, "", f"execution error: {err}"
 
 
+def run_environment(
+    script_env: Mapping[str, str],
+    *,
+    plugin_dir: Path,
+    seed: int,
+    order: str | None,
+    record: Path,
+) -> dict[str, str]:
+    """The environment of one flake-hunter run: the caller's, the variables the project's test
+    script exports, then flake-hunter's own, which neither replaces.
+
+    The caller's PYTEST_ADDOPTS is left out: it is not the project's. The script's stays, and the
+    order plugin leaves out what in it would hide a flaky test. PYTEST_PLUGINS never loads a
+    plugin that reruns, reorders or distributes the tests. The script's PYTHONPATH follows the
+    order plugin's folder, and each run keeps its own PYTHONHASHSEED.
+    """
+
+    env = {name: value for name, value in os.environ.items() if name not in _CALLERS_OWN}
+    env.update(script_env)
+    plugins = [name.strip() for name in env.pop("PYTEST_PLUGINS", "").split(",")]
+    kept = [name for name in plugins if name and name.split(".")[0] not in _HIDING_PLUGINS]
+    if kept:
+        env["PYTEST_PLUGINS"] = ",".join(kept)
+    path = script_env.get("PYTHONPATH", os.environ.get("PYTHONPATH", ""))
+    env["PYTHONPATH"] = os.pathsep.join([str(plugin_dir), *filter(None, [path])])
+    env["PYTHONHASHSEED"] = str(seed)
+    env[ORDER_ENV] = order or ""
+    env[RECORD_ENV] = str(record)
+    return env
+
+
+class _NotJudged(Exception):
+    """A run the hunt cannot count, for the reason given: the hunt reads not_run."""
+
+
+def _order_plugin_source() -> str:
+    return resources.files("sdetkit.flake_hunter").joinpath("order_plugin.py").read_text("utf-8")
+
+
+def _tests(count: int) -> str:
+    return f"{count} test" if count == 1 else f"{count} tests"
+
+
+def _in_collected_order(selected: Sequence[str], collected: Sequence[str]) -> bool:
+    """Every selected test in the order pytest collected it: no plugin reordered them."""
+
+    remaining = iter(collected)
+    return all(nodeid in remaining for nodeid in selected)
+
+
+class _ProjectRuns:
+    """flake-hunter's runs of the project's tests: gate fast's pytest command (the project's
+    interpreter, arguments and test-script environment) with the order plugin, run again past a
+    collection error as gate fast does, its input from /dev/null.
+
+    Each finished run is checked against the record the order plugin wrote: it ran at least one
+    test, selected the tests in their collected order or in run 1's, and ran them in the order
+    flake-hunter set. Otherwise ``run`` raises `_NotJudged`.
+    """
+
+    def __init__(
+        self,
+        project: ProjectPytest,
+        target_args: Sequence[str],
+        *,
+        root: Path,
+        plugin_dir: Path,
+        timeout: int,
+    ) -> None:
+        self.project = project
+        self.target_args = list(target_args)
+        self.root = root
+        self.plugin_dir = plugin_dir
+        self.timeout = timeout
+        self.first_selected: list[str] | None = None
+        self.records: list[JsonObject] = []
+
+    def command(self) -> list[str]:
+        return self.project.command(*_RUN_ARGS, *self.target_args)
+
+    def describe(self) -> JsonObject:
+        """How the runs ran pytest: the command, the test script's variables (names only), and
+        how many tests each run selected and deselected."""
+
+        return {
+            "command": self.command(),
+            "env_from": self.project.env_from,
+            "env": sorted(self.project.env),
+            "runs": [
+                {key: record[key] for key in ("run", "order", "selected", "deselected")}
+                for record in self.records
+                if "selected" in record
+            ],
+        }
+
+    def run(
+        self, iteration: int, order: str | None, seed: int
+    ) -> tuple[bool, float, str, str, JsonObject]:
+        record = self.plugin_dir / f"run-{iteration}.json"
+        passed, duration, out, err, rc = self._once(order, seed, record)
+        again = None if err == TIMED_OUT else self.project.past_collection_errors(f"{out}\n{err}")
+        if again is not None:
+            # A loading error stopped every test: run the rest, as gate fast does.
+            self.project = again
+            passed, duration, out, err, rc = self._once(order, seed, record)
+        entry: JsonObject = {"run": iteration, "order": order, "seed": seed, "rc": rc}
+        self.records.append(entry)
+        if err == TIMED_OUT:
+            entry["timed_out"] = True
+            return passed, duration, out, err, {}
+        written = _read_record(record)
+        facts = self._judge(entry, rc, written)
+        entry.update(facts)
+        if written is not None and (written["failed"] or written["hidden"]):
+            # Tests failed, whatever exit code a plugin or hook gave pytest (exit 0 with
+            # pytest-custom_exit_code's --suppress-tests-failed-exit-code): no pass.
+            passed = False
+        return passed, duration, out, err, facts
+
+    def _once(
+        self, order: str | None, seed: int, record: Path
+    ) -> tuple[bool, float, str, str, int | None]:
+        env = run_environment(
+            self.project.env, plugin_dir=self.plugin_dir, seed=seed, order=order, record=record
+        )
+        record.unlink(missing_ok=True)
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                self.command(),
+                cwd=self.root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, time.monotonic() - t0, "", TIMED_OUT, None
+        except OSError as err:
+            return False, time.monotonic() - t0, "", f"execution error: {err}", None
+        return (
+            proc.returncode == 0,
+            time.monotonic() - t0,
+            _decoded(proc.stdout),
+            _decoded(proc.stderr),
+            proc.returncode,
+        )
+
+    def _judge(self, entry: JsonObject, rc: int | None, record: JsonObject | None) -> JsonObject:
+        run = f"run {entry['run']} ({entry['order'] or 'as collected'})"
+        order_unknown = "the test order could not be controlled"
+        if record is None:
+            if rc == 5:
+                raise _NotJudged("no test ran: pytest collected no test")
+            if rc == 0:
+                raise _NotJudged(f"{order_unknown}: {run} passed without the order plugin")
+            # pytest stopped before it ran any test (exit 2, 3 or 4): a failed run, as before.
+            return {}
+        selected, planned = list(record["selected"]), list(record["planned"])
+        executed, deselected = list(record["executed"]), int(record["deselected"])
+        facts: JsonObject = {
+            "selected": len(selected),
+            "deselected": deselected,
+            "removed_options": list(record["removed"]),
+        }
+        if record["hidden"]:
+            # Failed, then passed when a rerun plugin ran them again: failures of this run.
+            facts["hidden_by_rerun"] = list(record["hidden"])
+        ran = record["passed"] or record["failed"] or record["hidden"]
+        if not ran and rc in (0, 5):
+            # A run that tested nothing is never a pass.
+            raise _NotJudged(
+                "no test ran: "
+                + (
+                    f"pytest selected {_tests(len(selected))} and none passed or failed"
+                    if selected
+                    else f"the pytest options deselected {_tests(deselected)} and selected none"
+                    if deselected
+                    else "pytest collected no test"
+                )
+            )
+        if self.first_selected is None:
+            self.first_selected = selected
+        elif selected != self.first_selected and not _in_collected_order(
+            selected, record["collected"]
+        ):
+            raise _NotJudged(
+                f"{order_unknown}: {run} selected the tests in another order than in run 1, "
+                "so a plugin reorders them"
+            )
+        expected = {None: selected, "reversed": selected[::-1]}.get(entry["order"], planned)
+        stopped = rc != 0 and executed == planned[: len(executed)]
+        if planned != expected or (executed != planned and not stopped):
+            raise _NotJudged(
+                f"{order_unknown}: {run} ran the tests in another order than flake-hunter set"
+            )
+        return facts
+
+
+def _decoded(output: bytes) -> str:
+    """A run's output as text: UTF-8, or else the locale's encoding, in which the project's
+    interpreter writes to a pipe on Windows (cp1252), so a test named with a non-ASCII letter
+    keeps its name. Bytes neither reads are replaced, never an error."""
+
+    try:
+        return output.decode("utf-8")
+    except UnicodeDecodeError:
+        return output.decode(locale.getpreferredencoding(False), errors="replace")
+
+
+def _read_record(path: Path) -> JsonObject | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _not_judged(reason: str, total_runs: int, runs: _ProjectRuns) -> JsonObject:
+    return {
+        "ok": True,
+        "verdict": "not_run",
+        "reason": reason,
+        "runs_planned": total_runs,
+        "runs_completed": 0,
+        "timed_out_runs": sum(1 for record in runs.records if record.get("timed_out")),
+        "passed_runs": 0,
+        "failed_runs": 0,
+        "flake_rate": 0.0,
+        "duration_stats": _compute_stats([]),
+        "flaky_tests": [],
+        "failures": [],
+        "runs": runs.records,
+        "reasons": [reason],
+    }
+
+
 def hunt_flakes(
     root: Path,
     target: str | Path | None = None,
@@ -166,8 +425,16 @@ def hunt_flakes(
     max_seconds: float | None = None,
     fail_fast: bool = False,
     extra_args: Sequence[str] = (),
+    capsule_dir: Path | None = None,
 ) -> JsonObject:
-    """Stress-test test targets over multiple iterations to detect and prove non-determinism."""
+    """Stress-test test targets over multiple iterations to detect and prove non-determinism.
+
+    Each run is the project's own pytest run, as gate fast runs it: the project's interpreter,
+    the gate's pytest arguments (``[tool.sdetkit.gate] pytest_args``, else ``-q``), the project's
+    addopts and the variables its test script exports. ``target`` and ``extra_args`` replace the
+    gate's arguments (after ``-q``). A failing run's replay capsule goes to ``capsule_dir``, by
+    default the project's folder in the user's cache, never into the project.
+    """
 
     target_args: list[str] = []
     if target:
@@ -177,22 +444,35 @@ def hunt_flakes(
         target_args.extend(extra_args)
 
     env = resolve_project_python(root)
+    # A target, or pytest arguments of the caller's own, name the tests in place of the gate's
+    # selection, as gate fast's --pytest-args does.
+    plan = (
+        StepPlan(("-q",))
+        if target_args
+        else plan_pytest(root, load_gate_config(root), None, False, force=True)
+    )
     total_runs = max(2, min(runs, 100))
     rng = random.Random(seed if seed is not None else 42)
-    plugin_dir = Path(tempfile.mkdtemp(prefix="sdetkit-flake-order-")) if shuffle else None
+    plugin_dir = Path(tempfile.mkdtemp(prefix="sdetkit-flake-order-"))
     try:
-        return _hunt(root, target, target_args, env.executable, total_runs, rng, shuffle,
-                     seed, timeout, max_seconds, fail_fast, plugin_dir)  # fmt: skip
+        (plugin_dir / f"{ORDER_PLUGIN}.py").write_text(_order_plugin_source(), encoding="utf-8")
+        project_runs = _ProjectRuns(project_pytest(root, env.executable, plan), target_args,
+                                    root=root, plugin_dir=plugin_dir, timeout=timeout)  # fmt: skip
+        try:
+            payload = _hunt(root, target, project_runs, total_runs, rng, shuffle,
+                            seed, timeout, max_seconds, fail_fast, capsule_dir)  # fmt: skip
+        except _NotJudged as stop:
+            payload = _not_judged(str(stop), total_runs, project_runs)
+        payload["pytest"] = project_runs.describe()
+        return payload
     finally:
-        if plugin_dir is not None:
-            shutil.rmtree(plugin_dir, ignore_errors=True)
+        shutil.rmtree(plugin_dir, ignore_errors=True)
 
 
 def _hunt(
     root: Path,
     target: str | Path | None,
-    target_args: list[str],
-    executable: str,
+    project_runs: _ProjectRuns,
     total_runs: int,
     rng: random.Random,
     shuffle: bool,
@@ -200,12 +480,8 @@ def _hunt(
     timeout: int,
     max_seconds: float | None,
     fail_fast: bool,
-    plugin_dir: Path | None,
+    capsule_dir: Path | None,
 ) -> JsonObject:
-    if plugin_dir is not None:
-        (plugin_dir / f"{ORDER_PLUGIN}.py").write_text(_ORDER_PLUGIN_SOURCE, encoding="utf-8")
-        target_args = ["-p", ORDER_PLUGIN, *target_args]
-
     durations: list[float] = []
     run_records: list[JsonObject] = []
     all_failing_tests: set[str] = set()
@@ -220,27 +496,15 @@ def _hunt(
             break
 
         current_seed = rng.randint(1, 1_000_000) if shuffle else (seed or 0)
-        iter_env = {"PYTHONHASHSEED": str(current_seed)}
         order: str | None = None
-        if plugin_dir is not None:
+        if shuffle:
             # Run 1 as collected (the baseline), run 2 reversed, the rest shuffled.
             if iteration == 2:
                 order = "reversed"
             elif iteration > 2:
                 order = f"shuffled:{current_seed}"
-            if order is not None:
-                iter_env[ORDER_ENV] = order
-            iter_env["PYTHONPATH"] = os.pathsep.join(
-                [str(plugin_dir), *filter(None, [os.environ.get("PYTHONPATH")])]
-            )
 
-        passed, duration, out, err = _run_single_test_iteration(
-            executable,
-            target_args,
-            cwd=root,
-            timeout=timeout,
-            env_overrides=iter_env,
-        )
+        passed, duration, out, err, facts = project_runs.run(iteration, order, current_seed)
         durations.append(duration)
 
         failed_tests = _extract_failures(out, err)
@@ -252,6 +516,8 @@ def _hunt(
             # The test order of this run (`reversed`, `shuffled:<seed>`, or None: as collected).
             "order": order,
             "failed_tests": failed_tests,
+            # How many tests it selected and deselected, and the options left out of it.
+            **facts,
         }
 
         if not passed and err == TIMED_OUT:
@@ -321,7 +587,7 @@ def _hunt(
     if timed_out_count:
         reasons.append(f"{timed_out_count} run(s) timed out after {timeout} s and were not counted")
 
-    replay_cap_rel: str | None = None
+    replay_cap: str | None = None
     replay_cmd: str | None = None
     if failed_count > 0:
         try:
@@ -335,17 +601,18 @@ def _hunt(
                 else str(target or "all")
             )
             failing_seed = int(failed_run.get("seed", 42)) if failed_run else 42
-            resolved_root = root.resolve()
+            # Outside the project: a capsule in the checkout made the next attack see a change.
             cap_p = create_replay_capsule(
-                resolved_root,
+                root.resolve(),
                 node_id=failing_node,
                 prng_seed=failing_seed,
+                capsule_dir=capsule_dir,
             )
-            replay_cap_rel = str(cap_p.relative_to(resolved_root)).replace("\\", "/")
-            replay_cmd = f"sdetkit experimental replay {replay_cap_rel}"
+            replay_cap = str(cap_p)
+            replay_cmd = replay_command(cap_p)
         except Exception as exc:
             # Fallback if capsule generation fails; record none and continue reporting flake metrics
-            replay_cap_rel = None
+            replay_cap = None
             replay_cmd = f"sdetkit hunt (capsule unavailable: {exc})"
 
     return {
@@ -365,7 +632,7 @@ def _hunt(
         ],
         "runs": run_records,
         "reasons": reasons,
-        "replay_capsule": replay_cap_rel,
+        "replay_capsule": replay_cap,
         "replay_cmd": replay_cmd,
     }
 
@@ -431,7 +698,22 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
 CAPSULE_SCHEMA_VERSION = "1.0"
 
 
-DEFAULT_CAPSULES_DIR = ".sdetkit/capsules"
+# Where capsules were written before, inside the project: `sdetkit experimental replay` still
+# reads them.
+LEGACY_CAPSULES_DIR = ".sdetkit/capsules"
+
+
+def project_capsules_dir(root: Path) -> Path:
+    """Where a project's replay capsules go by default: its folder in the user's cache
+    (`sdetkit.state_dir`), never the project, so the next check does not see a changed tree."""
+
+    return project_state_dir(root) / "capsules"
+
+
+def replay_command(capsule: Path) -> str:
+    """The command that replays ``capsule``, by its absolute path."""
+
+    return f"sdetkit experimental replay {shlex.quote(str(capsule))}"
 
 
 def create_replay_capsule(
@@ -442,10 +724,11 @@ def create_replay_capsule(
     chaos_profile: Mapping[str, Any] | None = None,
     env_overrides: Mapping[str, str] | None = None,
     capsule_id: str | None = None,
+    capsule_dir: Path | None = None,
 ) -> Path:
-    """Write a portable pure-ASCII JSON capsule for deterministic test failure reproduction."""
-    resolved_root = root.resolve()
-    capsules_dir = resolved_root / DEFAULT_CAPSULES_DIR
+    """Write a portable pure-ASCII JSON capsule for deterministic test failure reproduction,
+    to ``capsule_dir``, by default `project_capsules_dir(root)`."""
+    capsules_dir = Path(capsule_dir) if capsule_dir is not None else project_capsules_dir(root)
     capsules_dir.mkdir(parents=True, exist_ok=True)
 
     cid = capsule_id or f"cap_{uuid.uuid4().hex[:8]}"
@@ -453,8 +736,7 @@ def create_replay_capsule(
         capsule_file = capsules_dir / f"{cid}.json"
     else:
         capsule_file = capsules_dir / cid
-
-    rel_path = f"{DEFAULT_CAPSULES_DIR}/{capsule_file.name}"
+    capsule_file = capsule_file.resolve()
 
     default_env = {
         "TZ": "UTC",
@@ -469,7 +751,7 @@ def create_replay_capsule(
         "prng_seed": prng_seed,
         "chaos_profile": dict(chaos_profile or {}),
         "env_overrides": default_env,
-        "replay_cmd": f"sdetkit experimental replay {rel_path}",
+        "replay_cmd": replay_command(capsule_file),
     }
     capsule_file.write_text(
         json.dumps(capsule_data, indent=2, sort_keys=True) + "\n", encoding="utf-8"

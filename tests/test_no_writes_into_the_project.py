@@ -153,3 +153,32 @@ def test_two_checkouts_with_one_name_keep_apart(
     assert project_state_dir(first) != project_state_dir(second)
     assert project_state_dir(first) == project_state_dir(first / ".." / "app")
     assert project_state_dir(first).name.startswith("app-")
+
+
+def test_flake_hunter_on_a_failing_suite_leaves_the_checkout_as_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A failing run writes a replay capsule. It went to `.sdetkit/capsules` in the checkout, so
+    # the next `attack` saw a changed tree; it goes to the project's folder in the cache.
+    root = _project(tmp_path / "project")
+    (root / "tests" / "test_calc.py").write_text(
+        "from calc import add\n\n\ndef test_add() -> None:\n    assert add(2, 3) == 6\n",
+        encoding="utf-8",
+    )
+    _git(root, "commit", "-qam", "break it")
+    env = {**clean_env(), "SDETKIT_CACHE_DIR": str(tmp_path / "cache")}
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "sdetkit", "flake-hunter", "--runs", "2", "--format", "json"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+    assert proc.returncode == 1, proc.stdout[-2000:] + proc.stderr[-2000:]
+    assert _left_behind(root) == [], proc.stdout[-2000:] + proc.stderr[-2000:]
+    [capsule] = (project_state_dir(root) / "capsules").glob("cap_*.json")
+    assert json.loads(proc.stdout)["replay_capsule"] == str(capsule)

@@ -194,10 +194,11 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     if python is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
     out = ctx.evidence_dir / "flake-hunter.json"
+    # A failing run's replay capsule stays with the lane's evidence, out of the project.
     command = [python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root),
                "--runs", str(RUNS), "--timeout", str(RUN_TIMEOUT),
                "--max-seconds", str(MAX_SECONDS), "--format", "json",
-               "--out", str(out)]  # fmt: skip
+               "--out", str(out), "--capsule-dir", str(ctx.evidence_dir / "capsules")]  # fmt: skip
     tool_run = lanes.run_tool(
         command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="flake-hunter",
         interpreter=python,
@@ -214,6 +215,10 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             f"flake-hunter wrote no report (exit code {tool_run['rc']}); see its output.",
             runs=[tool_run],
         )
+    if isinstance(report.get("pytest"), Mapping):
+        # How the runs ran the project's tests: the command, the test script's variables and
+        # how many tests each run selected and deselected.
+        tool_run["pytest"] = dict(report["pytest"])
     verdict = str(report.get("verdict"))
     if verdict == "flaky":
         status, findings = lanes.LANE_REVIEW, _findings(ctx.root, report)
