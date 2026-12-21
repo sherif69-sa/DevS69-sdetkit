@@ -780,6 +780,239 @@ def test_a_suite_that_could_not_run_says_why_and_how_to_set_it_up(
     assert (problem.reason, problem.next_command) == (reason, next_command)
 
 
+# A crate whose CI sets `RUSTFLAGS: -Dwarnings`: its suite runs with the CI's flags.
+RUST_DENYING = Suite(
+    "rust",
+    ".",
+    ("cargo test",),
+    env=(("RUSTFLAGS", "-Dwarnings"),),
+    env_from=".github/workflows/ci.yml",
+)
+# cargo 1.75 when the CI's RUSTFLAGS names a lint this rustc does not know (with -Dwarnings).
+CARGO_UNKNOWN_LINT = """error[E0602]: unknown lint: `no_such_lint`
+  |
+  = note: requested on the command line with `-D no_such_lint`
+  = note: `-D unknown-lints` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unknown_lints)]`
+
+For more information about this error, try `rustc --explain E0602`.
+error: could not compile `probe` (lib) due to previous error
+error: could not compile `probe` (lib test) due to previous error
+"""
+# cargo 1.75 on code that only a nightly toolchain builds (a bench using the `test` crate).
+CARGO_NIGHTLY_ONLY = """error[E0554]: `#![feature]` may not be used on the stable release channel
+ --> benches/b.rs:1:12
+  |
+1 | #![feature(test)]
+  |            ^^^^
+
+For more information about this error, try `rustc --explain E0554`.
+error: could not compile `probe` (bench "b") due to previous error
+"""
+# cargo 1.75 with the CI's -Dwarnings: a warning in the code, which the flag makes an error.
+CARGO_DENIED_WARNING = """error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `-D unused-variables` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+error: could not compile `probe` (lib) due to previous error
+"""
+# Without -Dwarnings an unknown lint is only a warning: a test that fails still fails the suite.
+CARGO_UNKNOWN_LINT_WARNED = (
+    "warning[E0602]: unknown lint: `no_such_lint`\n  |\n"
+    "  = note: requested on the command line with `-D no_such_lint`\n"
+    "  = note: `#[warn(unknown_lints)]` on by default\n\n" + CARGO_OUTPUT
+)
+
+
+@pytest.mark.parametrize(
+    ("suite", "output", "reason", "next_command"),
+    [
+        (
+            RUST_DENYING,
+            CARGO_UNKNOWN_LINT,
+            "this Rust toolchain refuses the CI's flag `-D no_such_lint` "
+            "(unknown lint: `no_such_lint`)",
+            "rustup update && python -m sdetkit doctor",
+        ),
+        (
+            Suite("rust", ".", ("cargo test",), toolchains=("nightly",)),
+            CARGO_NIGHTLY_ONLY,
+            "it needs a nightly Rust toolchain: error[E0554]: `#![feature]` may not be used on "
+            "the stable release channel",
+            "rustup toolchain install nightly && RUSTUP_TOOLCHAIN=nightly python -m sdetkit doctor",
+        ),
+        (
+            Suite("rust", ".", ("cargo test",), toolchains=("1.31.0", "nightly")),
+            CARGO_UNKNOWN_LINT,
+            "this Rust toolchain refuses the CI's flag `-D no_such_lint` "
+            "(unknown lint: `no_such_lint`)",
+            "rustup toolchain install 1.31.0 && RUSTUP_TOOLCHAIN=1.31.0 python -m sdetkit doctor",
+        ),
+    ],
+    ids=["unknown-lint", "nightly-only-code", "ci-toolchain-named"],
+)
+def test_what_this_rust_toolchain_refuses_is_not_run_never_a_failure_of_the_code(
+    tmp_path: Path, suite: Suite, output: str, reason: str, next_command: str
+) -> None:
+    problem = suite_environment_problem(output, suite, 101, tmp_path)
+
+    assert problem is not None
+    assert (problem.reason, problem.next_command) == (reason, next_command)
+
+
+@pytest.mark.parametrize(
+    "output", [CARGO_DENIED_WARNING, CARGO_UNKNOWN_LINT_WARNED], ids=["denied", "only-warned"]
+)
+def test_a_warning_the_ci_denies_is_the_code_s_problem_not_the_toolchain_s(
+    tmp_path: Path, output: str
+) -> None:
+    assert suite_environment_problem(output, RUST_DENYING, 101, tmp_path) is None
+
+
+# rustc 1.75 when the CI's RUSTFLAGS deny one lint by name (`-D unused_variables`) and the code
+# breaks it: rustc names the flag under the error, as it does under a lint name it refuses.
+CARGO_NAMED_LINT_BROKEN = """error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: requested on the command line with `-D unused-variables`
+
+error: could not compile `probe` (lib) due to previous error
+"""
+# cargo 1.75 with `RUSTFLAGS=-Dwarnings -D no_such_lint`: the flag this rustc refuses, and beside
+# it a warning in the code that fails on any toolchain.
+CARGO_REFUSED_AND_DENIED = """   Compiling probe v0.1.0 (/work/probe)
+error[E0602]: unknown lint: `no_such_lint`
+  |
+  = note: requested on the command line with `-D no_such_lint`
+  = note: `-D unknown-lints` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unknown_lints)]`
+
+error: unused variable: `unused`
+ --> src/lib.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `-D unused-variables` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+For more information about this error, try `rustc --explain E0602`.
+error: could not compile `probe` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `probe` (lib test) due to 2 previous errors
+"""
+# cargo 1.75: a test of a command-line tool ran and failed, and printed the tool's own error,
+# in the words cargo uses for an argument it does not take.
+CARGO_CLI_TEST_FAILED = """    Finished test [unoptimized + debuginfo] target(s) in 0.43s
+     Running unittests src/lib.rs (target/debug/deps/probe-015e71e9df1b4c12)
+
+running 1 test
+test tests::adds ... FAILED
+
+failures:
+
+---- tests::adds stdout ----
+error: unexpected argument '--colour' found
+thread 'tests::adds' panicked at src/lib.rs:13:9:
+the CLI refused --colour
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::adds
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`
+"""
+
+# cargo 1.75: a compile-fail test ran and failed, and printed the compiler output it checks, in
+# the words rustc uses for a lint name it refuses.
+CARGO_UI_TEST_FAILED = """running 1 test
+test ui ... FAILED
+
+failures:
+
+---- ui stdout ----
+error[E0602]: unknown lint: `no_such_lint`
+  |
+  = note: requested on the command line with `-D no_such_lint`
+
+thread 'ui' panicked at tests/ui.rs:9:5:
+the compiler's output changed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--test ui`
+"""
+
+
+@pytest.mark.parametrize(
+    ("suite", "output"),
+    [
+        (
+            Suite("rust", ".", ("cargo test",), env=(("RUSTFLAGS", "-D unused_variables"),)),
+            CARGO_NAMED_LINT_BROKEN,
+        ),
+        (RUST_DENYING, CARGO_REFUSED_AND_DENIED),
+        (RUST, CARGO_CLI_TEST_FAILED),
+        (RUST_DENYING, CARGO_UI_TEST_FAILED),
+        (Suite("rust", ".", ("cargo test",), toolchains=("stable",)), CARGO_NIGHTLY_ONLY),
+        (RUST, CARGO_NIGHTLY_ONLY),
+    ],
+    ids=[
+        "a-lint-the-flag-names",
+        "an-error-beside-a-refused-flag",
+        "a-test-that-printed-cargo-s-words",
+        "a-test-that-printed-rustc-s-words",
+        "nightly-code-on-a-stable-ci",
+        "nightly-code-on-the-ci-s-default",
+    ],
+)
+def test_a_failure_of_the_code_is_never_read_as_the_toolchain_refusing(
+    tmp_path: Path, suite: Suite, output: str
+) -> None:
+    assert suite_environment_problem(output, suite, 101, tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("rust-toolchain.toml", '[toolchain]\nchannel = "nightly-2026-11-30"\n'),
+        ("rust-toolchain", "nightly\n"),
+    ],
+)
+def test_code_only_a_nightly_toolchain_builds_is_not_run_where_the_project_pins_nightly(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    problem = suite_environment_problem(CARGO_NIGHTLY_ONLY, RUST, 101, tmp_path)
+
+    assert problem is not None
+    assert problem.reason.startswith("it needs a nightly Rust toolchain")
+
+
+def test_the_verify_command_carries_the_flags_the_ci_runs_the_suite_with(tmp_path: Path) -> None:
+    [finding] = _read(CARGO_DENIED_WARNING, RUST_DENYING, tmp_path, exit_code=101).findings
+
+    assert (finding.code, finding.location_text()) == ("", "src/lib.rs:2:9")
+    assert finding.verify == ("env", "RUSTFLAGS=-Dwarnings", "cargo", "test", "--no-run")
+
+
 MAVEN = Suite("java", ".", ("mvn test",))
 GRADLE = Suite("java", ".", ("./gradlew test",))
 MAVEN_OFFLINE = (
@@ -1166,3 +1399,86 @@ def test_doctor_finds_a_failing_cargo_test_and_its_verify_command_proves_the_fix
     rc, out, _ = run_doctor(root, "--format", "json")
     assert rc == 0
     assert json.loads(out)["verdict"]["decision"] == "SHIP"
+
+
+# A crate whose CI makes warnings errors for the whole workflow, as dtolnay/semver's does.
+DENYING_CI = (
+    "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  test:\n"
+    "    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n"
+)
+
+
+def _denying_crate(root: Path, lib: str) -> Path:
+    return _write(
+        root,
+        {
+            "Cargo.toml": '[package]\nname = "shop"\nversion = "0.1.0"\nedition = "2021"\n',
+            "src/lib.rs": lib,
+            ".github/workflows/ci.yml": DENYING_CI,
+        },
+    )
+
+
+def test_doctor_runs_a_rust_suite_with_the_flags_its_ci_runs_it_with(
+    tmp_path: Path, run_doctor: RunDoctor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _denying_crate(tmp_path / "shop", "pub fn f() {}\n")
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+    real = doctor_tools._run
+
+    def fake_run(
+        cmd: list[str], where: Path, timeout: int | None, extra_env: dict[str, str] | None = None
+    ) -> doctor_tools._Result:
+        if Path(cmd[0]).stem == "cargo":
+            calls.append(([Path(cmd[0]).stem, *cmd[1:]], extra_env))
+            return doctor_tools._Result(101, "", CARGO_UNKNOWN_LINT, 5)
+        return real(cmd, where, timeout)
+
+    monkeypatch.setattr(doctor_tools, "_run", fake_run)
+    monkeypatch.setattr(
+        "sdetkit.gates.gate_config.shutil.which",
+        lambda name, *args, **kwargs: f"/usr/bin/{name}" if name == "cargo" else None,
+    )
+
+    rc, out, _ = run_doctor(root, "--format", "json")
+
+    payload = json.loads(out)
+    assert calls == [(["cargo", "test"], {"RUSTFLAGS": "-Dwarnings"})]
+    [run] = [run for run in payload["tool_runs"] if run["tool"] == "tests:rust"]
+    assert (run["status"], run["reason"]) == (
+        "not_run",
+        "this Rust toolchain refuses the CI's flag `-D no_such_lint` (unknown lint: `no_such_lint`)",
+    )
+    assert payload["findings"] == []
+    assert (rc, payload["verdict"]["decision"]) == (2, "NOT_RUN")
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="needs cargo")
+def test_doctor_reads_a_warning_the_ci_denies_and_its_verify_command_proves_the_fix(
+    tmp_path: Path, run_doctor: RunDoctor
+) -> None:
+    root = _denying_crate(
+        tmp_path / "shop",
+        "pub fn add(a: i64, b: i64) -> i64 {\n    let unused = 1;\n    a + b\n}\n",
+    )
+
+    rc, out, _ = run_doctor(root, "--format", "json")
+
+    payload = json.loads(out)
+    assert rc == 2
+    [run] = [run for run in payload["tool_runs"] if run["tool"] == "tests:rust"]
+    assert (run["env"], run["env_from"]) == (
+        {"RUSTFLAGS": "-Dwarnings"},
+        ".github/workflows/ci.yml",
+    )
+    [finding] = payload["findings"]
+    assert (finding["location"]["file"], finding["location"]["line"]) == ("src/lib.rs", 2)
+    assert finding["verify"] == ["env", "RUSTFLAGS=-Dwarnings", "cargo", "test", "--no-run"]
+    assert _exit_code(finding["verify"], root) != 0
+
+    lib = root / "src" / "lib.rs"
+    lib.write_text(lib.read_text(encoding="utf-8").replace("    let unused = 1;\n", ""), "utf-8")
+
+    assert _exit_code(finding["verify"], root) == 0
+    rc, out, _ = run_doctor(root, "--format", "json")
+    assert (rc, json.loads(out)["verdict"]["decision"]) == (0, "SHIP")
