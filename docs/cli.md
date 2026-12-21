@@ -142,9 +142,9 @@ and `python -m sdetkit experimental --help` lists them. The main help leaves the
 include `release`, `kits`, `intelligence`, `integration`, `forensics`, `review`, `evidence`,
 `report`, `mission-control`, `cockpit`, `radar`, `ship`, `boost`, `advise` and `release-room`,
 and their copies under commands that stay, such as `verify ship` and `diagnose advise`.
-Since plan item 1.11 the main help lists only `gate`, `doctor`, `verify change`, `investigate`,
-`flake-hunter`, `security`, `mcp` and `experimental`: `repo`, `init`, `diagnose`, `auto-fix`,
-`chaos`, `quarantine`, `replay`, `polyglot`, `patch`, `policy` and the other commands are
+Since plan item 1.11 the main help lists only `attack`, `gate`, `doctor`, `verify change`,
+`investigate`, `flake-hunter`, `security`, `mcp` and `experimental`: `repo`, `init`, `diagnose`,
+`auto-fix`, `chaos`, `quarantine`, `replay`, `polyglot`, `patch`, `policy` and the other commands are
 experimental too, and so are `verify`'s subcommands other than `change`.
 
 Each still runs under its old name, so scripts and workflows keep working, but every run
@@ -154,17 +154,22 @@ points to, runs without that line.
 
 ## Command reference
 
-`python -m sdetkit --help` lists every command that is not experimental. Run `python -m sdetkit <command> --help` for its options.
+`python -m sdetkit --help` lists every command that is not experimental. Run `python -m sdetkit <command> --help` for its options. [Exit codes](exit-codes.md) lists what each stable command exits with, and [Verdict, lane and finding records](verdict-contract.md) the JSON they write.
+
+!!! note "New in 2.1.0"
+    `attack`, `flake-hunter` and `experimental` are on `main` and not in a release yet: PyPI
+    serves 2.0.0, which does not have them. To try them, install from the repository:
+    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
 
 ### Release confidence
 
 | Command | What it does |
 | --- | --- |
-| `attack` | Run every check that applies (`--lane` to pick) and write one verdict: SHIP, REVIEW, NOT_RUN or NO_SHIP. `--profile release` reads SHIP only when every lane a release needs ran. `--skip-lane` leaves a lane out, such as `test_strength` on a slow suite |
-| `gate` | Run the fast or release quality gate (SHIP, REVIEW, NOT_RUN or NO_SHIP) |
-| `doctor` | Check repository and release readiness |
+| `attack` | Run every check that applies (`--lane` to pick) and write one verdict: SHIP, REVIEW, NOT_RUN or NO_SHIP. `--profile release` reads SHIP only when every lane a release needs ran. `--skip-lane` leaves a lane out, such as `test_strength` on a slow suite. See [sdetkit attack](attack.md) and its [lanes](lanes.md) |
+| `gate` | Run the fast or release quality gate (SHIP, REVIEW, NOT_RUN or NO_SHIP). See [What `gate fast` runs](#what-gate-fast-runs-in-your-repository) and [Configuration](configuration.md) |
+| `doctor` | Check repository and release readiness. See [Doctor checks](doctor.md) |
 | `release` | Release kit: release gate|doctor|security|evidence|repo |
-| `security` | Scan for secrets and risky code, with a baseline |
+| `security` | Scan for secrets and risky code, with a baseline. See [Security gate](security-gate.md) |
 | `evidence` | Pack, validate and compare release evidence |
 | `report` | Ingest, diff and build run report artifacts |
 
@@ -173,9 +178,9 @@ points to, runs without that line.
 | Command | What it does |
 | --- | --- |
 | `diagnose` | Diagnosis engine: check intelligence, failure vectors, remediation plans |
-| `verify` | Fix-safety checks: protected verifier, patch scoring, benchmarks, merge |
-| `mcp` | Serve verify_change and gate_fast to coding agents over MCP (stdio) |
-| `investigate` | Diagnose a failure and print the next action |
+| `verify` | `verify change` runs the tests on a change and checks that none were weakened; the other subcommands are experimental, or old names of other commands (`verify flake` is `flake-hunter`). See [Verify a change](verify-change.md) |
+| `mcp` | Serve SDETKit's commands as tools to coding agents over MCP stdio, `verify_change`, `gate_fast` and `doctor` among them. See [Coding agents (MCP)](mcp.md) |
+| `investigate` | Diagnose a failure and print the next action. See [Investigation operator guide](investigation-operator-guide.md) |
 | `investigate failure` | Diagnose a saved CI job log (`triage-ci` is its old name) |
 | `mission-control` | Build a release-confidence evidence bundle |
 | `adoption-surface` | Map a repository's languages, CI and proof commands (read-only) |
@@ -192,6 +197,7 @@ points to, runs without that line.
 
 | Command | What it does |
 | --- | --- |
+| `flake-hunter` | Run a pytest suite several times, in different orders, and say whether a test is flaky. See [flake-hunter](flake-hunter.md) |
 | `apiget` | HTTP GET JSON with retries, pagination and cassette record/replay |
 | `cassette-get` | Record or replay a single HTTP GET cassette |
 | `kv` | Parse key=value input into JSON |
@@ -205,6 +211,7 @@ points to, runs without that line.
 
 | Command | What it does |
 | --- | --- |
+| `experimental` | Run a command not yet proven against planted defects; it prints a notice on stderr first. See [Experimental commands](#experimental-commands) and [Command surface inventory](command-surface.md) |
 | `readiness` | Score repository release readiness |
 | `release-room` | Build a release-room operator plan |
 | `adaptive` | Local adaptive memory: init, ingest, history, explain |
