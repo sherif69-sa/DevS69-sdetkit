@@ -92,19 +92,98 @@ def test_security_fix_dry_run_previews_and_applies_requests_timeout(tmp_path: Pa
     assert "timeout=10" in target.read_text(encoding="utf-8")
 
 
-def test_security_fix_dry_run_previews_and_applies_shell_false(tmp_path: Path, capsys) -> None:
+def test_security_fix_runs_a_list_command_without_the_shell(tmp_path: Path, capsys) -> None:
     target = tmp_path / "cmd.py"
     target.write_text(
-        "import subprocess\nsubprocess.run('echo hi', shell=True)\n", encoding="utf-8"
+        "import subprocess\nsubprocess.run(['git', 'status'], shell=True)\n", encoding="utf-8"
     )
 
     assert _run(["fix", "--root", str(tmp_path)]) == 0
     dry_out = capsys.readouterr().out
-    assert "+subprocess.run('echo hi', shell=False)" in dry_out
+    assert "+subprocess.run(['git', 'status'], shell=False)" in dry_out
     assert "shell=False" not in target.read_text(encoding="utf-8")
 
     assert _run(["fix", "--root", str(tmp_path), "--apply"]) == 0
-    assert "shell=False" in target.read_text(encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == (
+        "import subprocess\nsubprocess.run(['git', 'status'], shell=False)\n"
+    )
+
+
+def test_security_fix_leaves_a_string_command_to_a_person(tmp_path: Path, capsys) -> None:
+    # Without a shell, 'echo hi' is the name of a program, which does not exist: the call
+    # would raise FileNotFoundError. The shell splits that string; only a person can rewrite it.
+    source = "import subprocess\nsubprocess.run('echo hi', shell=True)\n"
+    target = tmp_path / "cmd.py"
+    target.write_text(source, encoding="utf-8")
+
+    assert _run(["fix", "--root", str(tmp_path)]) == 0
+    dry_out = capsys.readouterr().out
+    assert "+subprocess.run('echo hi', shell=False)" not in dry_out
+    assert "needs a person" in dry_out
+    assert "cmd.py:2" in dry_out
+
+    assert _run(["fix", "--root", str(tmp_path), "--apply"]) == 0
+    apply_out = capsys.readouterr().out
+    assert target.read_text(encoding="utf-8") == source
+    assert "files changed: 0" in apply_out
+    assert "cmd.py:2" in apply_out
+
+
+def test_security_fix_reads_a_subprocess_call_that_a_method_call_follows(
+    tmp_path: Path, capsys
+) -> None:
+    source = "import subprocess\nout = subprocess.check_output('ls -l', shell=True).decode()\n"
+    target = tmp_path / "cmd.py"
+    target.write_text(source, encoding="utf-8")
+
+    assert _run(["fix", "--root", str(tmp_path)]) == 0
+    dry_out = capsys.readouterr().out
+    assert "needs a person" in dry_out
+    assert "cmd.py:2" in dry_out
+
+    assert _run(["fix", "--root", str(tmp_path), "--apply"]) == 0
+    assert "files changed: 0" in capsys.readouterr().out
+    assert target.read_text(encoding="utf-8") == source
+
+
+def test_security_fix_leaves_an_allowlisted_call_alone(tmp_path: Path, capsys) -> None:
+    # A call kept on the shell on purpose (npm is npm.cmd on Windows, which only the shell finds).
+    source = "import subprocess\nsubprocess.run(['npm', 'test'], shell=True)\n"
+    target = tmp_path / "build_ui.py"
+    target.write_text(source, encoding="utf-8")
+    allowlist = tmp_path / "allowlist.json"
+    allowlist.write_text(
+        json.dumps({"entries": [{"rule_id": "SEC_SUBPROCESS_SHELL_TRUE", "path": "build_ui.py"}]}),
+        encoding="utf-8",
+    )
+
+    assert _run(["fix", "--root", str(tmp_path), "--allowlist", str(allowlist), "--apply"]) == 0
+    assert target.read_text(encoding="utf-8") == source
+    assert "build_ui.py" not in capsys.readouterr().out
+
+
+def test_security_fix_leaves_installed_packages_alone(tmp_path: Path, capsys) -> None:
+    # A virtual environment in the project (`venv/`, `.tox/py312/`) holds other people's code:
+    # `security fix` rewrites the project's own files, never an installed package.
+    unsafe = "import yaml\n\n\ndef load(text):\n    return yaml.load(text)\n"
+    installed = [
+        tmp_path / "venv" / "lib" / "python3.12" / "site-packages" / "thirdparty" / "mod.py",
+        tmp_path / ".tox" / "py312" / "Lib" / "site-packages" / "other" / "mod.py",
+        tmp_path / "env" / "bin" / "tool.py",
+    ]
+    (tmp_path / "env").mkdir()
+    (tmp_path / "env" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    for path in installed:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(unsafe, encoding="utf-8")
+    own = tmp_path / "app.py"
+    own.write_text(unsafe, encoding="utf-8")
+
+    assert _run(["fix", "--root", str(tmp_path), "--apply"]) == 0
+    assert "files changed: 1" in capsys.readouterr().out
+    assert "yaml.safe_load(text)" in own.read_text(encoding="utf-8")
+    for path in installed:
+        assert path.read_text(encoding="utf-8") == unsafe, path
 
 
 def test_scan_online_mode_without_cmd_falls_back(tmp_path: Path, capsys) -> None:
