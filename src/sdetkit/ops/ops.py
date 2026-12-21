@@ -143,13 +143,14 @@ def _action_security_scan(inputs: dict[str, Any]) -> dict[str, Any]:
     findings = scan_repo(root)
     return {
         "findings": [dataclasses.asdict(item) for item in findings],
-        "counts": {"total": len(findings)},
+        # A finding the scan lists and does not count (a test fixture) is in `total` only.
+        "counts": {"total": len(findings), "counted": sum(1 for item in findings if item.counted)},
     }
 
 
 def _action_security_check(inputs: dict[str, Any]) -> dict[str, Any]:
     payload = _action_security_scan(inputs)
-    payload["ok"] = payload["counts"]["total"] == 0
+    payload["ok"] = payload["counts"]["counted"] == 0
     return payload
 
 
