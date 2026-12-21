@@ -593,13 +593,20 @@ def test_a_tool_the_project_uses_that_cannot_run_fails_doctor_as_gate_fast_does(
     [ruff] = [run for run in payload["tool_runs"] if run["tool"] == "ruff"]
     card = payload["next_action"]
     assert (card["decision"], card["classification"]) == ("NOT_RUN", "environment")
-    # No .venv in the shop: SDETKit's own interpreter ran ruff, and the card says so.
+    # No .venv in the shop: SDETKit's own interpreter ran ruff, and the card says so. Nothing
+    # in the shop declares ruff, so the command creates the environment and installs ruff in
+    # it: the shop's own setup alone (`pip install -e .`) has no ruff and came back here.
+    install = (
+        "python -m venv .venv && .venv/bin/python -m pip install -e . && "
+        ".venv/bin/python -m pip install ruff"
+    )
     assert card["first_failure"] == (
         f"ruff did not run: ruff is not installed in SDETKit's own interpreter ({sys.executable}),"
         " which ran it because no environment of the project's own was found; create the "
-        "project's environment and install ruff in it"
+        f"project's environment and install ruff in it: {install}"
     )
-    assert card["next_command"] == ruff["next_command"] != ""
+    assert ruff["next_command"] == f"{install} && python -m sdetkit doctor"
+    assert card["next_command"] == ruff["next_command"]
 
 
 @needs_tools
@@ -625,6 +632,79 @@ def test_problems_below_the_threshold_do_not_hide_a_tool_that_could_not_run(
     assert verdict["next_action"] == mypy["next_command"]
     card = payload["next_action"]
     assert (card["decision"], card["next_command"]) == ("NOT_RUN", mypy["next_command"])
+
+
+def test_one_command_sets_up_every_tool_that_could_not_run() -> None:
+    """python-attrs/attrs: mypy is not installed and the tagless clone made pytest NOT_RUN. The
+    verdict kept the first tool's command, which dropped the tag fetch the second one needed."""
+    from sdetkit.doctor_tool_report import build_doctor_verdict, next_action_card
+
+    rerun = "python -m sdetkit doctor"
+    report = doctor_tools.ToolReport(
+        runs=[
+            doctor_tools.ToolRun(
+                "mypy",
+                doctor_tools.NOT_RUN,
+                reason="mypy is not installed",
+                next_command=f"uv sync --group mypy && {rerun}",
+            ),
+            doctor_tools.ToolRun(
+                "pytest",
+                doctor_tools.NOT_RUN,
+                reason="the clone has no tags",
+                next_command=f"git fetch --tags --unshallow && uv sync --reinstall-package attrs && {rerun}",
+            ),
+        ]
+    )
+    data: dict[str, object] = {}
+
+    data["verdict"] = verdict = build_doctor_verdict(data, report, "high")
+
+    merged = (
+        f"git fetch --tags --unshallow && uv sync --group mypy --reinstall-package attrs && {rerun}"
+    )
+    assert (verdict["decision"], verdict["next_action"]) == ("NOT_RUN", merged)
+    card = next_action_card(data, report)
+    assert card is not None and card["next_command"] == merged
+
+
+def test_a_tagless_uv_clone_fetches_the_tags_then_rebuilds_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.gates import project_env
+    from sdetkit.gates.gate_config import GateConfig
+
+    root = tmp_path / "attrs"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "test_version.py").write_text("def test_v():\n    pass\n")
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "attrs"\ndynamic = ["version"]\n\n[tool.hatch.version]\nsource = "vcs"\n'
+    )
+    (root / "uv.lock").write_text("version = 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    env = project_env.ProjectPython(
+        str(root / ".venv/bin/python"), ".venv", frozenset(project_env.TOOLS)
+    )
+    monkeypatch.setattr(project_env, "installed_version", lambda executable, name: "0.1.dev1")
+    failure = (
+        "E   ValueError: invalid literal for int() with base 10: 'dev1'\n"
+        "FAILED tests/test_version.py::test_v - ValueError: invalid literal\n"
+    )
+    monkeypatch.setattr(
+        doctor_tools,
+        "_run",
+        lambda cmd, root, timeout, extra_env=None: doctor_tools._Result(1, failure, "", 1),
+    )
+    runner = doctor_tools._Runner(root, timeout=None, progress=None)
+
+    runner.pytest(env, GateConfig(), "uv sync && python -m sdetkit doctor", quick=False)
+
+    [run] = runner.report.runs
+    assert run.status == doctor_tools.NOT_RUN
+    # uv does not rebuild the project when only the tags change: --reinstall-package does.
+    assert run.next_command == (
+        "git fetch --tags && uv sync --reinstall-package attrs && python -m sdetkit doctor"
+    )
 
 
 def test_a_project_whose_tools_could_not_run_is_not_said_to_have_none(

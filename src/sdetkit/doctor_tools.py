@@ -43,12 +43,15 @@ from .gates.project_env import (
     ProjectPython,
     checkout_problem,
     missing_tool_problem,
+    missing_tool_setup,
     mypy_command,
     mypy_environment_problem,
     pytest_environment_problem,
+    reinstall_project_command,
     resolve_project_python,
     setup_command,
     tagless_clone_problem,
+    uninstalled_tool_problem,
 )
 from .repo_model import RepoModel, build_repo_model
 from .suite_readers import read_suite_output, suite_environment_problem, suite_setup_problem
@@ -61,6 +64,8 @@ NO_TOOLS_ENV = "SDETKIT_DOCTOR_NO_TOOLS"
 PASSED = "passed"
 FAILED = "failed"
 NOT_RUN = "not_run"
+# What each setup command ends with: doctor again, once the tool can run.
+RERUN = "python -m sdetkit doctor"
 
 _MYPY_TEXT_FLAGS = (
     "--show-column-numbers",
@@ -270,17 +275,24 @@ def _unrunnable(
     result: _Result,
     setup: str,
     timeout: int | None,
+    root: Path,
 ) -> ToolRun | None:
-    """The run that says why the tool did not check anything, or None when it did."""
+    """The run that says why the tool did not check anything, or None when it did.
+
+    A tool that is not installed names the command that installs it where the project gets it
+    from (`missing_tool_setup`): the project's own setup does not always install it.
+    """
 
     if result.timed_out:
         return _not_run(tool, f"stopped after {timeout} seconds (--timeout)", shown)
     if result.error:
         return _not_run(tool, f"could not start: {result.error}", shown, setup)
-    problem = missing_tool_problem(result.output, tool.split()[0], executable, env)
-    if problem:
-        return _not_run(tool, problem, shown, setup)
-    return None
+    name = tool.split()[0]
+    if missing_tool_problem(result.output, name, executable, env) is None:
+        return None
+    install = missing_tool_setup(root, name, env)
+    problem = missing_tool_problem(result.output, name, executable, env, install)
+    return _not_run(tool, str(problem), shown, f"{install} && {RERUN}")
 
 
 def _fixture_keys_summary(counted: int, fixtures: Sequence[str]) -> str:
@@ -380,7 +392,7 @@ class _Runner:
         shown = _display(cmd, self.root)
         self.start("ruff")
         result = self.run_command(cmd)
-        unrunnable = _unrunnable("ruff", cmd[0], env, shown, result, setup, self.timeout)
+        unrunnable = _unrunnable("ruff", cmd[0], env, shown, result, setup, self.timeout, self.root)
         if unrunnable:
             self.add(unrunnable)
             return
@@ -420,7 +432,9 @@ class _Runner:
             cmd = [*ruff, "format", "--check", *plan.args]
             result = self.run_command(cmd)
         shown = _display(cmd, self.root)
-        unrunnable = _unrunnable("ruff format", cmd[0], env, shown, result, setup, self.timeout)
+        unrunnable = _unrunnable(
+            "ruff format", cmd[0], env, shown, result, setup, self.timeout, self.root
+        )
         if unrunnable:
             self.add(unrunnable)
             return
@@ -463,7 +477,9 @@ class _Runner:
             commands.append(shown)
             total_ms += result.duration_ms
             last = result
-            unrunnable = _unrunnable("mypy", cmd[0], env, shown, result, setup, self.timeout)
+            unrunnable = _unrunnable(
+                "mypy", cmd[0], env, shown, result, setup, self.timeout, self.root
+            )
             if unrunnable is None and env.is_sdetkit:
                 problem = mypy_environment_problem(result.output, self.root)
                 if problem:
@@ -498,12 +514,13 @@ class _Runner:
             return
         python = [env.executable]
         if "pytest" not in env.tools and not env.is_sdetkit:
+            install = missing_tool_setup(self.root, "pytest", env)
             self.add(
                 _not_run(
                     "pytest",
-                    f"pytest is not installed in the project environment ({env.executable})",
+                    uninstalled_tool_problem("pytest", env, install),
                     _display([*python, "-m", "pytest", *plan.args], self.root),
-                    setup,
+                    f"{install} && {RERUN}",
                 )
             )
             return
@@ -533,7 +550,7 @@ class _Runner:
                 result = self.run_command(command(args), test_env)
             shown = _display([*python, "-m", "pytest", *args], self.root)
             unrunnable = _unrunnable(
-                "pytest", env.executable, env, shown, result, setup, self.timeout
+                "pytest", env.executable, env, shown, result, setup, self.timeout, self.root
             )
             if unrunnable:
                 self.add(unrunnable)
@@ -557,8 +574,10 @@ class _Runner:
             problem = self._pytest_environment(result, env, found)
             tagless = None if problem else tagless_clone_problem(result.output, self.root, env)
             if tagless:
-                # The tests failed on the version a clone without tags gave the project.
-                problem, setup = tagless[0], f"{tagless[1]} && {setup}"
+                # The tests failed on the version a clone without tags gave the project: fetch
+                # the tags, then build the project again so its version is computed from them.
+                problem = tagless[0]
+                setup = f"{tagless[1]} && {reinstall_project_command(self.root)} && {RERUN}"
             if problem:
                 unchecked = _not_run("pytest", problem, shown, setup)
                 unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
@@ -695,7 +714,7 @@ def run_tools(
         for tool in tools:
             runner.add(_not_run(tool, str(exc)))
     else:
-        setup = f"{setup_command(root)} && python -m sdetkit doctor"
+        setup = f"{setup_command(root)} && {RERUN}"
         runner.ruff(env, config, setup)
         runner.ruff_format(env, config, setup)
         runner.mypy(env, config, setup)

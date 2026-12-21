@@ -102,6 +102,165 @@ def test_gate_fast_that_writes_no_report_reads_not_run(
     assert lane.validate_lane(record, project_root=root) == []
 
 
+# What `gate fast` reports when ruff fails and mypy could not run (it is not installed).
+MYPY_SETUP = "uv sync --group mypy && python -m sdetkit gate fast"
+MYPY_PROBLEM = (
+    "mypy is not installed in the project's environment (/r/.venv/bin/python), which ran it; "
+    "install mypy in the project's environment: uv sync --group mypy"
+)
+_MYPY_NOT_RUN = {
+    "id": "mypy",
+    "ok": False,
+    "rc": None,
+    "cmd": ["python", "-m", "mypy", "src"],
+    "stdout": "",
+    "stderr": MYPY_PROBLEM,
+    "environment_problem": MYPY_PROBLEM,
+    "next_command": MYPY_SETUP,
+}
+_RUFF_FAILS_AND_MYPY_DID_NOT_RUN = {
+    "verdict": {
+        "decision": "NO_SHIP",
+        "next_action": "cd /r && python -m ruff check .",
+        "reasons": [
+            "step failed: ruff",
+            f"mypy did not run against this repository: {MYPY_PROBLEM}",
+        ],
+    },
+    "steps": [
+        {
+            "id": "ruff",
+            "ok": False,
+            "rc": 1,
+            "cmd": ["python", "-m", "ruff", "check", "."],
+            "stdout": "src/app.py:1:8: F401 [*] `os` imported but unused",
+        },
+        _MYPY_NOT_RUN,
+    ],
+}
+
+
+def _lane_on_report(
+    report: dict, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict:
+    """The lane's record for a `gate fast` report, as if gate fast had written it."""
+
+    from sdetkit.front_door import common
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    tool_run = {
+        "command": ["python", "-m", "sdetkit", "gate", "fast"],
+        "cwd": str(root),
+        "rc": 2,
+        "duration": 0.1,
+        "stdout": str(evidence / "gate-fast.stdout.txt"),
+        "stderr": str(evidence / "gate-fast.stderr.txt"),
+        "interpreter": "python",
+    }
+    monkeypatch.setattr(
+        common, "run_report", lambda ctx, args, name: (tool_run, tool_run["command"], report)
+    )
+    ctx = lane.LaneContext(root=root, evidence_dir=evidence)
+    return dict(project_checks.LANE.run(build_repo_model(root), ctx))
+
+
+def test_a_step_that_could_not_run_is_never_a_blocker_but_is_listed_as_not_tested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.verdict import NO_SHIP, SHIP, build_verdict
+
+    root = _project(tmp_path / "project", "assert 1 + 1 == 2")
+
+    record = _lane_on_report(_RUFF_FAILS_AND_MYPY_DID_NOT_RUN, root, tmp_path, monkeypatch)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    assert record["status"] == lane.FAILED
+    # mypy checked nothing, so nothing in the code failed it: it read "mypy failed (exit code
+    # None)" as a second blocker.
+    [finding] = record["findings"]
+    assert (finding["rule_id"], finding["severity"]) == ("gate_fast.ruff", "blocker")
+    assert record["not_run_reason"] == f"mypy did not run against this repository: {MYPY_PROBLEM}"
+    assert record["setup_command"] == MYPY_SETUP
+    # The merged report keeps NO_SHIP from the real failure and lists mypy as not tested.
+    base = build_verdict(source="attack", decision=SHIP, reasons=[], next_action="")
+    verdict = lane.extend_verdict(base, [record])
+    assert verdict["decision"] == NO_SHIP
+    assert verdict["not_tested"] == [
+        {
+            "lane": "project_checks",
+            "reason": record["not_run_reason"],
+            "setup_command": MYPY_SETUP,
+        }
+    ]
+
+
+def test_a_report_whose_only_failures_could_not_run_reads_not_run_with_its_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path / "project", "assert 1 + 1 == 2")
+    report = {
+        "verdict": {
+            "decision": "NOT_RUN",
+            "next_action": MYPY_SETUP,
+            "reasons": [f"mypy did not run against this repository: {MYPY_PROBLEM}"],
+        },
+        "steps": [_MYPY_NOT_RUN],
+    }
+
+    record = _lane_on_report(report, root, tmp_path, monkeypatch)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    assert (record["status"], record["findings"]) == (lane.LANE_NOT_RUN, [])
+    assert record["setup_command"] == MYPY_SETUP
+    assert MYPY_PROBLEM in record["not_run_reason"]
+
+
+def test_a_planted_unused_import_with_mypy_missing_reads_failed_with_the_ruff_finding_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from sdetkit import gate
+    from sdetkit.verdict import NO_SHIP
+
+    root = _project(tmp_path / "project", "assert 1 + 1 == 2")
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "app"\nversion = "1.0"\n\n[tool.ruff]\n\n[tool.mypy]\n'
+    )
+    (root / "app.py").write_text("import os\n")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv("PRE_COMMIT", raising=False)
+    real_run = gate._run
+
+    def mypy_missing(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict:
+        if cmd[1:3] == ["-m", "mypy"]:
+            return {
+                "cmd": cmd,
+                "rc": 1,
+                "ok": False,
+                "duration_ms": 1,
+                "stdout": "",
+                "stderr": f"{cmd[0]}: No module named mypy\n",
+            }
+        return real_run(cmd, cwd, env)
+
+    monkeypatch.setattr(gate, "_run", mypy_missing)
+    rc = gate.main(["fast", "--root", str(root), "--format", "json", "--only", "ruff,mypy"])
+    report = json.loads(capsys.readouterr().out)
+    assert (rc, report["verdict"]["decision"]) == (2, NO_SHIP)
+
+    record = _lane_on_report(report, root, tmp_path, monkeypatch)
+
+    assert record["status"] == lane.FAILED
+    assert [finding["rule_id"] for finding in record["findings"]] == ["gate_fast.ruff"]
+    assert "F401" in record["findings"][0]["evidence"]
+    assert record["not_run_reason"].startswith("mypy did not run against this repository: ")
+    assert record["setup_command"].endswith(
+        ".venv/bin/python -m pip install mypy && python -m sdetkit gate fast"
+    )
+
+
 def test_run_lanes_reports_the_failure(tmp_path: Path) -> None:
     root = _project(tmp_path / "project", "assert 2 + 2 == 5")
 

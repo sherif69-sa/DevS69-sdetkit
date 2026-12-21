@@ -32,12 +32,16 @@ from .latest_run import SETUP_STEPS, failure_rank, record_latest_run
 from .project_env import (
     ProjectPython,
     checkout_problem,
+    merge_setup_commands,
     missing_tool_problem,
+    missing_tool_setup,
     mypy_environment_problem,
     pytest_environment_problem,
+    reinstall_project_command,
     resolve_project_python,
     setup_command,
     tagless_clone_problem,
+    uninstalled_tool_problem,
 )
 from .project_env import mypy_command as _mypy_command
 
@@ -388,12 +392,20 @@ def _next_action_card(payload: dict[str, Any]) -> dict[str, str]:
         )
     )
     if isinstance(first_step, dict) and first_step.get("environment_problem"):
+        # A code failure would rank first, so no failed step ran: one command sets up each of
+        # them (the tag fetch one names as well as the tool another one needs), then reruns.
+        setups = [
+            str(by_id[step_id].get("next_command") or "")
+            for step_id in ranked
+            if by_id.get(step_id, {}).get("environment_problem")
+        ]
+        rerun = f"python -m sdetkit gate {profile}" if profile in {"fast", "release"} else ""
         return {
             "decision": "NOT_RUN",
             "classification": "environment",
             "first_failure": str(first_step["environment_problem"]),
             "affected_file": "",
-            "next_command": str(first_step.get("next_command") or next_command),
+            "next_command": merge_setup_commands(setups, rerun=rerun) or next_command,
             "authority": "review-first",
         }
     nested = _nested_next_action(first_step)
@@ -672,12 +684,19 @@ def _append_summary(text: str, path: str | None) -> None:
 
 def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) -> list[str]:
     recommendations: list[str] = []
+    # The checks that could not run get one command that sets all of them up, where the first
+    # one was: following one of several commands left the others NOT_RUN.
+    setups: list[str] = []
+    setup_at = -1
     for step in steps:
         step_id = str(step.get("id", ""))
         if step_id not in failed_steps:
             continue
         if step.get("environment_problem"):
-            recommendations.append(str(step.get("next_command") or ""))
+            if setup_at < 0:
+                setup_at = len(recommendations)
+                recommendations.append("")
+            setups.append(str(step.get("next_command") or ""))
             continue
         if step_id.startswith(_WORKSPACE_STEP_PREFIXES):
             command = shlex.join(str(token) for token in step.get("cmd") or [])
@@ -700,6 +719,8 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
                 "Validate your CI templates under templates/ci or skip this step with --skip ci_templates."
             )
             continue
+    if setup_at >= 0:
+        recommendations[setup_at] = merge_setup_commands(setups)
     return list(dict.fromkeys(recommendations))
 
 
@@ -737,17 +758,26 @@ _STEP_TOOLS = {
 }
 
 
-def _mark_missing_tools(steps: list[dict[str, Any]], env: ProjectPython, next_command: str) -> None:
-    """A tool that is not installed checked nothing: that is NOT_RUN, not a code failure."""
+def _mark_missing_tools(steps: list[dict[str, Any]], root: Path, env: ProjectPython) -> None:
+    """A tool that is not installed checked nothing: that is NOT_RUN, not a code failure.
+
+    The command installs the tool where the project gets it from (`missing_tool_setup`): the
+    project's own setup came back to the same NOT_RUN when it does not install the tool.
+    """
 
     for step in steps:
         tool = _STEP_TOOLS.get(str(step.get("id")))
         if tool is None or step.get("environment_problem"):
             continue
         output = f"{step.get('stdout', '')}\n{step.get('stderr', '')}"
-        cmd = step.get("cmd") or [""]
+        executable = str((step.get("cmd") or [""])[0])
+        if missing_tool_problem(output, tool, executable, env) is None:
+            continue
+        install = missing_tool_setup(root, tool, env)
         _mark_environment_problem(
-            step, missing_tool_problem(output, tool, str(cmd[0]), env), next_command
+            step,
+            missing_tool_problem(output, tool, executable, env, install),
+            f"{install} && python -m sdetkit gate fast",
         )
 
 
@@ -991,12 +1021,13 @@ def _run_fast(ns: argparse.Namespace) -> int:
         if pytest_plan.skipped:
             record_skip("pytest", pytest_plan.skip_reason)
         elif "pytest" not in env.tools and not env.is_sdetkit:
+            install = missing_tool_setup(root, "pytest", env)
             steps.append(
                 _environment_step(
                     "pytest",
                     pytest_cmd,
-                    f"pytest is not installed in the project environment ({env.executable})",
-                    setup_then_rerun,
+                    uninstalled_tool_problem("pytest", env, install),
+                    f"{install} && python -m sdetkit gate fast",
                 )
             )
         else:
@@ -1024,13 +1055,17 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 None if pytest_step.get("ok") else tagless_clone_problem(pytest_output, root, env)
             )
             if tagless and not pytest_step.get("environment_problem"):
-                # The tests failed on the version a clone without tags gave the project.
+                # The tests failed on the version a clone without tags gave the project: fetch
+                # the tags, then build the project again so its version is computed from them.
+                # Never a pretend version: the tests would pass on a version git never had.
                 _mark_environment_problem(
-                    pytest_step, tagless[0], f"{tagless[1]} && {setup_then_rerun}"
+                    pytest_step,
+                    tagless[0],
+                    f"{tagless[1]} && {reinstall_project_command(root)} && python -m sdetkit gate fast",
                 )
             steps.append(pytest_step)
 
-    _mark_missing_tools(steps, env, setup_then_rerun)
+    _mark_missing_tools(steps, root, env)
     _mark_checkout_problem(steps, root, env, setup_then_rerun)
 
     unrunnable: list[dict[str, str]] = []
