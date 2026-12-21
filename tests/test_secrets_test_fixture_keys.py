@@ -484,9 +484,10 @@ def test_a_deleted_fixture_key_is_not_reported_from_history(tmp_path: Path) -> N
     (root / "deploy" / "server.key").unlink()
     _git(root, "commit", "-qam", "drop the keys")
 
-    found = security_gate.scan_git_history(root)
+    found, history = security_gate.scan_git_history(root)
 
     assert [(f.rule_id, f.path) for f in found] == [("SEC_SECRET_IN_HISTORY", "deploy/server.key")]
+    assert history.status == security_gate.HISTORY_READ
 
 
 def test_verify_change_leaves_out_a_fixture_key_and_counts_an_environments_key(
