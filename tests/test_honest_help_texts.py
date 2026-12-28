@@ -1,12 +1,13 @@
 """Help texts say only what the code does (PRODUCT_PLAN.md 1.11).
 
 Each claim below was checked against its command's code and is not true:
-- `mcp` served 30 tools, not 8;
+- `mcp` serves more tools than the 8 its help named;
 - `release room` writes HTML, JSON or Markdown, never PDF;
 - `dev` has `audit`, `fix` and `precommit`, and nothing for an IDE;
 - `prune` writes a report and deletes nothing;
 - `chaos` adds memory only with `--memory-mb`, which defaults to 0;
-- `ship` audits outbound traffic during the run, it does not isolate the run;
+- `ship` audits outbound traffic during the run only with `--offline-strict`, and it does not
+  isolate the run;
 - `shadow` reruns the tests under a few environment-variable profiles;
 - `provenance` audits lockfiles and licenses, and writes no SBOM;
 - `replay` reruns with the recorded seed, which cannot promise the same result.
@@ -66,6 +67,29 @@ def test_a_help_text_makes_no_claim_the_code_does_not_keep(name: str, phrases: l
             assert phrase not in flat, (name, flat)
 
 
+def _audits_without_saying_when(text: str) -> bool:
+    """Whether a text says `ship` audits network traffic and does not name `--offline-strict`."""
+
+    flat = " ".join(text.split())
+    return "audit" in flat.lower() and "--offline-strict" not in flat
+
+
+def test_ship_says_it_audits_network_traffic_only_with_offline_strict() -> None:
+    # Without --offline-strict, `ship` installs no audit hook and its report reads NOT_AUDITED
+    # (`safety_gate.evaluate_ship_gate`), and the MCP tool's `offline_strict` defaults to false.
+    texts = _texts("ship")
+    served = {tool["name"]: tool for tool in mcp_server.tool_list()}
+
+    assert texts
+    assert [text for text in texts if _audits_without_saying_when(text)] == []
+    # The MCP tool is described by the command's help line, so it says the same.
+    assert not _audits_without_saying_when(served["evaluate_release_ship_gate"]["description"])
+    # The check sees the claim, and leaves alone a text that says when or claims no audit.
+    assert _audits_without_saying_when("Release gate that audits outbound network traffic")
+    assert not _audits_without_saying_when("Release gate; with --offline-strict it audits traffic")
+    assert not _audits_without_saying_when("Risk-tiered release gate")
+
+
 def test_a_tool_count_in_mcp_s_help_is_the_real_one() -> None:
     for text in _texts("mcp"):
         for count in re.findall(r"\b(\d+)\s+(?:native\s+)?tools\b", text):
@@ -76,8 +100,10 @@ def test_the_mcp_page_lists_every_tool_the_server_serves() -> None:
     from pathlib import Path
 
     page = (Path(__file__).resolve().parents[1] / "docs" / "mcp.md").read_text(encoding="utf-8")
-    intro = next(line for line in page.splitlines() if "It is a stdio server with" in line)
-    names = {tool["name"] if isinstance(tool, dict) else tool.name for tool in mcp_server.TOOLS}
+    table = page.split("<!-- mcp-tools:table:start -->")[1].split("<!-- mcp-tools:table:end -->")[0]
+    listed = re.findall(r"(?m)^\| \[`([a-z_]+)`\]", table)
 
-    assert set(re.findall(r"`([a-z_]+)`", intro)) == names
-    assert "thirty tools" in intro and len(names) == 30
+    # The table is written from the served list (scripts/sync_mcp_tools_docs.py), so the page
+    # types no number of tools that a new tool would make false.
+    assert listed == [tool["name"] for tool in mcp_server.tool_list()]
+    assert sorted(listed) == sorted(tool["name"] for tool in mcp_server.TOOLS)

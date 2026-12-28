@@ -2,15 +2,20 @@
 
 It adds no checks of its own (plan 2.2): it runs `gate fast` on the project, the way a person
 would, and reads the report it writes. SHIP is `passed`, NO_SHIP `failed` with one finding per
-failed step, REVIEW `review`, and NOT_RUN, or no report at all, `not_run` with the reason.
+failed step. REVIEW gives `review` with a major finding for each step under review. NOT_RUN
+or a missing report gives `not_run` with the reason. If a missing tool prevents a step from
+running alongside a real failure, the lane records the setup command in ``not_run_reason``
+and lists the step as untested.
 """
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
 from .. import lanes
+from ..gates.project_env import merge_setup_commands
 from ..repo_model import RepoModel
 from . import common
 
@@ -57,13 +62,46 @@ def _evidence(step: Mapping[str, Any]) -> str:
 
 
 def _command(step: Mapping[str, Any]) -> str:
+    """The step's command, with the variables it ran with (the CI's RUSTFLAGS): without them a
+    warning the CI denies passes the verify command."""
+
     cmd = step.get("cmd")
-    return " ".join(str(part) for part in cmd) if isinstance(cmd, list) else str(cmd or "")
+    text = " ".join(str(part) for part in cmd) if isinstance(cmd, list) else str(cmd or "")
+    env = step.get("env")
+    if not text or not isinstance(env, Mapping) or not env:
+        return text
+    assignments = " ".join(shlex.quote(f"{name}={value}") for name, value in env.items())
+    return f"env {assignments} {text}"
 
 
 def _verdict(report: Mapping[str, Any]) -> Mapping[str, Any]:
     verdict = report.get("verdict")
     return verdict if isinstance(verdict, Mapping) else {}
+
+
+def _review_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A major finding for each step gate fast passed with a review: clippy that fails here only
+    on lints the CI denies on another toolchain, and passes without them."""
+
+    findings = []
+    for step in report.get("steps") or []:
+        if not isinstance(step, Mapping) or step.get("ok") is not True or not step.get("review"):
+            continue
+        step_id = str(step.get("id") or "step")
+        command = _command(step)
+        findings.append(
+            lanes.build_finding(
+                severity="major",
+                location={"command": command or step_id},
+                message=f"{step_id}: {step['review']}",
+                evidence=_evidence(step),
+                fix="Run the verify command on the toolchain the CI runs it on; fix what it "
+                "reports there, or allow the lint in the code.",
+                verify=command,
+                rule_id=f"gate_fast.{step_id}",
+            )
+        )
+    return findings
 
 
 def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -73,6 +111,8 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     for step in report.get("steps") or []:
         if not isinstance(step, Mapping) or step.get("ok") is not False:
             continue
+        if step.get("environment_problem"):
+            continue  # it checked nothing, so nothing in the code failed it: see `_not_run_steps`
         step_id = str(step.get("id") or "step")
         command = _command(step)
         # gate fast's next action is the exact command that reproduces its first failure.
@@ -89,6 +129,29 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
             )
         )
     return findings
+
+
+def _not_run_steps(report: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The steps of a failing report that could not run (a tool that is not installed), as the
+    lane's ``not_run_reason`` and ``setup_command``; (None, None) when every step ran.
+
+    A real failure outranks them, so the lane reads failed with the real failures only, and
+    the merged report still lists these as not tested, with one command that sets them up.
+    """
+
+    steps = [
+        step
+        for step in report.get("steps") or []
+        if isinstance(step, Mapping) and step.get("ok") is False and step.get("environment_problem")
+    ]
+    if not steps:
+        return None, None
+    reason = "; ".join(
+        f"{step.get('id')} did not run against this repository: {step['environment_problem']}"
+        for step in steps
+    )
+    setup = merge_setup_commands([str(step.get("next_command") or "") for step in steps])
+    return reason, setup or common.INSTALL
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -118,7 +181,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             setup=str(verdict.get("next_action") or common.INSTALL),
             runs=[tool_run],
         )
-    findings = _findings(report) if status != lanes.PASSED else []
+    findings = [*_findings(report), *_review_findings(report)] if status != lanes.PASSED else []
     if status != lanes.PASSED and not findings:
         # A failing verdict whose failed step is not in the report still needs a finding.
         findings = [
@@ -132,6 +195,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 rule_id="gate_fast.verdict",
             )
         ]
+    not_run_reason, setup_command = _not_run_steps(report) if findings else (None, None)
     return lanes.build_lane(
         lane=LANE_ID,
         status=status,
@@ -139,6 +203,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         evidence_dir=ctx.evidence_dir,
         tool_runs=[tool_run],
         findings=findings,
+        not_run_reason=not_run_reason,
+        setup_command=setup_command,
     )
 
 

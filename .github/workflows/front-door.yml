@@ -139,6 +139,7 @@ jobs:
             src/sdetkit/flake_hunter/
             src/sdetkit/front_door/
             src/sdetkit/gates/__init__.py
+            src/sdetkit/gates/credential_values.py
             src/sdetkit/gates/gate_config.py
             src/sdetkit/gates/project_env.py
             src/sdetkit/gates/repo_commands.py
@@ -151,9 +152,11 @@ jobs:
             src/sdetkit/lanes.py
             src/sdetkit/lockfiles.py
             src/sdetkit/network_boundary.py
+            src/sdetkit/original_tests.py
             src/sdetkit/osv.py
             src/sdetkit/proof_runtime_guard.py
             src/sdetkit/repo_model.py
+            src/sdetkit/rust_ci.py
             src/sdetkit/rust_tests.py
             src/sdetkit/sqlite_scalar.py
             src/sdetkit/state_dir.py

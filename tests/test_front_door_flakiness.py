@@ -248,7 +248,8 @@ def test_the_projects_addopts_keep_its_slow_tests_out_of_the_runs(
 
     assert (record["status"], record["findings"]) == ("passed", [])
     [run] = record["tool_runs"]
-    assert [(r["selected"], r["deselected"]) for r in run["pytest"]["runs"]] == [(1, 1), (1, 1)]
+    # Both test_add and test_login run. Only the stress test is deselected.
+    assert [(r["selected"], r["deselected"]) for r in run["pytest"]["runs"]] == [(2, 1), (2, 1)]
 
 
 def test_an_order_dependent_test_reads_review_when_the_project_runs_its_tests_in_parallel(

@@ -250,3 +250,158 @@ def test_gate_followup_replays_parameter_id_with_spaces(tmp_path: Path) -> None:
     assert replay.returncode == 1, replay.stdout + replay.stderr
     assert "FAILED tests/test_total.py::test_total[two plus three]" in replay.stdout
     assert "no tests ran" not in replay.stdout
+
+
+# --- several checks that could not run: one command sets all of them up ----------------------
+#
+# python-attrs/attrs in the field corpus: mypy is not installed and the tagless clone gave the
+# project the version 0.1.dev1. The verdict kept only the first step's command, so the tag
+# fetch that the pytest step named was lost and following the command left pytest NOT_RUN.
+
+RERUN = "python -m sdetkit gate fast"
+
+
+def _environment_step(step_id: str, next_command: str) -> dict[str, object]:
+    return {
+        "id": step_id,
+        "ok": False,
+        "rc": None,
+        "stdout": "",
+        "stderr": "",
+        "environment_problem": f"{step_id} could not run here",
+        "next_command": next_command,
+    }
+
+
+def _not_run_payload(*steps: dict[str, object]) -> dict[str, object]:
+    return {
+        "profile": "fast",
+        "ok": False,
+        "failed_steps": [str(step["id"]) for step in steps],
+        "steps": list(steps),
+    }
+
+
+def _next_command(*commands: str) -> str:
+    steps = [_environment_step(f"step{index}", command) for index, command in enumerate(commands)]
+    payload = _not_run_payload(*steps)
+    card = gate._next_action_card(payload)
+    payload["next_action"] = card
+    gate._attach_verdict(payload, source="gate fast", root=Path.cwd())
+    verdict = payload["verdict"]
+    assert isinstance(verdict, dict)
+    assert card["decision"] == "NOT_RUN" and verdict["decision"] == "NOT_RUN"
+    assert verdict["next_action"] == card["next_command"]
+    return card["next_command"]
+
+
+def test_two_environment_steps_give_one_command_that_sets_up_both_fetch_first() -> None:
+    command = _next_command(
+        f"uv sync --group mypy && {RERUN}",
+        f"git fetch --tags --unshallow && uv sync --reinstall-package attrs && {RERUN}",
+    )
+
+    # One `uv sync` with both options: a second, bare `uv sync` would remove the mypy group
+    # the first one installed, and a sync before the fetch would build the tagless version.
+    assert command == (
+        f"git fetch --tags --unshallow && uv sync --group mypy --reinstall-package attrs && {RERUN}"
+    )
+    assert command.count(RERUN) == 1
+
+
+def test_a_single_environment_step_keeps_its_command() -> None:
+    command = f"git fetch --tags --unshallow && uv sync --reinstall-package attrs && {RERUN}"
+
+    assert _next_command(command) == command
+    assert _next_command(command, command) == command
+
+
+def test_pip_installs_come_after_the_environment_they_install_into() -> None:
+    venv = "python -m venv .venv && .venv/bin/python -m pip install -e . -r requirements-dev.txt"
+
+    command = _next_command(
+        f".venv/bin/python -m pip install ruff==0.16.4 && {RERUN}", f"{venv} && {RERUN}"
+    )
+
+    assert command == f"{venv} && .venv/bin/python -m pip install ruff==0.16.4 && {RERUN}"
+
+
+def test_uv_sync_comes_before_a_uv_pip_install_it_would_remove() -> None:
+    command = _next_command(f"uv pip install ruff==0.16.4 && {RERUN}", f"uv sync && {RERUN}")
+
+    assert command == f"uv sync && uv pip install ruff==0.16.4 && {RERUN}"
+
+
+def test_a_folders_subshell_and_a_manual_step_stay_whole() -> None:
+    command = _next_command(
+        f"(cd web && npm ci) && {RERUN}",
+        f"install go 1.23 or newer, then: {RERUN}",
+        f"uv sync --group mypy && {RERUN}",
+    )
+
+    assert command == (
+        f"install go 1.23 or newer, then: uv sync --group mypy && (cd web && npm ci) && {RERUN}"
+    )
+
+
+def test_an_environment_step_beside_a_code_failure_reads_no_ship_with_the_failures_command(
+    tmp_path: Path,
+) -> None:
+    payload: dict[str, object] = {
+        "profile": "fast",
+        "ok": False,
+        "failed_steps": ["mypy", "pytest"],
+        "root": str(tmp_path),
+        "steps": [
+            _environment_step("mypy", f"uv sync --group mypy && {RERUN}"),
+            {
+                "id": "pytest",
+                "ok": False,
+                "rc": 1,
+                "stdout": "FAILED tests/test_calc.py::test_add - assert 5 == 6",
+                "stderr": "",
+            },
+        ],
+    }
+
+    card = gate._next_action_card(payload)
+    payload["next_action"] = card
+    gate._attach_verdict(payload, source="gate fast", root=tmp_path)
+
+    verdict = payload["verdict"]
+    assert isinstance(verdict, dict)
+    assert (card["decision"], verdict["decision"]) == ("NO-SHIP", "NO_SHIP")
+    assert "tests/test_calc.py::test_add" in card["next_command"]
+    assert verdict["next_action"] == card["next_command"]
+    assert "uv sync" not in card["next_command"]
+
+
+def test_the_recommendations_set_up_every_check_that_could_not_run_in_one_command() -> None:
+    steps = [
+        _environment_step("mypy", f"uv sync --group mypy && {RERUN}"),
+        _environment_step(
+            "pytest", f"git fetch --tags && uv sync --reinstall-package a && {RERUN}"
+        ),
+    ]
+
+    assert gate._fast_recommendations(steps, ["mypy", "pytest"]) == [
+        f"git fetch --tags && uv sync --group mypy --reinstall-package a && {RERUN}"
+    ]
+
+
+def test_a_release_card_sets_up_its_steps_and_reruns_the_release() -> None:
+    payload = {
+        **_not_run_payload(
+            _environment_step("gate_fast", f"uv sync --group mypy && {RERUN}"),
+            _environment_step(
+                "doctor_release", "uv pip install ruff==0.16.4 && python -m sdetkit doctor"
+            ),
+        ),
+        "profile": "release",
+    }
+
+    card = gate._next_action_card(payload)
+
+    assert card["next_command"] == (
+        "uv sync --group mypy && uv pip install ruff==0.16.4 && python -m sdetkit gate release"
+    )
