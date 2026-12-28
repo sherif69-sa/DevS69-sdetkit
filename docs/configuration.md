@@ -93,7 +93,7 @@ release_tag_check_script = "scripts/check_release_tag_version.py"
 | `--python <interpreter>` | Run the repository's checks with this interpreter. |
 | `--profile adoption` | Run only `doctor`: prove SDETKit installs and emits evidence before enforcing the repository's policy. |
 | `--strict` | Run `doctor` with `--fail-on medium` instead of `high`. |
-| `--fix` / `--fix-only` | Apply `ruff check --fix` and `ruff format` first (`--fix-only` stops there). These are the only options that change your files. |
+| `--fix` / `--fix-only` | Apply `ruff check --fix` and `ruff format` first. `--fix-only` stops there, so run `gate fast` again for a verdict on the checks. Of the `gate fast` options, these two are the only ones that change your files; `--out` and `--summary-out` write only the file you name. The [security model](security-model.md#what-writes-into-your-project) lists what every command writes into a project. |
 | `--format json --stable-json --out build/gate-fast.json` | Write the machine-readable result; `--stable-json` leaves out timings and machine-specific paths. |
 
 The [CLI reference](cli.md) covers every command.

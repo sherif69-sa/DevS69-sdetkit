@@ -28,8 +28,8 @@ def test_regen_helper_script_targets_canonical_paths_and_artifacts() -> None:
         "examples",
         "adoption",
         "real-repo",
-        "artifacts",
-        "real-repo-golden",
+        "golden",
+        "real-repo-adoption",
         "adoption-proof-summary.json",
         "--check",
     )
@@ -154,7 +154,7 @@ def test_projection_helper_canonical_truth_model_is_explicit() -> None:
 
 
 def test_projection_summary_marks_all_expectations_met_for_current_golden_set() -> None:
-    golden_dir = REPO_ROOT / "artifacts" / "adoption" / "real-repo-golden"
+    golden_dir = REPO_ROOT / "tests" / "golden" / "real-repo-adoption"
     generated = build_lane_proof_summary(
         fixture_root=FIXTURE_ROOT, repo_root=REPO_ROOT, build_dir=golden_dir
     )

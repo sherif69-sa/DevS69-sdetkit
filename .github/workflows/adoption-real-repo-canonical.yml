@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - "examples/adoption/real-repo/**"
-      - "artifacts/adoption/real-repo-golden/**"
+      - "tests/golden/real-repo-adoption/**"
       - "docs/real-repo-adoption.md"
       - "scripts/regenerate_real_repo_adoption_goldens.py"
       - "scripts/real_repo_adoption_projection.py"

@@ -10,8 +10,6 @@ This policy defines when dependency drift is advisory vs blocking for CI/routing
 
 ## Threshold policy
 
-Policy source of truth: `config/dependency_slo_policy.json`.
-
 Current defaults:
 
 - `critical_upgrade_signals`: max **0** (fail when any critical signal exists)

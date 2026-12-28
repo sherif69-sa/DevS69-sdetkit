@@ -21,7 +21,7 @@ import shlex
 import shutil
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -252,6 +252,40 @@ def plan_pytest(
     return StepPlan(("-q",))
 
 
+@dataclass(frozen=True)
+class ProjectPytest:
+    """The project's own pytest run: its interpreter, the gate's pytest arguments and the
+    variables its test script exports. gate fast's pytest step runs it as it is; flake-hunter
+    adds its own options to each of its runs. Both run it again past a collection error."""
+
+    executable: str
+    args: tuple[str, ...]
+    env: dict[str, str] = field(default_factory=dict)
+    env_from: str = ""
+
+    def command(self, *extra: str) -> list[str]:
+        """``<python> -m pytest <args> <extra>``, with ``extra`` ahead of a ``--`` in ``args``:
+        pytest reads every word after it as a path."""
+
+        args = list(self.args)
+        at = args.index("--") if "--" in args else len(args)
+        return [self.executable, "-m", "pytest", *args[:at], *extra, *args[at:]]
+
+    def past_collection_errors(self, output: str) -> ProjectPytest | None:
+        """The same run past a loading error that stopped every test, or None when ``output``
+        shows none."""
+
+        args = rerun_past_collection_errors(self.args, output)
+        return None if args is None else replace(self, args=tuple(args))
+
+
+def project_pytest(root: Path, executable: str, plan: StepPlan) -> ProjectPytest:
+    """How the project's tests run: ``plan``'s arguments, with its test script's environment."""
+
+    env, env_from = project_test_env(root)
+    return ProjectPytest(executable, plan.args, env, env_from)
+
+
 def plan_suite(root: Path, suite: TestSuite) -> StepPlan:
     """Run a non-Python workspace's own test chain, or say why it cannot run here."""
 
@@ -297,6 +331,26 @@ def _clippy_installed(root: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
+
+
+# `rustc 1.100.1 (hash date)`, `rustc 1.102.0-nightly (hash date)`, `rustc 1.101.0-beta.3 (...)`.
+_RUSTC_VERSION = re.compile(r"\brustc (?P<version>\d+\.\d+\.\d+)(?:-(?P<channel>[a-z]+))?")
+
+
+def local_rust_toolchain(workdir: Path) -> tuple[str, str] | None:
+    """The channel and version of the toolchain cargo runs in ``workdir`` (rustup reads the
+    project's rust-toolchain file there): ``("stable", "1.100.1")``; None when rustc does not
+    say."""
+
+    try:
+        done = subprocess.run(["rustc", "--version"], cwd=workdir, capture_output=True,
+                              text=True, timeout=60, check=False)  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = _RUSTC_VERSION.search(done.stdout or "")
+    if done.returncode != 0 or found is None:
+        return None
+    return found.group("channel") or "stable", found.group("version")
 
 
 def plan_check(root: Path, check: CheckScript) -> StepPlan:

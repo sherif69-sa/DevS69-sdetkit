@@ -1,4 +1,139 @@
 {
+  "attack": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_EMPTY_EXCEPT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_EMPTY_EXCEPT",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "install",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
+    "profile": "release"
+  },
   "commit": "ee53314c1a832640a440b857f74d3f886ca521d5",
   "doctor": {
     "decision": "SHIP",
@@ -85,5 +220,5 @@
   },
   "name": "typer",
   "repository": "https://github.com/fastapi/typer",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

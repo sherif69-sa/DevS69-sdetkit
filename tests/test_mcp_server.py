@@ -1,18 +1,24 @@
-"""`sdetkit mcp`: verify_change and gate_fast for coding agents, over MCP on stdio."""
+"""`sdetkit mcp`: attack, verify_change and gate_fast for coding agents, over MCP on stdio."""
 
 from __future__ import annotations
 
+import dataclasses
+import importlib.util
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from sdetkit import change_verifier, mcp_server
+from sdetkit import change_verifier, cli, lanes, mcp_server
+from sdetkit.front_door import attack
+from tests.planted_matrix import DEFECTS, build
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
@@ -111,6 +117,7 @@ def test_tools_are_listed_with_their_input_schemas() -> None:
     assert response is not None
     tools = {tool["name"]: tool for tool in response["result"]["tools"]}
     assert set(tools) == {
+        "attack",
         "verify_change",
         "gate_fast",
         "doctor",
@@ -143,6 +150,8 @@ def test_tools_are_listed_with_their_input_schemas() -> None:
         "audit_mock_purity",
     }
     for tool in tools.values():
+        # What the protocol names, and none of the server's own bookkeeping.
+        assert set(tool) == {"name", "title", "description", "inputSchema"}
         assert tool["inputSchema"]["type"] == "object"
         assert tool["description"]
 
@@ -277,6 +286,7 @@ def test_python_m_sdetkit_mcp_answers_an_agent(tmp_path: Path) -> None:
     replies = [json.loads(line) for line in completed.stdout.splitlines()]
     assert [reply["id"] for reply in replies] == [1, 2]
     assert {tool["name"] for tool in replies[1]["result"]["tools"]} == {
+        "attack",
         "verify_change",
         "gate_fast",
         "doctor",
@@ -1424,3 +1434,735 @@ def test_audit_mock_purity_tool_flow(tmp_path: Path) -> None:
     assert res["structuredContent"]["mocks_detected"] == 1
     assert res["structuredContent"]["findings_count"] == 0
     assert "Mock Purity & Leakage Audit" in res["content"][0]["text"]
+
+
+# --- The front door as a tool, and which tools are experimental (PRODUCT_PLAN.md Q11) ---------
+
+ROOT = Path(__file__).resolve().parents[1]
+MARK = "Experimental: "
+EXIT_CODE = {"SHIP": 0, "REVIEW": 1, "NO_SHIP": 2, "NOT_RUN": 2}
+# A planted project, the tool's arguments, and the verdict `sdetkit attack` reads there. Each
+# lane asked for wraps one sdetkit command (doctor, the security scan), so a run takes seconds
+# and needs no test runner.
+ATTACK_CASES: dict[str, tuple[str | None, dict[str, Any], str]] = {
+    "a clean project": (None, {"lanes": ["repo_health", "code_security"]}, "SHIP"),
+    "no CI": ("no_ci", {"lanes": ["repo_health"]}, "REVIEW"),
+    "a credential in a file": ("secret_in_a_file", {"lanes": ["code_security"]}, "NO_SHIP"),
+    "a lane that is not built": (None, {"lanes": ["ci_failure"]}, "NOT_RUN"),
+    "a lane a release needs, skipped": (
+        None,
+        {
+            "lanes": ["repo_health", "code_security"],
+            "skip_lanes": ["code_security"],
+            "profile": "release",
+        },
+        "NOT_RUN",
+    ),
+}
+# One call of each tool that runs its command in a subprocess, and which of its commands that
+# call runs. The other tools call the function their command calls: hunt_flakes,
+# select_impacted_tests, manage_test_quarantine, evaluate_blast_radius, heal_workspace,
+# inject_chaos, shard_test_suite, audit_test_suite_bloat and audit_mock_purity.
+SUBPROCESS_CALLS: list[tuple[str, dict[str, Any], int]] = [
+    ("attack", {}, 0),
+    ("verify_change", {}, 0),
+    ("gate_fast", {}, 0),
+    ("doctor", {}, 0),
+    ("diagnose_failure", {"log_text": "boom"}, 0),
+    ("run_mutation", {}, 0),
+    ("auto_fix", {}, 0),
+    ("query_reliability_trends", {}, 0),
+    ("classify_flake_risk", {}, 0),
+    ("run_polyglot_tests", {}, 0),
+    ("profile_performance_regression", {}, 0),
+    ("audit_supply_chain_provenance", {}, 0),
+    ("extract_agent_context", {}, 0),
+    ("generate_release_dossier", {}, 0),
+    ("bisect_flaky_test", {"target": "tests/test_zero.py"}, 0),
+    ("evaluate_reliability_slo", {}, 0),
+    ("cluster_failure_signatures", {}, 0),
+    ("run_shadow_qualification", {}, 0),
+    ("evaluate_release_ship_gate", {}, 0),
+    ("query_ci_cache_and_finops", {}, 0),
+    ("query_ci_cache_and_finops", {"action": "inspect_cache"}, 1),
+    ("advise_operational_remediation", {}, 0),
+    ("replay_test_capsule", {"capsule_path": "capsule.json"}, 0),
+]
+# Claims checked against the code and found untrue (PRODUCT_PLAN.md 1.11), in any letter case.
+REMOVED_CLAIMS = (
+    "air-gap",
+    "air gap",
+    "deterministically",
+    "memory pressure",
+    "multi-environment",
+    "autonomous",
+    "sbom",
+    "pdf",
+)
+# A typed number of tools: "17 tools", "six native tools", "all 29 zero-dependency MCP stdio tools".
+TYPED_TOOL_COUNT = re.compile(
+    r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty)"
+    r"(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?"
+    r"\s+(?:(?:native|mcp|stdio|zero-dependency|server|agent)\s+){0,4}tools\b",
+    re.IGNORECASE,
+)
+
+
+def _served() -> list[dict[str, Any]]:
+    """The tools as an agent gets them from `tools/list`."""
+
+    response = mcp_server.Server(cwd=Path.cwd()).handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    )
+    assert response is not None
+    return list(response["result"]["tools"])
+
+
+def _marked(tool: dict[str, Any]) -> bool:
+    return str(tool["description"]).startswith(MARK)
+
+
+def _instructions() -> str:
+    response = mcp_server.Server(cwd=Path.cwd()).handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+    )
+    assert response is not None
+    return str(response["result"]["instructions"])
+
+
+def _mcp_help(capsys: pytest.CaptureFixture[str]) -> str:
+    """`sdetkit mcp --help`, on one line."""
+
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        mcp_server.main(["--help"])
+    return " ".join(capsys.readouterr().out.split())
+
+
+def _says(tool: dict[str, Any]) -> list[str]:
+    """Everything a tool tells an agent: its title, its description and each argument's."""
+
+    properties = tool["inputSchema"].get("properties", {})
+    return [
+        str(tool.get("title", "")),
+        str(tool["description"]),
+        *(str(item.get("description", "")) for item in properties.values()),
+    ]
+
+
+def _removed_claims(text: str) -> list[str]:
+    return [claim for claim in REMOVED_CLAIMS if claim in text.lower()]
+
+
+def _first_mentions(text: str, names: list[str]) -> dict[str, int]:
+    """Where each tool is first named in ``text``; every one of them must be."""
+
+    found = {name: re.search(rf"\b{name}\b", text) for name in names}
+    assert all(found.values()), [name for name, match in found.items() if match is None]
+    return {name: match.start() for name, match in found.items() if match is not None}
+
+
+def _attack_cli(project: Path, arguments: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """What a person gets from `python -m sdetkit attack --format json` in the project."""
+
+    options = [part for lane_id in arguments.get("lanes", []) for part in ("--lane", lane_id)]
+    options += [
+        part for lane_id in arguments.get("skip_lanes", []) for part in ("--skip-lane", lane_id)
+    ]
+    options += ["--profile", arguments["profile"]] if "profile" in arguments else []
+    completed = subprocess.run(
+        [sys.executable, "-m", "sdetkit", "attack", "--format", "json", *options],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    return completed.returncode, json.loads(completed.stdout)
+
+
+def _command_stands_in(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    report: Any = None,
+    returncode: int = 2,
+    stderr: str = "",
+) -> list[list[str]]:
+    """Stand in for `python -m sdetkit`: write ``report`` to `--out` (None: nothing) and exit."""
+
+    calls: list[list[str]] = []
+
+    def fake(args: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        if report is not None and "--out" in args:
+            text = report if isinstance(report, str) else json.dumps(report)
+            Path(args[args.index("--out") + 1]).write_text(text, encoding="utf-8")
+        return subprocess.CompletedProcess(args, returncode, "", stderr)
+
+    monkeypatch.setattr(mcp_server, "_sdetkit", fake)
+    return calls
+
+
+@pytest.fixture
+def cli_stamps(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[[str], bool]:
+    """Whether the real CLI prints the experimental stamp when it runs a command line."""
+
+    monkeypatch.setattr(cli, "_run_module_main", lambda module_name, args: 0)
+
+    def stamps(command: str) -> bool:
+        capsys.readouterr()
+        assert cli.main(command.split()) == 0, command
+        # An old name prints its deprecation line first.
+        return any(
+            line.startswith("experimental: ") for line in capsys.readouterr().err.splitlines()
+        )
+
+    return stamps
+
+
+def _docs_script() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "sync_mcp_tools_docs", ROOT / "scripts" / "sync_mcp_tools_docs.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _page(name: str) -> str:
+    return (ROOT / "docs" / name).read_text(encoding="utf-8")
+
+
+def _part(page: str, heading: str) -> str:
+    """The page from one `## ` heading to the next."""
+
+    return page.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_attack_is_served_first_with_its_arguments_read_from_the_command() -> None:
+    tool = _served()[0]
+    parser = attack._parser()
+    helps = {action.dest: action.help for action in parser._actions}
+
+    assert tool["name"] == "attack"
+    assert not _marked(tool)
+    assert tool["description"].startswith(str(parser.description))
+    properties = tool["inputSchema"]["properties"]
+    assert set(properties) == {"repo_root", "lanes", "skip_lanes", "profile"}
+    assert properties["lanes"]["items"]["enum"] == list(lanes.LANE_IDS)
+    assert properties["skip_lanes"]["items"]["enum"] == list(lanes.LANE_IDS)
+    assert properties["profile"]["enum"] == list(attack.PROFILES)
+    assert properties["lanes"]["description"] == helps["lane"]
+    assert properties["skip_lanes"]["description"] == helps["skip_lane"]
+    assert properties["profile"]["description"] == helps["profile"]
+    assert tool["inputSchema"]["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("case", sorted(ATTACK_CASES))
+def test_attack_returns_the_verdict_the_command_gives(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planted, arguments, expected = ATTACK_CASES[case]
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    defect = next(item for item in DEFECTS if item.id == planted) if planted else None
+    project = build(tmp_path / "project", defect)
+
+    exit_code, report = _attack_cli(project, arguments)
+    result = _call(
+        mcp_server.Server(cwd=tmp_path, timeout=600),
+        "attack",
+        {"repo_root": "project", **arguments},
+    )
+
+    record = result["structuredContent"]
+    # The case is what it says, and the tool says what the command says: nothing better.
+    assert (report["decision"], exit_code) == (expected, EXIT_CODE[expected])
+    assert record["verdict"] == report["decision"]
+    assert result["isError"] is False
+    assert record["reasons"] == report["reasons"]
+    assert record["next_action"] == report["next_action"]
+    assert record["not_tested"] == report["not_tested"]
+    assert record["surviving_mutants"] == report["surviving_mutants"] == []
+    assert (record["skipped"], record["profile"]) == (report["skipped"], report["profile"])
+    assert [(lane["lane"], lane["status"]) for lane in record["lanes"]] == [
+        (lane["lane"], lane["status"]) for lane in report["lanes"]
+    ]
+    # Every finding of every lane, each with its evidence, fix and verify command.
+    theirs = {
+        (lane["lane"], finding["rule_id"]): finding
+        for lane in report["lanes"]
+        for finding in lane["findings"]
+    }
+    assert sorted((item["lane"], item["rule_id"]) for item in record["findings"]) == sorted(theirs)
+    for item in record["findings"]:
+        original = theirs[(item["lane"], item["rule_id"])]
+        for key in ("severity", "location", "message", "evidence", "fix", "verify"):
+            assert item[key] == original[key], key
+        assert item["evidence"] and item["fix"] and item["verify"]
+    assert result["content"][0]["text"].startswith(f"# SDETKit attack: {expected}\n")
+    if expected == "NO_SHIP":
+        worst = record["findings"][0]
+        assert (worst["lane"], worst["severity"]) == ("code_security", "blocker")
+        assert worst["location"] == {"file": "web/config.js", "line": 1}
+    if expected == "REVIEW":
+        assert [item["severity"] for item in record["findings"]] == ["major"]
+    if case == "a lane that is not built":
+        assert [item["lane"] for item in record["not_tested"]] == ["ci_failure"]
+    if case == "a lane a release needs, skipped":
+        assert record["skipped"] == ["code_security"]
+        assert [item["lane"] for item in record["not_tested"]] == ["code_security"]
+
+
+@pytest.mark.parametrize(
+    ("decision", "returncode", "verdict", "is_error"),
+    [
+        # What the command says, as it says it.
+        ("SHIP", 0, "SHIP", False),
+        ("REVIEW", 1, "REVIEW", False),
+        ("NO_SHIP", 2, "NO_SHIP", False),
+        ("NOT_RUN", 2, "NOT_RUN", False),
+        # A report the exit code contradicts, or one that holds no verdict, proves nothing.
+        ("SHIP", 2, "NOT_RUN", True),
+        ("SHIP", 1, "NOT_RUN", True),
+        ("REVIEW", 0, "NOT_RUN", True),
+        ("PASS", 0, "NOT_RUN", True),
+        ("", 0, "NOT_RUN", True),
+    ],
+)
+def test_attack_never_reads_better_than_the_command(
+    decision: str,
+    returncode: int,
+    verdict: str,
+    is_error: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = {"decision": decision, "reasons": ["lane:repo_health: " + decision], "lanes": []}
+    _command_stands_in(monkeypatch, report=report, returncode=returncode)
+
+    result = _call(mcp_server.Server(cwd=tmp_path), "attack", {})
+
+    assert result["structuredContent"]["verdict"] == verdict
+    assert result["isError"] is is_error
+    if is_error:
+        assert "SHIP" not in result["content"][0]["text"].replace("NO_SHIP", "")
+        assert result["structuredContent"]["findings"] == []
+        assert "sdetkit attack" in result["structuredContent"]["next_action"]
+    else:
+        assert result["structuredContent"]["reasons"] == report["reasons"]
+
+
+def test_attack_lists_the_blockers_first_whatever_lane_found_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def finding(severity: str, rule_id: str) -> dict[str, Any]:
+        return {
+            "severity": severity,
+            "location": {"file": "app.py", "line": 1},
+            "message": f"{rule_id} is wrong",
+            "evidence": f"app.py:1: {rule_id}",
+            "fix": "Fix it.",
+            "verify": "python -m pytest",
+            "rule_id": rule_id,
+        }
+
+    # The lanes in the report's order: the first one found nothing worse than a major.
+    report = {
+        "decision": "NO_SHIP",
+        "reasons": ["lane:repo_health: NO_SHIP"],
+        "lanes": [
+            {
+                "lane": "code_security",
+                "status": "review",
+                "findings": [finding("minor", "a"), finding("major", "b")],
+            },
+            {
+                "lane": "repo_health",
+                "status": "failed",
+                "findings": [finding("blocker", "c"), finding("minor", "d")],
+            },
+        ],
+    }
+    _command_stands_in(monkeypatch, report=report, returncode=2)
+
+    result = _call(mcp_server.Server(cwd=tmp_path), "attack", {})
+
+    assert result["isError"] is False
+    assert [
+        (item["lane"], item["severity"], item["rule_id"])
+        for item in result["structuredContent"]["findings"]
+    ] == [
+        ("repo_health", "blocker", "c"),
+        ("code_security", "major", "b"),
+        # Within a severity, the report's own order.
+        ("code_security", "minor", "a"),
+        ("repo_health", "minor", "d"),
+    ]
+
+
+@pytest.mark.parametrize("report", [None, "not json", "[]", '"SHIP"'])
+def test_attack_without_a_readable_report_is_not_run(
+    report: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _command_stands_in(monkeypatch, report=report, returncode=0, stderr="attack: no report\n")
+
+    result = _call(mcp_server.Server(cwd=tmp_path), "attack", {})
+
+    assert result["isError"] is True
+    assert result["structuredContent"]["verdict"] == "NOT_RUN"
+    assert result["structuredContent"]["reasons"] == ["attack: no report"]
+    assert result["content"][0]["text"] == "attack: no report"
+    assert "sdetkit attack" in result["structuredContent"]["next_action"]
+
+
+def test_attack_that_runs_out_of_time_is_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_slow(args: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(mcp_server, "_sdetkit", too_slow)
+
+    result = _call(mcp_server.Server(cwd=tmp_path, timeout=7), "attack", {})
+
+    assert result["isError"] is True
+    assert result["structuredContent"]["verdict"] == "NOT_RUN"
+    assert "7 seconds" in result["structuredContent"]["reasons"][0]
+    # What to do about it: fewer lanes, or a server that waits longer.
+    assert "skip_lanes" in result["structuredContent"]["next_action"]
+    assert "--timeout-seconds" in result["structuredContent"]["next_action"]
+
+
+def test_attack_passes_the_lanes_and_the_profile_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _command_stands_in(monkeypatch)
+    server = mcp_server.Server(cwd=tmp_path)
+
+    _call(server, "attack", {})
+    _call(
+        server,
+        "attack",
+        {
+            "lanes": ["repo_health", "code_security"],
+            "skip_lanes": ["flakiness"],
+            "profile": "release",
+        },
+    )
+
+    plain, chosen = calls
+    root = str(tmp_path.resolve())
+    assert plain[:5] == ["attack", "--root", root, "--format", "json"]
+    assert plain[5] == "--out" and len(plain) == 7
+    assert chosen[:7] == plain[:5] + ["--out", chosen[6]]
+    assert chosen[7:] == [
+        "--profile",
+        "release",
+        "--lane",
+        "repo_health",
+        "--lane",
+        "code_security",
+        "--skip-lane",
+        "flakiness",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"lanes": "repo_health"}, "lanes must be a list of strings"),
+        ({"skip_lanes": [1]}, "skip_lanes must be a list of strings"),
+        ({"lanes": ["repo_health", "nope"]}, "unknown lane(s) nope; choose from project_checks"),
+        ({"skip_lanes": ["--online"]}, "unknown lane(s) --online; choose from project_checks"),
+        ({"profile": "fast"}, "profile must be one of: default, release"),
+        ({"profile": True}, "profile must be one of: default, release"),
+        ({"repo_root": "missing"}, "repo_root is not a directory"),
+        # A misspelt argument would otherwise run another attack than the one asked for.
+        (
+            {"profiles": "release", "skip_lane": ["flakiness"]},
+            "unknown argument(s) profiles, skip_lane; attack takes repo_root, lanes, skip_lanes, "
+            "profile",
+        ),
+        ({"online": True}, "unknown argument(s) online; attack takes repo_root"),
+    ],
+)
+def test_attack_rejects_arguments_the_command_would_not_take(
+    arguments: dict[str, Any], message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _command_stands_in(monkeypatch)
+
+    result = _call(mcp_server.Server(cwd=tmp_path), "attack", arguments)
+
+    assert result["isError"] is True
+    assert message in result["content"][0]["text"]
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("leave", "join"),
+    [
+        (set(), set()),
+        # A command graduates, and a proven one moves to the experimental list.
+        ({"shard", "auto-fix"}, {"attack", "flake-hunter"}),
+        # The same for subcommands of a command that stays.
+        ({"verify mutation"}, {"verify change"}),
+    ],
+)
+def test_a_tool_is_marked_experimental_exactly_when_the_cli_stamps_its_command(
+    leave: set[str],
+    join: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+    cli_stamps: Callable[[str], bool],
+) -> None:
+    names = [tool["name"] for tool in mcp_server.TOOLS]
+    monkeypatch.setattr(cli, "EXPERIMENTAL", (cli.EXPERIMENTAL - leave) | join)
+
+    served = _served()
+
+    # Every tool and every name, whatever the list says: nothing is removed or hidden.
+    assert sorted(tool["name"] for tool in served) == sorted(names)
+    assert len(set(names)) == len(names) and set(mcp_server.HANDLERS) == set(names)
+    by_name = {tool["name"]: tool for tool in served}
+    for definition in mcp_server.TOOLS:
+        stamped = [cli_stamps(command) for command in definition["commands"]]
+        assert stamped, definition["name"]
+        assert _marked(by_name[definition["name"]]) is any(stamped), definition["name"]
+    # Both kinds are served, the unmarked ones first.
+    marks = [_marked(tool) for tool in served]
+    assert marks == sorted(marks) and len(set(marks)) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "attack",
+        "doctor --checkup",
+        "gate fast",
+        "verify change",
+        "verify mutation",
+        "verify shadow",
+        # An old name of a proven command: a deprecation line, and no stamp.
+        "verify flake",
+        "shard --cache",
+        "replay",
+        # The one proven subcommand of an experimental command, and any other of its subcommands.
+        "intelligence upgrade-audit",
+        "intelligence flake",
+    ],
+)
+def test_is_experimental_is_the_cli_s_own_answer_for_a_command_line(
+    command: str, cli_stamps: Callable[[str], bool]
+) -> None:
+    assert mcp_server.is_experimental(command) is cli_stamps(command)
+
+
+def test_a_command_that_graduates_unmarks_its_tool_with_no_edit_to_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = {tool["name"]: tool for tool in _served()}
+    assert _marked(before["shard_test_suite"]) and not _marked(before["hunt_flakes"])
+    assert before["shard_test_suite"]["title"].endswith(" (experimental)")
+
+    monkeypatch.setattr(cli, "EXPERIMENTAL", (cli.EXPERIMENTAL - {"shard"}) | {"flake-hunter"})
+
+    after = {tool["name"]: tool for tool in _served()}
+    assert after["shard_test_suite"]["description"] == cli.COMMANDS["shard"].help + "."
+    assert not after["shard_test_suite"]["title"].endswith(" (experimental)")
+    assert after["hunt_flakes"]["description"] == MARK + before["hunt_flakes"]["description"]
+    assert after["hunt_flakes"]["title"] == before["hunt_flakes"]["title"] + " (experimental)"
+    # It runs `trend --finops` or `shard --cache`: one experimental command is enough.
+    assert _marked(after["query_ci_cache_and_finops"])
+    assert set(after) == set(before)
+
+
+@pytest.mark.parametrize(("name", "arguments", "index"), SUBPROCESS_CALLS)
+def test_a_tool_runs_the_command_it_declares(
+    name: str,
+    arguments: dict[str, Any],
+    index: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _command_stands_in(monkeypatch)
+    definition = next(tool for tool in mcp_server.TOOLS if tool["name"] == name)
+    words = definition["commands"][index].split()
+
+    _call(mcp_server.Server(cwd=tmp_path), name, arguments)
+
+    (ran,) = calls
+    positional = [word for word in words if not word.startswith("-")]
+    assert ran[: len(positional)] == positional
+    assert all(word in ran for word in words)
+
+
+def test_an_experimental_tool_is_described_by_its_command_s_own_help_line() -> None:
+    served = {tool["name"]: tool for tool in _served()}
+
+    for definition in mcp_server.TOOLS:
+        tool = served[definition["name"]]
+        if not _marked(tool):
+            continue
+        for command in definition["commands"]:
+            name, *rest = command.split()
+            table = cli.SUBCOMMANDS.get(name, {})
+            line = table[rest[0]][1] if rest and rest[0] in table else cli.COMMANDS[name].help
+            assert line in tool["description"], (tool["name"], command)
+    assert served["replay_test_capsule"]["description"] == MARK + cli.COMMANDS["replay"].help + "."
+    assert served["run_mutation"]["description"] == (
+        MARK + cli.SUBCOMMANDS["verify"]["mutation"][1] + "."
+    )
+    # What the tool does with the command is said too: these two change nothing by default.
+    for name in ("auto_fix", "heal_workspace"):
+        assert "unless `apply` is true" in served[name]["description"]
+
+
+def test_no_tool_text_makes_a_claim_the_code_does_not_keep(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    served = _served()
+    texts = {tool["name"]: " ".join(_says(tool)) for tool in served}
+    texts["the instructions"] = _instructions()
+    texts["sdetkit mcp --help"] = _mcp_help(capsys)
+    texts["docs/mcp.md"] = _page("mcp.md")
+    texts["the module's docstring"] = str(mcp_server.__doc__)
+
+    assert {name: _removed_claims(text) for name, text in texts.items()} == dict.fromkeys(texts, [])
+    # `replay` reruns with the recorded seed, which cannot promise the same result.
+    assert "deterministic" not in texts["replay_test_capsule"].lower()
+    # The check itself sees a claim when one is made.
+    assert _removed_claims("verify Air-Gap socket boundaries") == ["air-gap"]
+    assert _removed_claims("Deterministically replay a test failure") == ["deterministically"]
+    planted = {"description": "d", "inputSchema": {"properties": {"x": {"description": "a PDF"}}}}
+    assert _removed_claims(" ".join(_says(planted))) == ["pdf"]
+
+
+def test_the_instructions_start_with_attack_and_name_the_proven_tools_first() -> None:
+    text = _instructions()
+    served = _served()
+    proven = [tool["name"] for tool in served if not _marked(tool)]
+    experimental = [tool["name"] for tool in served if _marked(tool)]
+
+    first = _first_mentions(text, proven + experimental)
+
+    assert text.startswith("Start with attack")
+    start = ["attack", "gate_fast", "verify_change"]
+    assert sorted(first, key=first.__getitem__)[:3] == start
+    # What is not a pass is said before the experimental tools are named, and what their
+    # answers are worth in the CLI's own words (its experimental stamp).
+    marker = text.index("Experimental")
+    assert max(first[name] for name in proven) < marker < min(first[name] for name in experimental)
+    assert "REVIEW" in text[:marker] and "NOT_RUN" in text[:marker]
+    assert "not yet proven against planted defects" in cli.EXPERIMENTAL_STAMP
+    assert "not yet proven against planted defects" in text[marker:]
+
+
+def test_mcp_s_help_names_every_tool_the_proven_ones_first(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = _mcp_help(capsys)
+    served = _served()
+    proven = [tool["name"] for tool in served if not _marked(tool)]
+    experimental = [tool["name"] for tool in served if _marked(tool)]
+
+    first = _first_mentions(text, proven + experimental)
+
+    assert max(first[name] for name in proven) < min(first[name] for name in experimental)
+    assert "xperimental" in text[max(first[name] for name in proven) : first[experimental[0]]]
+    assert TYPED_TOOL_COUNT.search(text) is None
+
+
+def test_the_mcp_page_s_generated_blocks_are_what_the_server_serves() -> None:
+    assert _docs_script().main(["--check"]) == 0, (
+        "docs/mcp.md is out of date: run python scripts/sync_mcp_tools_docs.py"
+    )
+
+
+def test_the_mcp_page_s_table_is_the_served_list() -> None:
+    page = _page("mcp.md")
+    table = page.split("<!-- mcp-tools:table:start -->")[1].split("<!-- mcp-tools:table:end -->")[0]
+    rows = [line for line in table.splitlines() if line.startswith("| [`")]
+    served = _served()
+    commands = {tool["name"]: tool["commands"] for tool in mcp_server.TOOLS}
+
+    assert len(rows) == len(served)
+    for row, tool in zip(rows, served, strict=True):
+        name = tool["name"]
+        runs = ", ".join(f"`sdetkit {command}`" for command in commands[name])
+        assert row == f"| [`{name}`](#{name}) | {runs} | {tool['description']} |"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["a command graduates", "a tool is added", "a description changes"],
+)
+def test_the_page_check_fails_when_the_page_and_the_served_list_differ(
+    change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = _docs_script()
+    assert script.main(["--check"]) == 0
+
+    if change == "a command graduates":
+        monkeypatch.setattr(cli, "EXPERIMENTAL", cli.EXPERIMENTAL - {"shard"})
+    elif change == "a tool is added":
+        extra = {**mcp_server.TOOLS[-1], "name": "one_more_tool"}
+        monkeypatch.setattr(mcp_server, "TOOLS", [*mcp_server.TOOLS, extra])
+    else:
+        changed = dataclasses.replace(cli.COMMANDS["prune"], help="Another line")
+        monkeypatch.setitem(cli.COMMANDS, "prune", changed)
+
+    assert script.main(["--check"]) == 1
+
+
+def test_a_pipe_or_a_line_break_in_a_description_does_not_split_its_table_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = _docs_script()
+    extra = {**mcp_server.TOOLS[-1], "name": "one_more_tool", "note": "Reads a|b\nand c."}
+    monkeypatch.setattr(mcp_server, "TOOLS", [*mcp_server.TOOLS, extra])
+
+    page = script.render(_page("mcp.md"))
+
+    (row,) = [line for line in page.splitlines() if line.startswith("| [`one_more_tool`]")]
+    assert row.endswith("Reads a\\|b and c. |")
+    # Tool, command and description: three cells, so five parts around four unescaped pipes.
+    assert len(re.split(r"(?<!\\)\|", row)) == 5
+    assert len(re.split(r"(?<!\\)\|", row.replace("\\|", "|"))) == 6
+
+
+def test_the_mcp_page_has_a_section_for_every_tool_with_every_argument() -> None:
+    page = _page("mcp.md")
+    served = _served()
+
+    def sections(part: str) -> list[str]:
+        return re.findall(r"(?m)^### `([a-z_]+)`$", part)
+
+    # The proven tools under "Tools", the experimental ones under their own heading.
+    assert sections(_part(page, "Tools")) == [t["name"] for t in served if not _marked(t)]
+    assert sections(_part(page, "Experimental tools")) == [t["name"] for t in served if _marked(t)]
+    for tool in served:
+        section = re.search(rf"(?ms)^### `{tool['name']}`\n(.*?)(?=^#{{2,3}} |\Z)", page)
+        assert section is not None, tool["name"]
+        for argument in tool["inputSchema"]["properties"]:
+            assert f"`{argument}`" in section[1], (tool["name"], argument)
+
+
+@pytest.mark.parametrize("name", ["mcp.md", "index.md", "cockpit.md"])
+def test_no_page_types_the_number_of_tools(name: str) -> None:
+    assert TYPED_TOOL_COUNT.findall(_page(name)) == []
+
+
+def test_a_typed_number_of_tools_is_seen() -> None:
+    for text in (
+        "(6 tools)",
+        "a stdio server with six native tools:",
+        "It is a stdio server with thirty tools (`verify_change`",
+        "[OK] Native MCP Server      : 17 tools registered on stdio",
+        "Verifies that all 29 zero-dependency MCP stdio tools are operational.",
+        "twenty-nine tools",
+    ):
+        assert TYPED_TOOL_COUNT.search(text), text
+    for text in ("N tools registered on stdio", "three of its tools", "the tools", "its 3 lanes"):
+        assert TYPED_TOOL_COUNT.search(text) is None, text

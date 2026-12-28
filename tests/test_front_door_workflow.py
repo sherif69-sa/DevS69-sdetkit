@@ -175,9 +175,27 @@ def _literal(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
+def _python_resource(call: ast.Call) -> str | None:
+    """The plugin source read via resources.files(package).joinpath(filename)."""
+
+    match call.func:
+        case ast.Attribute(
+            value=ast.Call(
+                func=ast.Attribute(value=ast.Name(id="resources"), attr="files"),
+                args=[package],
+            ),
+            attr="joinpath",
+        ) if len(call.args) == 1:
+            name = _literal(package)
+            filename = _literal(call.args[0]) or ""
+            stem = filename.removesuffix(".py")
+            if name and filename.endswith(".py") and stem.isidentifier():
+                return f"{name}.{stem}"
+    return None
+
+
 def _imports(name: str) -> set[str]:
-    """The sdetkit modules ``name`` imports, as it loads or in a function: by an import statement,
-    or by a name `importlib.import_module`, `__import__` or `runpy.run_module` gets literally."""
+    """Find imports, literal dynamic module names and Python sources read as resources."""
 
     import sdetkit
 
@@ -190,6 +208,8 @@ def _imports(name: str) -> set[str]:
             called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
             if called in ("import_module", "__import__", "run_module"):
                 found.add(_literal(node.args[0]) or "")
+            elif called == "joinpath" and (resource := _python_resource(node)):
+                found.add(resource)
         elif isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -391,6 +411,13 @@ def _needed_with(monkeypatch: pytest.MonkeyPatch, module: str, code: str) -> fro
             "src/sdetkit/atomicio.py",
             id="importlib",
         ),
+        pytest.param(
+            "sdetkit.changed_mutation",
+            "from importlib import resources\n"
+            "SOURCE = resources.files('sdetkit').joinpath('atomicio.py').read_text()\n",
+            "src/sdetkit/atomicio.py",
+            id="python-resource",
+        ),
     ],
 )
 def test_a_file_counts_however_the_slow_lanes_come_to_load_it(
@@ -415,12 +442,22 @@ def test_a_file_counts_however_the_slow_lanes_come_to_load_it(
             "def _gate(python):\n    return [python, '-m', 'sdetkit', 'gate', 'fast']\n",
             id="a-command-a-lane-they-do-not-run-starts",
         ),
+        pytest.param(
+            "sdetkit.changed_mutation",
+            "from importlib import resources\n"
+            "DATA = resources.files('sdetkit').joinpath('atomicio.txt').read_text()\n",
+            id="non-python-resource",
+        ),
     ],
 )
 def test_what_loads_with_the_slow_lanes_but_never_runs_does_not_count(
     monkeypatch: pytest.MonkeyPatch, module: str, code: str
 ) -> None:
     assert _needed_with(monkeypatch, module, code) == _needed()
+
+
+def test_the_order_plugin_loaded_as_a_resource_counts() -> None:
+    assert "src/sdetkit/flake_hunter/order_plugin.py" in _needed()
 
 
 # The decision step, run the way GitHub runs it ----------------------------------------------
@@ -531,6 +568,10 @@ LANE = "src/sdetkit/front_door/strength.py"
     [
         pytest.param(lambda repo: _write(repo, LANE, "y = 2\n"), id="edit"),
         pytest.param(lambda repo: _write(repo, "src/sdetkit/front_door/new.py"), id="add"),
+        pytest.param(
+            lambda repo: _write(repo, "src/sdetkit/flake_hunter/order_plugin.py"),
+            id="order-plugin",
+        ),
         pytest.param(lambda repo: (repo / LANE).unlink(), id="delete"),
         pytest.param(lambda repo: _git(repo, "mv", LANE, "src/moved.py"), id="rename-out"),
         pytest.param(lambda repo: _write(repo, "pyproject.toml", "[project]\n"), id="pyproject"),

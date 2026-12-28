@@ -36,11 +36,8 @@ def test_script_exposes_executable_command_line_entrypoint() -> None:
     assert "Run installed-wheel CLI contract checks." in proc.stdout
 
 
-def test_main_preserves_virtualenv_python_path(tmp_path: Path, monkeypatch) -> None:
-    module = _load_module()
-    requested_python = Path(".venv-smoke/bin/python")
-    expected_python = Path(os.path.abspath(requested_python))
-    calls: list[tuple[Path, tuple[str, ...]]] = []
+def _fake_cli(calls: list[tuple[Path, tuple[str, ...]]]):
+    """A stand-in for the installed CLI that answers every command main() runs as expected."""
 
     def fake_run(cli_python: Path, repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         calls.append((cli_python, args))
@@ -112,14 +109,84 @@ def test_main_preserves_virtualenv_python_path(tmp_path: Path, monkeypatch) -> N
             payload = {"regression_summary": {"changed_failures": 1, "new_failures": 1}}
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(payload), stderr="")
 
-    monkeypatch.setattr(module, "_run", fake_run)
+    return fake_run
+
+
+def _fake_python(calls: list[tuple[Path, tuple[str, ...]]], *, returncode: int, stdout: str):
+    def fake_run_python(cli_python: Path, cwd: Path, code: str) -> subprocess.CompletedProcess[str]:
+        calls.append((cli_python, ("-c", code)))
+        stderr = "" if returncode == 0 else "FileNotFoundError: public_command_surface.json"
+        return subprocess.CompletedProcess(
+            [str(cli_python), "-c", code], returncode, stdout=stdout, stderr=stderr
+        )
+
+    return fake_run_python
+
+
+def test_main_preserves_virtualenv_python_path(tmp_path: Path, monkeypatch) -> None:
+    module = _load_module()
+    requested_python = Path(".venv-smoke/bin/python")
+    expected_python = Path(os.path.abspath(requested_python))
+    calls: list[tuple[Path, tuple[str, ...]]] = []
+    monkeypatch.setattr(module, "_run", _fake_cli(calls))
+    monkeypatch.setattr(module, "_run_python", _fake_python(calls, returncode=0, stdout="dict\n"))
 
     rc = module.main(["--python", str(requested_python), "--repo-root", str(tmp_path)])
 
     assert rc == 0
     assert calls
+    assert ("-c", module.PACKAGE_DATA_PROBE) in [args for _, args in calls]
     assert all(cli_python == expected_python for cli_python, _ in calls)
     assert expected_python != Path(sys.executable).resolve()
+
+
+def test_main_fails_when_the_wheel_lacks_the_command_surface_contract(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_module()
+    calls: list[tuple[Path, tuple[str, ...]]] = []
+    monkeypatch.setattr(module, "_run", _fake_cli(calls))
+    monkeypatch.setattr(module, "_run_python", _fake_python(calls, returncode=1, stdout=""))
+
+    rc = module.main(["--python", ".venv-smoke/bin/python", "--repo-root", str(tmp_path)])
+
+    assert rc == 1
+    assert "does not ship sdetkit/public_command_surface.json" in capsys.readouterr().err
+
+
+def _fake_package(root: Path, *, with_contract: bool) -> Path:
+    package = root / "sdetkit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    if with_contract:
+        (package / "public_command_surface.json").write_text('{"commands": []}\n', encoding="utf-8")
+    return root
+
+
+def test_package_data_probe_reads_the_contract_from_the_package(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_module()
+    root = _fake_package(tmp_path, with_contract=True)
+    monkeypatch.setenv("PYTHONPATH", str(root))
+
+    proc = module._run_python(Path(sys.executable), root, module.PACKAGE_DATA_PROBE)
+
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "dict"
+
+
+def test_package_data_probe_fails_when_the_package_lacks_the_contract(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_module()
+    root = _fake_package(tmp_path, with_contract=False)
+    monkeypatch.setenv("PYTHONPATH", str(root))
+
+    proc = module._run_python(Path(sys.executable), root, module.PACKAGE_DATA_PROBE)
+
+    assert proc.returncode != 0
+    assert "public_command_surface.json" in proc.stderr
 
 
 def test_run_clears_ci_environment_for_local_smoke(tmp_path: Path, monkeypatch) -> None:

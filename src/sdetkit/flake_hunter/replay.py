@@ -13,7 +13,32 @@ from pathlib import Path
 from sdetkit.gates.project_env import resolve_project_python
 
 from .chaos import _CHAOS_SITECUSTOMIZE_TEMPLATE
-from .hunt import CAPSULE_SCHEMA_VERSION, JsonObject, _run_single_test_iteration
+from .hunt import (
+    CAPSULE_SCHEMA_VERSION,
+    LEGACY_CAPSULES_DIR,
+    JsonObject,
+    _run_single_test_iteration,
+    project_capsules_dir,
+)
+
+
+def find_capsule(capsule_path: Path | str, root: Path) -> Path:
+    """The capsule ``capsule_path`` names: an absolute path, a path in the project, or a
+    capsule's name (``cap_1a2b3c4d`` or ``cap_1a2b3c4d.json``) in the project's capsule folder in
+    the user's cache, or in ``.sdetkit/capsules``, where capsules were written before."""
+
+    given = Path(capsule_path)
+    if given.is_absolute():
+        return given
+    name = given.name if given.suffix == ".json" else f"{given.name}.json"
+    for candidate in (
+        root / given,
+        project_capsules_dir(root) / name,
+        root / LEGACY_CAPSULES_DIR / name,
+    ):
+        if candidate.is_file():
+            return candidate
+    return root / given
 
 
 def replay_capsule(
@@ -24,9 +49,7 @@ def replay_capsule(
 ) -> JsonObject:
     """Rerun a test failure from a replay capsule with its recorded seed and chaos settings."""
     resolved_root = (root or Path.cwd()).resolve()
-    c_path = Path(capsule_path)
-    if not c_path.is_absolute():
-        c_path = resolved_root / c_path
+    c_path = find_capsule(capsule_path, resolved_root)
     if not c_path.is_file():
         raise OSError(f"replay capsule not found: {capsule_path}")
 
@@ -127,7 +150,11 @@ def replay_main(argv: Sequence[str] | None = None) -> int:
         prog="sdetkit replay",
         description="Rerun a test failure from a replay capsule with its recorded seed and settings.",
     )
-    parser.add_argument("capsule", help="Path to replay capsule JSON file")
+    parser.add_argument(
+        "capsule",
+        help="The replay capsule: its path, or its name (cap_1a2b3c4d) in the project's "
+        "capsule folder in the sdetkit cache or in .sdetkit/capsules",
+    )
     parser.add_argument("--repo-root", default=".", help="Repository root directory")
     parser.add_argument("--timeout", type=int, default=60, help="Execution timeout in seconds")
     parser.add_argument("--format", choices=["json", "text", "md", "markdown"], default="md")
