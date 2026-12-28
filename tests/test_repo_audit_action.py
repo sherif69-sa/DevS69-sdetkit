@@ -34,6 +34,36 @@ def test_every_action_is_pinned_and_none_checks_out_again() -> None:
     assert not any(ref.startswith("actions/checkout@") for ref in uses)
 
 
+PINNED_USE = re.compile(
+    r"uses:\s*(?P<action>[\w./-]+)@(?P<commit>[0-9a-f]{40})(?:[ \t]+#[ \t]*(?P<release>\S+))?[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def _pins(path: Path) -> dict[str, tuple[str, str]]:
+    """Each action a file pins: its commit, and the release its comment names."""
+    return {
+        match["action"]: (match["commit"], match["release"] or "")
+        for match in PINNED_USE.finditer(path.read_text(encoding="utf-8"))
+    }
+
+
+def test_every_pin_names_the_release_it_is() -> None:
+    # `# v4` beside a commit says nothing: it was v4.39.1 while the workflows ran v4.39.6.
+    pins = _pins(ROOT / ".github/actions/repo-audit/action.yml")
+
+    assert len(pins) == len([step for step in ACTION["runs"]["steps"] if "uses" in step])
+    for action, (_commit, release) in pins.items():
+        assert re.fullmatch(r"v\d+\.\d+\.\d+", release), f"{action}: {release!r}"
+
+
+def test_upload_sarif_is_the_commit_the_scorecard_workflow_uploads_with() -> None:
+    upload = "github/codeql-action/upload-sarif"
+    scorecard = _pins(ROOT / ".github/workflows/scorecard.yml")
+
+    assert _pins(ROOT / ".github/actions/repo-audit/action.yml")[upload] == scorecard[upload]
+
+
 def test_sdetkit_comes_from_the_action_not_the_workspace() -> None:
     install = STEPS["Install sdetkit"]["run"]
 
