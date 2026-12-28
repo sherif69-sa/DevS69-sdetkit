@@ -1,3 +1,5 @@
+import fnmatch
+import json
 import os
 import shutil
 import subprocess
@@ -42,10 +44,84 @@ def test_dependabot_groups_exclude_major_updates() -> None:
             assert set(group["update-types"]) == {"minor", "patch"}
 
 
+def _covers(pattern: str, folder: str) -> bool:
+    """Whether a Dependabot `directories` pattern names this folder (`*` is one path segment)."""
+    want, have = pattern.strip("/").split("/"), folder.strip("/").split("/")
+    return len(want) == len(have) and all(
+        fnmatch.fnmatchcase(part, glob) for part, glob in zip(have, want, strict=True)
+    )
+
+
+def test_dependabot_updates_the_actions_the_composite_actions_pin() -> None:
+    import yaml
+
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    (actions,) = (u for u in config["updates"] if u["package-ecosystem"] == "github-actions")
+
+    # `/` alone is .github/workflows and the root action.yml: the composite actions' own pins
+    # fell behind (upload-sarif in repo-audit stayed five releases back).
+    assert "directory" not in actions
+    assert actions["directories"] == ["/", "/.github/actions/*", "/verify-change"]
+
+    # Every action file in the repository sits in a folder Dependabot is told to read.
+    found = sorted(
+        path.relative_to(ROOT).as_posix()
+        for pattern in ("action.y*ml", "*/action.y*ml", ".github/actions/*/action.y*ml")
+        for path in ROOT.glob(pattern)
+    )
+    assert {".github/actions/repo-audit/action.yml", "action.yml", "verify-change/action.yml"} <= (
+        set(found)
+    )
+    for action_file in found:
+        folder = "/" + action_file.rpartition("/")[0]
+        assert any(_covers(pattern, folder) for pattern in actions["directories"]), action_file
+
+
+def test_a_directories_pattern_covers_one_folder_level_only() -> None:
+    assert _covers("/", "/")
+    assert _covers("/.github/actions/*", "/.github/actions/repo-audit")
+    assert _covers("/verify-change", "/verify-change")
+    assert not _covers("/", "/verify-change")
+    assert not _covers("/.github/actions/*", "/.github/actions")
+    assert not _covers("/.github/actions/*", "/.github/actions/repo-audit/nested")
+    assert not _covers("/.github/actions/*", "/.github/workflows")
+    assert not _covers("/verify-change", "/verify-change-old")
+
+
 def _workflow() -> dict:
     import yaml
 
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_runs_for_one_pull_request_wait_for_each_other() -> None:
+    # When Dependabot opened a pull request, `opened` and six `labeled` events (its three
+    # labels, set twice) started seven runs within two seconds. Each refreshed the lock and
+    # pushed; every push but the first was rejected. One group per pull request makes the runs
+    # take turns.
+    workflow = _workflow()
+
+    assert workflow["concurrency"] == {
+        "group": "dependency-auto-merge-${{ github.event.pull_request.number || 'update-behind' }}",
+        # A run that is pushing the lock or merging main is never cut off half-way.
+        "cancel-in-progress": False,
+    }
+
+
+def test_a_label_starts_no_run_and_no_job_reads_one() -> None:
+    workflow = _workflow()
+
+    assert workflow[True]["pull_request"] == {"types": ["opened", "synchronize", "reopened"]}
+    # No job names a label. One that comes to read a label needs the `labeled` event back.
+    assert "label" not in json.dumps(workflow["jobs"])
+
+
+def test_no_script_holds_an_expression() -> None:
+    # A value from the event reaches a script through `env`, never as text of the script.
+    for name, job in _workflow()["jobs"].items():
+        for step in job["steps"]:
+            script = step.get("run", "") + (step.get("with") or {}).get("script", "")
+            assert "${{" not in script, f"{name}: {step.get('name', step.get('uses'))}"
 
 
 def test_update_behind_runs_after_pushes_to_main_with_a_token_that_starts_ci() -> None:

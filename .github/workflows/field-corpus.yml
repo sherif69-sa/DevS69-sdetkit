@@ -3,13 +3,46 @@
 #   See docs/ci/workflow-local-equivalents.md#field-corpus for workflow-specific operator notes.
 name: Field corpus
 
-# sdetkit gate fast and doctor on real public repositories, each at a pinned commit
-# (tests/field_corpus/corpus.toml). Each job reduces both results to a small record and fails
-# when it differs from tests/field_corpus/expected/<name>.json, so a wrong verdict on a real
-# project fails here instead of being found by hand. Too slow for pull requests: weekly, and
-# by hand. The jobs run the corpus projects' own installs and tests, so they hold no secrets
-# and only read this repository. See docs/field-corpus.md.
+# sdetkit on real public repositories, each at a pinned commit (tests/field_corpus/corpus.toml).
+# Each corpus job reduces the reports for one repository to a small record and fails when it
+# differs from tests/field_corpus/expected/<name>.json, so a wrong verdict on a real project
+# fails here instead of being found by hand. See docs/field-corpus.md.
+#
+# When: weekly, by hand, and on a pull request that changes what decides those verdicts (the
+# paths below). One job per repository, in parallel.
+#
+# The check: the job "Field corpus" fails unless every corpus job succeeded. As it is, it
+# cannot be a required check: a pull request outside the paths skips this workflow, a skipped
+# workflow reports no check, and a required check that never reports blocks the merge. Making
+# it required is the owner's call.
+#
+# The weekly run: when it is red, the last job opens the issue "Field corpus is red on main",
+# or comments on the open one; the next green weekly run comments on it and closes it.
+#
+# The jobs run the corpus projects' own installs and tests, so they hold no secrets and only
+# read this repository. Only that last job may write, and only issues.
 on:
+  pull_request:
+    paths:
+      # The commands that give a verdict: gate fast and the security scan, attack and its
+      # lanes, doctor.
+      - "src/sdetkit/gates/**"
+      - "src/sdetkit/front_door/**"
+      - "src/sdetkit/doctor*"
+      # What they share to reach it: the verdict, lane and finding records, the repository
+      # model (which checks apply), the readers of a tool's output (a failure, or NOT_RUN),
+      # and the lockfile reader behind the dependency checks.
+      - "src/sdetkit/verdict.py"
+      - "src/sdetkit/lanes.py"
+      - "src/sdetkit/findings.py"
+      - "src/sdetkit/repo_model.py"
+      - "src/sdetkit/suite_readers.py"
+      - "src/sdetkit/tool_readers.py"
+      - "src/sdetkit/lockfiles.py"
+      # The corpus itself.
+      - "scripts/field_corpus.py"
+      - "tests/field_corpus/**"
+      - ".github/workflows/field-corpus.yml"
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -17,9 +50,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels that pull request's older run, and a newer run
+# started by hand cancels the older one on the same branch. The event is part of the group,
+# so the weekly run shares it with neither, and no other run cancels the weekly run.
 concurrency:
-  group: field-corpus-${{ github.ref }}
-  cancel-in-progress: true
+  group: field-corpus-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   # The toolchains the expected files were recorded with. Changing one is an intended change:
@@ -92,7 +128,7 @@ jobs:
           python -m pip install --require-hashes -r locks/runtime.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
-      - name: Run gate fast and doctor on ${{ matrix.name }}
+      - name: Run sdetkit on ${{ matrix.name }}
         env:
           NAME: ${{ matrix.name }}
         run: |
@@ -108,3 +144,82 @@ jobs:
           path: build/field-corpus/
           retention-days: 30
           if-no-files-found: warn
+
+  check:
+    # One check name for a whole run. always(): it must report when a corpus job failed, was
+    # cancelled or never started; left to skip then, it would read as a pass.
+    name: Field corpus
+    needs: [plan, corpus]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every corpus job succeeded
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CORPUS_RESULT: ${{ needs.corpus.result }}
+        run: |
+          echo "Listing the corpus ended ${PLAN_RESULT:-with no result}; the corpus jobs ended ${CORPUS_RESULT:-with no result}."
+          if [ "$PLAN_RESULT" != "success" ] || [ "$CORPUS_RESULT" != "success" ]; then
+            echo "::error::The field corpus did not pass: a corpus job failed, was cancelled or did not run."
+            exit 1
+          fi
+
+  issue:
+    # The weekly run on main only. With no checkout and no action, the one job that may write
+    # runs nothing but the script below, with the workflow's own token.
+    name: Report the weekly run in an issue
+    needs: [plan, corpus, check]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read  # gh run view: which corpus jobs failed
+      issues: write  # the one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_TITLE: Field corpus is red on main
+      # The matrix jobs are named "Field corpus <entry>"; no other job's name starts like this.
+      ENTRY_JOB_PREFIX: "Field corpus "
+      RUN_ID: ${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      PLAN_RESULT: ${{ needs.plan.result }}
+      CORPUS_RESULT: ${{ needs.corpus.result }}
+      CHECK_RESULT: ${{ needs.check.result }}
+    steps:
+      - name: Open the issue, comment on it or close it
+        run: |
+          # Every open issue with exactly this title, oldest first. A plain list, not a search:
+          # a search can miss an issue opened a minute ago, and a second one would open.
+          open_issues="$(gh issue list --state open --limit 1000 --json number,title \
+            --jq '[.[] | select(.title == env.ISSUE_TITLE) | .number] | sort | .[]')"
+
+          if [ "$CHECK_RESULT" = "success" ]; then
+            for number in $open_issues; do
+              gh issue close "$number" \
+                --comment "Green again: every corpus entry matched its expected record in ${RUN_URL}."
+            done
+            [ -n "$open_issues" ] || echo "The weekly run is green and no issue is open."
+            exit 0
+          fi
+
+          failed_entries='.jobs[] | select(.name | startswith(env.ENTRY_JOB_PREFIX))
+            | select(.conclusion != "success" and .conclusion != "skipped")
+            | "- `\(.name | ltrimstr(env.ENTRY_JOB_PREFIX))`: \(.conclusion)"'
+          if ! failed="$(gh run view "$RUN_ID" --json jobs --jq "$failed_entries")"; then
+            failed="The jobs of the run could not be listed; its page names the entries that failed."
+          elif [ -z "$failed" ]; then
+            failed="No entry's job is listed as failed: listing the corpus ended \`${PLAN_RESULT}\`, the corpus jobs ended \`${CORPUS_RESULT}\` and the check ended \`${CHECK_RESULT}\`."
+          fi
+          printf -v body '%s\n\n%s\n\n%s\n' \
+            "The weekly run of the field corpus on main did not pass: ${RUN_URL}" \
+            "$failed" \
+            'A job whose record differs from its expected file prints the diff, and every job uploads its record, the raw reports and the logs as the artifact `field-corpus-<name>`. "When the job fails" in `docs/field-corpus.md` says how to read them. The next green weekly run closes this issue.'
+
+          read -r issue <<< "$open_issues"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi
