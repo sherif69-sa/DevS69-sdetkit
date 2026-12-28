@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -130,6 +131,18 @@ _GOOD = (
         (_GOOD.replace('"x"', '"X Y"', 1) + 'ecosystem = "go"\n', "name must match"),
         (_GOOD + 'ecosystem = "go"\nbranch = "main"\n', "unknown keys branch"),
         (_GOOD + 'ecosystem = "go"\ninstall = "npm ci"\n', "install must be a list"),
+        (_GOOD + 'ecosystem = "python"\nversion_tag = "latest"\n', "version_tag"),
+        (
+            _GOOD + 'ecosystem = "python"\nversion_tag = { name="v1.0", object="abc" }\n',
+            "version_tag",
+        ),
+        (
+            _GOOD
+            + 'ecosystem = "python"\nversion_tag = { name="../HEAD", object="'
+            + "b" * 40
+            + '" }\n',
+            "version_tag",
+        ),
         # The verdict a careful engineer gives the commit: an entry without one is not a
         # corpus entry, and NOT_RUN is what sdetkit says, never what a person concludes.
         (_GOOD.replace(_HAND, "") + 'ecosystem = "go"\n', "hand_checked must be one of SHIP"),
@@ -149,6 +162,56 @@ def test_a_bad_entry_is_refused(tmp_path: Path, body: str, message: str) -> None
 
     with pytest.raises(fc.CorpusError, match=message):
         fc.load_corpus(corpus)
+
+
+def test_fetch_keeps_only_the_pinned_version_tag_and_its_history(tmp_path: Path) -> None:
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+
+    def git(repo: Path, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+            cwd=repo,
+            text=True,
+        ).strip()
+
+    git(upstream, "init", "-q")
+    git(upstream, "commit", "--allow-empty", "-qm", "release")
+    git(upstream, "tag", "-a", "1.0.0", "-m", "first release")
+    tag = git(upstream, "rev-parse", "refs/tags/1.0.0")
+    git(upstream, "commit", "--allow-empty", "-qm", "development")
+    pin = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "commit", "--allow-empty", "-qm", "later")
+    git(upstream, "tag", "2.0.0")
+
+    env = fc.corpus_env(fc.Entry("x", upstream.as_uri(), pin, "python"))
+    dest = tmp_path / "clone"
+    fc.fetch(fc.Entry("x", upstream.as_uri(), pin, "python"), dest, env)
+    assert git(dest, "rev-parse", "--is-shallow-repository") == "true"
+    assert git(dest, "tag") == ""
+
+    corpus = tmp_path / "corpus.toml"
+    corpus.write_text(
+        "[[repository]]\n" + _GOOD.replace("a" * 40, pin) + 'ecosystem = "python"\n'
+        f'version_tag = {{ name = "1.0.0", object = "{tag}" }}\n',
+        encoding="utf-8",
+    )
+    entry = fc.load_corpus(corpus)[0]
+    entry = replace(entry, url=upstream.as_uri())
+    fc.fetch(entry, dest, env)
+    assert git(dest, "rev-parse", "HEAD") == pin
+    assert git(dest, "rev-parse", "--is-shallow-repository") == "false"
+    assert git(dest, "tag") == "1.0.0"
+    assert git(dest, "describe", "--tags", "--long").startswith("1.0.0-1-g")
+    assert git(dest, "status", "--porcelain") == ""
+
+    git(upstream, "tag", "-f", "1.0.0")
+    with pytest.raises(fc.CorpusError, match="tag object"):
+        fc.fetch(entry, dest, env)
+    later = git(upstream, "rev-parse", "HEAD")
+    unrelated = replace(entry, version_tag=replace(entry.version_tag, object=later))
+    with pytest.raises(fc.CorpusError, match="ancestor"):
+        fc.fetch(unrelated, dest, env)
 
 
 def test_an_entry_holds_its_hand_checked_verdict_and_its_gaps(tmp_path: Path) -> None:
@@ -741,6 +804,35 @@ def test_a_run_without_the_attack_reports_makes_a_record_that_says_so(
     assert record["attack_release"] == {"exit_code": None, "decision": "NO_REPORT"}
     [entry] = fc.load_corpus(corpus)
     assert "x: the record has no attack verdict (NO_REPORT)" in fc.verdict_problems(entry, record)
+
+
+def test_python_corpus_tests_can_find_project_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pytest-mypy-plugins looks up "mypy" on PATH even when pytest uses the right Python.
+    entry = fc.Entry("x", "https://example.invalid/x", "a" * 40, "python")
+    bindir = tmp_path / "work" / entry.name / ".venv" / "bin"
+    bindir.mkdir(parents=True)
+    (bindir / "python").touch()
+    monkeypatch.setattr(fc, "fetch", lambda *args: None)
+    monkeypatch.setattr(fc, "install", lambda *args: "")
+    monkeypatch.setattr(fc, "machine_versions", lambda env: {})
+    original = os.environ["PATH"]
+
+    def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> Any:
+        assert env["PATH"] == str(bindir) + os.pathsep + original
+        assert argv[0] == "sdetkit-python"
+        return fc.CommandResult(0, "{}", "", 1.0)
+
+    monkeypatch.setattr(fc, "run_command", fake_run)
+    fc.run_entry(
+        entry,
+        workdir=tmp_path / "work",
+        out_dir=tmp_path / "reports",
+        sdetkit_python="sdetkit-python",
+        python="py",
+    )
+    assert os.environ["PATH"] == original
 
 
 def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
