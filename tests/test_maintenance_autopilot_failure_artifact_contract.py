@@ -12,7 +12,7 @@ def test_maintenance_autopilot_preserves_diagnostics_after_command_failure() -> 
         "      - name: Publish run summary", 1
     )[0]
     summary_block = text.split("      - name: Publish run summary", 1)[1].split(
-        "      - name: Open/update security follow-up issue", 1
+        "      - name: Open, update or close the security follow-up issue", 1
     )[0]
 
     assert "if: always()" in upload_block

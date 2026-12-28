@@ -228,30 +228,55 @@ def test_a_shallow_clone_still_reports_a_key_in_the_commits_it_holds(
     assert payload["history"]["commits"] == 2
 
 
+def _history_probe_error(root: Path) -> str:
+    """Check the real Git failure independently of the scanner."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=root, capture_output=True, text=True
+    )
+    assert result.returncode == 128, result
+    assert "fatal:" in result.stderr, result.stderr
+    return next(line for line in result.stderr.splitlines() if line.startswith("fatal:"))
+
+
 def test_a_broken_git_folder_reads_history_not_read_with_git_s_message(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("LC_ALL", "C")
     root = tmp_path / "project"
     (root / "src").mkdir(parents=True)
     (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
     # A worktree whose repository is gone: git cannot read anything here.
     (root / ".git").write_text(f"gitdir: {tmp_path / 'gone'}\n", encoding="utf-8")
+    # Git versions differ in how they describe a dangling gitfile.
+    error = _history_probe_error(root)
 
     history = _report(root, capsys)["history"]
 
     assert history["status"] == "not_read"
-    assert history["reason"].startswith("history not read: fatal: not a git repository")
+    assert history["reason"] == f"history not read: {error}"
     assert history["command"] == "git rev-parse --is-shallow-repository"
-    assert history["evidence"].startswith("git rev-parse --is-shallow-repository exited 128: ")
+    assert history["evidence"].startswith(f"{history['command']} exited 128: {error}")
     assert history["setup_command"] == "Fix what git reports, then run the scan again."
+
+
+def _refused_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # A runner's safe.directory rules can trust the checkout despite the simulated owner.
+    # Isolate all sources of those rules and keep the repair command inside this fixture.
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")
+    monkeypatch.delenv("GIT_CONFIG_PARAMETERS", raising=False)
+    monkeypatch.setenv("LC_ALL", "C")
+    root, _ = _repo(tmp_path)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    assert _history_probe_error(root).startswith("fatal: detected dubious ownership")
+    return root
 
 
 def test_a_repository_git_refuses_names_the_command_git_gives(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, _ = _repo(tmp_path)
-    # As in a container whose checkout another user owns: git refuses the repository.
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    root = _refused_repo(tmp_path, monkeypatch)
 
     payload = _report(root, capsys)
 
@@ -265,16 +290,22 @@ def test_a_repository_git_refuses_names_the_command_git_gives(
 def test_the_command_for_a_refused_folder_with_a_space_in_its_path_makes_it_readable(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, _ = _repo(tmp_path / "a folder")
-    # The command writes to this file, not to the person's own git settings.
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    root = _refused_repo(tmp_path / "a folder", monkeypatch)
 
     setup = _report(root, capsys)["history"]["setup_command"]
     # Run as a shell reads it. git quotes such a folder itself: quoted twice, the command names a
     # folder that does not exist, and git goes on refusing the repository. It runs outside any
     # repository: with this test's switch on, git 2.34 refuses `git config` in one.
-    subprocess.run(shlex.split(setup), cwd=tmp_path, check=True, capture_output=True)
+    command = shlex.split(setup)
+    assert command == [
+        "git",
+        "config",
+        "--global",
+        "--add",
+        "safe.directory",
+        root.resolve().as_posix(),
+    ]
+    subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
     payload = _report(root, capsys)
 
     assert payload["history"]["status"] == "read"
@@ -562,8 +593,7 @@ def test_the_release_profile_reads_a_git_failure_as_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
-    root, _ = _repo(tmp_path)
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    root = _refused_repo(tmp_path, monkeypatch)
 
     default = _lane(root.resolve(), monkeypatch)
     release = _lane(root.resolve(), monkeypatch, profile="release")
