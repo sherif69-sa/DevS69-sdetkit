@@ -23,6 +23,7 @@ PROBLEMS = {
     "failing_test": "A test that fails",
     "test_loading_error": "A test that does not load or compile",
     "lint_error": "A lint error",
+    "warning_the_ci_denies": "A warning the CI makes an error (RUSTFLAGS: -Dwarnings)",
     "type_error": "A type error",
     "secret_in_a_file": "A credential in a source file",
     "dangerous_call": "A dangerous call (a shell command, eval)",

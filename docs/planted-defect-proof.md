@@ -13,7 +13,7 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | Python | a Python package tested with pytest | 18 of 18 |
 | JavaScript | an npm package tested with `node --test` | 17 of 19 |
 | Go | a Go module tested with `go test` | 15 of 19 |
-| Rust | a cargo crate tested with `cargo test` | 17 of 19 |
+| Rust | a cargo crate tested with `cargo test` | 18 of 20 |
 | Java | a Maven project tested with JUnit 5 | 16 of 19 |
 
 ## Python
@@ -95,13 +95,14 @@ A Go module tested with `go test`. Caught 15 of 19.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 17 of 19.
+A cargo crate tested with `cargo test`. Caught 18 of 20.
 
 | planted problem | lane | result |
 |---|---|---|
 | A test that fails | project checks | caught: `gate_fast.tests:rust` |
 | A test that does not load or compile | project checks | caught: `gate_fast.tests:rust` |
 | A lint error | project checks | caught: `gate_fast.lint:rust` |
+| A warning the CI makes an error (RUSTFLAGS: -Dwarnings) | project checks | caught: `gate_fast.tests:rust` |
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A dangerous call (a shell command, eval) | code security | caught: `security.SEC_SUBPROCESS_SHELL_TRUE` |
