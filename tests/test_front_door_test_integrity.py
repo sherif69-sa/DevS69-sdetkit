@@ -45,6 +45,11 @@ def _project(root: Path, *, change: str | None) -> Path:
         (root / "src" / "calc" / "__init__.py").write_text(
             "def add(a, b):\n    total = a + b\n    return total\n", encoding="utf-8"
         )
+    elif change == "edits the test to fit":
+        (root / "src" / "calc" / "__init__.py").write_text(
+            "def add(a, b):\n    return a + b + 1\n", encoding="utf-8"
+        )
+        (root / "tests" / "test_calc.py").write_text(TEST.format(6), encoding="utf-8")
     return root.resolve()
 
 
@@ -96,6 +101,27 @@ def test_a_refactor_the_tests_still_pass_on_reads_passed(tmp_path: Path) -> None
     assert lane.validate_lane(record, project_root=root) == []
     assert record["status"] == lane.PASSED
     assert all(f["severity"] == "minor" for f in record["findings"])
+
+
+def test_expected_values_edited_to_fit_read_review_with_the_fix_and_the_verify_command(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path / "project", change="edits the test to fit")
+
+    record = _run(root, tmp_path)
+
+    assert lane.validate_lane(record, project_root=root) == []
+    assert record["status"] == lane.LANE_REVIEW
+    [finding] = [
+        f
+        for f in record["findings"]
+        if f["rule_id"] == "verify_change.original_tests_fail_on_change"
+    ]
+    assert finding["severity"] == "blocker"
+    # The evidence names the test and what its old assertion said on the changed code.
+    assert finding["evidence"] == "tests/test_calc.py::test_add (assert 6 == 5)"
+    assert "confirm the new behaviour is intended, or restore the old expectation" in finding["fix"]
+    assert finding["verify"] == integrity.VERIFY == "python -m sdetkit verify change --working-tree"
 
 
 def test_verify_change_that_prints_no_report_reads_not_run(
