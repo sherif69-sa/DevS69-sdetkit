@@ -138,7 +138,7 @@ git diff tests/field_corpus/
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
-| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | `NO_SHIP` | no |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | no |
 | [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | no |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
@@ -154,8 +154,8 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 - **attrs**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs.
 - **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP. Three tests fail because the tagless clone installs as 0.1.dev1. Flakiness counts those failures even though project checks identify the environment problem. Code security also blocks attrs' code generation and its tests of dynamic code and deserialization.
 - **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`. The failed tests and security blockers determine the verdict even though the clone also lacks full history.
-- **httpx**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP. The corpus installs dependencies in `.venv`, outside the project's `venv*/` ignore pattern. Test integrity treats installed files as proposed changes, and repository health reports a dirty tree.
-- **httpx**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`. Test integrity blocks the untracked `.venv` files. Code security also reports that the shallow clone lacks full history.
+- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. The runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
+- **httpx**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding.
 - **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
 - **requests**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment.
 - **requests**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter.

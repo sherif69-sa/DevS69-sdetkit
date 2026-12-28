@@ -345,6 +345,14 @@ def install(
     install_env = dict(env)
     if entry.ecosystem == "python":
         venv = clone / ".venv"
+        # Only the runner's own environment may be ignored. An existing .venv belongs
+        # to the project, even if it is a symlink. Python 3.13+ adds this ignore file
+        # itself, but the corpus runs on 3.12 too.
+        try:
+            venv.mkdir()
+            write_text(venv / ".gitignore", "*\n")
+        except OSError as exc:
+            raise CorpusError(f"{entry.name}: cannot create a fresh .venv: {exc}") from exc
         result = run_command(
             [python, "-m", "venv", str(venv)], cwd=clone, env=env, timeout=INSTALL_TIMEOUT
         )

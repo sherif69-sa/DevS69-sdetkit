@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -612,6 +614,63 @@ def test_update_records_the_installed_versions_beside_the_record(
     assert "| same |" in (out / "summary.md").read_text(encoding="utf-8")
 
 
+def test_corpus_venv_is_not_a_project_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit.change_verifier import working_tree_patch
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True)
+
+    # As in httpx, the project's own ignore rules don't cover .venv.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("venv*/\n", encoding="utf-8")
+    git("add", ".gitignore")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
+
+    def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> Any:
+        if "venv" in argv:
+            # Python 3.12 creates an environment without its own .gitignore.
+            python = cwd / ".venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("interpreter\n", encoding="utf-8")
+        return fc.CommandResult(0, "", "", 0.1)
+
+    monkeypatch.setattr(fc, "run_command", fake_run)
+    entry = fc.Entry("example", "https://example.invalid/example", "a" * 40, "python")
+    fc.install(entry, tmp_path, {}, "python3", [])
+    assert git("status", "--porcelain") == ""
+    assert working_tree_patch(tmp_path) == ""
+
+    # Neither tracked edits nor untracked files outside this environment disappear.
+    (tmp_path / ".gitignore").write_text("venv*/\nbuild/\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("answer = 42\n", encoding="utf-8")
+    nested = tmp_path / "sub" / ".venv" / "project.py"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("value = 1\n", encoding="utf-8")
+    patch = working_tree_patch(tmp_path)
+    assert "b/.gitignore" in patch and "+build/" in patch
+    assert "b/app.py" in patch
+    assert "b/sub/.venv/project.py" in patch
+    assert "+++ b/.venv/" not in patch
+
+
+def test_corpus_install_refuses_an_existing_project_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_command(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("the runner tried to install into a project-owned directory")
+
+    monkeypatch.setattr(fc, "run_command", unexpected_command)
+    entry = fc.Entry("example", "https://example.invalid/example", "a" * 40, "python")
+    existing = tmp_path / ".venv"
+    existing.mkdir()
+    with pytest.raises(fc.CorpusError, match=r"\.venv"):
+        fc.install(entry, tmp_path, {}, "python3", [])
+    assert list(existing.iterdir()) == []
+
+
 def test_install_holds_a_python_project_at_its_constraints(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -620,8 +679,8 @@ def test_install_holds_a_python_project_at_its_constraints(
     def fake_run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> Any:
         calls.append((list(argv), dict(env)))
         if "venv" in argv:
-            (tmp_path / ".venv" / "bin").mkdir(parents=True, exist_ok=True)
-            (tmp_path / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+            (cwd / ".venv" / "bin").mkdir(parents=True)
+            (cwd / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
         frozen = "idna==3.11\ncertifi==2026.1.1\n" if "freeze" in argv else ""
         return fc.CommandResult(0, frozen, "", 0.1)
 
@@ -652,7 +711,9 @@ def test_install_holds_a_python_project_at_its_constraints(
     assert freeze[0][1:] == ["-m", "pip", "freeze", "--all", "--exclude-editable"]
 
     calls.clear()
-    fc.install(entry, tmp_path, {"PATH": "/bin"}, "python3", log)
+    unpinned = tmp_path / "unpinned"
+    unpinned.mkdir()
+    fc.install(entry, unpinned, {"PATH": "/bin"}, "python3", log)
     assert not any("PIP_CONSTRAINT" in env for _argv, env in calls)
 
     calls.clear()
