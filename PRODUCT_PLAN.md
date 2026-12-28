@@ -8,7 +8,7 @@ Written 2026-12-05. It draws on:
 
 The owner is Shiko. Every agent working on sdetkit reads this file and `AGENTS.md` before it starts.
 
-**Start with [Now](#now-status-and-work-queue-2026-12-17) below:** where the product stands and the one work queue, updated 2026-12-17 from a five-part audit (plan, docs, workflows, market, front page). Sections 1 to 6 are the design, the contracts and the record: Phases 0 and 1 are done, and their text is history. Line numbers in them are from main at 1c89631a; check each one on current main before you change it.
+**Start with [Now](#now-status-and-work-queue)** for the current work queue and decisions that need Shiko. The 2026-12-17 audit covered the plan, docs, workflows, market and front page. Sections 1 to 6 hold the design, contracts and record. Phases 0 and 1 are history. Check line numbers from `1c89631a` against current main before editing.
 
 **In short.** sdetkit attacks a repository from every side that applies before it ships:
 - its own checks, its tests, its code, its dependencies and its security;
@@ -17,7 +17,7 @@ The owner is Shiko. Every agent working on sdetkit reads this file and `AGENTS.m
 
 It ends in one honest verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), every real problem with its evidence, a fix and a verify command, and a plain list of what was not tested.
 
-Today about 10 of the 72 commands are real, 25 partial and 35 shallow. Seven commands can print a false SHIP.
+The original December 5 audit counted about 10 real, 25 partial and 35 shallow commands, with seven paths to a false SHIP. See [current findings](#where-it-stands) for what remains open.
 
 The order of work, so that every direction feeds one shared evidence contract:
 - **Phase 0:** remove every false pass.
@@ -32,9 +32,19 @@ The targets: release 2.1.0 ships the front door with zero false SHIP paths. Rele
 
 ---
 
-## Now: status and work queue (2026-12-17)
+<a id="now-status-and-work-queue-2026-12-17"></a>
 
-This section is the work order. Take the first queue item that has no open pull request, unless Shiko names another. Each PR that finishes an item marks it here and in section 6.
+## Now: status and work queue
+
+**Checked 2026-12-28 against main at `2321eb5b`.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
+
+### Starting or resuming in Codex Cloud
+
+1. Read `AGENTS.md`. Run `git status -sb` and `git rev-parse HEAD` in the repository. Preserve existing work. A saved environment can be older than GitHub.
+2. When remote access is available, run `git fetch origin` and compare `git rev-parse origin/main` with HEAD. Review `git show origin/main:PRODUCT_PLAN.md` and `git show origin/main:AGENTS.md` before branching from `origin/main`. Check for work merged since the last plan edit with `git log --oneline "$(git log -1 --format=%H origin/main -- PRODUCT_PLAN.md)..origin/main"`. On an existing branch, inspect `git log --oneline HEAD..origin/main`.
+3. Check `gh pr list --limit 100` and `git ls-remote --heads origin`. A single-branch fetch can leave `git branch -r` incomplete. Check the latest weekly result with `gh run list --workflow field-corpus.yml --branch main --event schedule --limit 1`. If access fails, report the checkout SHA and which checks were unavailable. Leave ownership and freshness unverified until confirmed.
+4. Run the environment install script on first setup, when tools are missing or when `locks/`, `pyproject.toml`, `uv.lock` or `scripts/bootstrap.sh` change. It calls `bash scripts/bootstrap.sh`. Inspect any incomplete virtual environment first because bootstrap can replace it.
+5. In a fresh shell use the saved environment's startup commands. The tests detect `VIRTUAL_ENV`, so put `.venv/bin` on `PATH` directly for cloud tests. Check `go version`, `python -m pip check` and `sdetkit --help`. Give Go subprocesses a writable `HOME`. Follow [AGENTS.md](AGENTS.md) for full verification.
 
 ### The finish line
 
@@ -52,12 +62,12 @@ Checkpoints:
 | Measure | Now | Source |
 |---|---|---|
 | Real-repository corpus | 8 repositories in 4 ecosystems (Python 5, Node, Rust, Go); expected 6 SHIP, 2 NOT_RUN, 0 NO_SHIP, so no entry can show a false SHIP | `tests/field_corpus/corpus.toml`, `expected/` |
-| Last corpus run on main | green on 2026-12-17 (run 49952557810, dispatched): all 8 entries match. The scheduled run of 2026-12-14 (49412805928) had failed on requests (NO_SHIP from its test TLS keys, fixed by #2690) and semver (NOT_RUN without clippy, fixed by #2686) | `field-corpus.yml` |
-| The front door on real repositories | never run by CI: the corpus runs `gate fast` and `doctor` only (Q4) | `scripts/field_corpus.py` |
-| Known false verdicts | open: verify change reads SHIP on an expected-value edit and on a CI step weakened with `\|\| true` (Q6). Fixed: attack read SHIP when no lane ran (Q1, #2689); attack read NO_SHIP on click, uuid and commander (Q5, #2692) | the audit, reproduced on main |
+| Last corpus run on main | All eight entries matched in the [weekly run on 2026-12-21](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/50807174499) at `79c03971`. The result covers that revision. | `field-corpus.yml` |
+| The front door on real repositories | The main corpus measures `gate fast` and `doctor`. The [Q4 branch run](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/49992714243) also measured both attack profiles. The proposed Q13 fixes are tracked in [#2702](https://github.com/sherif69-sa/DevS69-sdetkit/pull/2702). | `scripts/field_corpus.py`, #2701 |
+| Known false verdicts | Editing expected values can still produce SHIP (#2699). The corpus review also reported a hang counted as a pass (#2709) and a missed credential (#2715). The CI weakening fix landed in #2700. | Q6, #2702 |
 | Planted matrix | Python 18 of 18, JavaScript 17 of 19, Go 15 of 19, Rust 17 of 19, Java 16 of 19; some catches need `--online` (Q9) | `docs/planted-defect-proof.md` |
 | Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm, Rust), repo_health | `src/sdetkit/front_door/__init__.py` |
-| Release | 2.0.0 of 2026-11-16 is the latest; main is 195 commits ahead (2026-12-17), so no false-SHIP fix has reached users. What 2.1.0 waited for (Q1, the corpus green, Q5) has landed (Q7) | `gh release list` |
+| Release | [v2.0.0](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.0.0) from 2026-11-16 is the latest release. Main is 210 commits ahead at the revision above. | `gh release list`, `git rev-list --count v2.0.0..origin/main` |
 | Trust signals | Scorecard 8.1 (2026-12-16); OpenSSF Best Practices passing (project 17932, 2026-12-10) | api.scorecard.dev, bestpractices.dev |
 
 ### The queue
@@ -67,17 +77,19 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 | # | Item | Done when | State |
 |---|---|---|---|
 | Q1 | **No SHIP when nothing ran.** `attack` with no lane that applies, or with a `--lane` that is not built (ci_failure, running_app, database), reads NOT_RUN and exits 2; the false-SHIP sweep runs `attack` and `attack --profile release` | `tests/test_front_door_attack.py` (the no-lane cases) and `tests/test_no_ship_on_the_planted_slice.py` pass | done: #2689 |
-| Q2 | **The corpus green on main, and run where a verdict can change.** The test-fixture key fix for requests; then field-corpus.yml runs on pull requests that touch `src/sdetkit/gates/`, `src/sdetkit/front_door/` or `src/sdetkit/doctor*`, and a red scheduled run opens one issue that the next green run closes | a dispatched run on main succeeds; a gates PR shows a "Field corpus" check | half done: the requests fix (#2690) and a green dispatched run on main (49952557810). Left: the corpus on pull requests, and the issue a red scheduled run opens |
+| Q2 | **Run the field corpus on changes that can affect verdicts.** Track weekly failures in a single issue and close it after recovery. | A dispatch on main and a matching pull request both pass the corpus check. | Done in #2690 and #2696. See [main](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/49952557810) and [PR](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/50089365533) runs. |
 | Q3 | **One work order.** This section, and `AGENTS.md` pointing at it | agents start from the queue | done: #2691 |
-| Q4 | **The front door measured on real repositories.** `attack` and `attack --profile release` in the corpus, with their decision, exit code, each lane's status and the sorted rule ids in every expected record. The Phase 2 exit gate becomes "the hand-checked verdict, never stricter and never looser" | `tests/test_field_corpus.py` fails on a record without its attack blocks | |
+| Q4 | **The front door measured on real repositories.** `attack` and `attack --profile release` in the corpus, with their decision, exit code, each lane's status and the sorted rule ids in every expected record. The Phase 2 exit gate becomes "the hand-checked verdict, never stricter and never looser" | `tests/test_field_corpus.py` fails on a record without its attack blocks | Open in #2701. GitHub reports conflicts with main. |
 | Q5 | **No false NO_SHIP from the front door on healthy projects.** repo_health's CI-hygiene checks (ci_workflows, security_files) are at most minor, and only "no CI at all" is major; the code-smell rules (SEC_EMPTY_EXCEPT, SEC_POTENTIAL_UNSAFE_WRITE, SEC_POTENTIAL_PATH_TRAVERSAL, SEC_HIGH_ENTROPY_STRING) are minor; lockfile integrity hashes are not secrets; the planted clean project's CI runs only its tests | click, uuid and commander read SHIP from attack in the corpus | done: #2692. repo_health and code_security read SHIP on all three; the full attack verdict in the corpus waits for Q4 |
-| Q6 | **verify change: its false SHIPs closed, the project left alone.** A change that edits a test's expected values to fit new behaviour reads REVIEW; a CI test step weakened (`\|\| true`, `continue-on-error`) reads REVIEW or FAILED; its output goes to the user's cache, not `build/` in the project | the two scenarios have tests; the project's tree is unchanged after a run | |
-| Q7 | **Release 2.1.0** once Q1, Q2 and Q5 land: the CHANGELOG made true (the cockpit highlight out of 2.0.0, verify change and mcp into it), the docs' install pins, then tag and PyPI with provenance | `pip install sdetkit==2.1.0` reads the corpus verdicts | ready to prepare: Q1, Q5 and the green corpus have landed. The release-prep PR, then Shiko publishes |
+| Q6 | **verify change: its false SHIPs closed, the project left alone.** A change that edits a test's expected values to fit new behaviour reads REVIEW; a CI test step weakened (`\|\| true`, `continue-on-error`) reads REVIEW or FAILED; its output goes to the user's cache, not `build/` in the project | the two scenarios have tests; the project's tree is unchanged after a run | Reports moved to the user cache in #2697. CI weakening checks landed in #2700. The expected-value fix in #2699 has conflicts with main. |
+| Q7 | **Release 2.1.0** once Q1, Q2 and Q5 land: the CHANGELOG made true (the cockpit highlight out of 2.0.0, verify change and mcp into it), the docs' install pins, then tag and PyPI with provenance | `pip install sdetkit==2.1.0` reads the corpus verdicts | Q1, Q2 and Q5 landed. Release preparation remains open. Shiko publishes. |
 | Q8 | **Grow the corpus:** 15 repositories in 6 or more languages by 2.2.0, each ecosystem with one known-bad commit (its CI failed on a named test, and the next commit fixed it); 30 or more in 7 languages by 3.0.0; attrs reads its real verdict | `corpus.toml` | |
 | Q9 | **Count the planted matrix honestly:** offline and online per category; the dependencies lane reads not_run, naming the pins it could not look up, when a pin is outside the offline table; `--profile release` turns `--online` on | the proof page shows both counts | |
 | Q10 | **One true front page:** one pitch, the same in pyproject, README, the docs home and mkdocs; the README leads with `attack` and its real output; the April proof block goes; the safety statements match the `--apply` commands | `tests/test_one_pitch.py` | |
-| Q11 | **Docs and agent surfaces generated from code:** the MCP tool list marks experimental tools and gains attack; one roadmap, this plan; unreferenced `docs/artifacts` files and `plans/*.json` go (deleting public pages waits for Shiko) | the MCP tool list test | |
-| Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | |
+| Q11 | **Docs and agent surfaces generated from code:** the MCP tool list marks experimental tools and gains attack; one roadmap, this plan; unreferenced `docs/artifacts` files and `plans/*.json` go (deleting public pages waits for Shiko) | the MCP tool list test | MCP changes in #2698 have conflicts with main. See also the docs work in #2711 and #2712. |
+| Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | Slow lanes landed in #2717 and dependency concurrency in #2695. Full runs on 3.11 and 3.13 and workflow consolidation remain open. |
+
+**Flakiness in review.** [#2709](https://github.com/sherif69-sa/DevS69-sdetkit/pull/2709) covers hangs and skipped tests in shuffled runs. If all shuffles skip every test or return no results without timing out, report NOT_RUN. If one otherwise passing order skips a test that the other runs completed, report REVIEW. Replay order-dependent failures with the full suite and the original seed.
 
 **Deferred until Q1 to Q7 land:** new lane breadth (more install ecosystems after #2688, Maven look-alikes, sdetkit's own vulnerability tables), Phase 6, the attack composite action and the Marketplace and MCP registry listings. Visibility before correctness would advertise known false verdicts.
 
@@ -88,7 +100,7 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 3. **`AGENTS.md` process rules to match practice:** agents open PRs and enable squash auto-merge (as done since 2026-12-09); Shiko keeps releases, dependencies, command removal, branch protection and repository settings.
 4. **The languages in the goal:** keep C# and C++ (then their planted matrices and corpus entries), or narrow to five.
 5. **Repository settings:** the empty wiki and a social preview image. Done on 2026-12-17 with Shiko's yes: the About text and topics, and merged branches delete themselves (173 old ones removed). The profile README's flagship text waits for his merge (sherif69-sa/sherif69-sa#11).
-6. **Branch protection:** the aggregator job in place of the bridge-fed `ci`, maintenance-autopilot out of the required checks, and "Field corpus" in once Q2 lands.
+6. **Branch protection.** Decide whether to replace the bridge-fed `ci` with the aggregator and remove maintenance-autopilot from required checks. Field corpus now runs on selected paths. Requiring it on every PR would block changes outside those paths.
 7. **Removals:** the kvcli, apigetcli and sdetkit-test-bootstrap-* scripts, the telegram and whatsapp extras, the running_app and database lane ids, and the experimental commands that feed no lane.
 8. **Deleting public docs pages:** the competing roadmaps, business_execution and the duplicate start pages.
 9. **A second reviewer** (Scorecard's Code-Review check), and PyPI's "Development Status" at "4 - Beta" until 3.0.0.
@@ -793,7 +805,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 
 **What is finished** is recorded in the table below. The PR that finishes an item marks its own row done. When two PRs both edit the table, keep both rows when you bring a branch up to date.
 
-**Waiting on Shiko:** see [Now](#now-status-and-work-queue-2026-12-17). The 2026-12-05 list is settled: the front door is `sdetkit attack` (#2641), and Best Practices is passing.
+**Waiting on Shiko:** see [Now](#now-status-and-work-queue). The 2026-12-05 list is settled: the front door is `sdetkit attack` (#2641), and Best Practices is passing.
 
 | Item | State | PR |
 |---|---|---|
@@ -831,3 +843,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q2 requests: test fixture keys listed, not counted; the corpus is green on main again (run 49952557810) | done | #2690 |
 | Q3 the Now section and the queue | done | #2691 |
 | Q5 healthy projects read SHIP: CI without a linter or scanner and missing governance files are minor in repo_health, no CI at all is major; four code-smell scan rules are minor in code_security; lockfile integrity values are not secrets | done | #2692 |
+| Q2 field corpus on relevant PRs and one issue for weekly failures | done | #2696 |
+| Q6 reports in the user cache and detection of weakened CI | done for these two parts | #2697, #2700 |
+| Q12 slow lanes on relevant changes, label or schedule and concurrency for dependency updates | done for these two parts | #2717, #2695 |
+| Flakiness when shuffled runs hang or skip tests | In review. See `tests/test_front_door_shuffled.py` for the order and replay checks. | #2709 |

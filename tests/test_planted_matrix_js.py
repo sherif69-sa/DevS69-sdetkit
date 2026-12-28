@@ -16,7 +16,7 @@ import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.front_door.shuffled import node_cannot_shuffle
 from tests.planted_matrix import WHOLE_ATTACK_DEFECT, attack_release, build, whole_attack_problems
-from tests.planted_matrix_js import DEFECTS, NOT_RUN_YET, base
+from tests.planted_matrix_js import DEFECTS, NOT_RUN_ON_OLD_NODE, NOT_RUN_YET, base
 
 # The lanes that run the project's tests, or pack and install it, need node and npm (GitHub's
 # Ubuntu runners have them);
@@ -87,7 +87,8 @@ def test_the_clean_project_passes_every_lane_that_reads_javascript(tmp_path: Pat
     }
     assert problems == {}, statuses
     not_run = {record["lane"] for record in records if record["status"] == "not_run"}
-    assert not_run <= NOT_RUN_YET, {
+    allowed = NOT_RUN_YET | (NOT_RUN_ON_OLD_NODE if node_cannot_shuffle() else set())
+    assert not_run <= allowed, {
         record["lane"]: record.get("not_run_reason")
         for record in records
         if record["lane"] in not_run
@@ -108,7 +109,11 @@ def test_the_whole_front_door_never_refuses_the_clean_project_for_a_release(
         for record in report["lanes"]
         if record["status"] == "not_run"
     }
-    assert set(not_tested) <= NOT_RUN_YET, not_tested
+    why = node_cannot_shuffle()
+    allowed = NOT_RUN_YET | (NOT_RUN_ON_OLD_NODE if why else set())
+    assert set(not_tested) <= allowed, not_tested
+    if why:
+        assert why in not_tested.get("flakiness", "")
     # SHIP when every lane ran; a Node that cannot shuffle the tests is NOT_RUN, never a pass.
     expected = (2, "NOT_RUN") if not_tested else (0, "SHIP")
     assert (rc, report["decision"]) == expected, (not_tested, report["reasons"])

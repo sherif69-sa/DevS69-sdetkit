@@ -1,10 +1,12 @@
 """The field corpus: its file, the records scripts/field_corpus.py makes, and its workflow.
 
-The script itself fetches real repositories and runs their tests, which only the weekly
+The script itself fetches real repositories and runs their tests, which only the field corpus
 workflow does. These tests hold what runs without the network: the corpus file and its
 expected records agree, the reports reduce to the record they should, a record that differs
 fails, each verdict is the hand-checked one or a declared gap, the page's verdict table is
-the one the corpus and the records make, and the workflow stays off pull requests.
+the one the corpus and the records make, and the workflow runs one read-only job per entry.
+tests/test_field_corpus_workflow.py checks when the workflow runs, its overall result
+and its weekly issue.
 """
 
 from __future__ import annotations
@@ -1085,12 +1087,6 @@ def _workflow() -> dict[Any, Any]:
     payload = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert isinstance(payload, dict)
     return payload
-
-
-def test_the_workflow_runs_weekly_and_by_hand_never_on_pull_requests() -> None:
-    triggers = _workflow()[True]  # YAML 1.1 reads the `on` key as True
-
-    assert set(triggers) == {"schedule", "workflow_dispatch"}
 
 
 def test_the_workflow_only_reads_and_runs_one_job_per_entry() -> None:

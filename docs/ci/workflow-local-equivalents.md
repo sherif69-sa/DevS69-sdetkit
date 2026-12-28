@@ -120,6 +120,34 @@ diff). Python entries install with `tests/field_corpus/constraints/<name>.txt` a
 `--from-raw --out-dir <artifact>` makes them from a workflow run's artifact. See
 `docs/field-corpus.md`.
 
+The workflow runs weekly, by hand, and on a pull request that changes what decides a verdict:
+
+- the commands: `src/sdetkit/gates/`, `src/sdetkit/front_door/` and `src/sdetkit/doctor*`;
+- what they share to reach a verdict: `src/sdetkit/verdict.py`, `src/sdetkit/lanes.py`,
+  `src/sdetkit/findings.py`, `src/sdetkit/repo_model.py`, `src/sdetkit/suite_readers.py`,
+  `src/sdetkit/tool_readers.py` and `src/sdetkit/lockfiles.py`;
+- the corpus: `scripts/field_corpus.py`, `tests/field_corpus/` and the workflow file.
+
+A newer push to a pull request cancels that pull request's older run, and a newer run started
+by hand cancels the older one on the same branch. No other run cancels the weekly run.
+
+The job `Field corpus` is the one check for a whole run. It fails unless every matrix job
+succeeded: a job that failed, was cancelled or did not run is not a pass. It is not a required
+check, and cannot be one as it is: a pull request outside those paths skips the workflow, a
+skipped workflow reports no check, and a required check that never reports blocks the merge.
+
+On the weekly run only, the job `Report the weekly run in an issue` (the one job with
+`issues: write`) keeps one issue, "Field corpus is red on main":
+
+- **Red, no such issue open:** it opens the issue, with the run's URL and the entries whose job
+  did not succeed.
+- **Red, the issue already open:** it comments on it. It never opens a second.
+- **Green:** it comments on the open issue and closes it; with none open it does nothing.
+
+A run started by hand, or on a pull request, neither opens nor closes the issue. The check and
+the issue read the results of the run's own jobs, so they have no local equivalent;
+`tests/test_field_corpus_workflow.py` runs both scripts with a stand-in for `gh`.
+
 ## `.github/workflows/first-proof.yml`
 
 Local equivalent command:
@@ -149,7 +177,29 @@ python -m sdetkit attack --format md
 The workflow runs `sdetkit attack --format json`, writes the Markdown report to the run summary,
 keeps `build/attack/attack.json` as an artifact, and fails on NO_SHIP or NOT_RUN (exit code 2).
 REVIEW passes: its findings are in the summary. Its job, `sdetkit attack`, is a required check on
-`main` (`enforce-branch-protection.yml`, `docs/contracts/required-checks.v1.json`). The required job skips `test_strength` and `flakiness`; a second job, `sdetkit attack: slow lanes`, runs them on pull requests (90 minutes, not required) and writes the changed lines no test checks and the tests that pass or fail by run order to its summary.
+`main` (`enforce-branch-protection.yml`, `docs/contracts/required-checks.v1.json`). It runs on
+every event of the workflow, with no condition: a skipped job reads as passed. The required job
+skips `test_strength` and `flakiness`; `sdetkit attack: slow lanes` runs them (about 46 minutes,
+a 90-minute limit, not required) and writes the changed lines no test checks and the tests that
+pass or fail by run order to its summary.
+
+The slow lanes run where they can change what they report:
+
+- on a pull request that changes a file they load or install: `SLOW_LANE_PATHS` in the workflow,
+  the import closure of the two lanes and of the commands they run (`verify change --mutate`,
+  `flake-hunter`), with `pyproject.toml`, `locks/test-requirements.txt` and the workflow itself.
+  `tests/test_front_door_workflow.py` recomputes it from the code and fails when it differs;
+- on a pull request with the `slow-lanes` label (adding the label starts a run);
+- nightly on `main` (01:47 UTC), where there is no change for `test_strength` to mutate, so only
+  `flakiness` runs, and by hand (`workflow_dispatch`).
+
+A first job, `sdetkit attack: should the slow lanes run`, decides with `git diff` on the merge
+commit the pull request checks out, and writes why to its summary. On any other pull request the
+slow lanes are skipped; a change it cannot read runs them. Local equivalent of the slow lanes:
+
+```bash
+python -m sdetkit attack --lane test_strength --lane flakiness --format md
+```
 
 ## `.github/workflows/fuzz.yml`
 

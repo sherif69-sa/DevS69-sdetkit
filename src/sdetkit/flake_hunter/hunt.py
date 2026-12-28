@@ -255,8 +255,11 @@ def _hunt(
         }
 
         if not passed and err == TIMED_OUT:
-            # A run that did not finish proves nothing either way: it is neither a pass nor a
-            # failure, or a slow suite would read as flaky or broken.
+            # A run that did not finish is neither a pass nor a failure, or a slow suite would
+            # read as flaky or broken. Run 1, as collected, is what every other order is
+            # compared with: when it does not finish, nothing can be, and the hunt stops. A
+            # later run that does not finish while run 1 did hangs in its order: that is
+            # non-determinism too, never "not counted".
             record["timed_out"] = True
             timed_out_count += 1
         elif passed:
@@ -270,14 +273,16 @@ def _hunt(
 
         run_records.append(record)
 
+        if iteration == 1 and record.get("timed_out"):
+            break
         if fail_fast and failed_count > 0 and passed_count > 0:
             break
 
     completed = passed_count + failed_count
-    if completed == 0:
+    if completed == 0 or run_records[0].get("timed_out"):
         reason = (
-            f"no run finished: {timed_out_count} timed out after {timeout} s each"
-            if timed_out_count
+            f"run 1 (as collected) did not finish within {timeout} s, so no other order was run"
+            if run_records
             else "no runs completed within time limit"
         )
         return {
@@ -297,6 +302,7 @@ def _hunt(
             "reasons": [reason],
         }
 
+    hung = [r for r in run_records if r.get("timed_out")]
     # If it failed some runs and passed other runs: PROVEN FLAKY!
     if passed_count > 0 and failed_count > 0:
         verdict = "flaky"
@@ -312,14 +318,37 @@ def _hunt(
         flaky_tests = []
         flake_rate = 100.0
         reasons = [f"test consistently broken: failed all {completed} runs"]
+    elif hung:
+        # Every run that finished passed, and some did not finish: no failing test to name.
+        verdict = "flaky"
+        ok = False
+        flaky_tests = []
+        flake_rate = round(len(hung) / len(run_records) * 100.0, 1)
+        reasons = [
+            f"test non-determinism proven: {len(hung)}/{len(run_records)} runs did not finish "
+            f"({flake_rate}% flake rate)"
+        ]
+    elif len(run_records) < total_runs:
+        # The budget ended the hunt: "deterministic" means every planned run passed.
+        verdict = "not_run"
+        ok = True
+        flaky_tests = []
+        flake_rate = 0.0
+        reasons = [
+            f"the {float(max_seconds or 0):g}-s budget ran out after {len(run_records)} of "
+            f"{total_runs} runs: every run that ran passed, the other orders were not run"
+        ]
     else:
         verdict = "deterministic"
         ok = True
         flaky_tests = []
         flake_rate = 0.0
         reasons = [f"deterministic: passed all {completed} runs"]
-    if timed_out_count:
-        reasons.append(f"{timed_out_count} run(s) timed out after {timeout} s and were not counted")
+    for run in hung:
+        reasons.append(
+            f"run {run['run']} ({run['order'] or 'as collected'}) did not finish within "
+            f"{timeout} s, while run 1 (as collected) finished in {run_records[0]['duration']} s"
+        )
 
     replay_cap_rel: str | None = None
     replay_cmd: str | None = None
@@ -351,6 +380,7 @@ def _hunt(
     return {
         "ok": ok,
         "verdict": verdict,
+        **({"reason": reasons[0]} if verdict == "not_run" else {}),
         "target": str(target) if target else "all",
         "runs_planned": total_runs,
         "runs_completed": completed,
@@ -407,6 +437,16 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
         lines.append("#### Flaky Tests Detected")
         for test in flaky_tests:
             lines.append(f"- ` {test} `")
+        lines.append("")
+
+    stopped = [run for run in payload.get("runs") or [] if run.get("timed_out")]
+    if stopped:
+        lines.append("#### Runs That Did Not Finish")
+        for run in stopped:
+            order = run.get("order") or "as collected"
+            lines.append(
+                f"- **Run #{run.get('run')}** ({order}): stopped after {run.get('duration')}s"
+            )
         lines.append("")
 
     failures = payload.get("failures", [])
