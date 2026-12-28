@@ -211,6 +211,8 @@ DEFECTS: tuple[Defect, ...] = (
     ),
 )  # fmt: skip
 
-# Lanes that may report "not tested" on the clean JavaScript project, and nothing else: the
-# flakiness lane where node is older than 26.1, which cannot shuffle node --test.
-NOT_RUN_YET = {"flakiness"}
+# Lanes that may report "not tested" on the clean JavaScript project, and nothing else. The
+# flakiness lane passes it where node shuffles node --test (26.1 and later), each run a tool run;
+# where node is older it cannot shuffle, and reads not tested.
+NOT_RUN_YET: set[str] = set()
+NOT_RUN_ON_OLD_NODE = {"flakiness"}
