@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -1073,43 +1074,192 @@ HISTORY_FIX = (
 _HISTORY_PREFILTER = re.compile(r"AKIA|gh[pousr]_|github_pat_|PRIVATE KEY|(?i:aws)")
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
+# What the history scan read (`HistoryRead.status`).
+HISTORY_READ = "read"
+HISTORY_NOT_READ = "not_read"
+HISTORY_NO_REPOSITORY = "no_repository"
+UNSHALLOW = "git fetch --unshallow"
+_INSTALL_GIT = "Install git, or put it on PATH: https://git-scm.com/downloads"
+_FIX_GIT = "Fix what git reports, then run the scan again."
+# git names the command that fixes some failures on a line of its own, such as
+# `git config --global --add safe.directory <path>` for a repository another user owns.
+_GIT_ADVICE = re.compile(r"git [a-z]")
+_SAFE_DIRECTORY = "git config --global --add safe.directory "
 
-def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[Finding]:
-    """Fixed-shape credentials that a commit added and the working tree no longer holds.
+
+@dataclass(frozen=True)
+class HistoryRead:
+    """What the history scan read of the git history, and, when not all of it, why not.
+
+    ``status`` is `read` (every commit), `not_read` (none, or only the commits a shallow clone
+    holds) or `no_repository` (no git repository holds the root: there is no history to read).
+    """
+
+    status: str
+    commits: int = 0
+    """The commits read."""
+    reason: str | None = None
+    evidence: str | None = None
+    command: str | None = None
+    """The git command whose answer, or failure, is the evidence."""
+    setup_command: str | None = None
+    """What makes the whole history readable."""
+
+
+def _as_typed(command: Sequence[str]) -> str:
+    """A git command as a person types it: `git`, not the path where it was found."""
+
+    return " ".join(["git", *command[1:]])
+
+
+def _commits(count: int) -> str:
+    return f"{count} commit" if count == 1 else f"{count} commits"
+
+
+def _git_failed(
+    command: Sequence[str], rc: int | None, stderr: str, commits: int = 0
+) -> HistoryRead:
+    """The history was not read because a git command failed: git's own words, from its first
+    `fatal:` or `error:` line, and the command git names to fix it, or the generic fix."""
+
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    first = next((i for i, line in enumerate(lines) if line.startswith(("fatal:", "error:"))), 0)
+    said = lines[first:] or [f"git exited {rc} without a message"]
+    advice = next((line for line in lines if _GIT_ADVICE.match(line)), _FIX_GIT)
+    folder = advice.removeprefix(_SAFE_DIRECTORY)
+    quoted = folder.startswith(("'", '"'))
+    if folder != advice and not quoted and any(char.isspace() for char in folder):
+        # git quotes a folder with a space itself; a git older than that prints it as it is.
+        advice = f'{_SAFE_DIRECTORY}"{folder}"'
+    exited = "could not run" if rc is None else f"exited {rc}"
+    return HistoryRead(
+        HISTORY_NOT_READ,
+        commits=commits,
+        reason=f"history not read: {said[0]}",
+        evidence=f"{_as_typed(command)} {exited}: {' '.join(said)}"[:1000],
+        command=_as_typed(command),
+        setup_command=advice,
+    )
+
+
+def _is_shallow(git: str, root: Path) -> bool | HistoryRead:
+    """Whether the clone at ``root`` is shallow, or why git could not say."""
+
+    question = [git, "rev-parse", "--is-shallow-repository"]
+    try:
+        answer = subprocess.run(question, cwd=root, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=120, check=False)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return _git_failed(question, None, str(exc))
+    if answer.returncode != 0:
+        return _git_failed(question, answer.returncode, answer.stderr)
+    said = answer.stdout.strip()
+    if said not in ("true", "false"):
+        return HistoryRead(
+            HISTORY_NOT_READ,
+            reason="history not read: git could not say whether this is a shallow clone",
+            evidence=f"{_as_typed(question)} printed {said!r}, not true or false: git 2.15 "
+            "and later answer it",
+            command=_as_typed(question),
+            setup_command=_INSTALL_GIT,
+        )
+    return said == "true"
+
+
+def scan_git_history(
+    root: Path, *, allowlist_path: Path | None = None
+) -> tuple[list[Finding], HistoryRead]:
+    """Fixed-shape credentials that a commit added and the working tree no longer holds, and
+    what the scan read of the history.
 
     Deleting a committed key does not remove it: every clone keeps the commit. Each credential
     is reported once, at the commit that added it, by path and line in that commit; the secret
-    itself is never printed. A credential still in the file is left to the file scan. Without
-    git, or outside a repository, there is no history to read and nothing is reported.
+    itself is never printed. A credential still in the file is left to the file scan.
+
+    The history reads `read` only when git read every commit. A shallow clone (actions/checkout
+    fetches one commit by default) has its commits read, and reads `not_read`, with
+    `git fetch --unshallow` to read the rest. So does a repository with no git to read it, and
+    every git failure (a repository git refuses to read, a partial clone that cannot fetch what
+    it lacks), with git's message: an unread history is never "no secrets in history". A root
+    inside a repository (a folder of a monorepo) has the history of its own files read, with
+    paths from the root. Only a root that no repository holds has no history to read
+    (`no_repository`).
     """
 
+    resolved = root.resolve()
+    holder = next((folder for folder in (resolved, *resolved.parents)
+                   if (folder / ".git").exists()), None)  # fmt: skip
+    if holder is None:
+        return [], HistoryRead(
+            HISTORY_NO_REPOSITORY,
+            reason="not in a git repository: there is no history to read",
+        )
     git = shutil.which("git")
-    if git is None or not (root / ".git").exists():
-        return []
+    if git is None:
+        return [], HistoryRead(
+            HISTORY_NOT_READ,
+            reason="history not read: git was not found on PATH",
+            evidence=f"{holder} is a git repository (it has a .git), and no git is on PATH",
+            command="git",
+            setup_command=_INSTALL_GIT,
+        )
+    shallow = _is_shallow(git, root)
+    if isinstance(shallow, HistoryRead):
+        return [], shallow
     tests = TestDirectories(root)
+    # The diff's shape is fixed here, whatever the person's git settings: `diff.noprefix` or
+    # their own prefixes would hide every path, and `log.showRoot=false` the first commit's diff
+    # (and a shallow clone's oldest), so the scan would read "read" and see nothing. --relative
+    # keeps a folder inside a repository to its own files, with paths from the folder.
     command = [git, "-c", "core.quotepath=off", "log", "--all", "--no-color", "--no-ext-diff",
-               "--no-renames", "--unified=0", "-p", "--format=commit:%H"]  # fmt: skip
+               "--no-renames", "--unified=0", "-p", "--root", "--relative", "--src-prefix=a/",
+               "--dst-prefix=b/", "--format=commit:%H"]  # fmt: skip
     found: dict[tuple[str, str, str], tuple[str, int]] = {}
-    commit, path, line_no = "", "", 0
-    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as proc:  # fmt: skip
-        assert proc.stdout is not None
-        for raw in proc.stdout:
-            text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-            if text.startswith("commit:"):
-                commit, path = text[7:], ""
-            elif text.startswith("+++ "):
-                path = text[6:] if text.startswith("+++ b/") else ""
-            elif text.startswith("@@"):
-                match = _HUNK.match(text)
-                line_no = int(match.group(1)) if match else 0
-            elif text.startswith("+") and path:
-                added = text[1:]
-                if _HISTORY_PREFILTER.search(added):
-                    for finding in _exact_secrets(path, added, tests):
-                        # Newest first: the last commit seen is the one that added the line.
-                        found[(path, added.strip(), finding.message)] = (commit, line_no)
-                line_no += 1
+    commit, path, line_no, commits = "", "", 0, 0
+    # git's messages go to a file: a pipe nobody reads while the history streams could fill up
+    # and stop git.
+    with tempfile.TemporaryFile() as messages:
+        try:
+            with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
+                                  stderr=messages) as proc:  # fmt: skip
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if text.startswith("commit:"):
+                        commit, path = text[7:], ""
+                        commits += 1
+                    elif text.startswith("+++ "):
+                        path = text[6:] if text.startswith("+++ b/") else ""
+                    elif text.startswith("@@"):
+                        match = _HUNK.match(text)
+                        line_no = int(match.group(1)) if match else 0
+                    elif text.startswith("+") and path:
+                        added = text[1:]
+                        if _HISTORY_PREFILTER.search(added):
+                            for finding in _exact_secrets(path, added, tests):
+                                # Newest first: the last commit seen is the one that added it.
+                                found[(path, added.strip(), finding.message)] = (commit, line_no)
+                        line_no += 1
+        except OSError as exc:
+            return [], _git_failed(command, None, str(exc))
+        messages.seek(0)
+        stderr = messages.read().decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        # What git printed before it failed is still history: its keys are reported below.
+        history = _git_failed(command, proc.returncode, stderr, commits)
+    elif shallow:
+        question = _as_typed([git, "rev-parse", "--is-shallow-repository"])
+        history = HistoryRead(
+            HISTORY_NOT_READ,
+            commits=commits,
+            reason="history not read: shallow clone",
+            evidence=f"{question} printed true: the scan read the {_commits(commits)} this "
+            "clone holds, not the commits before them",
+            command=question,
+            setup_command=UNSHALLOW,
+        )
+    else:
+        history = HistoryRead(HISTORY_READ, commits=commits)
     allow_entries = _load_repo_allowlist(allowlist_path or DEFAULT_ALLOWLIST_PATH)
     findings: list[Finding] = []
     for (rel, added, message), (sha, line) in sorted(found.items()):
@@ -1136,7 +1286,7 @@ def scan_git_history(root: Path, *, allowlist_path: Path | None = None) -> list[
         )
         if not _repo_allowed(allow_entries, finding):
             findings.append(finding)
-    return findings
+    return findings, history
 
 
 # --- JavaScript and TypeScript code -------------------------------------------------------
@@ -1743,6 +1893,7 @@ def _to_json_payload(
     *,
     new_only: list[Finding] | None = None,
     sbom: dict[str, Any] | None = None,
+    history: HistoryRead | None = None,
 ) -> dict[str, Any]:
     counts = {"info": 0, "warn": 0, "error": 0}
     for f in findings:
@@ -1757,19 +1908,32 @@ def _to_json_payload(
     }
     if sbom is not None:
         payload["sbom"] = sbom
+    if history is not None:
+        payload["history"] = asdict(history)
     return payload
 
 
 _SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
 
 
-def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
+def _history_lines(history: HistoryRead) -> list[str]:
+    if history.status == HISTORY_READ:
+        return [f"history: read {_commits(history.commits)}"]
+    if history.status == HISTORY_NO_REPOSITORY:
+        return [f"history: {history.reason}"]
+    return [str(history.reason), f"  to read it: {history.setup_command}"]
+
+
+def _to_text(
+    findings: list[Finding], *, sbom_components: int = 0, history: HistoryRead | None = None
+) -> str:
     counts = {"info": 0, "warn": 0, "error": 0}
     for f in findings:
         counts[f.severity] += 1
     lines = [
         f"security scan: total={len(findings)} error={counts['error']} warn={counts['warn']} info={counts['info']}",
         f"sbom components: {sbom_components}",
+        *(_history_lines(history) if history is not None else []),
         "top findings:",
     ]
     # The counted ones first: fifteen test fixture keys must not hide the key that failed.
@@ -1784,7 +1948,7 @@ def _to_text(findings: list[Finding], *, sbom_components: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _to_sarif(findings: list[Finding]) -> dict[str, Any]:
+def _to_sarif(findings: list[Finding], *, history: HistoryRead | None = None) -> dict[str, Any]:
     rules = []
     for rid in sorted({f.rule_id for f in findings}):
         meta = RULES[rid]
@@ -1820,15 +1984,24 @@ def _to_sarif(findings: list[Finding]) -> dict[str, Any]:
                 ],
             }
         )
+    run: dict[str, Any] = {
+        "tool": {"driver": {"name": "sdetkit-security-gate", "rules": rules}},
+        "results": results,
+    }
+    if history is not None and history.status == HISTORY_NOT_READ:
+        # The scan ran, but part of what it covers did not: code scanning shows it on the
+        # tool's status page.
+        note = f"{history.reason}. To read it: {history.setup_command}"
+        run["invocations"] = [
+            {
+                "executionSuccessful": True,
+                "toolExecutionNotifications": [{"level": "warning", "message": {"text": note}}],
+            }
+        ]
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {"driver": {"name": "sdetkit-security-gate", "rules": rules}},
-                "results": results,
-            }
-        ],
+        "runs": [run],
     }
 
 
@@ -2030,15 +2203,16 @@ def _render(
     new_only: list[Finding] | None = None,
     sbom: dict[str, Any] | None = None,
     include_info: bool = True,
+    history: HistoryRead | None = None,
 ) -> str:
     if fmt == "text":
         target = findings if new_only is None else new_only
         components = len(sbom.get("components", [])) if isinstance(sbom, dict) else 0
-        return _to_text(target, sbom_components=components)
+        return _to_text(target, sbom_components=components, history=history)
     if fmt == "json":
         return (
             json.dumps(
-                _to_json_payload(findings, new_only=new_only, sbom=sbom),
+                _to_json_payload(findings, new_only=new_only, sbom=sbom, history=history),
                 ensure_ascii=True,
                 sort_keys=True,
                 indent=2,
@@ -2049,7 +2223,8 @@ def _render(
         target = findings if new_only is None else new_only
         if not include_info:
             target = [item for item in target if item.severity != "info"]
-        return json.dumps(_to_sarif(target), ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+        sarif = _to_sarif(target, history=history)
+        return json.dumps(sarif, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
     raise SecurityScanError(f"unsupported format: {fmt}")
 
 
@@ -2122,13 +2297,127 @@ def _fix_yaml_safe_load(path: Path) -> bool:
     return False
 
 
-def _fix_subprocess_shell_false(path: Path) -> bool:
-    text = path.read_text(encoding="utf-8")
-    out = text.replace("shell=True", "shell=False")
-    if out != text:
-        path.write_text(out, encoding="utf-8")
+# Folders that hold installed packages, whatever environment holds them.
+_INSTALLED_PACKAGE_DIRS = frozenset({"site-packages", "dist-packages"})
+
+
+def _installed_code(path: Path, root: Path, envs: dict[Path, bool]) -> bool:
+    """Whether `path` is code someone installed, not the project's own: it lies in a
+    `site-packages` folder, or in a virtual environment (a folder that holds `pyvenv.cfg`),
+    such as `venv/` or `.tox/py312/`. `security fix` never rewrites it. ``envs`` caches which
+    folders are environments."""
+
+    parts = path.relative_to(root).parts[:-1]
+    if any(part.lower() in _INSTALLED_PACKAGE_DIRS for part in parts):
         return True
+    folder = root
+    for part in parts:
+        folder = folder / part
+        if folder not in envs:
+            envs[folder] = (folder / "pyvenv.cfg").is_file()
+        if envs[folder]:
+            return True
     return False
+
+
+# A program name the shell passes on as it is: no space, quote, variable, glob, redirection,
+# `~` or `NAME=value` for the shell to act on.
+_PLAIN_PROGRAM = re.compile(r"[\w.+/\\:@-]+")
+
+
+def _command_runs_without_shell(node: ast.Call) -> bool:
+    """Whether a subprocess call still runs its program once `shell=True` goes: the command
+    (the first argument, or `args=`) is a list or tuple written out in the call whose first
+    item is a plain program name, and there is no `executable=`, which names the shell while
+    the shell is on and the program once it is off.
+
+    A command in a string, or one built at run time, needs the shell to split it: on POSIX,
+    without the shell the whole string is the name of a program that does not exist, and the
+    call raises FileNotFoundError."""
+
+    command = node.args[0] if node.args else None
+    if command is None:
+        command = next((kw.value for kw in node.keywords if kw.arg == "args"), None)
+    if not isinstance(command, (ast.List, ast.Tuple)) or not command.elts:
+        return False
+    if any(isinstance(item, ast.Starred) for item in command.elts):
+        return False
+    if any(kw.arg == "executable" for kw in node.keywords):
+        return False
+    first = command.elts[0]
+    return (
+        isinstance(first, ast.Constant)
+        and isinstance(first.value, str)
+        and _PLAIN_PROGRAM.fullmatch(first.value) is not None
+    )
+
+
+def _rewrite_subprocess_shell(
+    text: str,
+    rel_path: str = "",
+    *,
+    root: Path | None = None,
+    allow_entries: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[int]]:
+    """`shell=True` -> `shell=False` in the subprocess calls `security scan` flags
+    (SEC_SUBPROCESS_SHELL_TRUE) whose command runs without the shell
+    (_command_runs_without_shell), and the lines of the flagged calls left for a person.
+
+    A call the allow comment or the allowlist allows is left alone and not listed: that is how
+    a project keeps a call on the shell on purpose, such as `npm` on Windows, which is
+    `npm.cmd` there and which only the shell finds."""
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text, []
+    lines = text.splitlines()
+    visitor = _RuleVisitor(rel_path, lines)
+    visitor.visit(tree)
+    flagged: set[tuple[int, int]] = set()
+    for finding in visitor.findings:
+        if finding.rule_id != "SEC_SUBPROCESS_SHELL_TRUE":
+            continue
+        fingerprint = _fingerprint(
+            finding.rule_id, finding.path, finding.line, finding.message, root=root
+        )
+        with_fp = Finding(**{**asdict(finding), "fingerprint": fingerprint})
+        if _inline_allowed(lines, with_fp) or _repo_allowed(allow_entries or [], with_fp):
+            continue
+        flagged.add((finding.line, finding.column))
+
+    data = text.encode("utf-8")
+    starts = _line_starts(data)
+    edits: list[tuple[int, int, bytes]] = []
+    left: list[int] = []
+    for node in ast.walk(tree):
+        # The call the scan reported, by the scan's own test (_RuleVisitor.visit_Call): a call
+        # chained after it starts at the same place, as `.decode()` does in
+        # `subprocess.check_output(cmd, shell=True).decode()`, and is not a subprocess call.
+        if (
+            not isinstance(node, ast.Call)
+            or (node.lineno, node.col_offset) not in flagged
+            or not _call_name(node).startswith("subprocess.")
+            or not _kw_bool(node, "shell", True)
+        ):
+            continue
+        shell = next(
+            kw.value
+            for kw in node.keywords
+            if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        )
+        start = _byte_offset(starts, shell.lineno, shell.col_offset)
+        end = _byte_offset(starts, shell.end_lineno, shell.end_col_offset)
+        if (
+            not _command_runs_without_shell(node)
+            or start is None
+            or end is None
+            or data[start:end] != b"True"
+        ):
+            left.append(node.lineno)
+            continue
+        edits.append((start, end, b"False"))
+    return _apply_byte_edits(text, data, edits), sorted(left)
 
 
 def _inject_requests_timeout(text: str, timeout: int) -> str:
@@ -2234,7 +2523,9 @@ def main(argv: list[str] | None = None) -> int:
         "--history",
         action="store_true",
         help="Also read the git history for fixed-shape credentials that a commit added and "
-        "the files no longer hold: a deleted key is still in every clone.",
+        "the files no longer hold: a deleted key is still in every clone. The report says what "
+        "it read: on a shallow clone, or when git fails, 'history not read' with the reason "
+        "and the command that fixes it.",
     )
     scan.add_argument(
         "--include-info",
@@ -2279,13 +2570,33 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Include info-level findings in baseline entries.",
     )
-    fixp = sub.add_parser("fix")
+    fixp = sub.add_parser(
+        "fix",
+        description="Preview, or with --apply write, three rewrites in the project's .py files "
+        "under --root (never in a virtual environment or site-packages): yaml.load(x) -> "
+        "yaml.safe_load(x); timeout=N on a requests call without one; shell=False in a "
+        "subprocess call whose command is a list or tuple written in the call that starts "
+        "with a program name. The other subprocess calls the scan flags for shell=True are "
+        "listed for a person.",
+    )
     fixp.add_argument("--root", default=".")
-    fixp.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST_PATH))
-    fixp.add_argument("--timeout", type=int, default=10)
-    fixp.add_argument("--dry-run", action="store_true", default=True)
-    fixp.add_argument("--apply", action="store_true")
-    fixp.add_argument("--run-ruff", action="store_true")
+    fixp.add_argument(
+        "--allowlist",
+        default=str(DEFAULT_ALLOWLIST_PATH),
+        help="Subprocess calls this allowlist allows stay on the shell (default: %(default)s)",
+    )
+    fixp.add_argument(
+        "--timeout", type=int, default=10, help="The N in timeout=N (default: %(default)s)"
+    )
+    fixp.add_argument(
+        "--dry-run", action="store_true", default=True, help="Preview only (the default)"
+    )
+    fixp.add_argument("--apply", action="store_true", help="Write the rewrites to the files")
+    fixp.add_argument(
+        "--run-ruff",
+        action="store_true",
+        help="With --apply, also run `ruff check --fix` on --root",
+    )
 
     ns = parser.parse_args(argv)
     try:
@@ -2320,40 +2631,46 @@ def main(argv: list[str] | None = None) -> int:
         if ns.cmd == "fix":
             changed = 0
             previews: list[str] = []
+            left: list[str] = []
             should_apply = bool(ns.apply)
+            allow_entries = _load_repo_allowlist(allowlist)
+            envs: dict[Path, bool] = {}
             for py_file in [p for p in _iter_files(root) if p.suffix == ".py"]:
+                if _installed_code(py_file, root, envs):
+                    continue
                 before = py_file.read_text(encoding="utf-8")
-                did_change = _fix_yaml_safe_load(py_file) if should_apply else False
-                did_change = (
-                    _fix_subprocess_shell_false(py_file) if should_apply else False
-                ) or did_change
-                did_change = (
-                    _fix_requests_timeout(py_file, ns.timeout) if should_apply else False
-                ) or did_change
-                if not should_apply:
-                    candidate = _rewrite_yaml_safe_load(before)
-                    candidate = candidate.replace("shell=True", "shell=False")
-                    candidate = _inject_requests_timeout(candidate, ns.timeout)
-                    if candidate != before:
-                        rel = py_file.relative_to(root).as_posix()
-                        previews.append(
-                            "\n".join(
-                                difflib.unified_diff(
-                                    before.splitlines(),
-                                    candidate.splitlines(),
-                                    fromfile=f"a/{rel}",
-                                    tofile=f"b/{rel}",
-                                    lineterm="",
-                                )
-                            )
+                rel = py_file.relative_to(root).as_posix()
+                # One result per file, so the preview is what --apply writes. The shell rewrite
+                # goes first: the allowlist's fingerprints read the file as it is on disk.
+                candidate, shell_left = _rewrite_subprocess_shell(
+                    before, rel, root=root, allow_entries=allow_entries
+                )
+                left.extend(f"{rel}:{line}" for line in shell_left)
+                candidate = _rewrite_yaml_safe_load(candidate)
+                candidate = _inject_requests_timeout(candidate, ns.timeout)
+                if candidate == before:
+                    continue
+                changed += 1
+                if should_apply:
+                    py_file.write_text(candidate, encoding="utf-8")
+                    continue
+                previews.append(
+                    "\n".join(
+                        difflib.unified_diff(
+                            before.splitlines(),
+                            candidate.splitlines(),
+                            fromfile=f"a/{rel}",
+                            tofile=f"b/{rel}",
+                            lineterm="",
                         )
-                        changed += 1
-                if did_change:
-                    changed += 1
-            if ns.run_ruff:
+                    )
+                )
+            if ns.run_ruff and should_apply:
                 ok, msg = _run_ruff_fix(root)
                 status = "ruff-fix applied" if ok else "ruff-fix had issues"
                 sys.stdout.write(f"{status}: {msg}\n")
+            elif ns.run_ruff:
+                sys.stdout.write("ruff-fix not run: `ruff check --fix` writes files; add --apply\n")
             if should_apply:
                 sys.stdout.write(f"security fix complete; files changed: {changed}\n")
             else:
@@ -2361,9 +2678,20 @@ def main(argv: list[str] | None = None) -> int:
                 if previews:
                     sys.stdout.write("\n".join(previews[:5]) + "\n")
                 sys.stdout.write(
-                    "notes: safe deterministic yaml/timeout/shell fixes are previewed; use manual remediation for complex subprocess/eval patterns.\n"
+                    "notes: nothing was written; --apply writes these changes. Subprocess calls "
+                    "go off the shell only where the command is a list that starts with a "
+                    "program name.\n"
                 )
                 sys.stdout.write(f"security fix complete; candidate files: {changed}\n")
+            if left:
+                sys.stdout.write(
+                    "needs a person: these subprocess calls stay on the shell. Their command is "
+                    "not a list that starts with a program name (or they set executable=), so "
+                    "shell=False alone could break them: on Linux and macOS, without the shell, "
+                    "a command in a string is the name of a program. Pass each command as a "
+                    "list, program first, then drop shell=True:\n"
+                    + "".join(f"  {item}\n" for item in left)
+                )
             return 0
 
         sbom_output = Path(ns.sbom_output) if getattr(ns, "sbom_output", None) else None
@@ -2385,8 +2713,10 @@ def main(argv: list[str] | None = None) -> int:
                 online=bool(getattr(ns, "online", False)),
                 sbom_output=sbom_output,
             )
+        history: HistoryRead | None = None
         if getattr(ns, "history", False):
-            findings = [*findings, *scan_git_history(root, allowlist_path=allowlist)]
+            in_history, history = scan_git_history(root, allowlist_path=allowlist)
+            findings = [*findings, *in_history]
 
         if ns.cmd == "check":
             baseline_path = Path(ns.baseline)
@@ -2454,7 +2784,9 @@ def main(argv: list[str] | None = None) -> int:
             _write_output(rendered, ns.output)
             return 0
 
-        rendered = _render(findings, ns.format, sbom=sbom, include_info=ns.include_info)
+        rendered = _render(
+            findings, ns.format, sbom=sbom, include_info=ns.include_info, history=history
+        )
         _write_output(rendered, ns.output)
         return 1 if _severity_trips(findings, ns.fail_on) else 0
     except SecurityScanError as exc:

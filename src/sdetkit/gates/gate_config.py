@@ -299,6 +299,26 @@ def _clippy_installed(root: Path) -> bool:
     return done.returncode == 0
 
 
+# `rustc 1.100.1 (hash date)`, `rustc 1.102.0-nightly (hash date)`, `rustc 1.101.0-beta.3 (...)`.
+_RUSTC_VERSION = re.compile(r"\brustc (?P<version>\d+\.\d+\.\d+)(?:-(?P<channel>[a-z]+))?")
+
+
+def local_rust_toolchain(workdir: Path) -> tuple[str, str] | None:
+    """The channel and version of the toolchain cargo runs in ``workdir`` (rustup reads the
+    project's rust-toolchain file there): ``("stable", "1.100.1")``; None when rustc does not
+    say."""
+
+    try:
+        done = subprocess.run(["rustc", "--version"], cwd=workdir, capture_output=True,
+                              text=True, timeout=60, check=False)  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = _RUSTC_VERSION.search(done.stdout or "")
+    if done.returncode != 0 or found is None:
+        return None
+    return found.group("channel") or "stable", found.group("version")
+
+
 def plan_check(root: Path, check: CheckScript) -> StepPlan:
     """Run a check script the project defines (lint, format, types), or say why it cannot run."""
 

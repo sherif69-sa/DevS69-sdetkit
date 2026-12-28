@@ -13,7 +13,7 @@ The matrices: `tests/planted_matrix.py` (Python), `tests/planted_matrix_js.py` (
 | Python | a Python package tested with pytest | 20 of 20 |
 | JavaScript | an npm package tested with `node --test` | 18 of 21 |
 | Go | a Go module tested with `go test` | 16 of 21 |
-| Rust | a cargo crate tested with `cargo test` | 18 of 21 |
+| Rust | a cargo crate tested with `cargo test` | 19 of 22 |
 | Java | a Maven project tested with JUnit 5 | 17 of 21 |
 
 ## Python
@@ -101,13 +101,14 @@ A Go module tested with `go test`. Caught 16 of 21.
 
 ## Rust
 
-A cargo crate tested with `cargo test`. Caught 18 of 21.
+A cargo crate tested with `cargo test`. Caught 19 of 22.
 
 | planted problem | lane | result |
 |---|---|---|
 | A test that fails | project checks | caught: `gate_fast.tests:rust` |
 | A test that does not load or compile | project checks | caught: `gate_fast.tests:rust` |
 | A lint error | project checks | caught: `gate_fast.lint:rust` |
+| A warning the CI makes an error (RUSTFLAGS: -Dwarnings) | project checks | caught: `gate_fast.tests:rust` |
 | A type error | project checks | caught: `gate_fast.tests:rust` |
 | A credential in a source file | code security | caught: `security.SEC_SECRET_PATTERN` |
 | A random token bound to a credential name in the source | code security | missed: the name-based credential guess reads Python, configuration and text files; in Rust source it finds a credential with a fixed shape only |

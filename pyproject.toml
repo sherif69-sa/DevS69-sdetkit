@@ -181,6 +181,10 @@ module = "sdetkit.changed_mutation"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
+module = "sdetkit.original_tests"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
 module = "sdetkit.auto_fix"
 ignore_errors = false
 
@@ -285,6 +289,7 @@ module = [
   "sdetkit.repo_precommit",
   "sdetkit.repo_render",
   "sdetkit.repo_scan",
+  "sdetkit.rust_ci",
   "sdetkit.rust_tests",
   "sdetkit.state_dir",
   "sdetkit.suite_readers",
