@@ -1,12 +1,12 @@
 {
   "attack": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
         "status": "not_run"
       },
       {
@@ -29,20 +29,20 @@
             "severity": "major"
           },
           {
-            "rule_id": "security.SEC_SECRET_PATTERN",
-            "severity": "blocker"
-          },
-          {
             "rule_id": "security.SEC_TEST_FIXTURE_KEY",
             "severity": "minor"
           },
           {
             "rule_id": "security.SEC_WEAK_HASH",
             "severity": "major"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "status": "review"
       },
       {
         "findings": [],
@@ -68,13 +68,13 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
         "status": "not_run"
       },
       {
@@ -97,20 +97,21 @@
             "severity": "major"
           },
           {
-            "rule_id": "security.SEC_SECRET_PATTERN",
-            "severity": "blocker"
-          },
-          {
             "rule_id": "security.SEC_TEST_FIXTURE_KEY",
             "severity": "minor"
           },
           {
             "rule_id": "security.SEC_WEAK_HASH",
             "severity": "major"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
       },
       {
         "findings": [],

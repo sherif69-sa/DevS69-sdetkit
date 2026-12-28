@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "NO_SHIP",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -9,14 +9,9 @@
         "status": "passed"
       },
       {
-        "findings": [
-          {
-            "rule_id": "flakiness.always_fails",
-            "severity": "blocker"
-          }
-        ],
+        "findings": [],
         "lane": "flakiness",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [
@@ -29,12 +24,16 @@
             "severity": "minor"
           },
           {
-            "rule_id": "security.SEC_SECRET_PATTERN",
-            "severity": "blocker"
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -68,7 +67,7 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "lanes": [
       {
@@ -78,23 +77,8 @@
       },
       {
         "findings": [],
-        "lane": "test_strength",
-        "status": "passed"
-      },
-      {
-        "findings": [],
-        "lane": "test_integrity",
-        "status": "review"
-      },
-      {
-        "findings": [
-          {
-            "rule_id": "flakiness.always_fails",
-            "severity": "blocker"
-          }
-        ],
         "lane": "flakiness",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [
@@ -107,12 +91,17 @@
             "severity": "minor"
           },
           {
-            "rule_id": "security.SEC_SECRET_PATTERN",
-            "severity": "blocker"
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
       },
       {
         "findings": [],
@@ -139,7 +128,10 @@
         "status": "passed"
       }
     ],
-    "not_applicable": [],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity"
+    ],
     "profile": "release"
   },
   "commit": "ee53314c1a832640a440b857f74d3f886ca521d5",

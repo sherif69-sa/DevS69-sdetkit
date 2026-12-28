@@ -136,39 +136,38 @@ git diff tests/field_corpus/
 
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
+| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
 | [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | `NO_SHIP` | no |
-| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
-| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | `NO_SHIP` | no |
+| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | no |
+| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
-| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | yes |
+| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | default profile only |
 
-`attack` gives the hand-checked verdict on 1 of 8 entries, and `attack --profile release` on 1 of 8.
+`attack` gives the hand-checked verdict on 3 of 8 entries, and `attack --profile release` on 0 of 8.
 
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
-- **click**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. A false NOT_RUN. The flake-hunter command clears pytest's addopts with `-o addopts=`, dropping Click's `-m 'not stress'` filter. Its 30,000-iteration stress tests run, and the first test run hits the 600 s limit before any shuffling. Click's own random-order CI jobs pass.
-- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The same false NOT_RUN as `attack`. The first run times out after 600 s, so flake-hunter cannot compare other test orders.
+- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Click's usual pytest selection now passes. The corpus fetches a single commit, so the release check cannot read the full Git history.
 - **attrs**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8).
 - **attrs**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs.
-- **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `flakiness.always_fails` counts the 3 tests the tagless clone fails, which `project_checks` reads as an environment problem, and `code_security` makes blockers of attrs' own codegen `eval` (`src/attr/_make.py:228`) and of `exec` and `pickle.loads` in its tests.
-- **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding.
-- **httpx**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: the corpus's `.venv`, which httpx's `.gitignore` (`venv*/`) does not cover, is read as the change (`test_integrity` blockers on site-packages files, `repo_health` `clean_tree`), and `SEC_SECRET_PATTERN` makes blockers of password variables, docs examples and test passwords.
-- **httpx**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`: the untracked `.venv` read as the change, and password names read as hardcoded credentials.
+- **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP. Three tests fail because the tagless clone installs as 0.1.dev1. Flakiness counts those failures even though project checks identify the environment problem. Code security also blocks attrs' code generation and its tests of dynamic code and deserialization.
+- **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`. The failed tests and security blockers determine the verdict even though the clone also lacks full history.
+- **httpx**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP. The corpus installs dependencies in `.venv`, outside the project's `venv*/` ignore pattern. Test integrity treats installed files as proposed changes, and repository health reports a dirty tree.
+- **httpx**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`. Test integrity blocks the untracked `.venv` files. Code security also reports that the shallow clone lacks full history.
 - **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
 - **requests**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment.
-- **requests**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `SEC_SECRET_PATTERN` makes blockers of password variables with no literal (`src/requests/adapters.py:284`, `src/requests/auth.py:69`), and majors flag Digest auth's md5 and sha1 (`usedforsecurity=False`) and test calls without a timeout; that `project_checks` cannot run ruff is true.
-- **requests**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`: password variables read as hardcoded credentials.
-- **typer**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `flakiness.always_fails` although the same clone's pytest passes in `gate fast` (flake-hunter's runs, the first as collected, all fail; it runs pytest with `-o addopts=`, an order plugin and its own `PYTHONHASHSEED`), and `SEC_SECRET_PATTERN` blockers on a fake docs token and password parameter names.
-- **typer**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`; `test_strength` and `test_integrity` also run here only, because this run finds an uncommitted change in the clone that the default run did not, and `test_integrity` reads review with no finding.
-- **commander**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: `node --test` shuffles from Node 26.1 and the corpus runs Node 22. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a newer Node.
-- **commander**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `attack`: Node 22 cannot shuffle `node --test`.
-- **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: `cargo test` shuffles only on a nightly toolchain and the corpus runs stable Rust. Every other lane passes, but the setup command it gives is `pip install sdetkit`, not a nightly toolchain.
-- **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `attack`: stable cargo cannot shuffle the tests.
+- **requests**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter.
+- **requests**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Ruff is missing from the project environment, and the shallow clone prevents a full history check.
+- **typer**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history.
+- **commander**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses Node 22. Shuffling `node --test` requires Node 26.1 or later.
+- **commander**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Node 22 cannot shuffle the tests, and the shallow clone prevents a full history check.
+- **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
+- **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Stable Rust cannot shuffle the tests, and the shallow clone prevents a full history check.
 - **uuid**, `gate fast` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `gate fast` runs `go test` in its declared order only, where the order-dependent `TestClockSeq` passes; only `attack`'s flakiness lane reorders the tests.
 - **uuid**, `doctor` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `doctor` runs `go test` in its declared order only, as `gate fast` does.
+- **uuid**, `attack --profile release` reads `NOT_RUN`, hand-checked `REVIEW`. Flakiness finds the order-dependent Go test. The release profile also requires full Git history, so the shallow clone takes the overall verdict from REVIEW to NOT_RUN.
 
 The hand-checked verdicts and their evidence:
 

@@ -19,7 +19,12 @@
         "status": "review"
       },
       {
-        "findings": [],
+        "findings": [
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
         "lane": "code_security",
         "status": "passed"
       },
@@ -51,8 +56,8 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "REVIEW",
-    "exit_code": 1,
+    "decision": "NOT_RUN",
+    "exit_code": 2,
     "lanes": [
       {
         "findings": [],
@@ -70,9 +75,15 @@
         "status": "review"
       },
       {
-        "findings": [],
+        "findings": [
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
         "lane": "code_security",
-        "status": "passed"
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
       },
       {
         "findings": [],

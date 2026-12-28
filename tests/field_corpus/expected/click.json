@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -11,8 +11,7 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "The tests did not finish as collected within 600 s: run 1 was stopped at that limit, so no other order could be compared with them.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [
@@ -26,6 +25,10 @@
           },
           {
             "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
             "severity": "minor"
           }
         ],
@@ -75,8 +78,7 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "The tests did not finish as collected within 600 s: run 1 was stopped at that limit, so no other order could be compared with them.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [
@@ -91,10 +93,15 @@
           {
             "rule_id": "security.SEC_POTENTIAL_UNSAFE_WRITE",
             "severity": "minor"
+          },
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "passed"
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
       },
       {
         "findings": [],
