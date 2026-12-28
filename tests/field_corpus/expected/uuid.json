@@ -1,4 +1,117 @@
 {
+  "attack": {
+    "decision": "REVIEW",
+    "exit_code": 1,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.flaky_test",
+            "severity": "major"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "review"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "NOT_RUN",
+    "exit_code": 2,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "flakiness.flaky_test",
+            "severity": "major"
+          }
+        ],
+        "lane": "flakiness",
+        "status": "review"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.history_not_read",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
+        "status": "not_run"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "release"
+  },
   "commit": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d",
   "doctor": {
     "decision": "SHIP",
@@ -93,5 +206,5 @@
   },
   "name": "uuid",
   "repository": "https://github.com/google/uuid",
-  "schema_version": "sdetkit.field_corpus.record.v1"
+  "schema_version": "sdetkit.field_corpus.record.v2"
 }

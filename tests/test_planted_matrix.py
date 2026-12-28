@@ -13,8 +13,14 @@ import pytest
 
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
-from sdetkit.verdict import SHIP, build_verdict
-from tests.planted_matrix import DEFECTS, build
+from sdetkit.verdict import NO_SHIP, SHIP, build_verdict
+from tests.planted_matrix import (
+    DEFECTS,
+    WHOLE_ATTACK_DEFECT,
+    attack_release,
+    build,
+    whole_attack_problems,
+)
 
 COVERED = [defect for defect in DEFECTS if defect.covered]
 # The number of planted problems the front door catches today: it may only grow.
@@ -53,6 +59,28 @@ def test_the_clean_project_passes_every_lane(tmp_path: Path) -> None:
 
     statuses = {record["lane"]: record["status"] for record in result.records}
     assert verdict["decision"] == SHIP, (statuses, verdict["reasons"])
+
+
+def test_the_whole_front_door_ships_the_clean_project_for_a_release(tmp_path: Path) -> None:
+    root = build(tmp_path / "clean", None)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert whole_attack_problems(report) == {}
+    assert report["not_tested"] == []
+    assert (rc, report["decision"], report["profile"]) == (0, SHIP, "release"), report["reasons"]
+
+
+def test_the_whole_front_door_refuses_a_planted_project_for_a_release(tmp_path: Path) -> None:
+    [defect] = [d for d in DEFECTS if d.id == WHOLE_ATTACK_DEFECT]
+    root = build(tmp_path / defect.id, defect)
+
+    rc, report = attack_release(root, tmp_path / "attack.json")
+
+    assert (rc, report["decision"]) == (2, NO_SHIP), report["reasons"]
+    problems = whole_attack_problems(report)
+    assert defect.lane in problems, problems
+    assert any(rule.startswith(defect.rule_prefix) for rule in problems[defect.lane]), problems
 
 
 def test_the_catch_rate_does_not_go_down() -> None:
