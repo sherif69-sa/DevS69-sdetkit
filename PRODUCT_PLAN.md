@@ -89,6 +89,8 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 | Q11 | **Docs and agent surfaces generated from code:** the MCP tool list marks experimental tools and gains attack; one roadmap, this plan; unreferenced `docs/artifacts` files and `plans/*.json` go (deleting public pages waits for Shiko) | the MCP tool list test | MCP changes in #2698 have conflicts with main. See also the docs work in #2711 and #2712. |
 | Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | Slow lanes landed in #2717 and dependency concurrency in #2695. Full runs on 3.11 and 3.13 and workflow consolidation remain open. |
 
+**Flakiness in review.** [#2709](https://github.com/sherif69-sa/DevS69-sdetkit/pull/2709) covers hangs and skipped tests in shuffled runs. If all shuffles skip every test or return no results without timing out, report NOT_RUN. If one otherwise passing order skips a test that the other runs completed, report REVIEW. Replay order-dependent failures with the full suite and the original seed.
+
 **Deferred until Q1 to Q7 land:** new lane breadth (more install ecosystems after #2688, Maven look-alikes, sdetkit's own vulnerability tables), Phase 6, the attack composite action and the Marketplace and MCP registry listings. Visibility before correctness would advertise known false verdicts.
 
 ### Waiting on Shiko
@@ -844,3 +846,4 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q2 field corpus on relevant PRs and one issue for weekly failures | done | #2696 |
 | Q6 reports in the user cache and detection of weakened CI | done for these two parts | #2697, #2700 |
 | Q12 slow lanes on relevant changes, label or schedule and concurrency for dependency updates | done for these two parts | #2717, #2695 |
+| Flakiness when shuffled runs hang or skip tests | In review. See `tests/test_front_door_shuffled.py` for the order and replay checks. | #2709 |
