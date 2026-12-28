@@ -1905,13 +1905,127 @@ def _fix_yaml_safe_load(path: Path) -> bool:
     return False
 
 
-def _fix_subprocess_shell_false(path: Path) -> bool:
-    text = path.read_text(encoding="utf-8")
-    out = text.replace("shell=True", "shell=False")
-    if out != text:
-        path.write_text(out, encoding="utf-8")
+# Folders that hold installed packages, whatever environment holds them.
+_INSTALLED_PACKAGE_DIRS = frozenset({"site-packages", "dist-packages"})
+
+
+def _installed_code(path: Path, root: Path, envs: dict[Path, bool]) -> bool:
+    """Whether `path` is code someone installed, not the project's own: it lies in a
+    `site-packages` folder, or in a virtual environment (a folder that holds `pyvenv.cfg`),
+    such as `venv/` or `.tox/py312/`. `security fix` never rewrites it. ``envs`` caches which
+    folders are environments."""
+
+    parts = path.relative_to(root).parts[:-1]
+    if any(part.lower() in _INSTALLED_PACKAGE_DIRS for part in parts):
         return True
+    folder = root
+    for part in parts:
+        folder = folder / part
+        if folder not in envs:
+            envs[folder] = (folder / "pyvenv.cfg").is_file()
+        if envs[folder]:
+            return True
     return False
+
+
+# A program name the shell passes on as it is: no space, quote, variable, glob, redirection,
+# `~` or `NAME=value` for the shell to act on.
+_PLAIN_PROGRAM = re.compile(r"[\w.+/\\:@-]+")
+
+
+def _command_runs_without_shell(node: ast.Call) -> bool:
+    """Whether a subprocess call still runs its program once `shell=True` goes: the command
+    (the first argument, or `args=`) is a list or tuple written out in the call whose first
+    item is a plain program name, and there is no `executable=`, which names the shell while
+    the shell is on and the program once it is off.
+
+    A command in a string, or one built at run time, needs the shell to split it: on POSIX,
+    without the shell the whole string is the name of a program that does not exist, and the
+    call raises FileNotFoundError."""
+
+    command = node.args[0] if node.args else None
+    if command is None:
+        command = next((kw.value for kw in node.keywords if kw.arg == "args"), None)
+    if not isinstance(command, (ast.List, ast.Tuple)) or not command.elts:
+        return False
+    if any(isinstance(item, ast.Starred) for item in command.elts):
+        return False
+    if any(kw.arg == "executable" for kw in node.keywords):
+        return False
+    first = command.elts[0]
+    return (
+        isinstance(first, ast.Constant)
+        and isinstance(first.value, str)
+        and _PLAIN_PROGRAM.fullmatch(first.value) is not None
+    )
+
+
+def _rewrite_subprocess_shell(
+    text: str,
+    rel_path: str = "",
+    *,
+    root: Path | None = None,
+    allow_entries: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[int]]:
+    """`shell=True` -> `shell=False` in the subprocess calls `security scan` flags
+    (SEC_SUBPROCESS_SHELL_TRUE) whose command runs without the shell
+    (_command_runs_without_shell), and the lines of the flagged calls left for a person.
+
+    A call the allow comment or the allowlist allows is left alone and not listed: that is how
+    a project keeps a call on the shell on purpose, such as `npm` on Windows, which is
+    `npm.cmd` there and which only the shell finds."""
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text, []
+    lines = text.splitlines()
+    visitor = _RuleVisitor(rel_path, lines)
+    visitor.visit(tree)
+    flagged: set[tuple[int, int]] = set()
+    for finding in visitor.findings:
+        if finding.rule_id != "SEC_SUBPROCESS_SHELL_TRUE":
+            continue
+        fingerprint = _fingerprint(
+            finding.rule_id, finding.path, finding.line, finding.message, root=root
+        )
+        with_fp = Finding(**{**asdict(finding), "fingerprint": fingerprint})
+        if _inline_allowed(lines, with_fp) or _repo_allowed(allow_entries or [], with_fp):
+            continue
+        flagged.add((finding.line, finding.column))
+
+    data = text.encode("utf-8")
+    starts = _line_starts(data)
+    edits: list[tuple[int, int, bytes]] = []
+    left: list[int] = []
+    for node in ast.walk(tree):
+        # The call the scan reported, by the scan's own test (_RuleVisitor.visit_Call): a call
+        # chained after it starts at the same place, as `.decode()` does in
+        # `subprocess.check_output(cmd, shell=True).decode()`, and is not a subprocess call.
+        if (
+            not isinstance(node, ast.Call)
+            or (node.lineno, node.col_offset) not in flagged
+            or not _call_name(node).startswith("subprocess.")
+            or not _kw_bool(node, "shell", True)
+        ):
+            continue
+        shell = next(
+            kw.value
+            for kw in node.keywords
+            if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        )
+        start = _byte_offset(starts, shell.lineno, shell.col_offset)
+        end = _byte_offset(starts, shell.end_lineno, shell.end_col_offset)
+        if (
+            not _command_runs_without_shell(node)
+            or start is None
+            or end is None
+            or data[start:end] != b"True"
+        ):
+            left.append(node.lineno)
+            continue
+        edits.append((start, end, b"False"))
+    return _apply_byte_edits(text, data, edits), sorted(left)
 
 
 def _inject_requests_timeout(text: str, timeout: int) -> str:
@@ -2062,13 +2176,33 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Include info-level findings in baseline entries.",
     )
-    fixp = sub.add_parser("fix")
+    fixp = sub.add_parser(
+        "fix",
+        description="Preview, or with --apply write, three rewrites in the project's .py files "
+        "under --root (never in a virtual environment or site-packages): yaml.load(x) -> "
+        "yaml.safe_load(x); timeout=N on a requests call without one; shell=False in a "
+        "subprocess call whose command is a list or tuple written in the call that starts "
+        "with a program name. The other subprocess calls the scan flags for shell=True are "
+        "listed for a person.",
+    )
     fixp.add_argument("--root", default=".")
-    fixp.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST_PATH))
-    fixp.add_argument("--timeout", type=int, default=10)
-    fixp.add_argument("--dry-run", action="store_true", default=True)
-    fixp.add_argument("--apply", action="store_true")
-    fixp.add_argument("--run-ruff", action="store_true")
+    fixp.add_argument(
+        "--allowlist",
+        default=str(DEFAULT_ALLOWLIST_PATH),
+        help="Subprocess calls this allowlist allows stay on the shell (default: %(default)s)",
+    )
+    fixp.add_argument(
+        "--timeout", type=int, default=10, help="The N in timeout=N (default: %(default)s)"
+    )
+    fixp.add_argument(
+        "--dry-run", action="store_true", default=True, help="Preview only (the default)"
+    )
+    fixp.add_argument("--apply", action="store_true", help="Write the rewrites to the files")
+    fixp.add_argument(
+        "--run-ruff",
+        action="store_true",
+        help="With --apply, also run `ruff check --fix` on --root",
+    )
 
     ns = parser.parse_args(argv)
     try:
@@ -2103,40 +2237,46 @@ def main(argv: list[str] | None = None) -> int:
         if ns.cmd == "fix":
             changed = 0
             previews: list[str] = []
+            left: list[str] = []
             should_apply = bool(ns.apply)
+            allow_entries = _load_repo_allowlist(allowlist)
+            envs: dict[Path, bool] = {}
             for py_file in [p for p in _iter_files(root) if p.suffix == ".py"]:
+                if _installed_code(py_file, root, envs):
+                    continue
                 before = py_file.read_text(encoding="utf-8")
-                did_change = _fix_yaml_safe_load(py_file) if should_apply else False
-                did_change = (
-                    _fix_subprocess_shell_false(py_file) if should_apply else False
-                ) or did_change
-                did_change = (
-                    _fix_requests_timeout(py_file, ns.timeout) if should_apply else False
-                ) or did_change
-                if not should_apply:
-                    candidate = _rewrite_yaml_safe_load(before)
-                    candidate = candidate.replace("shell=True", "shell=False")
-                    candidate = _inject_requests_timeout(candidate, ns.timeout)
-                    if candidate != before:
-                        rel = py_file.relative_to(root).as_posix()
-                        previews.append(
-                            "\n".join(
-                                difflib.unified_diff(
-                                    before.splitlines(),
-                                    candidate.splitlines(),
-                                    fromfile=f"a/{rel}",
-                                    tofile=f"b/{rel}",
-                                    lineterm="",
-                                )
-                            )
+                rel = py_file.relative_to(root).as_posix()
+                # One result per file, so the preview is what --apply writes. The shell rewrite
+                # goes first: the allowlist's fingerprints read the file as it is on disk.
+                candidate, shell_left = _rewrite_subprocess_shell(
+                    before, rel, root=root, allow_entries=allow_entries
+                )
+                left.extend(f"{rel}:{line}" for line in shell_left)
+                candidate = _rewrite_yaml_safe_load(candidate)
+                candidate = _inject_requests_timeout(candidate, ns.timeout)
+                if candidate == before:
+                    continue
+                changed += 1
+                if should_apply:
+                    py_file.write_text(candidate, encoding="utf-8")
+                    continue
+                previews.append(
+                    "\n".join(
+                        difflib.unified_diff(
+                            before.splitlines(),
+                            candidate.splitlines(),
+                            fromfile=f"a/{rel}",
+                            tofile=f"b/{rel}",
+                            lineterm="",
                         )
-                        changed += 1
-                if did_change:
-                    changed += 1
-            if ns.run_ruff:
+                    )
+                )
+            if ns.run_ruff and should_apply:
                 ok, msg = _run_ruff_fix(root)
                 status = "ruff-fix applied" if ok else "ruff-fix had issues"
                 sys.stdout.write(f"{status}: {msg}\n")
+            elif ns.run_ruff:
+                sys.stdout.write("ruff-fix not run: `ruff check --fix` writes files; add --apply\n")
             if should_apply:
                 sys.stdout.write(f"security fix complete; files changed: {changed}\n")
             else:
@@ -2144,9 +2284,20 @@ def main(argv: list[str] | None = None) -> int:
                 if previews:
                     sys.stdout.write("\n".join(previews[:5]) + "\n")
                 sys.stdout.write(
-                    "notes: safe deterministic yaml/timeout/shell fixes are previewed; use manual remediation for complex subprocess/eval patterns.\n"
+                    "notes: nothing was written; --apply writes these changes. Subprocess calls "
+                    "go off the shell only where the command is a list that starts with a "
+                    "program name.\n"
                 )
                 sys.stdout.write(f"security fix complete; candidate files: {changed}\n")
+            if left:
+                sys.stdout.write(
+                    "needs a person: these subprocess calls stay on the shell. Their command is "
+                    "not a list that starts with a program name (or they set executable=), so "
+                    "shell=False alone could break them: on Linux and macOS, without the shell, "
+                    "a command in a string is the name of a program. Pass each command as a "
+                    "list, program first, then drop shell=True:\n"
+                    + "".join(f"  {item}\n" for item in left)
+                )
             return 0
 
         sbom_output = Path(ns.sbom_output) if getattr(ns, "sbom_output", None) else None

@@ -1,141 +1,119 @@
-# Recommended CI flow for team adoption (canonical)
+# Recommended CI flow for team adoption
 
-This page defines one canonical baseline CI path for deterministic release confidence.
+One CI path for a repository that adopts SDETKit, in three stages:
 
-First-time local users should start with [Blank repo to value in 60 seconds](blank-repo-to-value-60-seconds.md).
+1. **Pull requests:** one check gives the verdict. With the 2.0.0 release that is `gate fast`; with 2.1.0, which is new on `main`, it is `sdetkit attack`.
+2. **Pull requests from coding agents:** `verify change` runs the change and checks that the tests were not weakened.
+3. **Before a release:** `gate release`.
 
-Canonical artifact decoding is in [CI artifact walkthrough](ci-artifact-walkthrough.md).
-For a narrow replayable fixture workflow, see [Real repo adoption proof](real-repo-adoption.md).
+First-time local users should start with [Blank repo to value in 60 seconds](blank-repo-to-value-60-seconds.md). Reading the JSON reports is covered in the [CI artifact walkthrough](ci-artifact-walkthrough.md).
 
-## Canonical baseline shape
+## Pull requests with the 2.0.0 release: `gate fast`
 
-Use three stages:
-
-1. **Pull requests:** run fast gate; always upload diagnostics.
-2. **`main` branch:** keep fast gate + security diagnostics; add stricter quality/docs checks.
-3. **Release tags:** run release preflight + package validation + install smoke.
-
-This is derived from current workflows:
-- `.github/workflows/ci.yml`
-- `.github/workflows/release.yml`
-
-## Canonical baseline workflow (GitHub Actions)
+The [GitHub Action](gate-action.md) runs `gate fast` on the pull request, puts the verdict in the job summary and in one pull request comment, and fails the job on `NO_SHIP` or `NOT_RUN`:
 
 ```yaml
-name: sdetkit-recommended-baseline
+name: SDETKit gate
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write # for the pull request comment
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
+      - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
+```
+
+On another CI system, install the release and run the same command:
+
+```bash
+python -m pip install sdetkit==2.0.0
+python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
+```
+
+`gate fast` exits `0` when every step passed and `2` when a step failed or could not run. Two `NOT_RUN` results exit `0` in 2.0.0: a repository with nothing to check (no tests, and no ruff or mypy configuration), and a non-Python suite whose tool is not installed, which exits `2` from 2.1.0 on. So a job that must prove something reads `verdict.decision` in the report, as the action does. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have ready-made jobs.
+
+## Pull requests with 2.1.0: `sdetkit attack`
+
+`sdetkit attack` is new in 2.1.0, which is not on PyPI yet: install it from `main`. It runs every lane that applies to the project (the project's own checks through `gate fast`, test strength, test integrity, flakiness, code security, dependencies, the install and the repository's health) and gives one verdict. It exits `0` on `SHIP`, `1` on `REVIEW`, and `2` on `NO_SHIP` or `NOT_RUN`.
+
+```yaml
+name: SDETKit attack
 
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
 
 jobs:
-  pr-and-main:
-    if: github.ref_type != 'tag'
+  attack:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # test strength needs the base branch; code security reads the history
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install project + CI extras
-        run: python -m pip install -e .[dev,test,docs]
-
-      - name: Runtime contract preflight (stable install/run surface)
-        run: python -m sdetkit contract runtime --format json
-
-      - name: Fast gate
-        run: bash ci.sh quick --skip-docs --artifact-dir build
-
-      - name: Security diagnostics (non-blocking)
-        if: always()
-        continue-on-error: true
-        run: python -m sdetkit security enforce --format json --max-error 0 --max-warn 0 --max-info 0 --out build/security-enforce.json
-
-      - name: Main branch stricter checks
-        if: github.ref == 'refs/heads/main'
-        env:
-          COV_MODE: strict
+      - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
+      - run: python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"
+      - name: Run sdetkit attack
         run: |
-          python -m pre_commit run -a
-          bash quality.sh registry
-          bash quality.sh cov
-          NO_MKDOCS_2_WARNING=1 python -m mkdocs build -q
-
-      - name: Upload CI diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-gate-diagnostics-py3.12
-          path: |
-            build/gate-fast.json
-            build/security-enforce.json
-          if-no-files-found: warn
-
-  release:
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install release tooling
-        run: python -m pip install -r requirements-test.txt -r requirements-docs.txt -e .[packaging]
-      - name: Release preflight + package validation
-        run: |
-          mkdir -p build
-          python scripts/release_preflight.py --tag "${GITHUB_REF_NAME}" --format json --out build/release-preflight.json
-          python scripts/check_release_tag_version.py "${GITHUB_REF_NAME}"
-          python -m build
-          python -m twine check dist/*
-          python -m check_wheel_contents --ignore W009 dist/*.whl
-          python -m pip install --force-reinstall dist/*.whl
-          sdetkit --help
-      - name: Upload release diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-diagnostics
-          path: build/release-preflight.json
-          if-no-files-found: warn
+          set +e
+          python -m sdetkit attack --format md --out build/attack.md
+          rc=$?
+          cat build/attack.md >> "$GITHUB_STEP_SUMMARY"
+          # REVIEW (exit 1) passes with its findings in the summary; NO_SHIP and NOT_RUN fail.
+          # A crash also exits 1, so the report's first line must name the verdict too.
+          test "$rc" -le 1 && grep -Eq '^# SDETKit attack: (SHIP|REVIEW)$' build/attack.md
 ```
 
-## Artifacts to preserve
+`--format json --out build/attack.json` writes the same report as JSON (`sdetkit.verdict.v1`) for another tool. With `--out`, nothing is printed.
 
+Two lanes run the test suite many times: `test_strength` runs it once more for each mutant of the changed lines, and `flakiness` runs it in different orders, five times for pytest and seven for Go, Maven, Vitest, Jest and `node --test`. On a slow suite, leave them out of the required check with `--skip-lane test_strength --skip-lane flakiness` and run them in a separate job with `--lane test_strength --lane flakiness`, as this repository's own `sdetkit attack` check does. The report lists each skipped lane.
+
+`test_strength` reads the change as the commits since the pull request left the default branch, so it needs the history that `fetch-depth: 0` checks out: a shallow checkout has no base branch to compare with.
+
+## Pull requests from coding agents: `verify change`
+
+`verify change` builds the change in a temporary clone, runs the tests on the base and on the change, and reports `VERIFIED`, `REVIEW`, `FAILED` or `NOT_RUN`. It has its own GitHub Action; see [verify a change in GitHub Actions](verify-change.md#in-github-actions) and [pull requests opened by AI agents](verify-change.md#for-pull-requests-opened-by-ai-agents).
+
+## Before a release: `gate release`
+
+```bash
+python -m sdetkit gate release --format json --out build/release-preflight.json
+```
+
+`gate release` runs `doctor --release`, a code-scanning `security scan` and `gate fast`, and exits `2` when any of them fails. Its `failed_steps` and `recommendations` say which and what to run. With 2.1.0, `python -m sdetkit attack --profile release` reads `SHIP` only when every lane a release needs ran.
+
+## Artifacts to keep
+
+- `build/gate-fast.json` (or the `report` output of the action)
+- `build/attack.md` or `build/attack.json`
 - `build/release-preflight.json`
-- `build/gate-fast.json`
-- `build/security-enforce.json`
 
-Every gate artifact carries the shared verdict (`verdict`, `sdetkit.verdict.v1`). Fold them, with the required checks, into one merge-readiness decision:
-
-```bash
-python -m sdetkit verify merge --checks-json checks.json --evidence build/release-preflight.json --evidence build/gate-fast.json
-```
-
-## Optional containerized invocation path
-
-If your org runs CLI tools in containers, use `Dockerfile.runtime` and keep command invocation stable:
-
-```bash
-docker build -f Dockerfile.runtime -t sdetkit-runtime .
-docker run --rm -v "$PWD":/workspace -w /workspace sdetkit-runtime contract runtime --format json
-docker run --rm -v "$PWD":/workspace -w /workspace sdetkit-runtime review . --no-workspace --format operator-json
-```
-
-Current workflow upload names in this repo:
-- `ci-gate-diagnostics-py3.11`
-- `ci-gate-diagnostics-py3.12`
-- `release-diagnostics`
+Every gate report carries the shared verdict under `verdict` (`sdetkit.verdict.v1`); the report of `sdetkit attack` is that verdict.
 
 ## When checks fail
 
-- Fast gate failed: open `build/gate-fast.json`; fix first failed step.
-- Security threshold exceeded: open `build/security-enforce.json`; remediate or tune thresholds with follow-up.
-- Release preflight failed: open `build/release-preflight.json`; fix tag/version/changelog mismatch first.
+- `gate fast` failed: open `build/gate-fast.json` and run its `next_action.next_command`.
+- `sdetkit attack` failed: read the "Problems" and "Not tested" sections of the summary.
+- `gate release` failed: open `build/release-preflight.json` and start from the first entry in `failed_steps`.
 
-## Secondary appendix: optional maintenance automation
+[First-failure triage](first-failure-triage.md) gives the order to work in.
 
-This repo also has optional maintenance workflows (GHAS, dependency radar, docs experience, runtime watchlist, etc.).
-These are secondary and should not replace the canonical CI merge/release evidence path above.
+## Containers
+
+`Dockerfile.runtime` builds an image that holds SDETKit and its own runtime dependencies, with `sdetkit` as its entry point. It holds none of your project's tools (pytest, ruff, mypy, Node.js and the like), so run `gate fast` and `sdetkit attack` in the job's own environment, where the project is installed. See the [container runtime](container-runtime.md).
