@@ -11,7 +11,7 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "flake-hunter did not finish a run: no run finished: 3 timed out after 600 s each",
+        "not_run_reason": "The tests did not finish as collected within 600 s: run 1 was stopped at that limit, so no other order could be compared with them.",
         "status": "not_run"
       },
       {
@@ -75,7 +75,7 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "flake-hunter did not finish a run: no run finished: 3 timed out after 600 s each",
+        "not_run_reason": "The tests did not finish as collected within 600 s: run 1 was stopped at that limit, so no other order could be compared with them.",
         "status": "not_run"
       },
       {

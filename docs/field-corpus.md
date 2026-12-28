@@ -149,8 +149,8 @@ git diff tests/field_corpus/
 
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
-- **click**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. A false NOT_RUN: flake-hunter runs pytest with `-o addopts=`, which drops click's `-m 'not stress'`, so its 30,000-iteration stress tests run and each of the 3 runs stops at 600 s; click's own random-order CI jobs pass.
-- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The same false NOT_RUN as `attack`: flake-hunter drops click's addopts, and every run times out on its stress tests.
+- **click**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. A false NOT_RUN. The flake-hunter command clears pytest's addopts with `-o addopts=`, dropping Click's `-m 'not stress'` filter. Its 30,000-iteration stress tests run, and the first test run hits the 600 s limit before any shuffling. Click's own random-order CI jobs pass.
+- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The same false NOT_RUN as `attack`. The first run times out after 600 s, so flake-hunter cannot compare other test orders.
 - **attrs**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8).
 - **attrs**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs.
 - **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP: `flakiness.always_fails` counts the 3 tests the tagless clone fails, which `project_checks` reads as an environment problem, and `code_security` makes blockers of attrs' own codegen `eval` (`src/attr/_make.py:228`) and of `exec` and `pickle.loads` in its tests.

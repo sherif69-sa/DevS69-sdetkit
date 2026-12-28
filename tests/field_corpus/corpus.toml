@@ -34,8 +34,8 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests --group typing"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on CPython 3.11 to 3.15t, PyPy, macOS and Windows, typing, and the random-order and stress jobs; ruff, mypy and pytest pass in the corpus."
-attack_gap = "a false NOT_RUN: flake-hunter runs pytest with `-o addopts=`, which drops click's `-m 'not stress'`, so its 30,000-iteration stress tests run and each of the 3 runs stops at 600 s; click's own random-order CI jobs pass."
-attack_release_gap = "the same false NOT_RUN as `attack`: flake-hunter drops click's addopts, and every run times out on its stress tests."
+attack_gap = "a false NOT_RUN. The flake-hunter command clears pytest's addopts with `-o addopts=`, dropping Click's `-m 'not stress'` filter. Its 30,000-iteration stress tests run, and the first test run hits the 600 s limit before any shuffling. Click's own random-order CI jobs pass."
+attack_release_gap = "the same false NOT_RUN as `attack`. The first run times out after 600 s, so flake-hunter cannot compare other test orders."
 
 [[repository]]
 name = "attrs"
