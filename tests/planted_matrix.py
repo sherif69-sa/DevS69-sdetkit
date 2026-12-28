@@ -57,6 +57,19 @@ _PACKAGED = (
 )
 _AWS_KEY = "".join(("AKIA", "Z7Q2Z7Q2", "Z7Q2Z7Q2"))
 _LOOK_ALIKE = "".join(("col", "orma"))
+# A random key (32 base62 characters) and the credential names it is bound to.
+_RANDOM_KEY = "".join(("Zq8vN3xW", "p4L7Rk2T", "b9Hc5Jm1", "Xy6Ft0Gd"))
+_API_TOKEN = "API_" + "TO" + "KEN"
+_SECRET_KEY = "SEC" + "RET_KEY"
+_PW = "pass" + "word"
+# A test that logs in with a password it made up: the scan lists it, as a test fixture, and does
+# not count it, so the clean project stays clean.
+_LOGIN_TEST = (
+    f"def login(user: str, {_PW}: str) -> bool:\n"
+    f"    return bool(user and {_PW})\n\n\n"
+    "def test_login() -> None:\n"
+    f'    assert login(user="user", {_PW}="{_PW}123")\n'
+)
 
 
 def _base(root: Path) -> None:
@@ -65,6 +78,7 @@ def _base(root: Path) -> None:
         "src/planted/__init__.py": _SOURCE,
         "tests/conftest.py": _CONFTEST,
         "tests/test_add.py": _TEST,
+        "tests/test_login.py": _LOGIN_TEST,
         "requirements.txt": "idna==3.10\n",
         ".github/workflows/ci.yml": _CI,
         ".gitignore": ".venv/\n.sdetkit/\nbuild/\n__pycache__/\n.pytest_cache/\n.ruff_cache/\n"
@@ -131,6 +145,19 @@ DEFECTS: tuple[Defect, ...] = (
     Defect(
         "secret_in_a_file", "code security", "code_security",
         lambda r: _write(r, "web/config.js", f"export const key = '{_AWS_KEY}';\n"),
+        rule_prefix="security.SEC_SECRET_PATTERN",
+    ),
+    Defect(
+        # A random token bound to a credential name in the shipped source.
+        "credential_literal_in_source", "code security", "code_security",
+        lambda r: _write(r, "src/planted/client.py", f'{_API_TOKEN} = "{_RANDOM_KEY[:24]}"\n'),
+        rule_prefix="security.SEC_SECRET_PATTERN",
+    ),
+    Defect(
+        # Django's settings shape: a random SECRET_KEY, which no name guess read (SHIP until
+        # 2026-12-17).
+        "secret_key_in_settings", "code security", "code_security",
+        lambda r: _write(r, "src/planted/settings.py", f'{_SECRET_KEY} = "{_RANDOM_KEY}"\n'),
         rule_prefix="security.SEC_SECRET_PATTERN",
     ),
     Defect(

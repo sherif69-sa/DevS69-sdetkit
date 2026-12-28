@@ -139,6 +139,7 @@ jobs:
             src/sdetkit/flake_hunter/
             src/sdetkit/front_door/
             src/sdetkit/gates/__init__.py
+            src/sdetkit/gates/credential_values.py
             src/sdetkit/gates/project_env.py
             src/sdetkit/gates/repo_commands.py
             src/sdetkit/gates/security_gate.py

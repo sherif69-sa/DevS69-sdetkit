@@ -1,4 +1,4 @@
-"""The planted-defect matrix for JavaScript (PRODUCT_PLAN.md 3.8): the same 18 problems, planted
+"""The planted-defect matrix for JavaScript (PRODUCT_PLAN.md 3.8): the same 20 problems, planted
 in a small npm project.
 
 The clean base is an npm package with no dependencies, tested with Node's built-in runner
@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.planted_matrix import _AWS_KEY, Defect, _remove, _write
+from tests.planted_matrix import _AWS_KEY, _RANDOM_KEY, Defect, _remove, _write
 
 _NAME = "planted-js"
 _PACKAGE = {
@@ -118,6 +118,15 @@ DEFECTS: tuple[Defect, ...] = (
     Defect(
         "secret_in_a_file", "code security", "code_security",
         lambda r: _write(r, "src/config.js", f"module.exports = {{ key: '{_AWS_KEY}' }};\n"),
+        rule_prefix="security.SEC_SECRET_PATTERN",
+    ),
+    Defect("credential_literal_in_source", "code security", "code_security", None,
+           covered=False, why_not="the name-based credential guess reads Python, configuration and text files; in JavaScript source it finds a credential with a fixed shape only"),
+    Defect(
+        # node-config's settings file, with a random session secret.
+        "secret_key_in_settings", "code security", "code_security",
+        lambda r: _write(r, "config/default.json",
+                         json.dumps({"session" + "Secret": _RANDOM_KEY}, indent=2) + "\n"),
         rule_prefix="security.SEC_SECRET_PATTERN",
     ),
     Defect(
