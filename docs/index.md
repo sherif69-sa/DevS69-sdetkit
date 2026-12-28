@@ -9,7 +9,7 @@ DevS69 SDETKit is a release-confidence CLI for deterministic ship/no-ship decisi
 Canonical first path: `python -m sdetkit gate fast` -> `python -m sdetkit gate release` -> `python -m sdetkit doctor`.
 
 !!! success "SDETKit 2.0 is Live"
-    SDETKit 2.0 introduces the **native Model Context Protocol (MCP) server for AI coding agents** (6 tools), **automated safe remediation (`auto-fix`)**, and **in-flight assertion mutation verification**. Published on [PyPI](https://pypi.org/p/sdetkit) and verified with GitHub build provenance.
+    SDETKit 2.0 introduces the **native Model Context Protocol (MCP) server for AI coding agents**, **automated safe remediation (`auto-fix`)**, and **in-flight assertion mutation verification**. Published on [PyPI](https://pypi.org/p/sdetkit) and verified with GitHub build provenance.
 
 ## Get started
 
@@ -35,14 +35,13 @@ Use Python 3.11 or newer. The PyPI examples below install the published 2.0.0 re
 
 ## AI Coding Agents (MCP)
 
-SDETKit serves a zero-dependency [Model Context Protocol (MCP)](mcp.md) stdio server with six native tools:
+SDETKit serves a zero-dependency [Model Context Protocol (MCP)](mcp.md) stdio server. An agent starts with these tools:
 
-- `verify_change`: verifies uncommitted work in an isolated temporary clone without weakening tests.
-- `gate_fast`: runs deterministic fast quality gates (doctor, ruff, mypy, pytest).
-- `doctor`: checks repository health, pure ASCII compliance, and dependencies.
-- `diagnose_failure`: inspects error logs and tracebacks with SDETKit's adaptive diagnosis cortex.
-- `run_mutation`: runs assertion mutation testing to find lines no test checks.
-- `auto_fix`: diagnoses and applies verified mechanical fixes (formatting and fixable lint).
+- `attack`: runs every check that applies to the project and returns one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the problems it found and what it could not test.
+- `gate_fast`: runs the repository's own lint, format, types and tests.
+- `verify_change`: verifies uncommitted work in a temporary clone and checks that no test was weakened.
+
+[The tool list](mcp.md#tools) is written from the server's own list: it names every tool and marks the experimental ones.
 
 Add it to Claude Code with one command:
 
