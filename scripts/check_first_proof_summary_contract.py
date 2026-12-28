@@ -36,12 +36,12 @@ def check_contract(payload: dict[str, Any]) -> list[str]:
         errors.append("ok must be a boolean")
 
     decision = payload.get("decision")
-    if decision not in {"SHIP", "NO-SHIP"}:
-        errors.append("decision must be either 'SHIP' or 'NO-SHIP'")
+    if decision not in {"SHIP", "NO_SHIP"}:
+        errors.append("decision must be either 'SHIP' or 'NO_SHIP'")
     decision_line = payload.get("decision_line")
-    if decision_line not in {"FIRST_PROOF_DECISION=SHIP", "FIRST_PROOF_DECISION=NO-SHIP"}:
+    if decision_line not in {"FIRST_PROOF_DECISION=SHIP", "FIRST_PROOF_DECISION=NO_SHIP"}:
         errors.append(
-            "decision_line must be either 'FIRST_PROOF_DECISION=SHIP' or 'FIRST_PROOF_DECISION=NO-SHIP'"
+            "decision_line must be either 'FIRST_PROOF_DECISION=SHIP' or 'FIRST_PROOF_DECISION=NO_SHIP'"
         )
 
     strict = payload.get("strict")
@@ -101,15 +101,15 @@ def check_contract(payload: dict[str, Any]) -> list[str]:
         expected_ok = len(failing_from_steps) == 0
         if ok != expected_ok:
             errors.append("ok must be true only when all step return codes are zero")
-        expected_decision = "SHIP" if expected_ok else "NO-SHIP"
-        if decision in {"SHIP", "NO-SHIP"} and decision != expected_decision:
-            errors.append("decision must match computed SHIP/NO-SHIP outcome")
+        expected_decision = "SHIP" if expected_ok else "NO_SHIP"
+        if decision in {"SHIP", "NO_SHIP"} and decision != expected_decision:
+            errors.append("decision must match computed SHIP/NO_SHIP outcome")
         expected_line = f"FIRST_PROOF_DECISION={expected_decision}"
         if (
-            decision_line in {"FIRST_PROOF_DECISION=SHIP", "FIRST_PROOF_DECISION=NO-SHIP"}
+            decision_line in {"FIRST_PROOF_DECISION=SHIP", "FIRST_PROOF_DECISION=NO_SHIP"}
             and decision_line != expected_line
         ):
-            errors.append("decision_line must match computed SHIP/NO-SHIP outcome")
+            errors.append("decision_line must match computed SHIP/NO_SHIP outcome")
 
     return errors
 

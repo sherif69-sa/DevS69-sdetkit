@@ -7,7 +7,7 @@
     <a href="https://pypi.org/project/sdetkit/"><img src="https://img.shields.io/pypi/v/sdetkit?label=PyPI" alt="PyPI version" /></a>
     <a href="https://pypi.org/project/sdetkit/"><img src="https://img.shields.io/pypi/pyversions/sdetkit" alt="Supported Python versions" /></a>
     <a href="https://github.com/sherif69-sa/DevS69-sdetkit/actions/workflows/ci.yml"><img src="https://github.com/sherif69-sa/DevS69-sdetkit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
-    <a href="https://github.com/ossf/scorecard/blob/main/docs/checks.md"><img src="https://api.scorecard.dev/projects/github.com/sherif69-sa/DevS69-sdetkit/badge" alt="OpenSSF Scorecard" /></a>
+    <a href="https://scorecard.dev/viewer/?uri=github.com/sherif69-sa/DevS69-sdetkit"><img src="https://api.scorecard.dev/projects/github.com/sherif69-sa/DevS69-sdetkit/badge" alt="OpenSSF Scorecard" /></a>
     <a href="https://www.bestpractices.dev/projects/17932"><img src="https://www.bestpractices.dev/projects/17932/badge" alt="OpenSSF Best Practices" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
     <a href="https://sherif69-sa.github.io/DevS69-sdetkit/"><img src="https://img.shields.io/badge/docs-online-informational" alt="Documentation" /></a>
@@ -91,7 +91,7 @@ Configuration is optional. `gate fast` follows the policy your repository alread
       - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
 ```
 
-The action runs `gate fast` with your project's own environment, puts the verdict in the job summary and in one pull request comment, and fails the job on `NO_SHIP` or `NOT_RUN`. The gate action is available at the immutable `v2.0.0` tag. See [the gate action](docs/gate-action.md) for the full workflow and its inputs.
+The action runs `gate fast` with your project's own environment, puts the verdict in the job summary and in one pull request comment, and fails the job on `NO_SHIP` or `NOT_RUN`. The gate action is available at the `v2.0.0` tag. See [the gate action](docs/gate-action.md) for the full workflow and its inputs.
 
 ### Verify an AI agent's pull request
 
@@ -142,17 +142,7 @@ After a failing local `gate fast`, `python -m sdetkit diagnose run --prove` pick
 
 What `sdetkit attack` catches is proven per language: one problem at a time is planted in a small clean project, and a named rule must catch it, on every pull request. Python is caught 18 of 18; JavaScript, Go, Rust and Java each list what is caught and what is still missed, with the reason: [planted-defect proof](docs/planted-defect-proof.md).
 
-<!-- product-proof-start -->
-SDETKit is also backed by committed live-adoption proof.
-
-- **Evidence:** `docs/artifacts/live-adoption/product-proof-post-1072/`
-- **Decision:** `SHIP with known STRICT_FINDINGS`
-- **Blocking failures:** `0`
-- **Known strict finding:** `legacy-noargs` compatibility behavior only
-- **Proof page:** [`docs/live-adoption-product-proof.md`](docs/live-adoption-product-proof.md)
-<!-- product-proof-end -->
-
-The [public launch proof](docs/public-launch-proof.md) reduces a saved pytest failure to its first failing node, affected file and focused proof command. For this repository, `make first-proof` emits `FIRST_PROOF_DECISION=SHIP|NO-SHIP` and writes its bundle under `build/first-proof/`.
+The [public launch proof](docs/public-launch-proof.md) reduces a saved pytest failure to its first failing node, affected file and focused proof command.
 
 ## Safety boundaries
 

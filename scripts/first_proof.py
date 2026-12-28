@@ -206,8 +206,8 @@ def main(argv: list[str]) -> int:
     ok = all(step.returncode == 0 for step in steps)
     payload = {
         "ok": ok,
-        "decision": "SHIP" if ok else "NO-SHIP",
-        "decision_line": f"FIRST_PROOF_DECISION={'SHIP' if ok else 'NO-SHIP'}",
+        "decision": "SHIP" if ok else "NO_SHIP",
+        "decision_line": f"FIRST_PROOF_DECISION={'SHIP' if ok else 'NO_SHIP'}",
         "strict": bool(args.strict),
         "selected_python": selected_python,
         "steps": [asdict(step) for step in steps],

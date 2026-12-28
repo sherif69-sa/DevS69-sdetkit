@@ -105,11 +105,9 @@ def _is_excluded(path: str, patterns: list[str]) -> bool:
 
 def _built_doc_paths() -> set[str]:
     patterns = _exclude_patterns()
-    return {
-        str(path.relative_to(DOCS))
-        for path in DOCS.rglob("*.md")
-        if not _is_excluded(str(path.relative_to(DOCS)), patterns)
-    }
+    # As mkdocs.yml writes them: `/` between folders, on Windows too.
+    relative = (path.relative_to(DOCS).as_posix() for path in DOCS.rglob("*.md"))
+    return {path for path in relative if not _is_excluded(path, patterns)}
 
 
 def _required_current_docs() -> tuple[str, ...]:

@@ -6,7 +6,7 @@ Benchmark success is measured by:
 
 - Reduced time-to-first-proof for contributors.
 - Increased SHIP-rate stability over rolling 7-run windows.
-- Faster remediation on sustained NO-SHIP streaks via owner routing.
+- Faster remediation on sustained NO_SHIP streaks via owner routing.
 
 ## Evidence sources
 
@@ -17,6 +17,6 @@ Benchmark success is measured by:
 
 ## Narrative template
 
-1. Baseline period: report initial SHIP/NO-SHIP mix and top failed steps.
+1. Baseline period: report initial SHIP/NO_SHIP mix and top failed steps.
 2. Intervention period: list lane/policy/process changes.
-3. Result period: report SHIP-rate, consecutive NO-SHIP trend, and escalation response time.
+3. Result period: report SHIP-rate, consecutive NO_SHIP trend, and escalation response time.

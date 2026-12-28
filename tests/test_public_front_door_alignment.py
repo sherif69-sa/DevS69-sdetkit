@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import re
+import tomllib
 from pathlib import Path
+
+from sdetkit.verdict import DECISIONS
 
 README = Path("README.md")
 DOCS_INDEX = Path("docs/index.md")
@@ -64,3 +68,29 @@ def test_secondary_material_is_explicitly_demoted_from_front_door() -> None:
     assert "intentionally secondary to first-time adoption" in docs_home
     assert "intentionally secondary to first proof" in command_surface
     assert "single primary identity" in stability
+
+
+def test_the_readme_names_a_verdict_only_in_the_four_words_the_cli_prints() -> None:
+    spans = re.findall(r"`([^`\n]+)`", _text(README))
+    verdicts = {span for span in spans if "SHIP" in span}
+
+    assert verdicts, "the README names no verdict"
+    # Not `NO-SHIP`, and not a verdict with a qualifier added to it.
+    assert verdicts <= set(DECISIONS), sorted(verdicts - set(DECISIONS))
+
+
+def test_the_scorecard_badge_opens_this_project_s_scorecard() -> None:
+    repository = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "urls"
+    ]["Repository"]
+    project = repository.removeprefix("https://")
+    badge = re.search(
+        r'<a href="([^"]+)"><img src="https://api\.scorecard\.dev/projects/([^"]+)/badge"',
+        _text(README),
+    )
+
+    assert badge is not None, "the README has no Scorecard badge"
+    assert badge[2] == project
+    # The badge shows this project's score, so it opens this project's results, not a page
+    # about Scorecard's checks in general.
+    assert badge[1] == f"https://scorecard.dev/viewer/?uri={project}"

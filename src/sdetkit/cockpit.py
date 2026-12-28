@@ -43,7 +43,7 @@ Before committing code or opening a pull request, run the native SDETKit verific
 
 1. **Verify Change (Zero Test Regression):**
    ```bash
-   python -m sdetkit verify change
+   python -m sdetkit verify change --working-tree
    ```
    Or invoke the MCP tool `verify_change`. Ensure status is `VERIFIED`.
 
@@ -55,20 +55,15 @@ Before committing code or opening a pull request, run the native SDETKit verific
 
 3. **Assertion Mutation Coverage:**
    ```bash
-   python -m sdetkit verify mutation
+   python -m sdetkit verify change --working-tree --mutate
    ```
-   Or invoke the MCP tool `run_mutation` to ensure new logic has strong assertions.
+   Or invoke the MCP tool `verify_change` with `mutate` set. A mutant that survives is a changed line no test checks: write the test that checks it.
 
-4. **Safe Automated Remediation:**
+4. **After Every Fix:**
    ```bash
-   python -m sdetkit auto-fix --apply
+   python -m sdetkit gate fast
    ```
-   If formatting drift or ruff-fixable lint is detected.
-
-5. **360-Degree Quality Cockpit:**
-   ```bash
-   python -m sdetkit cockpit
-   ```
+   Run the gate again after you fix what it reports (formatting, lint, types, tests). Only `SHIP` is a pass: `NOT_RUN` means a check did not run.
 """
 
 AGENT_TEMPLATE_GENERIC = """# AGENTS.md - Quality and Verification Rules for AI Coding Agents
@@ -85,17 +80,17 @@ All AI coding assistants (Gemini, Claude, Cursor, Codex) working in this reposit
 2. **Verify Change Invariant:**
    Never remove, empty, or skip existing tests. Verify your working tree:
    ```bash
-   python -m sdetkit verify change
+   python -m sdetkit verify change --working-tree
    ```
 
-3. **Safe Auto-Fix:**
-   Do not introduce unasserted whitespace or formatting drift. Run:
+3. **No Drift After A Fix:**
+   Do not introduce whitespace, formatting or lint drift. After every fix, run the gate again:
    ```bash
-   python -m sdetkit auto-fix --apply
+   python -m sdetkit gate fast
    ```
 
 4. **MCP Super-Bridge:**
-   When connected via Model Context Protocol, utilize `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, `run_mutation`, `auto_fix`, and `hunt_flakes`.
+   When connected via Model Context Protocol, utilize `verify_change`, `gate_fast`, `doctor`, `diagnose_failure`, and `hunt_flakes`.
 """
 
 AGENT_MCP_JSON = """{
