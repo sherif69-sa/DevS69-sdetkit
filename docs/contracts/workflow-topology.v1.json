@@ -13,7 +13,7 @@
     "maximum_monolithic_workflow_count": 0,
     "maximum_unpinned_action_count": 0,
     "maximum_workflow_count": 25,
-    "maximum_write_permission_workflow_count": 9,
+    "maximum_write_permission_workflow_count": 10,
     "minimum_reusable_workflow_count": 0,
     "target_primary_workflow_count": 9
   },
@@ -64,13 +64,13 @@
     "versioning.yml"
   ],
   "reviewed_growth": {
-    "current_workflow_count": 24,
-    "current_write_permission_workflow_count": 9,
+    "current_workflow_count": 25,
+    "current_write_permission_workflow_count": 10,
     "durable_target_primary_workflow_count": 9,
     "follow_up": "none",
-    "previous_workflow_count": 23,
+    "previous_workflow_count": 25,
     "previous_write_permission_workflow_count": 9,
-    "reason": "add field-corpus.yml: sdetkit gate fast and doctor on real public repositories at pinned commits (tests/field_corpus/corpus.toml), weekly and by hand, never on pull requests, read-only; a record that differs from its expected file fails the job",
+    "reason": "field-corpus.yml gains issues: write, on one job that runs only on the weekly schedule (the workflow itself stays contents: read): it opens one issue while the corpus is red on main, comments on it while it stays red, and closes it on the next green run. The workflow also runs on pull requests that change what decides a verdict, read-only. No workflow is added (25 since front-door.yml); workflows with a write scope go from 9 to 10",
     "reviewer": "sherif69-sa"
   },
   "schema_version": "devs69.workflow_topology.v1"
