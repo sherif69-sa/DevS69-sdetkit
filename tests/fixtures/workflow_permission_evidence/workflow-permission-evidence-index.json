@@ -13,7 +13,7 @@
       "permission_group": "repository_mutation",
       "requires_human_review": true,
       "safe_to_patch": false,
-      "source_path": "build/sdetkit/workflow-permission-repository-mutation-evidence.json",
+      "source_path": "tests/fixtures/workflow_permission_evidence/workflow-permission-repository-mutation-evidence.json",
       "workflow_count": 5,
       "workflow_mutation": false,
       "workflows": [
@@ -28,7 +28,7 @@
       "permission_group": "security_upload",
       "requires_human_review": true,
       "safe_to_patch": false,
-      "source_path": "build/sdetkit/workflow-permission-security-upload-evidence.json",
+      "source_path": "tests/fixtures/workflow_permission_evidence/workflow-permission-security-upload-evidence.json",
       "workflow_count": 5,
       "workflow_mutation": false,
       "workflows": [
@@ -43,7 +43,7 @@
       "permission_group": "pr_issue_interaction",
       "requires_human_review": true,
       "safe_to_patch": false,
-      "source_path": "build/sdetkit/workflow-permission-pr-issue-interaction-evidence.json",
+      "source_path": "tests/fixtures/workflow_permission_evidence/workflow-permission-pr-issue-interaction-evidence.json",
       "workflow_count": 4,
       "workflow_mutation": false,
       "workflows": [
@@ -57,7 +57,7 @@
       "permission_group": "deployment_or_oidc",
       "requires_human_review": true,
       "safe_to_patch": false,
-      "source_path": "build/sdetkit/workflow-permission-deployment-oidc-evidence.json",
+      "source_path": "tests/fixtures/workflow_permission_evidence/workflow-permission-deployment-oidc-evidence.json",
       "workflow_count": 1,
       "workflow_mutation": false,
       "workflows": [
@@ -68,7 +68,7 @@
       "permission_group": "release_or_provenance",
       "requires_human_review": true,
       "safe_to_patch": false,
-      "source_path": "build/sdetkit/workflow-permission-release-provenance-evidence.json",
+      "source_path": "tests/fixtures/workflow_permission_evidence/workflow-permission-release-provenance-evidence.json",
       "workflow_count": 1,
       "workflow_mutation": false,
       "workflows": [

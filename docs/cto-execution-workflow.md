@@ -23,7 +23,7 @@ Lock the active scope and evidence sources before making additional delivery cha
 
 - blueprint: `docs/cto-full-package-review.md`.
 - control plane: [`docs/top-tier-program-dashboard.md`](top-tier-program-dashboard.md)
-- execution JSON: [`plans/top-tier-repo-execution-plan-2026-q2.json`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/plans/top-tier-repo-execution-plan-2026-q2.json)
+- execution JSON: [`plans/top-tier-repo-execution-plan-2026-q2.json`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/411546fa0079a1546888ce97e07a742699ca748f/plans/top-tier-repo-execution-plan-2026-q2.json)
 
 ### Definition of done
 

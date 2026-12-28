@@ -151,7 +151,6 @@ def test_non_test_owned_surfaces_stay_actionable_hygiene_clean() -> None:
 def _professional_naming_debt_surfaces() -> set[str]:
     scanned_roots = [
         Path("README.md"),
-        Path("index.md"),
         Path("mkdocs.yml"),
         Path("docs"),
         Path(".github/workflows"),

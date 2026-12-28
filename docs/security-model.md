@@ -77,7 +77,7 @@ Allowlists:
 
 Baseline regression gate:
 
-- baseline file: `tools/security.baseline.json`
+- baseline file: `--baseline <path>` (default: tools/security.baseline.json in the working directory); `python -m sdetkit security baseline --output <path>` writes one
 - checks fail only on new findings when baseline exists
 - checks fail on all violations when baseline is missing
 

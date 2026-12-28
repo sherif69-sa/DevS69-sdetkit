@@ -18,26 +18,17 @@ This page defines a practical structure standard for keeping the repository easy
 | `docs/` | user/operator/maintainer documentation | generated runtime outputs |
 | `examples/` | sample payloads and walkthrough artifacts | CI logs, one-off debug files |
 | `scripts/` | reusable local automation helpers | product business logic |
-| `templates/` | reusable document/code templates | ad hoc one-time notes |
 | `.sdetkit/` | local generated outputs for workflows | hand-authored docs or code |
-| `artifacts/` | generated evidence packs and reports | source-of-truth docs |
 
 ## Root-level policy
 
-Keep only project-wide files at repository root.
-
-### Allowed at root
-
-- Core docs: `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/roadmap/product-roadmap.md`, `docs/project/release-process.md`
-- Governance/policy: `LICENSE`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`
-- Build/config: `pyproject.toml`, `uv.lock`, `mkdocs.yml`, `noxfile.py`, `Makefile`
-- Entrypoint scripts: `quality.sh`, `ci.sh`, `premium-gate.sh`, `security.sh`
+Keep only project-wide files at repository root. The entries allowed there, each with the reason it is there, are in the [root directory guide](project-structure.md#root-directory-guide); `scripts/check_repo_layout.py` fails on any other tracked root entry.
 
 ### Prefer moving out of root
 
 - Feature-specific markdown docs → `docs/`
 - Temporary scripts → `scripts/` or `tools/`
-- Generated JSON/MD evidence → `.sdetkit/out/` or `artifacts/`
+- Generated JSON/MD evidence -> `.sdetkit/out/` or `build/`
 
 ## Naming and placement conventions
 

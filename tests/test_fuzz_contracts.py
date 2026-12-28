@@ -1,7 +1,7 @@
 """The fuzz harnesses' contracts hold on their corpus, without Atheris.
 
-.github/workflows/fuzz.yml runs fuzz/fuzz_<target>.py with Atheris; each harness's `check`
-is its contract. Every input in fuzz/corpus/<target>/ (the seeds, and each input the fuzzer
+.github/workflows/fuzz.yml runs tests/fuzz/fuzz_<target>.py with Atheris; each harness's `check`
+is its contract. Every input in tests/fuzz/corpus/<target>/ (the seeds, and each input the fuzzer
 found, kept with its fix) runs through it here on every test run.
 """
 
@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-FUZZ = ROOT / "fuzz"
+FUZZ = Path(__file__).resolve().parent / "fuzz"
 
 
 def _harness(target: str) -> ModuleType:

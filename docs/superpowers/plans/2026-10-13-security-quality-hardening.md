@@ -1,5 +1,7 @@
 # Security and Quality Hardening Implementation Plan
 
+> Written 2026-10-13. Since 2026-12-17 the tool pins this plan reads from `requirements.txt` (pip-audit among them) live in `constraints-ci.txt`; the root `requirements.txt` is gone.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make this repository safer to work in by running the existing fail-closed quality and security commands, then fixing only in-repo blockers.
