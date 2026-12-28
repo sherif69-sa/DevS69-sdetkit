@@ -366,7 +366,8 @@ def test_security_fix_apply_and_run_ruff_paths(tmp_path: Path, monkeypatch, caps
     src.mkdir()
     target = src / "mod.py"
     target.write_text(
-        "import subprocess\nimport yaml\nyaml.load(x)\nimport requests\nrequests.get(url)\nsubprocess.run(cmd, shell=True)\n",
+        "import subprocess\nimport yaml\nyaml.load(x)\nimport requests\nrequests.get(url)\n"
+        "subprocess.run(['git', 'status'], shell=True)\n",
         encoding="utf-8",
     )
 
@@ -381,6 +382,23 @@ def test_security_fix_apply_and_run_ruff_paths(tmp_path: Path, monkeypatch, caps
     assert "safe_load" in txt
     assert "timeout=3" in txt
     assert "shell=False" in txt
+
+
+def test_security_fix_dry_run_with_run_ruff_writes_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    target = tmp_path / "mod.py"
+    target.write_text("import os, sys\n", encoding="utf-8")
+    ran: list[Path] = []
+    monkeypatch.setattr(
+        "sdetkit.security_gate._run_ruff_fix", lambda root: (ran.append(root), (True, ""))[1]
+    )
+
+    assert _run(["fix", "--root", str(tmp_path), "--run-ruff"]) == 0
+
+    assert ran == []  # `ruff check --fix` writes files: only --apply runs it
+    assert "--apply" in capsys.readouterr().out
+    assert target.read_text(encoding="utf-8") == "import os, sys\n"
 
 
 def test_security_scan_ignores_boolean_policy_assignment_but_detects_token(

@@ -298,6 +298,122 @@ def test_inject_requests_timeout_handles_a_call_without_arguments() -> None:
     assert sg._inject_requests_timeout("requests.get()\n", 3) == "requests.get(timeout=3)\n"
 
 
+@pytest.mark.parametrize(
+    ("call", "fixed"),
+    [
+        (
+            "subprocess.run(['git', 'status'], shell=True)",
+            "subprocess.run(['git', 'status'], shell=False)",
+        ),
+        (
+            "subprocess.check_output(('ls', path), shell=True, text=True)",
+            "subprocess.check_output(('ls', path), shell=False, text=True)",
+        ),
+        (
+            "subprocess.Popen(args=['make', 'test'], shell = True)",
+            "subprocess.Popen(args=['make', 'test'], shell = False)",
+        ),
+        (
+            "subprocess.run(\n    ['/usr/bin/env', 'python3', '-V'],\n    shell=True,\n)",
+            "subprocess.run(\n    ['/usr/bin/env', 'python3', '-V'],\n    shell=False,\n)",
+        ),
+        (
+            "x = 'é'; subprocess.call(['tool.exe', '-v'], shell=True)",
+            "x = 'é'; subprocess.call(['tool.exe', '-v'], shell=False)",
+        ),
+    ],
+)
+def test_shell_rewrite_turns_the_shell_off_for_a_list_that_starts_with_a_program(
+    call: str, fixed: str
+) -> None:
+    out, left = sg._rewrite_subprocess_shell(f"import subprocess\n{call}\n")
+
+    assert out == f"import subprocess\n{fixed}\n"
+    assert left == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        # The shell splits a string, expands variables and runs pipes: without it, the whole
+        # string is the name of a program, and the call breaks.
+        "subprocess.run('echo hi', shell=True)",
+        "subprocess.run(f'ls {path}', shell=True)",
+        # Built at run time: nothing shows what it holds.
+        "subprocess.run(cmd, shell=True)",
+        "subprocess.run([prog, '-v'], shell=True)",
+        "subprocess.run([*cmd], shell=True)",
+        "subprocess.run([], shell=True)",
+        # A list whose first item is still shell code.
+        "subprocess.run(['ls -la'], shell=True)",
+        "subprocess.run(['echo $HOME'], shell=True)",
+        "subprocess.run(['~/bin/tool'], shell=True)",
+        "subprocess.run(['FOO=1'], shell=True)",
+        "subprocess.run(['a|b'], shell=True)",
+        # `executable` names the shell while the shell is on, and the program once it is off.
+        "subprocess.run(['build'], shell=True, executable='/bin/bash')",
+    ],
+)
+def test_shell_rewrite_leaves_a_command_that_needs_the_shell_to_a_person(call: str) -> None:
+    text = f"import subprocess\n{call}\n"
+
+    out, left = sg._rewrite_subprocess_shell(text)
+
+    assert out == text
+    assert left == [2]
+
+
+def test_shell_rewrite_changes_only_the_calls_the_scan_flags() -> None:
+    text = (
+        "import subprocess\n"
+        "# shell=True in a comment stays\n"
+        "NOTE = 'subprocess.run(x, shell=True)'\n"
+        "helper(['git', 'status'], use_shell=True)\n"
+        "run(['git', 'status'], shell=True)\n"
+        "subprocess.run(['git'], shell=False)\n"
+    )
+
+    assert sg._rewrite_subprocess_shell(text) == (text, [])
+
+
+def test_shell_rewrite_leaves_an_allowed_call_alone() -> None:
+    text = (
+        "import subprocess\n"
+        "# sdetkit: allow-security SEC_SUBPROCESS_SHELL_TRUE\n"
+        "subprocess.run(['npm', 'test'], shell=True)\n"
+        "subprocess.run('make', shell=True)  # sdetkit: allow-security SEC_SUBPROCESS_SHELL_TRUE\n"
+    )
+
+    assert sg._rewrite_subprocess_shell(text) == (text, [])
+
+
+def test_shell_rewrite_leaves_a_file_that_does_not_parse() -> None:
+    text = "import subprocess\nsubprocess.run(['git'], shell=True\n"
+
+    assert sg._rewrite_subprocess_shell(text) == (text, [])
+
+
+def test_shell_rewrite_reads_a_subprocess_call_that_a_method_call_follows() -> None:
+    # `.check_returncode()` and `.decode()` start where the subprocess call starts: the call
+    # after it is not the one the scan reports, and has no `shell` of its own.
+    text = (
+        "import subprocess\n"
+        "subprocess.run(['git', 'status'], shell=True).check_returncode()\n"
+        "out = subprocess.check_output('ls -l', shell=True).decode()\n"
+        "subprocess.Popen(['make'], shell=True).communicate(timeout=5)\n"
+    )
+
+    out, left = sg._rewrite_subprocess_shell(text)
+
+    assert out == (
+        "import subprocess\n"
+        "subprocess.run(['git', 'status'], shell=False).check_returncode()\n"
+        "out = subprocess.check_output('ls -l', shell=True).decode()\n"
+        "subprocess.Popen(['make'], shell=False).communicate(timeout=5)\n"
+    )
+    assert left == [3]
+
+
 def test_yaml_safe_load_rewrite_leaves_calls_with_a_loader_alone() -> None:
     text = (
         "import yaml\n"

@@ -6,18 +6,23 @@ integrity, flakiness, code security, dependencies, install and repository health
 not built yet is "not tested" with its reason, so the verdict reads NOT_RUN, never SHIP. A lane
 that is built but does not apply here (test integrity on a clean tree) is not missing. The
 default profile is unchanged: it reads what the built lanes found.
+
+Each lane is told the profile: code security on a shallow clone scans the files but cannot read
+the git history, so the release profile reads it as not tested, and the default profile passes
+with the unread history listed.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from sdetkit import lanes as lane
-from sdetkit.front_door import attack
+from sdetkit.front_door import attack, code_security
 
 ENGINE = {"name": "fake", "version": "1", "installed": True, "install_command": "pip install x"}
 
@@ -159,3 +164,73 @@ def test_an_unknown_skipped_lane_is_refused(
 
     assert attack.main(["--root", str(project), "--skip-lane", "speed"]) == 2
     assert "unknown lane(s) speed" in capsys.readouterr().err
+
+
+def test_each_lane_is_told_the_profile(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    passing = _passing("project_checks")
+
+    def run(model: Any, ctx: lane.LaneContext) -> Any:
+        seen.append(ctx.profile)
+        return passing.run(model, ctx)
+
+    _registry(monkeypatch, lane.Lane(id="project_checks", applies=lambda _m: True, run=run))
+
+    _attack(project, "--lane", "project_checks")
+    _attack(project, "--lane", "project_checks", "--profile", "release")
+
+    assert seen == ["default", "release"]
+
+
+_GIT = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+
+
+def _shallow_clone(project: Path) -> Path:
+    """The project committed twice, then cloned the way actions/checkout does by default."""
+
+    subprocess.run([*_GIT, "init", "-q", "-b", "main"], cwd=project, check=True)
+    for message in ("start", "more"):
+        (project / "src" / "app.py").write_text(f"x = {message!r}\n", encoding="utf-8")
+        subprocess.run([*_GIT, "add", "-A"], cwd=project, check=True)
+        subprocess.run([*_GIT, "commit", "-qm", message], cwd=project, check=True)
+    shallow = project.parent / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", project.as_uri(), str(shallow)],
+                   check=True, capture_output=True)  # fmt: skip
+    return shallow.resolve()
+
+
+def test_release_reads_not_run_on_a_shallow_clone(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, code_security.LANE)
+    shallow = _shallow_clone(project)
+
+    rc, verdict = _attack(shallow, "--lane", "code_security", "--profile", "release")
+
+    assert (rc, verdict["decision"]) == (2, "NOT_RUN")
+    [item] = verdict["not_tested"]
+    assert item["lane"] == "code_security"
+    assert item["reason"].startswith("history not read: shallow clone")
+    assert item["setup_command"] == "git fetch --unshallow"
+
+
+def test_the_default_profile_passes_a_shallow_clone_with_the_note(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch, code_security.LANE)
+    shallow = _shallow_clone(project)
+    out = project.parent / "out.md"
+
+    rc, verdict = _attack(shallow, "--lane", "code_security")
+    attack.main(["--root", str(shallow), "--lane", "code_security", "--format", "md",
+                 "--out", str(out)])  # fmt: skip
+
+    assert (rc, verdict["decision"]) == (0, "SHIP")
+    assert verdict["not_tested"] == []
+    [record] = verdict["lanes"]
+    assert [(f["rule_id"], f["severity"]) for f in record["findings"]] == [
+        ("security.history_not_read", "minor")
+    ]
+    text = out.read_text(encoding="utf-8")
+    assert "**code_security**: history not read: shallow clone" in text
+    assert "fix: git fetch --unshallow" in text
