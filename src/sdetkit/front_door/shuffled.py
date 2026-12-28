@@ -15,8 +15,8 @@ in every run, the first included, is a failing test. The first run is what every
 compared with: when it does not finish with a test that ran (every test skipped is none), the
 runs stop there. A later run that did not get through the suite the first one got through (it
 timed out, exited non-zero with no failing test, or left out tests the first one ran) failed in
-its order: it is never a clean run. When not one later run reports a test, the runner refused
-its shuffle options and no order was compared. Each run is timed, and its command and the tail
+its order: it is never a clean run. If every shuffle reports only skips or no results and none
+times out, there is no comparison. Each run is timed, and its command and the tail
 of its output are kept under the evidence directory.
 """
 
@@ -82,12 +82,17 @@ def first_run_problem(run: Mapping[str, Any]) -> str:
 
 
 def no_other_order_ran(result: ShuffledRuns) -> bool:
-    """Not one run after the first reported a test or ran to the time limit: the runner refused
-    its shuffle options (jest before 29.2 has no --randomize, go before 1.17 no -shuffle), so no
-    order was compared with the first. One such run among others is `unfinished`."""
+    """No shuffled test passed or failed and no order timed out.
+
+    A runner can reject its shuffle options or skip the whole suite. One such run among
+    orders with results is `unfinished`.
+    """
 
     later = result.runs[1:]
-    return bool(later) and not any(run.get("outcomes") or run.get("timed_out") for run in later)
+    return bool(later) and not any(
+        run.get("timed_out") or _failed(run) or "passed" in (run.get("outcomes") or {}).values()
+        for run in later
+    )
 
 
 def shuffle_args(runner: str, seed: int | None) -> list[str]:
@@ -239,6 +244,10 @@ def classify(result: ShuffledRuns) -> tuple[dict[str, list[JsonObject]], list[st
     return flaky, always
 
 
+def _listed(tests: set[str]) -> str:
+    return ", ".join(sorted(tests)[:5]) + (", ..." if len(tests) > 5 else "")
+
+
 def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
     """The runs after the first that did not get through the suite the first one got through,
     each with why: it timed out, exited non-zero with no failing test, or left out tests the
@@ -253,7 +262,7 @@ def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
     expected = {
         test
         for test, outcome in (first.get("outcomes") or {}).items()
-        if not (test.startswith("::") and outcome == "failed")
+        if outcome == "passed" or (outcome == "failed" and not test.startswith("::"))
     }
     found: list[tuple[JsonObject, str]] = []
     for run in later:
@@ -265,11 +274,15 @@ def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
         why = []
         if run.get("exit_code", 0):
             why.append(f"exit code {run.get('exit_code')} and no failing test")
-        missing = sorted(expected - set(run.get("outcomes") or {}))
+        outcomes = run.get("outcomes") or {}
+        missing = expected - outcomes.keys()
+        skipped = {test for test in expected if outcomes.get(test) == "skipped"}
         if missing:
-            shown = ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
             tests = "test" if len(missing) == 1 else "tests"
-            why.append(f"{len(missing)} {tests} run 1 ran did not run ({shown})")
+            why.append(f"{len(missing)} {tests} run 1 ran did not run ({_listed(missing)})")
+        if skipped:
+            tests = "test" if len(skipped) == 1 else "tests"
+            why.append(f"skipped {len(skipped)} {tests} from run 1 ({_listed(skipped)})")
         if why:
             found.append((run, ", and ".join(why)))
     return found

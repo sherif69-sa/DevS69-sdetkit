@@ -412,6 +412,75 @@ def test_a_suite_whose_every_test_was_skipped_is_not_tested(
     assert len(record["tool_runs"]) == 1
 
 
+def test_every_shuffled_order_skips_the_test_that_ran_as_collected(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def skips(seed: int | None) -> Run:
+        return _passing(seed) if seed is None else {"outcomes": {".::TestAdd": "skipped"}}
+
+    record = _lane(monkeypatch, go_project, _go_runs(skips))
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    assert "skipped" in record["not_run_reason"]
+    assert record["setup_command"] == f"go test -count=1 -shuffle={shuffled.SEEDS[0]} ./..."
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
+
+
+@pytest.mark.parametrize("also_passes", [False, True])
+def test_one_shuffled_order_skips_a_test_that_ran_as_collected(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch, also_passes: bool
+) -> None:
+    bad = shuffled.SEEDS[1]
+
+    def skips(seed: int | None) -> Run:
+        outcomes = {".::TestAdd": "skipped" if seed == bad else "passed"}
+        if also_passes:
+            outcomes[".::TestSub"] = "passed"
+        return {"outcomes": outcomes}
+
+    record = _lane(monkeypatch, go_project, _go_runs(skips))
+
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.does_not_finish"
+    assert f"run 3 (shuffled, seed {bad})" in finding["evidence"]
+    assert "skipped" in finding["evidence"]
+    assert ".::TestAdd" in finding["evidence"]
+    assert ".::TestSub" not in finding["evidence"]
+    assert finding["verify"] == f"go test -count=1 -shuffle={bad} ./..."
+
+
+def test_a_skipped_test_missing_in_later_orders_was_never_run(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def skips(seed: int | None) -> Run:
+        if seed is None:
+            return {"outcomes": {".::TestAdd": "passed", ".::TestDB": "skipped"}}
+        return _passing(seed)
+
+    record = _lane(monkeypatch, go_project, _go_runs(skips))
+
+    assert (record["status"], record["findings"]) == ("passed", [])
+
+
+def test_skips_and_empty_results_cannot_establish_a_flake(
+    go_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_comparison(seed: int | None) -> Run:
+        if seed is None:
+            return {"outcomes": {".::TestAdd": "failed"}, "exit_code": 1}
+        if seed == shuffled.SEEDS[0]:
+            return {"outcomes": {}, "exit_code": 2}
+        return {"outcomes": {".::TestAdd": "skipped"}}
+
+    record = _lane(monkeypatch, go_project, _go_runs(no_comparison))
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    assert "skipped" in record["not_run_reason"]
+    assert ".::TestAdd" in record["not_run_reason"]
+    assert len(record["tool_runs"]) == 1 + len(shuffled.SEEDS)
+
+
 def test_a_suite_with_skipped_tests_and_one_that_ran_passes(
     go_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -510,6 +579,9 @@ def test_the_order_dependent_pair_still_reads_review(
     assert record["findings"][0]["message"] == (
         ".::TestUsesSetup failed in 1 of 7 runs and passed in the rest"
     )
+    command = f"go test -count=1 -shuffle={bad} ./..."
+    assert record["findings"][0]["location"] == {"command": command}
+    assert record["findings"][0]["verify"] == command
 
 
 # A real Go module: TestStarts starts a worker that TestStops stops. As collected (file order)

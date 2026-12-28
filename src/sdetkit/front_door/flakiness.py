@@ -9,8 +9,8 @@ their order while the first one did (stopped at the time limit; with a runner's 
 also a non-zero exit with no failing test, or tests the first run ran left out) are one major
 finding (`flakiness.does_not_finish`), with the command that replays the first of them. When
 the first run, as collected, does not finish (with a runner's own shuffle also when every test
-it reported skipped itself), or not one other order reports a test (the runner refused its
-shuffle options), no order can be compared: the lane is `not_run`. It passes only when every
+it reported skipped itself), or all shuffles skip every test or return no results without
+timing out, the lane is `not_run`. It passes only when every
 planned run finished and passed. A test suite
 flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven,
 Vitest, Jest and node --test (Node 26.1 and later) suites are reordered by their own runner
@@ -195,16 +195,28 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
         command = shuffled.reproduce(runner, second.get("seed"), "")
         others = len(result.runs) - 2
         tail = str(second.get("output_tail") or "").strip()[-400:]
-        why = (f"No run in another order reported a test result ({command} exited with code "
-               f"{second.get('exit_code')}"
-               + (f", and the other {others} orders reported none either" if others else "")
-               + f"), so no order could be compared with run 1; see the output: {tail}")  # fmt: skip
+        if any(run.get("outcomes") for run in result.runs[1:]):
+            why = (
+                "Every shuffled run skipped all tests or reported no results. "
+                "No order could be compared with run 1."
+            )
+        else:
+            why = (f"No run in another order reported a test result ({command} exited with code "
+                   f"{second.get('exit_code')}"
+                   + (f", and the other {others} orders reported none either" if others else "")
+                   + f"), so no order could be compared with run 1; see the output: {tail}")  # fmt: skip
+        failed_first = sorted(
+            test for test, state in first["outcomes"].items() if state == "failed"
+        )
+        if failed_first:
+            why += " Failures in run 1: " + ", ".join(failed_first[:5])
         return common.not_run(LANE_ID, ctx, engine, why, setup=command, runs=runs)
     finished = result.finished
     flaky, always = shuffled.classify(result)
     findings: list[dict[str, Any]] = []
     for test, failed in flaky.items():
-        command = shuffled.reproduce(runner, failed[0].get("seed"), test)
+        # Filtering to the failing test removes the tests that may have triggered the failure.
+        command = shuffled.reproduce(runner, failed[0].get("seed"), "")
         failed_in = {run["run"] for run in failed}
         passed_in_rest = all(run["outcomes"].get(test) == "passed"
                              for run in finished if run["run"] not in failed_in)  # fmt: skip
