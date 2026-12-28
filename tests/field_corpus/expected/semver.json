@@ -84,7 +84,7 @@
         "status": "passed"
       },
       {
-        "cmd": "cargo clippy --all-targets",
+        "cmd": "cargo clippy --tests --benches -- -Dclippy::all -Dclippy::pedantic",
         "id": "lint:rust",
         "status": "passed",
         "working_directory": "."
