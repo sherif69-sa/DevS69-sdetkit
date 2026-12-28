@@ -98,7 +98,7 @@ python -m sdetkit doctor
 
 1. Push your branch and open a pull request against `main`.
 2. Fill in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md): what changed and why, the risk, how you tested it, and how to roll it back.
-3. Make sure CI is green. The required checks are `ci` and `maintenance-autopilot`.
+3. Make sure CI is green. The required checks are `ci`, `maintenance-autopilot`, `sdetkit attack` and `Record qualification verdict` ([`docs/contracts/required-checks.v1.json`](docs/contracts/required-checks.v1.json)).
 4. A maintainer reviews every pull request. Expect questions or requests for changes; push follow-up commits to the same branch rather than opening a new pull request.
 
 Before requesting review, check that:

@@ -103,29 +103,9 @@ def test_completed_platform_layers_are_not_relisted_as_future_waves() -> None:
         assert completed_titles.isdisjoint(blocked)
 
 
-def test_product_roadmap_uses_current_capability_portfolio_and_ladder() -> None:
+def test_product_roadmap_points_to_the_product_plan() -> None:
+    # The roadmap page points to PRODUCT_PLAN.md, which holds the plan; its old prose pins are gone.
     roadmap = ROADMAP_PATH.read_text(encoding="utf-8")
 
-    assert "docs/contracts/platform-capability-matrix.v1.json" in roadmap
-    assert "CircleCI proof-command discovery" in roadmap
-    assert "Azure DevOps proof-command discovery" in roadmap
-    assert "mixed-language monorepo operator vertical" in roadmap
-    assert "reviewed real-repository product KPI evidence" in roadmap
-    assert "The reviewed real-repository KPI baseline is complete." in roadmap
-    assert "adoption-product-kpi-report.json" in roadmap
-    assert "two reviewed observations" in roadmap
-    assert "eleven reviewed pass outcomes" in roadmap
-    assert "`formatter_policy_proposal_reviewed_evidence`" in roadmap
-    assert "Retain one real reviewed formatter proposal observation" not in roadmap
-    assert "Formatter policy proposal eligibility" in roadmap
-    assert "Formatter policy proposal observation" in roadmap
-    assert "formatter-policy-proposal-observation.json" in roadmap
-    assert "docs/contracts/remediation-research.v1.json" in roadmap
-    assert "The versioned remediation-research contract is implemented and tested." in roadmap
-    assert "Candidate benchmark: formatter-only" in roadmap
-    assert "expand reviewed KPI denominators" not in roadmap
-    assert "The `v1.2.0` publication gate is complete." in roadmap
-    assert "external configuration required" not in roadmap
-
-    for completed_issue in ("#1937", "#1946", "#2045", "#1945"):
-        assert completed_issue not in roadmap
+    assert Path("PRODUCT_PLAN.md").is_file()
+    assert "https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/PRODUCT_PLAN.md" in roadmap

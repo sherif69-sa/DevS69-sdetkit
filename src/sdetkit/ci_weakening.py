@@ -756,6 +756,16 @@ def _yaml_data(text: str) -> Any:
     return _data(_Yaml(text).read())
 
 
+def read_yaml(text: str) -> Any:
+    """A CI file as plain data, every scalar as its text, or None when this reader cannot read
+    it: it refuses what it cannot read, and never guesses."""
+
+    try:
+        return _yaml_data(text)
+    except _Unreadable:
+        return None
+
+
 def _render(node: _Node | None) -> str:
     """A node on one line, the way a flow collection is written."""
 
