@@ -25,4 +25,7 @@ jobs:
         with:
           fail-on-severity: high
           deny-licenses: GPL-2.0-only, GPL-3.0-only, AGPL-3.0-only
-          comment-summary-in-pr: always
+          # The summary is on the run page. A comment needs pull-requests: write, which this
+          # job does not hold and a pull request from a fork never gets, so `always` ended
+          # every run with "Unable to write summary to pull-request".
+          comment-summary-in-pr: never

@@ -19,7 +19,7 @@ from sdetkit.cli import COMMANDS, SUBCOMMANDS
 from sdetkit.cli import main as cli_main
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY_FILES = ("README.md", "CONTRIBUTING.md")
+ENTRY_FILES = ("README.md", "CONTRIBUTING.md", "WORKFLOW.md")
 
 CMD_RE = re.compile(
     r"(?:python -m sdetkit|(?<![\w./-])sdetkit) ([a-z][a-z0-9-]*)(?: ([a-z][a-z0-9-]*))?"

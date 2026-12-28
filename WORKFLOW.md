@@ -2,12 +2,12 @@
 
 The maintained operator workflow is the gate-first path in `docs/operator-essentials.md`.
 
-This root pointer is kept for compatibility with existing workflow-contract checks.
+This root pointer is kept for existing external links. `tests/test_docs_commands_exist.py` checks that the sdetkit commands, options and scripts it names exist.
 
-## Zero-friction startup (run this first)
+## Startup (first time in a checkout)
 
 ```bash
-python scripts/start_session.py --size <small|medium|large> --run
+bash scripts/bootstrap.sh && . .venv/bin/activate
 ```
 
 ## Tier 1 — Daily / PR lane (default)
@@ -43,21 +43,31 @@ Do not explore archive/history-heavy docs unless the task explicitly needs them.
 2. Inspect artifacts before raw logs.
 3. Escalate only when the diagnostic lane needs more evidence.
 
-## PR clean policy (every PR)
+## Before every PR
+
+The checks `AGENTS.md` asks for before a change is called done:
 
 ```bash
-python scripts/pr_clean.py --size <small|medium|large> --run
-cat .sdetkit/pr-clean-report.json
+ruff check .
+ruff format --check .
+mypy src
+python scripts/check_quality_truth_baseline.py
+python -m pytest -q
 ```
 
-## Security + quality + review guard
+Commit, then run `python scripts/check_generated_artifacts_freshness.py` on the clean tree. `AGENTS.md` holds the rest: the full suite on Linux, and the known traps.
+
+## Security and the front door
 
 ```bash
-python scripts/security_quality_review_guard.py --run
+bash security.sh
+python -m sdetkit attack --skip-lane test_strength --skip-lane flakiness --format md
 ```
 
-## Interactive error triage assistant
+`security.sh` checks the repository layout and runs `sdetkit security check`. The `attack` line runs the lanes of the required `sdetkit attack` check on pull requests; the two lanes it skips run the whole test suite many times, and CI runs them in a second job.
+
+## Failure triage from a saved log
 
 ```bash
-python scripts/review_error_assistant.py --format json < ci-fail.log
+python -m sdetkit investigate failure --log ci-fail.log --format json
 ```

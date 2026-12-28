@@ -11,7 +11,7 @@ Use this guide when `make first-proof` or `scripts/first_proof.py` does not prod
 
 The summary now includes:
 
-- `decision` (`SHIP` or `NO-SHIP`)
+- `decision` (`SHIP` or `NO_SHIP`)
 - `failed_steps`
 - `selected_python`
 
@@ -57,11 +57,11 @@ python scripts/check_first_proof_summary_contract.py \
   --format json
 ```
 
-## 3) Gate returns NO-SHIP
+## 3) Gate returns NO_SHIP
 
 Signature:
 
-- summary shows `decision: "NO-SHIP"`
+- summary shows `decision: "NO_SHIP"`
 - `failed_steps` includes `gate-fast` and/or `gate-release`
 
 Fix:

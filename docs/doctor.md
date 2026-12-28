@@ -233,9 +233,9 @@ pass rate, highest failure severity, failing check IDs, and hint/fix/evidence co
 
 ## Where SDETKit keeps its files
 
-Doctor, `gate fast`, `gate release`, `review`, `cockpit`, `radar`, `release-room`, `ship` and
-`mission-control` leave the repository as they found it. What they keep about a project goes
-to one folder per project in your user cache:
+Doctor, `gate fast`, `gate release`, `review`, `cockpit`, `radar`, `release-room`, `ship`,
+`mission-control` and `verify change` leave the repository as they found it. What they keep
+about a project goes to one folder per project in your user cache:
 
 - `$SDETKIT_CACHE_DIR`, when it is set (on CI, point it at a folder the job keeps);
 - otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS,
@@ -252,6 +252,7 @@ project's full path, so two checkouts with the same name keep apart. It holds:
 | `review/` | `review` (`--out-dir` moves it) | `serve` |
 | `code-scanning.sarif` | `gate release` (`--code-scan-out` moves it) | `review --code-scan-json` |
 | `mission-control/`, `runs/mission-control-runs.jsonl` | `mission-control run` (`--out-dir`, `--ledger-path`) | `mission-control history` |
+| `change-verification/` | `verify change` (`--out-dir` moves it) | you: the report, the patch, the JUnit files and the attestation (see [What you get](verify-change.md#what-you-get)) |
 
 A report you ask for with `--out` still goes where you say. In shown commands and stable JSON
 the folder reads `<sdetkit-cache>`, so no machine's path is printed. The project's own tools

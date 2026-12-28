@@ -22,13 +22,23 @@ python -m sdetkit verify change --base origin/main --head my-branch -- tests/tes
 
 ## Repeat a working-tree check
 
-Run the same `--working-tree` command after editing your fix, even when the output
-folder is not in `.gitignore`. Untracked evidence generated under the selected
-`--out-dir` is left out of the next patch. Tracked or staged files are still
-included, as are other untracked files. Nothing is removed from disk and the
-repository's index is not changed. Use a dedicated output folder, not the
-repository root. Reports from a different output folder are ordinary untracked
-files, so keep the same `--out-dir` or ignore old output folders yourself.
+Run the same `--working-tree` command after editing your fix. Without `--out-dir`
+the reports go to your user cache, outside the repository (see
+[What you get](#what-you-get)), so the next run sees only your change.
+
+With an `--out-dir` inside the repository, or a `SDETKIT_CACHE_DIR` that puts the
+cache there, the same holds even when that folder is not in `.gitignore`: untracked
+evidence generated in the run's reports folder is left out of the next patch.
+Tracked or staged files are still included, as are other untracked files. Nothing
+is removed from disk and the repository's index is not changed. Use a dedicated
+output folder, not the repository root. Reports from a different output folder are
+ordinary untracked files, so keep the same `--out-dir` or ignore old output folders
+yourself.
+
+Release 2.0.0 writes to `build/sdetkit/change-verification/` under the folder it runs
+from when there is no `--out-dir`. Later versions do not write there. A run with no
+`--out-dir` still leaves reports found there out of your change, as 2.0.0 does, and
+says that the report there is another run's, until you remove the folder.
 
 Try a complete disposable example with Python, Git, SDETKit, pytest and coverage
 installed in the same environment:
@@ -61,6 +71,12 @@ example files are created in a temporary directory and removed on exit.
 | A test in the changed test files fails on the code before the change and passes with it | proving test (the change does what its test checks) | shown as **Proof** |
 | No test in the changed test files fails on the code before the change | `tests_do_not_prove_the_change` | note only (right for a refactor) |
 | `conftest.py`, `noxfile.py` or a CI workflow changed | `test_harness_changed` | note only |
+| A check that CI runs (tests, a linter, a type checker or a build) now ignores its failure, in a workflow, `.gitlab-ci.yml`, `Jenkinsfile`, `Makefile`, `noxfile.py`, `tox.ini` or the scripts of `package.json` (see [A change that weakens CI](#a-change-that-weakens-ci)) | `ci_failure_ignored` | `REVIEW` |
+| A job, step, stage or command that ran tests, a linter or a type checker is gone, and nothing in CI runs it instead | `ci_check_removed` | `REVIEW` |
+| Such a check can now be skipped: an `if:` added to its step or job, GitLab `rules`, `only`, `except` or `when: manual`, a Jenkins `when` | `ci_condition_added` | `REVIEW` |
+| The workflow that runs such checks no longer runs on pull requests, or its `branches`, `paths` or `types` filters now leave runs out | `ci_trigger_narrowed` | `REVIEW` |
+| The test command that CI runs now leaves tests out: `-k "not ..."`, `--deselect`, `--ignore`, `-m "not ..."`, `--passWithNoTests`, `--testPathIgnorePatterns`, `go test` on fewer packages | `ci_tests_deselected` | `REVIEW` |
+| A CI file that ran checks can no longer be read | `ci_change_not_read` | `REVIEW` |
 | Changed lines of code that no test runs (pytest, go test, jest, vitest, `node --test`, Maven, Gradle; see [Changed lines no test runs](#changed-lines-no-test-runs)) | `changed_lines_not_run` | note only; `REVIEW` below `--min-changed-coverage` |
 | With `--mutate`: changed lines that can be altered while every test still passes (see [Changed lines no test checks](#changed-lines-no-test-checks)) | `changed_lines_not_checked` | note only; `REVIEW` below `--min-mutation-score` |
 | pytest is missing, the run timed out, no test ran, or the tests would import the changed package from outside the clone (an editable install of another checkout) | | `NOT_RUN` |
@@ -71,7 +87,7 @@ The exit code is 0 for `VERIFIED`, 1 for `REVIEW`, and 2 for `FAILED`, `NOT_RUN`
 
 ## What you get
 
-Everything is written to `build/sdetkit/change-verification/` unless you pass `--out-dir`:
+Without `--out-dir`, the reports go to `change-verification/` in the project's folder in your user cache (see [Where SDETKit keeps its files](doctor.md#where-sdetkit-keeps-its-files)), so nothing is written into your checkout. The text output prints the paths of the report and the attestation, and the Markdown summary (`--summary-out`) names the folder as `<sdetkit-cache>/change-verification`. `--out-dir DIR` writes them to a folder you choose: pass it when another step reads them (an upload, a signing step), as the GitHub action and the GitLab CI and Jenkins templates below do. Release 2.0.0 writes them to `build/sdetkit/change-verification/` under the folder it runs from.
 
 | File | What it holds |
 | --- | --- |
@@ -86,7 +102,7 @@ When the status is `FAILED`, the report's `tests.failures` (and a **Why they fai
 
 The Statement's subject is the SHA-256 of `change.patch` and, for `--head`, the head commit. Its predicate (`https://sherif69-sa.github.io/DevS69-sdetkit/attestations/change-verification/v1`) records the base and head commits, the status, the test counts, the finding codes, the SDETKit version and the SHA-256 of every evidence file.
 
-SDETKit does not sign it itself. In GitHub Actions the action below can sign it with GitHub artifact attestations (`attest: "true"`); elsewhere use the tool you already have, for example `cosign attest-blob --predicate build/sdetkit/change-verification/change-verification.predicate.json --type <predicate type> build/sdetkit/change-verification/change.patch`.
+SDETKit does not sign it itself. In GitHub Actions the action below can sign it with GitHub artifact attestations (`attest: "true"`); elsewhere use the tool you already have, for example, after a run with `--out-dir evidence`, `cosign attest-blob --predicate evidence/change-verification.predicate.json --type <predicate type> evidence/change.patch`.
 
 ## In GitHub Actions
 
@@ -311,6 +327,73 @@ Here the tests check a low and a high score, but neither edge: `grade(50)` and `
 - By default the survivors are reported only. `--min-mutation-score 80` (action input `min-mutation-score`, MCP argument `min_mutation_score`) makes a change whose tests catch less than 80% of its mutants `REVIEW`, and turns `--mutate` on.
 - The report holds every mutant under `mutation` (the line before and after, the outcome and the test that caught it), the MCP result lists the survivors with their lines, and the attestation records the counts and the score under `mutation`.
 
+## A change that weakens CI
+
+A change can pass every test and still switch off the check that would have caught it.
+`verify change` reads the CI files the change touches as they were before it and as they
+are after it, and reports only what the change itself does: a check that already ignored
+its failure, or a deselection that was already there, is not blamed on the change.
+
+It reads `.github/workflows/*.yml` and `*.yaml`, `.gitlab-ci.yml` and `Jenkinsfile`, and
+the task files CI may call: `Makefile`, `noxfile.py`, `tox.ini` and the scripts of
+`package.json` (not those under `node_modules`, examples or test fixtures). Whether CI calls
+the target, session, environment or script that changed is not read: a check that weakens
+in one of them counts.
+
+A check now ignores its failure when:
+
+- a shell operator swallows it: `|| true`, `|| :`, `|| exit 0`, `; true` or `; exit 0`
+  where the shell does not stop at the first failure, `set +e` before it, or a pipe into
+  another command without `pipefail`;
+- CI is told to: `continue-on-error: true` on the step or the job, GitLab's
+  `allow_failure: true` or a move to `after_script`, Jenkins' `catchError(buildResult:
+  'SUCCESS')` or a `returnStatus: true` whose status is not read;
+- the task file is told to: a `-` prefix or `.IGNORE` in a Makefile, a `-` prefix or
+  `ignore_outcome = true` in `tox.ini`, `success_codes` that hold 1 in `noxfile.py`;
+- the tool is told to: `--exit-zero`, golangci-lint's `--issues-exit-code 0`, Maven's
+  `-fn` or `-Dmaven.test.failure.ignore=true`.
+
+A test command's options count wherever pytest takes them from: its command line, a
+`PYTEST_ADDOPTS=` in front of it, or `PYTEST_ADDOPTS` in the `env` of the workflow, the job
+or the step.
+
+A check written after an `exit` that always ends its script (`exit 0` on a line of its own,
+or `exit 0; pytest`) no longer runs, and the item names the line of that `exit`. An `exit`
+that runs only when something holds (`[ -n "$SKIP" ] && exit 0`, inside an `if`), one in a
+subshell, a pipeline or a function, and one on a Makefile line of its own (make runs each
+line in a shell of its own) do not count.
+
+Left alone: an action version bump, a changed cache key, an added job or workflow, a
+renamed or reordered step, `continue-on-error` on an upload or a notification, `|| true`
+after a command that checks nothing (`docker rm`, `mkdir`, `pip install`), `|| true` in a
+comment, an `if:` on a deploy job, white space and quoting, a check moved to another job or
+workflow that still runs on pull requests, a check another workflow still runs, and a check
+that may now run from somewhere this reader does not follow: a script, a local or reusable
+action, an action whose name says it tests or lints, a file GitLab's `include` brings in, a
+Jenkins shared library. A Makefile target or a `package.json` script deleted outright is
+left to the CI that calls it: `make test` and `npm test` fail when it is gone.
+
+The folder a check runs in counts: the same command in `web/` and in `api/` is two checks.
+The folder CI starts in is one folder however it is named (`working-directory: .`,
+`${{ github.workspace }}`, `$GITHUB_WORKSPACE`, `$CI_PROJECT_DIR`, `$WORKSPACE`), a script
+that comes back with `cd ..`, `cd -` or `popd` runs its next checks where it started, and a
+folder only CI knows (`cd "$DIR"`, `cd "$(git rev-parse --show-toplevel)"`) is never called
+another one. A check that its step now runs in another folder, or on other test paths, reads
+as removed from where it ran, and the item says where it runs now: whether the old folder or
+paths still hold anything to check is not read.
+
+Each item names the file and the line, with the text before and after the change, and the
+finding says how to fix it and the command that verifies again. There is no option to
+accept such a change: the `REVIEW` stays until the check is restored, or a maintainer
+reviews the change and accepts it.
+
+Not read: PowerShell and `cmd` scripts (`shell: pwsh`, the default shell of a Windows
+runner, Jenkins' `bat`), what a reusable workflow or a local action runs, GitLab's
+`include`, `workflow: rules` and `!reference`, Jenkins' `try`/`catch` and scripted `if`,
+a noxfile's `try`/`except` and `if`, `PYTEST_ADDOPTS` set by GitLab's `variables`,
+Jenkins' `environment` or tox's `setenv`, and how CI calls tox, nox or make (which
+environments a bare `tox` runs, a target's prerequisites).
+
 ## Without the network
 
 For a change you do not trust yet, a coding agent's or a fork's, run its tests without the network:
@@ -336,7 +419,7 @@ python -m sdetkit verify change --network deny --base origin/main --head agent-b
 | `--pr NUMBER` | | A GitHub pull request: its head from `origin`'s `refs/pull/NUMBER/head`, from where it left the default branch |
 | `--base REF` | `HEAD` | The commit the change starts from (with `--pr`, used as given instead of the branch point) |
 | `--repo-root DIR` | `.` | The repository to verify |
-| `--out-dir DIR` | `build/sdetkit/change-verification` | Where the report, the patch, the JUnit files and the attestation go |
+| `--out-dir DIR` | `change-verification/` in the project's folder in your user cache | Where the report, the patch, the JUnit files and the attestation go (see [What you get](#what-you-get)) |
 | `--python PATH` | the project's own | The interpreter for the tests |
 | `--project FOLDER` | every project the change touches | Folder whose tests run, in a repository of several projects (see [Several projects in one repository](#several-projects-in-one-repository)) |
 | `--runner` | `auto` | `pytest`, `vitest`, `jest`, `node`, `go`, `maven` or `gradle` (see [JavaScript and TypeScript](#javascript-and-typescript), [Go](#go), [Java](#java)) |

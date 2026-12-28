@@ -42,13 +42,13 @@ Changelog = "https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.m
 [project.optional-dependencies]
 dev = [
   "build==1.6.1",
-  "mypy==2.4.1",
+  "mypy==2.5.0",
   "pre-commit==4.7.0",
-  "ruff==0.17.7",
+  "ruff==0.17.8",
   "twine==7.0.0"
 ]
 test = [
-  "hypothesis==6.173.2",
+  "hypothesis==6.179.0",
   "pre-commit==4.7.0",
   "PyYAML",
   "pytest",
@@ -166,6 +166,10 @@ ignore_errors = false
 
 [[tool.mypy.overrides]]
 module = "sdetkit.change_verifier"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
+module = "sdetkit.ci_weakening"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
