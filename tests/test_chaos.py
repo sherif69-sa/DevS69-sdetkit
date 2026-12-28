@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import pytest
 
 from sdetkit import cli, flake_hunter
+from sdetkit.state_dir import project_state_dir
 
 
 @pytest.fixture
@@ -74,6 +76,22 @@ def test_inject_chaos_broken_baseline(sample_chaos_workspace: Path) -> None:
     assert report["verdict"] == "BROKEN_BASELINE"
     assert report["resilience_score"] == 0.0
     assert report["baseline_passed"] is False
+
+
+def test_a_chaos_capsule_is_written_outside_the_project(sample_chaos_workspace: Path) -> None:
+    (sample_chaos_workspace / "tests" / "test_broken.py").write_text(
+        "def test_fail():\n    assert 1 == 99\n", encoding="utf-8"
+    )
+
+    report = flake_hunter.inject_chaos(
+        sample_chaos_workspace, target="tests/test_broken.py", profile="combined", runs=1
+    )
+
+    capsule = Path(report["replay_capsule"])
+    assert capsule.parent == project_state_dir(sample_chaos_workspace) / "capsules"
+    assert capsule.is_file()
+    assert report["replay_cmd"] == f"sdetkit experimental replay {shlex.quote(str(capsule))}"
+    assert not (sample_chaos_workspace / ".sdetkit").exists()
 
 
 def test_render_chaos_markdown(sample_chaos_workspace: Path) -> None:

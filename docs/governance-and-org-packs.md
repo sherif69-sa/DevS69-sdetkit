@@ -16,7 +16,7 @@ Use this governance policy when an organization pack changes diagnosis behavior 
 
 ### Approval rules
 
-- New scenario codes are allowed when the pack validates against `schemas/adaptive-scenario-pack.schema.json`.
+- New scenario codes are allowed when the pack validates against `docs/contracts/adaptive-scenario-pack.schema.json`.
 - Overriding an existing scenario code requires the replacing scenario to include the explicit `override-approved` tag.
 - Approved overrides should include owner review notes in the PR description and a proof command that shows the new scenario ranking or proof path.
 - Security-sensitive scenarios should live in private packs and avoid embedding secret values, customer identifiers, or unredacted internal hostnames.

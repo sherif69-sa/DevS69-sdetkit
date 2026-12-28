@@ -4,9 +4,9 @@ from pathlib import Path
 
 def test_ci_templates_use_bootstrap_and_no_pip_upgrade() -> None:
     root = Path(__file__).resolve().parents[1]
-    ci_dir = root / "templates" / "ci"
+    ci_dir = root / "examples" / "ci"
     files = sorted([p for p in ci_dir.rglob("*") if p.is_file()])
-    assert files, "expected templates/ci to contain files"
+    assert files, "expected examples/ci to contain files"
 
     required = ["bash scripts/bootstrap.sh", ". .venv/bin/activate"]
     forbidden = [

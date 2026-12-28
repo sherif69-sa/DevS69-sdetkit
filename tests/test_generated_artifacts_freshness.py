@@ -33,7 +33,7 @@ def test_main_runs_generators_then_diff(monkeypatch) -> None:
         "--exit-code",
         "--",
         "docs/feature-registry.md",
-        "artifacts/adoption/real-repo-golden",
+        "tests/golden/real-repo-adoption",
     ]
 
 

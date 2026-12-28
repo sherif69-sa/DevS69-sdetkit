@@ -142,21 +142,21 @@
     "failed_checks": [],
     "findings": [],
     "not_run_reasons": [
-      "ruff did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
-      "ruff format did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment"
+      "ruff did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
+      "ruff format did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4"
     ],
     "tool_runs": [
       {
         "applies": true,
         "cmd": "python -m ruff check --output-format json --no-fix --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_lowlevel.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
-        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
         "status": "not_run",
         "tool": "ruff"
       },
       {
         "applies": true,
         "cmd": "python -m ruff format --check --output-format json --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
-        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
+        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
         "status": "not_run",
         "tool": "ruff format"
       },
@@ -188,8 +188,8 @@
       "ruff_format"
     ],
     "not_run_reasons": [
-      "ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment",
-      "ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment"
+      "ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
+      "ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4"
     ],
     "skipped_steps": [
       {

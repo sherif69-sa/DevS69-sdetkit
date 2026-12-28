@@ -127,6 +127,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Write JSON payload to a file",
     )
     parser.add_argument(
+        "--capsule-dir",
+        default=None,
+        help="Where a failing run's replay capsule goes (default: the project's folder in the "
+        "sdetkit cache, never the project)",
+    )
+    parser.add_argument(
         "extra_args",
         nargs="*",
         help="Extra arguments passed to test runner",
@@ -145,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_seconds=args.max_seconds,
         fail_fast=args.fail_fast,
         extra_args=args.extra_args,
+        capsule_dir=Path(args.capsule_dir).resolve() if args.capsule_dir else None,
     )
 
     if args.out:

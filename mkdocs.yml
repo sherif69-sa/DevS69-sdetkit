@@ -95,11 +95,14 @@ nav:
       - FAQ: faq.md
   - Guides:
       - Gates and verdicts:
+          - sdetkit attack: attack.md
+          - Lanes: lanes.md
           - Release confidence model: release-confidence.md
           - Release confidence flow: release-confidence-flow.md
           - Operator essentials: operator-essentials.md
           - Remediation loop: remediation-loop.md
           - Verify a change: verify-change.md
+          - flake-hunter: flake-hunter.md
           - Coding agents (MCP): mcp.md
           - Quality cockpit and radar: cockpit.md
           - Remediation cookbook: remediation-cookbook.md
@@ -154,6 +157,8 @@ nav:
       - Pages deployment recovery: pages-deployment-recovery.md
   - Reference:
       - CLI reference: cli.md
+      - Exit codes: exit-codes.md
+      - Verdict, lane and finding records: verdict-contract.md
       - Configuration: configuration.md
       - API: api.md
       - Policy-as-Code: policy.md

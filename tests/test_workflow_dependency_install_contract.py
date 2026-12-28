@@ -1,4 +1,4 @@
-"""Workflows, Dockerfiles and scripts install dependencies from the hash-checked sets in locks/.
+"""Workflows, Dockerfile.runtime and scripts install dependencies from the hash-checked sets in locks/.
 
 Each set is a `uv export` of uv.lock (scripts/export_locked_requirements.py), so pip checks
 the hash of every file it downloads, and the project itself installs with `--no-deps`. These
@@ -99,7 +99,7 @@ def test_workflow_installs_are_hash_checked() -> None:
 
 
 def test_dockerfile_and_script_installs_are_hash_checked() -> None:
-    paths = [ROOT / "Dockerfile", ROOT / "Dockerfile.runtime", *sorted(ROOT.glob("scripts/*.sh"))]
+    paths = [ROOT / "Dockerfile.runtime", *sorted(ROOT.glob("scripts/*.sh"))]
     offenders = _offenders(paths)
 
     assert not offenders, "Offending installs:\n" + "\n".join(offenders)

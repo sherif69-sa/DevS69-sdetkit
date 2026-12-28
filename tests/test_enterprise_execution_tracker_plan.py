@@ -3,10 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+TRACKER = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "plans"
+    / "enterprise-reliability-execution-tracker.json"
+)
+
 
 def test_enterprise_execution_tracker_has_required_shape():
-    path = Path("plans/enterprise-reliability-execution-tracker.json")
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(TRACKER.read_text(encoding="utf-8"))
 
     assert payload["schema_version"] == "sdetkit.enterprise.execution-tracker.v1"
     assert isinstance(payload.get("phases"), list)

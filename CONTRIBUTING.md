@@ -98,7 +98,7 @@ python -m sdetkit doctor
 
 1. Push your branch and open a pull request against `main`.
 2. Fill in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md): what changed and why, the risk, how you tested it, and how to roll it back.
-3. Make sure CI is green. The required checks are `ci` and `maintenance-autopilot`.
+3. Make sure CI is green. The required checks are `ci`, `maintenance-autopilot`, `sdetkit attack` and `Record qualification verdict` ([`docs/contracts/required-checks.v1.json`](docs/contracts/required-checks.v1.json)).
 4. A maintainer reviews every pull request. Expect questions or requests for changes; push follow-up commits to the same branch rather than opening a new pull request.
 
 Before requesting review, check that:
@@ -117,9 +117,9 @@ Before requesting review, check that:
 make lock
 ```
 
-`make lock` holds every package pinned in `constraints-ci.txt` at its pin, and every package the lock contains that only `requirements*.txt` pins (PyYAML, pygments, idna, mutmut, pip-audit, setuptools), so an update of either file moves the lock with it. It also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`), and rewrites the hash-checked install sets in `locks/` from the lock (`scripts/export_locked_requirements.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt` or `requirements*.txt`, or when `locks/` disagrees with `uv.lock`.
+`make lock` holds every package pinned in `constraints-ci.txt` at its pin, and every package the lock contains that only `requirements*.txt` pins (PyYAML, pygments, idna, mutmut), so an update of either file moves the lock with it. It also sets the ruff and mypy hook revs in `.pre-commit-config.yaml` to their pins (`scripts/sync_pre_commit_revs.py`), and rewrites the hash-checked install sets in `locks/` from the lock (`scripts/export_locked_requirements.py`). CI fails when `uv.lock` no longer matches `pyproject.toml` or disagrees with `constraints-ci.txt` or `requirements*.txt`, or when `locks/` disagrees with `uv.lock`.
 
-Every workflow, both Dockerfiles and `scripts/bootstrap.sh` install with `python -m pip install --require-hashes -r locks/<set>.txt`, then the project with `python -m pip install --no-deps --no-build-isolation -e .`. A tool a workflow needs goes in a `pyproject.toml` dependency group (and a pin in `requirements.txt` or `constraints-ci.txt`), then in a set in `scripts/export_locked_requirements.py`; never `pip install tool==version` in a workflow.
+Every workflow, `Dockerfile.runtime` and `scripts/bootstrap.sh` install with `python -m pip install --require-hashes -r locks/<set>.txt`, then the project with `python -m pip install --no-deps --no-build-isolation -e .` (`Dockerfile.runtime` builds and installs a wheel the same way). A tool a workflow needs goes in a `pyproject.toml` dependency group (and a pin in `constraints-ci.txt`), then in a set in `scripts/export_locked_requirements.py`; never `pip install tool==version` in a workflow.
 
 Dependabot's pip updates change `pyproject.toml` and `constraints-ci.txt` but not `uv.lock`, `locks/` or the hook revs. The `refresh-lock` job in `.github/workflows/dependency-auto-merge.yml` runs the same refresh on those pull requests and pushes the result. Dependabot stops rebasing a pull request once someone else has pushed to it; comment `@dependabot recreate` to start it over.
 

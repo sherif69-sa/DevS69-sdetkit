@@ -103,7 +103,7 @@ lock = ["uv"]
 audit = ["pip-audit"]
 sbom = ["cyclonedx-bom"]
 pre-commit = ["pre-commit"]
-# fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
+# tests/fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
 fuzz = ["atheris; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.setuptools]
@@ -178,6 +178,10 @@ ignore_errors = false
 
 [[tool.mypy.overrides]]
 module = "sdetkit.changed_mutation"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
+module = "sdetkit.original_tests"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
@@ -267,6 +271,7 @@ module = [
   "sdetkit.front_door.repo_health",
   "sdetkit.front_door.shuffled",
   "sdetkit.front_door.strength",
+  "sdetkit.gates.credential_values",
   "sdetkit.gates.gate",
   "sdetkit.gates.gate_config",
   "sdetkit.gates.security_gate",
@@ -284,6 +289,7 @@ module = [
   "sdetkit.repo_precommit",
   "sdetkit.repo_render",
   "sdetkit.repo_scan",
+  "sdetkit.rust_ci",
   "sdetkit.rust_tests",
   "sdetkit.state_dir",
   "sdetkit.suite_readers",
@@ -334,6 +340,7 @@ module = [
   "sdetkit.flake_hunter.genome",
   "sdetkit.flake_hunter.hunt",
   "sdetkit.flake_hunter.mock_purity",
+  "sdetkit.flake_hunter.order_plugin",
   "sdetkit.flake_hunter.quarantine",
   "sdetkit.flake_hunter.replay",
   "sdetkit.gates.latest_run",

@@ -7,7 +7,7 @@ Based on the current repository state and front-door documentation, the platform
 - Deterministic **SHIP / NO-SHIP** release gates with machine-readable artifacts.
 - A committed **live-adoption product proof** flow with explicit outcomes and known-finding accounting.
 - Multiple operational lanes (release gate, review, quality, CI-ready, reporting).
-- Strong artifact-first governance across docs/artifacts and plans/ for auditable execution history.
+- Strong artifact-first governance across docs/artifacts for auditable execution history.
 - Extensive contract-check scripts that enforce consistency across releases, governance phases, and completion report packs.
 
 In short: this repo is already beyond a simple test toolkit; it behaves like an operating system for release confidence.
