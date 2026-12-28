@@ -57,8 +57,8 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . -r requirements.txt"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords)."
-attack_gap = "a false NO_SHIP. The corpus installs dependencies in `.venv`, outside the project's `venv*/` ignore pattern. Test integrity treats installed files as proposed changes, and repository health reports a dirty tree."
-attack_release_gap = "the same false NO_SHIP as `attack`. Test integrity blocks the untracked `.venv` files. Code security also reports that the shallow clone lacks full history."
+attack_gap = "the runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review."
+attack_release_gap = "the shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding."
 
 [[repository]]
 name = "requests"

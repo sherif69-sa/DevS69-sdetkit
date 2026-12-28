@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "NO_SHIP",
-    "exit_code": 2,
+    "decision": "REVIEW",
+    "exit_code": 1,
     "lanes": [
       {
         "findings": [],
@@ -14,34 +14,9 @@
         "status": "passed"
       },
       {
-        "findings": [
-          {
-            "rule_id": "verify_change.changed_code_not_supported",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "verify_change.changed_code_without_tests",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.changed_lines_not_run",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.credential_added",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "verify_change.test_harness_changed",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.test_tampering_detected",
-            "severity": "blocker"
-          }
-        ],
+        "findings": [],
         "lane": "test_integrity",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -103,7 +78,7 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NO_SHIP",
+    "decision": "NOT_RUN",
     "exit_code": 2,
     "lanes": [
       {
@@ -117,34 +92,9 @@
         "status": "passed"
       },
       {
-        "findings": [
-          {
-            "rule_id": "verify_change.changed_code_not_supported",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "verify_change.changed_code_without_tests",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.changed_lines_not_run",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.credential_added",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "verify_change.test_harness_changed",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "verify_change.test_tampering_detected",
-            "severity": "blocker"
-          }
-        ],
+        "findings": [],
         "lane": "test_integrity",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [],
