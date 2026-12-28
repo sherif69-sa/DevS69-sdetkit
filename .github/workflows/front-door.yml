@@ -149,6 +149,7 @@ jobs:
             src/sdetkit/lanes.py
             src/sdetkit/lockfiles.py
             src/sdetkit/network_boundary.py
+            src/sdetkit/original_tests.py
             src/sdetkit/osv.py
             src/sdetkit/proof_runtime_guard.py
             src/sdetkit/repo_model.py
