@@ -72,6 +72,9 @@ class LaneContext:
     """The project root (resolved)."""
     evidence_dir: Path
     """Where the lane keeps its tools' output: outside the project."""
+    profile: str = "default"
+    """The `sdetkit attack` profile, `default` or `release` (plan 3.9, rule 2). A lane that
+    checked only part of what it covers reads `not_run` in the release profile."""
 
 
 @dataclass(frozen=True)
@@ -136,12 +139,13 @@ def run_lanes(
     *,
     evidence_root: Path | None = None,
     only: Iterable[str] | None = None,
+    profile: str = "default",
 ) -> LaneRun:
     """Run every registered lane that applies to the project at ``root``.
 
     Evidence goes to ``evidence_root/<lane>``, by default the project's folder in the user's
     cache (`sdetkit.state_dir`), never into the checkout. With ``only``, just those
-    lanes run.
+    lanes run. Each lane is told the ``profile`` it runs in.
     """
 
     from .repo_model import build_repo_model
@@ -168,8 +172,9 @@ def run_lanes(
             result.not_applicable.append(lane_id)
             continue
         evidence_dir.mkdir(parents=True, exist_ok=True)
+        context = LaneContext(root=resolved, evidence_dir=evidence_dir, profile=profile)
         try:
-            record = dict(lane.run(model, LaneContext(root=resolved, evidence_dir=evidence_dir)))
+            record = dict(lane.run(model, context))
         except Exception as exc:
             result.records.append(_not_run(lane_id, evidence_dir, f"the lane crashed: {exc!r}"))
             continue
@@ -337,6 +342,10 @@ def validate_lane(record: Mapping[str, Any], *, project_root: Path | None = None
             problems.append("a not_run lane has no not_run_reason")
         if not _text(record.get("setup_command")):
             problems.append("a not_run lane has no setup_command")
+    elif _text(record.get("not_run_reason")) and not _text(record.get("setup_command")):
+        # A lane that ran can still name a part of it that did not (a tool that is not
+        # installed): that part is listed as not tested, with the command that sets it up.
+        problems.append("a lane that names what did not run has no setup_command")
 
     tool_runs = record.get("tool_runs")
     if not isinstance(tool_runs, list):
@@ -414,7 +423,10 @@ def extend_verdict(
     """Add the lane records to a verdict; it stays `sdetkit.verdict.v1`.
 
     The decision becomes the most severe of the verdict's own and every lane's, so a lane that
-    did not run turns a SHIP into NOT_RUN, never the other way round.
+    did not run turns a SHIP into NOT_RUN, never the other way round. ``not_tested`` lists
+    every lane that did not run, and every lane that ran but names a part of it that did not
+    (``project_checks`` when ruff failed and mypy is not installed): a failure outranks a
+    missing tool, and the report must still say the tool never ran.
     """
 
     combined = combine_verdicts(
@@ -433,7 +445,7 @@ def extend_verdict(
             "setup_command": lane.get("setup_command"),
         }
         for lane in lanes
-        if lane.get("status") == LANE_NOT_RUN
+        if lane.get("status") == LANE_NOT_RUN or _text(lane.get("not_run_reason"))
     ]
     extended["surviving_mutants"] = [dict(mutant) for mutant in surviving_mutants]
     return extended

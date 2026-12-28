@@ -7,6 +7,12 @@ code smells, not risks a change ships, and are minor the same way (Q5): an empty
 write to an absolute path, a path join with an input-like name and a high-entropy literal (the
 scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, an error).
 By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
+
+The scan also reads the git history, and says what it read. A history it could not read in
+full (a shallow clone, a git that fails, no git) is one minor finding, with what makes it
+readable, and never reads as "no secrets in history". The release profile needs the
+history read: there a lane that would pass or read `review` reads `not_run` (plan 3.9,
+rule 2); a blocker still fails it.
 """
 
 from __future__ import annotations
@@ -37,6 +43,17 @@ _SMELLS = frozenset(
     }
 )
 _SECRET_FIX = "Remove the credential from the file, rotate it, and load it from a secret store."
+# The scan's account of the git history: read in full, or no repository to read. Anything else,
+# a missing account included, is a history the lane did not read.
+_HISTORY_READ = frozenset({"read", "no_repository"})
+HISTORY_RULE = "security.history_not_read"
+_UPGRADE = "python -m pip install --upgrade sdetkit"
+_NO_ACCOUNT: Mapping[str, Any] = {
+    "reason": "history not read: the scan's report does not say what it read",
+    "evidence": "the scan ran with --history, and its report has no history field",
+    "command": "python -m sdetkit " + " ".join(SCAN),
+    "setup_command": _UPGRADE,
+}
 
 
 def applies(model: RepoModel) -> bool:
@@ -95,6 +112,29 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return findings
 
 
+def _unread_history(report: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The scan's account of a git history it did not read in full; None when it read all of it,
+    or when there is no repository to read."""
+
+    history = report.get("history")
+    if not isinstance(history, Mapping):
+        return _NO_ACCOUNT
+    return None if history.get("status") in _HISTORY_READ else history
+
+
+def _history_finding(history: Mapping[str, Any]) -> dict[str, Any]:
+    reason = str(history.get("reason") or "history not read")
+    return lanes.build_finding(
+        severity="minor",
+        location={"command": str(history.get("command") or "git log --all -p")},
+        message=reason,
+        evidence=str(history.get("evidence") or reason),
+        fix=str(history.get("setup_command") or _UPGRADE),
+        verify=VERIFY,
+        rule_id=HISTORY_RULE,
+    )
+
+
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit security scan")
     online = os.environ.get(ONLINE_ENV) == "1"
@@ -113,6 +153,10 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     raw = report.get("findings")
     items = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
     findings = _findings(items)
+    unread = _unread_history(report)
+    note = None if unread is None else _history_finding(unread)
+    if note is not None:
+        findings.append(note)
     severities = {finding["severity"] for finding in findings}
     if "blocker" in severities:
         status = lanes.FAILED
@@ -120,6 +164,15 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         status = lanes.LANE_REVIEW
     else:
         status = lanes.PASSED
+    not_run_reason = setup = None
+    if note is not None and ctx.profile == "release" and status != lanes.FAILED:
+        # A release needs the history read (plan 3.9, rule 2). A blocker still fails the lane:
+        # NO_SHIP outranks NOT_RUN, so there the unread history is listed and softens nothing.
+        status = lanes.LANE_NOT_RUN
+        not_run_reason = (
+            f"{note['message']}. The files were scanned; a release needs the git history read too."
+        )
+        setup = str(note["fix"])
     return lanes.build_lane(
         lane=LANE_ID,
         status=status,
@@ -127,6 +180,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         evidence_dir=ctx.evidence_dir,
         tool_runs=[tool_run],
         findings=findings,
+        not_run_reason=not_run_reason,
+        setup_command=setup,
     )
 
 

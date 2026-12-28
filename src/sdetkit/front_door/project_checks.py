@@ -2,8 +2,10 @@
 
 It adds no checks of its own (plan 2.2): it runs `gate fast` on the project, the way a person
 would, and reads the report it writes. SHIP is `passed`, NO_SHIP `failed` with one finding per
-failed step, REVIEW `review` with a major finding per step gate fast passed with a review, and
-NOT_RUN, or no report at all, `not_run` with the reason.
+failed step. REVIEW gives `review` with a major finding for each step under review. NOT_RUN
+or a missing report gives `not_run` with the reason. If a missing tool prevents a step from
+running alongside a real failure, the lane records the setup command in ``not_run_reason``
+and lists the step as untested.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .. import lanes
+from ..gates.project_env import merge_setup_commands
 from ..repo_model import RepoModel
 from . import common
 
@@ -108,6 +111,8 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     for step in report.get("steps") or []:
         if not isinstance(step, Mapping) or step.get("ok") is not False:
             continue
+        if step.get("environment_problem"):
+            continue  # it checked nothing, so nothing in the code failed it: see `_not_run_steps`
         step_id = str(step.get("id") or "step")
         command = _command(step)
         # gate fast's next action is the exact command that reproduces its first failure.
@@ -124,6 +129,29 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
             )
         )
     return findings
+
+
+def _not_run_steps(report: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The steps of a failing report that could not run (a tool that is not installed), as the
+    lane's ``not_run_reason`` and ``setup_command``; (None, None) when every step ran.
+
+    A real failure outranks them, so the lane reads failed with the real failures only, and
+    the merged report still lists these as not tested, with one command that sets them up.
+    """
+
+    steps = [
+        step
+        for step in report.get("steps") or []
+        if isinstance(step, Mapping) and step.get("ok") is False and step.get("environment_problem")
+    ]
+    if not steps:
+        return None, None
+    reason = "; ".join(
+        f"{step.get('id')} did not run against this repository: {step['environment_problem']}"
+        for step in steps
+    )
+    setup = merge_setup_commands([str(step.get("next_command") or "") for step in steps])
+    return reason, setup or common.INSTALL
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -167,6 +195,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 rule_id="gate_fast.verdict",
             )
         ]
+    not_run_reason, setup_command = _not_run_steps(report) if findings else (None, None)
     return lanes.build_lane(
         lane=LANE_ID,
         status=status,
@@ -174,6 +203,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         evidence_dir=ctx.evidence_dir,
         tool_runs=[tool_run],
         findings=findings,
+        not_run_reason=not_run_reason,
+        setup_command=setup_command,
     )
 
 
