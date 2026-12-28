@@ -107,6 +107,8 @@ GO = Matrix(
     base=_go_base,
     tools={lane_id: ("go",) for lane_id in ("project_checks", "test_integrity", "test_strength",
                                             "flakiness")},
+    # go test -shuffle reorders the tests, and each run is a tool run: the clean module passes.
+    not_run_yet=frozenset(),
     caught_at_least=16,
     defects=(
         Defect("failing_test", "project checks", "project_checks",

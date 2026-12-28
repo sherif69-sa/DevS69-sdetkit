@@ -16,7 +16,7 @@ import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.front_door.shuffled import node_cannot_shuffle
 from tests.planted_matrix import build
-from tests.planted_matrix_js import DEFECTS, NOT_RUN_YET, base
+from tests.planted_matrix_js import DEFECTS, NOT_RUN_ON_OLD_NODE, NOT_RUN_YET, base
 
 # The lanes that run the project's tests, or pack and install it, need node and npm (GitHub's
 # Ubuntu runners have them);
@@ -87,7 +87,8 @@ def test_the_clean_project_passes_every_lane_that_reads_javascript(tmp_path: Pat
     }
     assert problems == {}, statuses
     not_run = {record["lane"] for record in records if record["status"] == "not_run"}
-    assert not_run <= NOT_RUN_YET, {
+    allowed = NOT_RUN_YET | (NOT_RUN_ON_OLD_NODE if node_cannot_shuffle() else set())
+    assert not_run <= allowed, {
         record["lane"]: record.get("not_run_reason")
         for record in records
         if record["lane"] in not_run

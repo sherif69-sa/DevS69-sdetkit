@@ -2,20 +2,31 @@
 
 flake-hunter runs the pytest suite five times: as collected, reversed, then shuffled. A test
 that fails in some runs is a major finding at its `def` line, and the lane reads `review`; a
-suite that fails in every run is a blocker; a suite it cannot run is `not_run`, never a pass.
+suite that fails in every run is a blocker; a suite that does not finish in another order is a
+major finding; a suite it cannot run, or that does not finish as collected, is `not_run`, never
+a pass.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from sdetkit import lanes as lane
-from sdetkit.front_door import flakiness
+from sdetkit.front_door import attack, flakiness
 from tests.planted_matrix import _ORDER_DEPENDENT, build
+
+# Waits for an event only the other test sets: as collected it finishes at once; reversed, the
+# waiting test runs first and blocks until the run is stopped.
+_HANGS_REVERSED = (
+    "import threading\n\nREADY = threading.Event()\n\n\n"
+    "def test_sets_up() -> None:\n    READY.set()\n\n\n"
+    "def test_waits_for_it() -> None:\n    assert READY.wait(timeout=300)\n"
+)
 
 
 @pytest.fixture
@@ -65,6 +76,121 @@ def test_a_suite_that_always_fails_is_a_blocker(project: Path) -> None:
 
     assert record["status"] == "failed"
     assert [f["rule_id"] for f in record["findings"]] == ["flakiness.always_fails"]
+
+
+def test_a_suite_that_hangs_in_another_order_reads_review_never_ship(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Before, the reversed run that did not finish was "not counted": the lane passed with a
+    # minor finding that advised a longer --timeout, and attack read SHIP with exit 0.
+    (project / "tests" / "test_wait.py").write_text(_HANGS_REVERSED, encoding="utf-8")
+    monkeypatch.setattr(flakiness, "RUNS", 2)
+    monkeypatch.setattr(flakiness, "RUN_TIMEOUT", 10)
+    out = tmp_path / "attack.json"
+
+    code = attack.main(["--root", str(project), "--lane", "flakiness", "--format", "json",
+                        "--out", str(out)])  # fmt: skip
+
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert (code, report["decision"]) == (1, "REVIEW")
+    [record] = report["lanes"]
+    assert record["status"] == "review"
+    [finding] = record["findings"]
+    assert (finding["rule_id"], finding["severity"]) == ("flakiness.does_not_finish", "major")
+    assert finding["message"].startswith(
+        "The tests did not finish in 1 of 2 runs: run 2 (reversed); as collected they finished in "
+    )
+    assert finding["evidence"] == "run 2 (reversed): stopped at the 10-s limit"
+    # The command that replays that order, and the whole check once it is fixed.
+    assert finding["location"] == {
+        "command": "python -m sdetkit flake-hunter --repo-root . --runs 2 --timeout 10"
+    }
+    assert finding["verify"] == "python -m sdetkit flake-hunter --repo-root . --runs 2 --timeout 10"
+    assert "timeout" not in finding["fix"]
+
+
+def test_a_suite_that_does_not_finish_as_collected_is_not_tested_with_a_command_to_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "tests" / "test_slow.py").write_text(
+        "import time\n\n\ndef test_slow() -> None:\n    time.sleep(60)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(flakiness, "RUN_TIMEOUT", 2)
+
+    record = _record(project)
+
+    assert record["status"] == "not_run"
+    # The limit, not the measured seconds: the reason reads the same on every run.
+    assert record["not_run_reason"] == (
+        "The tests did not finish as collected within 2 s: run 1 was stopped at that limit, so "
+        "no other order could be compared with them."
+    )
+    assert record["setup_command"] == (
+        "python -m sdetkit flake-hunter --repo-root . --runs 5 --timeout 2"
+    )
+    report = json.loads(
+        (Path(record["evidence_dir"]) / "flake-hunter.json").read_text(encoding="utf-8")
+    )
+    # Nothing to compare another order with, so no other order ran.
+    assert [run["run"] for run in report["runs"]] == [1]
+
+
+def _hunt_report(
+    monkeypatch: pytest.MonkeyPatch, verdict: str, runs: Sequence[Mapping[str, Any]], planned: int
+) -> None:
+    """flake-hunter's run is replaced by one that writes this report."""
+
+    def run_tool(command: Sequence[str], **kwargs: Any) -> dict[str, Any]:
+        out = Path(command[list(command).index("--out") + 1])
+        report = {"verdict": verdict, "runs": list(runs), "runs_planned": planned,
+                  "runs_completed": sum(not run.get("timed_out") for run in runs),
+                  "reasons": [verdict]}  # fmt: skip
+        out.write_text(json.dumps(report), encoding="utf-8")
+        return {"command": list(command), "cwd": str(kwargs["cwd"]), "rc": 0, "duration": 1.0,
+                "stdout": "", "stderr": "", "interpreter": kwargs.get("interpreter")}  # fmt: skip
+
+    monkeypatch.setattr(lane, "run_tool", run_tool)
+
+
+def _run(number: int, order: str | None, **extra: Any) -> dict[str, Any]:
+    return {"run": number, "order": order, "duration": 1.5, "passed": True, **extra}
+
+
+def test_a_report_that_calls_a_hang_deterministic_still_reads_review(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The lane reads the runs, not just the verdict word: this is the report that read SHIP.
+    runs = [_run(1, None), _run(2, "reversed", passed=False, timed_out=True, duration=600.0),
+            _run(3, "shuffled:1"), _run(4, "shuffled:2"), _run(5, "shuffled:3")]  # fmt: skip
+    _hunt_report(monkeypatch, "deterministic", runs, 5)
+
+    record = _record(project)
+
+    assert record["status"] == "review"
+    assert [f["rule_id"] for f in record["findings"]] == ["flakiness.does_not_finish"]
+
+
+def test_a_hunt_that_ran_fewer_runs_than_planned_is_not_tested(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hunt_report(monkeypatch, "deterministic", [_run(1, None), _run(2, "reversed")], 5)
+
+    record = _record(project)
+
+    assert record["status"] == "not_run"
+    assert "2 of its 5 runs" in record["not_run_reason"]
+    assert record["setup_command"].startswith("python -m sdetkit flake-hunter --repo-root . ")
+
+
+def test_a_hunt_whose_every_planned_run_passed_passes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = [_run(1, None), _run(2, "reversed"), *(_run(n, f"shuffled:{n}") for n in (3, 4, 5))]
+    _hunt_report(monkeypatch, "deterministic", runs, 5)
+
+    record = _record(project)
+
+    assert (record["status"], record["findings"]) == ("passed", [])
 
 
 def test_a_suite_flake_hunter_cannot_run_is_not_tested(
