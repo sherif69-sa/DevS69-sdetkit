@@ -140,6 +140,7 @@ jobs:
             src/sdetkit/front_door/
             src/sdetkit/gates/__init__.py
             src/sdetkit/gates/project_env.py
+            src/sdetkit/gates/repo_commands.py
             src/sdetkit/gates/security_gate.py
             src/sdetkit/git_inventory_collector.py
             src/sdetkit/go_tests.py

@@ -2,8 +2,8 @@
 
 Test ids are `<package dir>::<TestName>` (subtests `<package dir>::<TestName>/<subtest>`), the
 package directory relative to the module root and `.` for the root package, so the change's run,
-the base's run and what the test files say compare by one name. A package whose tests do not
-build is reported as `::<package dir>`.
+the base's run and what the test files say compare by one name. A package that fails with no
+failing test (its tests do not build, or it fails outside them) is reported as `::<package dir>`.
 
 Test files are read with a small scanner, as for JavaScript: strings, runes and comments are
 blanked, then each `func TestXxx(t *testing.T)` body is followed by its braces.
@@ -272,7 +272,8 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
     """{test id: passed | failed | skipped} from `go test -json` output."""
 
     outcomes: dict[str, str] = {}
-    tested: set[str] = set()
+    # The packages with a failing test: that test says why the package failed.
+    with_failing_test: set[str] = set()
     failed_packages: list[str] = []
     for line in text.splitlines():
         try:
@@ -285,15 +286,18 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
         directory = _dir_of(str(event["Package"]), module)
         test = event.get("Test")
         if test and action in {"pass", "fail", "skip"}:
-            tested.add(directory)
+            if action == "fail":
+                with_failing_test.add(directory)
             outcomes[f"{directory}::{test}"] = {"pass": "passed", "fail": "failed"}.get(
                 str(action), "skipped"
             )
         elif not test and action == "fail":
             failed_packages.append(directory)
-    # A package that failed without running a test did not build (or crashed before a test).
+    # A package that failed with no failing test did not build, or failed outside its tests:
+    # before one ran (a crash), or after they passed (TestMain's exit code, a leak check, go
+    # test's own -timeout, whose stopped test gets no event). It is a failure all the same.
     for directory in failed_packages:
-        if directory not in tested:
+        if directory not in with_failing_test:
             outcomes[f"::{directory}"] = "failed"
     return outcomes
 
