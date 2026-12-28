@@ -23,8 +23,8 @@ jobs:
       - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
 ```
 
-!!! note "Before 2.0.0 is tagged"
-    The action ships with 2.0.0. Until the `v2.0.0` tag exists, use `@main`, or pin a commit SHA from `main`.
+!!! note "Which version runs"
+    `@v2.0.0` runs the 2.0.0 release, the latest. `@main` runs the unreleased code on `main`; to use it, pin a commit SHA from `main` so the job does not change under you. The `sdetkit-version` input installs a release from PyPI instead of the action's own source.
 
 For repository hygiene findings in GitHub code scanning (governance files, configuration), see the [repo audit action](github-action.md#which-action-do-i-use).
 
@@ -50,7 +50,7 @@ A check failed.
 Checks ran with `/opt/hostedtoolcache/Python/3.12.7/x64/bin/python` (--python). Nothing was applied, merged or dismissed.
 ```
 
-The action reads, runs and reports. It never changes, merges or approves anything.
+The action reads, runs and reports. It never merges or approves anything, and it changes no file unless you pass `--fix` or `--fix-only` in `args`, which apply `ruff check --fix` and `ruff format` in the job's checkout.
 
 ## Which environment runs the checks
 
