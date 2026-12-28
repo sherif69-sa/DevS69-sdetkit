@@ -35,8 +35,8 @@ release." on stderr, then runs flake-hunter with the same arguments.
 | `--runs N` | `5` | How many runs. Fewer than 2 becomes 2, more than 100 becomes 100. |
 | `--no-shuffle` | off | Every run as collected, with the same hash seed: `--seed`, or 0. |
 | `--seed N` | none | Seeds the generator that draws each run's seed, so the same `--seed` gives the same orders and hash seeds. Without it the generator is seeded with 42, so runs without `--seed` repeat the same orders too. |
-| `--timeout SECONDS` | `60` | The longest one run may take. A run that does not finish is not counted. |
-| `--max-seconds SECONDS` | none | Start no new run after this many seconds. The verdict reads the runs that finished. |
+| `--timeout SECONDS` | `60` | The limit for each run. A timeout on run 1 stops the hunt. A later timeout can make the verdict `flaky`. |
+| `--max-seconds SECONDS` | none | Start no new run after this many seconds. If the budget cuts short a series of passes, the verdict is `not_run`. |
 | `--fail-fast` | off | Stop at the first run that disagrees with an earlier one (a pass and a failure). |
 | `--format {md,json,text}` | `md` | What to print: a Markdown summary, the JSON record, or one line. |
 | `--out PATH` | none | Also write the JSON record to this file, whatever `--format` says. The folder must exist: a missing folder stops flake-hunter with an error, after the runs. |
@@ -68,26 +68,24 @@ Pipenv environment when the project has their lockfile, else an activated virtua
 
 ## Verdicts and exit codes
 
-A run passes when pytest exits 0. A run that times out is neither a pass nor a failure: it is
-not counted.
+A run passes when pytest exits 0. The report counts timeouts separately in `timed_out_runs`.
+Run 1 sets the baseline. If it times out, the hunt stops before trying another order.
 
 | Verdict | When | `ok` | Exit code |
 | --- | --- | --- | --- |
-| `deterministic` | every counted run passed | `true` | 0 |
-| `flaky` | some counted runs failed and the others passed | `false` | 1 |
-| `broken` | every counted run failed | `false` | 1 |
-| `not_run` | no run finished: each timed out, or `--max-seconds` left no time for one | `true` | 0 |
+| `deterministic` | every planned run finished and passed | `true` | 0 |
+| `flaky` | at least one run passed and another failed or timed out | `false` | 1 |
+| `broken` | at least one run finished and every finished run failed | `false` | 1 |
+| `not_run` | run 1 timed out, or the `--max-seconds` budget ran out before run 1 or after only passes | `true` | 0 |
 
-An option argparse rejects exits 2. Two cases to know:
+An option argparse rejects exits 2. In scripts, check `verdict` even when the command exits 0.
+For example, if only one of five runs starts before the time budget expires and that run passes,
+the verdict is `not_run`.
 
-- `not_run` exits 0, so a script that reads only the exit code reads a hunt that proved nothing as
-  a pass. Read `verdict`.
-- A hunt cut short by `--max-seconds` reads the runs that finished, even one: one passing run
-  reads `deterministic`.
-
-With a `flaky` verdict, `flaky_tests` lists the test ids pytest printed as `FAILED` or `ERROR` in
-the failed runs (the target, or `test suite`, when it printed none); with any other verdict it is
-empty. Each failed run also gets a `cause`, a guess from words in pytest's output: `TIMING_RACE`
+When some runs pass and others fail, `flaky_tests` lists the test ids pytest printed as
+`FAILED` or `ERROR` in the failed runs (the target, or `test suite`, when it printed none).
+The list stays empty when only timeouts made the verdict `flaky`, and for every other verdict.
+Each failed run also gets a `cause`, a guess from words in pytest's output: `TIMING_RACE`
 (a timeout, a deadline, a wait), `STATE_POLLUTION` (something that already exists, a duplicate,
 an address in use, a fixture), or `UNKNOWN`. The words can come from any line of the output, a
 warning included.
@@ -121,8 +119,8 @@ failed runs its `cause` and the first 200 characters of its `error_snippet`.
 `duration_stats` (`min`, `max`, `mean`, `stddev`), `flaky_tests`, `failures` (the failed runs),
 `runs` (each with `run`, `passed`, `duration`, `seed`, `order` and `failed_tests`, and `cause` and
 `error_snippet` when it failed or `timed_out` when it did not finish), `reasons`,
-`replay_capsule` and `replay_cmd`. A `not_run` record has `reason` in place of `target` and
-the replay fields. `error_snippet` is the end of the run's output: the last 500 characters of
+`replay_capsule` and `replay_cmd`. A `not_run` record includes `reason`. If no run finished,
+the record omits `target` and the replay fields. `error_snippet` is the last 500 characters of
 its stderr, or of its stdout when stderr is empty. When pytest writes warnings to stderr, the
 snippet can hold only those warnings.
 

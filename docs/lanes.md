@@ -135,9 +135,9 @@ Do the tests pass every time, in any order?
 A pytest suite runs under `sdetkit flake-hunter`: the lane runs
 `flake-hunter --runs 5 --timeout 600 --max-seconds 1800`, five runs, the first as collected, the
 second reversed and the rest shuffled, each with another hash seed (see
-[flake-hunter](flake-hunter.md)). Other suites run with the test runner's own shuffle: seven
-runs, the first as collected and then the seeds 2026, 31, 4242, 777, 90001 and 13, each run
-limited to 600 seconds.
+[flake-hunter](flake-hunter.md)). Go, Maven and JavaScript suites use their own runners.
+The lane plans seven runs, the first as collected and then the seeds 2026, 31, 4242, 777,
+90001 and 13. Each has a 600-second limit and records one tool run, even when it passes.
 
 | Suite | How a run is reordered | Needs |
 | --- | --- | --- |
@@ -153,32 +153,25 @@ limited to 600 seconds.
 - **Applies:** to a project with a test suite the repository model finds. A project with a
   pytest suite runs flake-hunter, whatever other suites it has. Otherwise the first of these
   that can run: a JavaScript suite (from `package.json`), then Go, then Maven.
-- **Status:** `review` when a test failed in some runs and passed in others, `failed` when the
-  tests failed in every run (the first, as collected, included), `passed` when every run
-  passed, `not_run` when no run finished.
-- **Severities:** a flaky test is major, at its `def` line for pytest, or at the command that
-  runs the same order again for the other runners (`go test -count=1 -shuffle=31 -run '^TestName$' ./...`).
-  Tests that fail in every run are one blocker. A run that does not finish within 600 seconds
-  is not counted; for pytest, such runs are one minor finding.
-- **Rule ids:** `flakiness.flaky_test`, `flakiness.always_fails`, `flakiness.time_limit`.
-- **Not run:** a suite where no run finished ("flake-hunter did not finish a run: ..." for
-  pytest, "No run finished with test results ..." for the others), or a suite that cannot be
-  reordered here, with the reason: `go` or `mvn` not installed, a
-  Gradle build ("Gradle has no built-in test shuffle"), a Rust suite ("cargo test shuffles only
-  on a nightly toolchain"), Vitest or Jest not installed, no Node or a Node older than 26.1, a
-  `package.json` whose test runner is none of these, or any other kind of suite ("... suites are
-  not reordered yet"). The setup command it prints is `python -m pip install sdetkit`; the reason
-  names what is missing.
+- **Status:** `passed` requires every planned run to finish and pass. A flaky test or a
+  later run that hangs gives `review` unless a blocker makes the lane `failed`.
+- **Severities:** a flaky test is major. The finding points to its `def` line for pytest
+  or gives the command to repeat the whole order, such as `go test -count=1 -shuffle=31 ./...`.
+  A pytest suite that failed in every finished run, or a test that failed in every
+  finished run under another runner, gives one blocker.
+- **Unfinished runs:** if run 1 finishes but a later order times out, the lane reports
+  one major finding for the unfinished runs and a command to replay the first of them.
+  With Go, Maven or JavaScript, this can also happen when a later run exits nonzero
+  without a failing test or leaves out tests that ran in the first order.
+- **Rule ids:** `flakiness.flaky_test`, `flakiness.always_fails`, `flakiness.does_not_finish`.
+- **Not run:** the lane reports `not_run` if run 1 times out or the time budget ends
+  after only passes, before all planned orders have run. For Go, Maven and JavaScript it
+  also reports `not_run` if the first run produces no usable results, or if every other
+  order skips all tests or returns no results without timing out.
+  If the lane cannot reorder a suite, read the reason for the missing tool or unsupported
+  runner. Examples include a missing `go` or `mvn`, a Gradle build, a Rust suite, missing
+  Vitest or Jest, an older Node for `node --test`, or an unfamiliar runner in `package.json`.
 - **Alone:** `sdetkit attack --lane flakiness`.
-
-Two limits on `main`:
-
-- A Go, Maven or JavaScript suite whose shuffled runs all pass records no tool run, and a
-  passed lane must record one, so it reads `not_run` with "the lane's record broke the
-  contract: a passed lane ran no tool". A flaky or failing suite reads as above.
-- A run that times out is not counted, so a pytest suite that hangs in one order and passes in
-  the others reads `passed`, with the minor `flakiness.time_limit` finding. The other runners
-  record no finding for a run that timed out.
 
 When a pytest run fails, flake-hunter writes a replay file into the project, at
 `.sdetkit/capsules/cap_<id>.json`.

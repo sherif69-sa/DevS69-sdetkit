@@ -13,9 +13,10 @@ next release (see the last table).
 
 An exit code says less than the verdict. Four commands can exit 0 when nothing was proven:
 `gate fast` when it found nothing to check, `gate release` when its `gate fast` step found
-nothing to check, `doctor` when no tool checked the project, and `flake-hunter` when no run
-finished. In a script, read the JSON report's `decision` (or flake-hunter's `verdict`) as well;
-see [Verdict, lane and finding records](verdict-contract.md).
+nothing to check, `doctor` when no tool checked the project, and `flake-hunter` when the first run
+timed out or the time budget cut short a series of passes. In a script, read the JSON report's
+`decision` or [flake-hunter's `verdict`](flake-hunter.md#verdicts-and-exit-codes) as well.
+See [Verdict, lane and finding records](verdict-contract.md).
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |
@@ -33,7 +34,7 @@ see [Verdict, lane and finding records](verdict-contract.md).
 | `verify change` | `VERIFIED` | `REVIEW` | `FAILED` or `NOT_RUN`; an error, such as "verify change error: there is no uncommitted change to verify" |
 | `mcp` | its input closed | | |
 | `investigate failure`, `investigate repo`, `investigate surface`, `investigate evidence` | the report was written, whatever it found | an `--out` it could not write, under the installed `sdetkit` script (it stops with a Python error) | a file it could not read, such as a `--log` that does not exist; an `--out` it could not write, under `python -m sdetkit` |
-| `flake-hunter` | `deterministic`, or `not_run` (no run finished) | `flaky` or `broken`; an `--out` whose folder does not exist (it stops with a Python error, after the runs) | |
+| `flake-hunter` | `deterministic` or `not_run` (no run finished, or the time budget ended after only passes) | `flaky` or `broken`, or a missing folder for `--out` (a Python error after the runs) | |
 | `experimental` | `--help` | | no command name; the name of a stable or deprecated command; a name that is not a command |
 
 `experimental <command>` otherwise exits with the command's own code, after the experimental

@@ -204,9 +204,13 @@ step's output. The next steps write the report to the run summary (with `render_
 last step runs `test "${ATTACK_RC}" -le 1` on that exit code: 1 (`REVIEW`) passes, with its
 findings in the summary, and 2 (`NO_SHIP` or `NOT_RUN`) fails the check.
 
-The required job leaves out `test_strength` and `flakiness`, the two slow lanes. A second job,
-`sdetkit attack: slow lanes`, runs only those two, on pull requests, and is not a required check.
-Its `run:` block:
+The required job leaves out `test_strength` and `flakiness`. The optional
+`sdetkit attack: slow lanes` job runs those two lanes on a pull request when it changes a
+path in `SLOW_LANE_PATHS` or carries the `slow-lanes` label. If the workflow cannot read
+the change, it runs the job as a precaution. On `main` the job runs nightly and skips
+ordinary pushes. You can also start the workflow manually.
+
+The slow job runs this command.
 
 ```bash
 mkdir -p build/attack
