@@ -34,7 +34,7 @@ This page is the quickest way to understand **where things are**, **where new fi
 
 ## Root directory guide
 
-The root holds 39 entries, each one there because a tool, GitHub or a published link reads it there. `scripts/check_repo_layout.py` keeps the list (`ROOT_ALLOWLIST`, one reason per entry) and fails when git tracks a root entry that is not on it, or when a listed entry is gone. `ci.sh`, `quality.sh` and `security.sh` run the script first, and `sdetkit doctor --repo` runs it (this repository's `gate fast` runs `doctor --repo`). To add a root entry, add it to `ROOT_ALLOWLIST` with its reason, and to the tables below, in the same change; anything else goes in a folder.
+The root holds 40 entries, each one there because a tool, GitHub or a published link reads it there. `scripts/check_repo_layout.py` keeps the list (`ROOT_ALLOWLIST`, one reason per entry) and fails when git tracks a root entry that is not on it, or when a listed entry is gone. `ci.sh`, `quality.sh` and `security.sh` run the script first, and `sdetkit doctor --repo` runs it (this repository's `gate fast` runs `doctor --repo`). To add a root entry, add it to `ROOT_ALLOWLIST` with its reason, and to the tables below, in the same change; anything else goes in a folder.
 
 ### Folders
 
@@ -63,6 +63,7 @@ The root holds 39 entries, each one there because a tool, GitHub or a published 
 | `LICENSE` | The license; `pyproject.toml` ships it as `license-files`. |
 | `AGENTS.md` | Coding agents read their rules from the root. |
 | `PRODUCT_PLAN.md` | The plan and work queue that `AGENTS.md` sends every session to. |
+| `ROADMAP.md` | Keeps existing roadmap links working and points readers to the queue in `PRODUCT_PLAN.md`. |
 | `RELEASE.md` | A pointer to the [release process](project/release-process.md); readiness reads its release checklist at the root. |
 | `QUALITY_PLAYBOOK.md` | A pointer to the [quality playbook](project/quality-playbook.md); readiness reads its quality gate policy at the root. |
 | `WORKFLOW.md` | A pointer to the operator workflow, kept for old links. |

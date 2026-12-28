@@ -36,6 +36,7 @@ ROOT_ALLOWLIST: dict[str, str] = {
     "QUALITY_PLAYBOOK.md": "sdetkit readiness reads its quality gate policy at the root.",
     "README.md": "The GitHub and PyPI front page.",
     "RELEASE.md": "sdetkit readiness reads its release checklist at the root.",
+    "ROADMAP.md": "Existing roadmap links point here for the work queue in PRODUCT_PLAN.md.",
     "SECURITY.md": "GitHub's security policy; readiness and doctor look for it at the root.",
     "SUPPORT.md": "GitHub community file linked from new issues; readiness checks it.",
     "WORKFLOW.md": "A pointer to the operator workflow, kept for old links.",
