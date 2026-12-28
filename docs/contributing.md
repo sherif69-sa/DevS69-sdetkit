@@ -49,7 +49,9 @@ python -m sdetkit gate release
 python -m sdetkit doctor
 ```
 
-Every pull request also runs `sdetkit attack` on the repository, as the required check of the same name; its two slow lanes, `test_strength` and `flakiness`, run in a separate job that does not block. `sdetkit attack` is new in 2.1.0; the editable install of your checkout has it, so `python -m sdetkit attack` runs it, every lane included, on your branch.
+Every pull request runs the required `sdetkit attack` check. It leaves `test_strength` and `flakiness` to a separate, optional job. That job runs if the pull request changes a path in `SLOW_LANE_PATHS` in [the workflow](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/.github/workflows/front-door.yml) or if the workflow cannot read the change. Add the `slow-lanes` label to run the job on any pull request. It also runs nightly on `main` and when you start the workflow manually.
+
+The editable install of your checkout includes `sdetkit attack`, new in 2.1.0. Run `python -m sdetkit attack` on your branch to include every applicable lane.
 
 ## Feature registry (command-surface changes)
 
