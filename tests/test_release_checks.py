@@ -161,7 +161,7 @@ def _reports(root: Path) -> dict:
     )
     change = {
         "schema_version": "sdetkit.change_verification.v1",
-        "change": {"head_source": "commit", "head_sha": REV},
+        "change": {"head_source": "commit", "base_sha": "b" * 40, "head_sha": REV},
         "status": "VERIFIED",
         "tests": {"base_mode": "full"},
         "verdict": build_verdict(source="verify change", decision="SHIP"),
@@ -480,3 +480,25 @@ def test_baseline_failure_exit_matches_runner(
     baseline.update(exit_code=code, runner=runner, outcomes={"cart::test": "failed"})
     change["tests"]["head"]["runner"] = runner
     assert _change(change, REV) == status
+
+
+@pytest.mark.parametrize("base", [None, REV, "abc", "z" * 40])
+def test_review_needs_a_distinct_baseline_commit(tmp_path: Path, base: str | None) -> None:
+    reports = _reports(tmp_path)
+    change = reports["regression"]["change"]
+    if base is None:
+        del change["base_sha"]
+    else:
+        change["base_sha"] = base
+    code, report = _summary(tmp_path, reports)
+    assert (code, report["components"]["regression"]) == (2, "INCOMPLETE")
+    assert "baseline commit" in str(report["reasons"])
+
+
+def test_baseline_execution_error_cannot_prove_recovery(tmp_path: Path) -> None:
+    reports = _reports(tmp_path)
+    baseline = reports["regression"]["tests"]["base"]
+    baseline.update(exit_code=1, outcomes={"cart::test": "failed"})
+    reports["reports"]["base"]["counts"].update(passed=0, error=1)
+    code, report = _summary(tmp_path, reports)
+    assert (code, report["components"]["reports"]) == (2, "INCOMPLETE")

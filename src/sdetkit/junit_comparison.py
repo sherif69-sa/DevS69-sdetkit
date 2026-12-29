@@ -60,6 +60,10 @@ def _compare(before: dict[str, str], after: dict[str, str]) -> dict[str, Any]:
     change["skipped"] = sorted(k for k, v in after.items() if v == "skipped")
     change["added_skips"] = [k for k in change["added"] if after[k] == "skipped"]
     change["errors"] = sorted(k for k, v in after.items() if v == "error")
+    baseline_errors = {k for k, v in before.items() if v == "error"}
+    if baseline_errors:
+        change["baseline_errors"] = sorted(baseline_errors)
+        change["fixed"] = sorted(set(change["fixed"]) - baseline_errors)
     change["error_to_failure"] = sorted(
         k for k, v in after.items() if v == "failed" and before.get(k) == "error"
     )
@@ -73,6 +77,8 @@ def _status(before: dict[str, str], after: dict[str, str], change: dict[str, Any
         return NOT_RUN
     if any(change[k] for k in ("missing", "still_failing", "skipped")):
         return REVIEW
+    if change.get("baseline_errors"):
+        return NOT_RUN if set(before.values()) <= {"error", "skipped"} else REVIEW
     return VERIFIED
 
 
@@ -108,7 +114,9 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
         comparison = _compare(before, after)
         status = _status(before, after, comparison)
         if status == NOT_RUN:
-            reasons.append(f"run {index}: all cases skipped in the baseline or candidate")
+            reasons.append(f"run {index}: no completed tests in the baseline or candidate")
+        if comparison.get("baseline_errors"):
+            reasons.append(f"run {index}: resolve baseline execution errors before claiming fixes")
         runs.append({**run, "run": index, "status": status, "comparison": comparison})
     ids = set().union(*(obs.keys() for obs in observations))
     inconsistent = sorted(k for k in ids if len({obs.get(k) for obs in observations}) > 1)

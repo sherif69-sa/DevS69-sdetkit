@@ -117,6 +117,13 @@ def _change(data: dict[str, Any], revision: str) -> str:
     # if no XML was produced and the separate alignment check is incomplete.
     if state == "BLOCKED":
         return state
+    base = info.get("base_sha")
+    _require(
+        isinstance(base, str)
+        and bool(re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", base))
+        and base != revision,
+        "provide a distinct full baseline commit",
+    )
     tests = data["tests"]
     _require(tests["base_mode"] == "full", "rerun with --base-run full")
     for side in ("base", "head"):
@@ -178,7 +185,9 @@ def _check_counts(run: dict[str, Any]) -> str:
         )
     total = sum(counts.values())
     _require(total == sum(x["tests"] for x in files), "case counts differ")
-    return "INCOMPLETE" if total == counts["skipped"] else _READY
+    if total == counts["skipped"] + counts["error"]:
+        return "INCOMPLETE"
+    return "REVIEW" if counts["error"] else _READY
 
 
 def _comparison(data: dict[str, Any]) -> str:

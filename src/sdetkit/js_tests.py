@@ -435,7 +435,7 @@ def _node_records(path: Path, workspace: Path) -> list[Record]:
     return records
 
 
-def _vitest_records(path: Path) -> list[Record]:
+def _vitest_records(path: Path, errors: set[str] | None = None) -> list[Record]:
     report = read_report(path)
     records: list[Record] = []
     for case in report.cases:
@@ -446,7 +446,11 @@ def _vitest_records(path: Path) -> list[Record]:
         tags = {child.tag for child in case}
         outcome = "failed" if failure is not None else "skipped" if "skipped" in tags else "passed"
         why = "" if failure is None else (failure.text or failure.get("message") or "").strip()
-        records.append((f"::{file}" if name == file else f"{file}::{name}", outcome, why))
+        key = f"::{file}" if name == file else f"{file}::{name}"
+        owner = file or case.get("file", "")
+        if errors is not None and f"{owner}::{name}" in report.errors:
+            errors.add(key)
+        records.append((key, outcome, why))
     return records
 
 
@@ -504,7 +508,12 @@ def read_jest_json(path: Path, workspace: Path) -> dict[str, str]:
     return _outcomes(_jest_records(path, workspace))
 
 
-def write_junit(outcomes: Mapping[str, str], path: Path) -> None:
+def write_junit(
+    outcomes: Mapping[str, str],
+    path: Path,
+    *,
+    errors: set[str] | None = None,
+) -> None:
     """The outcomes as a JUnit file, so every runner leaves the same kind of evidence."""
 
     suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
@@ -512,7 +521,7 @@ def write_junit(outcomes: Mapping[str, str], path: Path) -> None:
         file, _, name = test_id.partition("::")
         case = ET.SubElement(suite, "testcase", classname=file, name=name)
         if outcome == "failed":
-            ET.SubElement(case, "failure")
+            ET.SubElement(case, "error" if errors and test_id in errors else "failure")
         elif outcome == "skipped":
             ET.SubElement(case, "skipped")
     ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
@@ -696,9 +705,10 @@ def run_js_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
+    errors: set[str] = set()
     if runner == "vitest":
         try:
-            records = _vitest_records(report)
+            records = _vitest_records(report, errors)
         except ReportError as exc:
             records = []
             result["junit_error"] = str(exc)
@@ -707,7 +717,8 @@ def run_js_tests(
     else:
         records = _node_records(report, workspace)
     outcomes = _outcomes(records)
-    write_junit(outcomes, junit_path)
+    write_junit(outcomes, junit_path, errors=errors)
+    result["execution_errors"] = sorted(errors)
     result["outcomes"] = outcomes
     result["failures"] = _failures(records)
     result["counts"] = {

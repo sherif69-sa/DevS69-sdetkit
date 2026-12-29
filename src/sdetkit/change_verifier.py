@@ -1241,6 +1241,7 @@ def run_tests(
         "counts": counts,
         "outcomes": outcomes,
         "failures": report.failures if report else {},
+        "execution_errors": sorted(report.errors) if report else [],
         **({"junit_error": evidence_error} if report is None and exit_code != 5 else {}),
         "output_tail": output.strip()[-OUTPUT_TAIL_CHARS:],
     }
@@ -1806,6 +1807,8 @@ def proving_tests(proof_run: Mapping[str, Any], head_run: Mapping[str, Any]) -> 
     broken_modules = {test.split("::", 1)[1] for test, o in before.items() if test.startswith("::")}
 
     def failed_before(test: str) -> bool:
+        if test in proof_run.get("execution_errors", ()):
+            return False
         module = test.split("::", 1)[0]
         if before.get(test) == "failed":
             return True
@@ -2012,6 +2015,8 @@ def decide(
             return NOT_RUN, [f"baseline collection exited with code {collection_code}"]
         if not base_run["outcomes"]:
             return NOT_RUN, [f"{runner} reported no baseline test results"]
+        if base_run.get("execution_errors") and not comparison["still_failing"]:
+            return NOT_RUN, ["resolve baseline execution errors before claiming a recovery"]
         code = base_run.get("exit_code")
         if base_run.get("rerun") == 0:
             expected = collection_code

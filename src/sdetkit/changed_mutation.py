@@ -505,6 +505,12 @@ def outcome(run: Mapping[str, Any], ignore: Collection[str] = ()) -> tuple[str, 
     failed = sorted(
         test for test, result in outcomes.items() if result == "failed" and test not in ignore
     )
+    if run.get("junit_error") or run.get("execution_errors"):
+        return "not_built", ""
+    if failed and "exit_code" in run:
+        expected = 101 if run.get("runner") == "cargo" else 1
+        if type(run["exit_code"]) is not int or run["exit_code"] != expected:
+            return "not_built", ""
     tests = [test for test in failed if not test.startswith("::")]
     if tests:
         return "killed", tests[0]

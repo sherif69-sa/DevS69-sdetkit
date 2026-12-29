@@ -282,6 +282,7 @@ def test_compare_saved_runs_including_a_retry_and_two_shards(tmp_path: Path) -> 
         (PASS, SKIP, 2, "NOT_RUN", "now_skipped"),
         (PASS, PASS + '<testcase name="extra"><skipped/></testcase>', 1, "REVIEW", "added_skips"),
         (FAIL.replace("failure", "error"), FAIL, 1, "REVIEW", "error_to_failure"),
+        (FAIL.replace("failure", "error"), PASS, 2, "NOT_RUN", "baseline_errors"),
         (PASS, FAIL.replace("failure", "error"), 2, "FAILED", "errors"),
         (PASS, PASS + '<testcase name="extra"><failure/></testcase>', 2, "FAILED", "new_failures"),
     ],
@@ -429,3 +430,50 @@ def test_repeated_baseline_option_cannot_drop_a_shard(tmp_path: Path) -> None:
     assert run.returncode == 2
     assert json.loads(run.stdout)["status"] == "NOT_RUN"
     assert "missing.xml" in run.stdout
+
+
+@pytest.mark.parametrize("runner", ["pytest", "vitest"])
+def test_runner_error_does_not_prove_a_fix_or_kill_a_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: str
+) -> None:
+    from sdetkit import js_tests
+    from sdetkit.junit import read_report
+
+    archived = tmp_path / "run.xml"
+    raw = archived if runner == "pytest" else tmp_path / "run.runner.xml"
+
+    def interrupted(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        raw.write_text(_suite(FAIL.replace("failure", "error")))
+        return subprocess.CompletedProcess([], 1, "", "")
+
+    monkeypatch.setattr(subprocess, "run", interrupted)
+    if runner == "vitest":
+        monkeypatch.setattr(js_tests, "runner_argv", lambda *args: ["vitest"])
+        run = js_tests.run_js_tests(
+            runner,
+            workspace=tmp_path,
+            junit_path=archived,
+            test_args=[],
+            timeout_seconds=20,
+            environment={},
+            output_tail_chars=500,
+        )
+    else:
+        run = verifier.run_tests(
+            workspace=tmp_path,
+            python=sys.executable,
+            junit_path=archived,
+            test_args=[],
+            timeout_seconds=20,
+        )
+    assert read_report(archived).errors == {"cart::price"}
+    assert changed_mutation.outcome(run) == ("not_built", "")
+    assert not verifier.proving_tests(run, _run())["proving"]
+    assert _decision(_run(runner=runner), run)[0] == "NOT_RUN"
+
+
+def test_mutation_requires_a_consistent_completion_exit() -> None:
+    failed = _run(outcomes={"cart::price": "failed"}, exit_code=1)
+    assert changed_mutation.outcome(failed) == ("killed", "cart::price")
+    for code in (0, 5, 130):
+        assert changed_mutation.outcome({**failed, "exit_code": code}) == ("not_built", "")
