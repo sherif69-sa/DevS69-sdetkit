@@ -137,24 +137,52 @@ Do the tests pass every time, in any order?
 A pytest suite runs under `sdetkit flake-hunter`: the lane runs
 `flake-hunter --runs 5 --timeout 600 --max-seconds 1800`, five runs, the first as collected, the
 second reversed and the rest shuffled, each with another hash seed (see
-[flake-hunter](flake-hunter.md)). Go, Maven and JavaScript suites use their own runners.
+[flake-hunter](flake-hunter.md)). Go, Rust, Maven and JavaScript suites use their own runners.
 The lane plans seven runs, the first as collected and then the seeds 2026, 31, 4242, 777,
 90001 and 13. Each has a 600-second limit and records one tool run, even when it passes.
 
 | Suite | How a run is reordered | Needs |
 | --- | --- | --- |
 | Go | `go test -count=1 -shuffle=<seed> ./...` | `go` on the PATH |
+| Rust | `cargo test --no-fail-fast --offline --locked -- -Z unstable-options --test-threads=1 --shuffle-seed <seed>` | A nightly Rust test harness, a lockfile and cached dependencies |
 | Maven | `-Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed=<seed>` | `mvn` on the PATH |
 | Vitest | `--sequence.shuffle --sequence.seed=<seed>` | `node_modules/.bin/vitest` (run `npm ci` first) |
 | Jest | `--randomize --seed=<seed>` | `node_modules/.bin/jest`, Jest 29.2 or later |
 | `node --test` | `--test-random-seed=<seed>` | Node 26.1 or later |
 
-- **Engine:** `sdetkit flake-hunter` for pytest; for the others, `go test -shuffle`,
+### Running a Rust suite
+
+For a project with a single `cargo test` suite, run the ordinary tests first so
+Cargo has the dependencies and lockfile. The order check uses an active nightly,
+or an already installed dated nightly selected just for this check. For example,
+the field corpus uses the following setup with stable Rust as the default.
+
+```bash
+rustup toolchain install nightly-2026-12-15 --profile minimal --no-self-update
+cargo test
+SDETKIT_RUST_SHUFFLE_TOOLCHAIN=nightly-2026-12-15 python -m sdetkit attack --lane flakiness
+```
+
+The lane keeps the project's supported CI flags and puts its build output in the
+evidence directory. Cargo runs offline with the lockfile fixed. The project's own
+tests can still use the network or write files. Each test binary runs serially,
+first in its usual order and then with each seed. Replay the full command in the
+finding so earlier tests can recreate any state the failing test needs.
+
+A passing result requires a complete set of target reports, confirmation of the
+seed, and a different observed order for each target with at least two tests
+that ran. Without a usable nightly or a demonstrated change in order, a clean
+run reads `NOT_RUN`. A test missing in only one order needs review.
+
+### Interpreting flakiness results
+
+- **Engine:** `sdetkit flake-hunter` for pytest; for the others, Rust libtest, `go test -shuffle`,
   `Maven Surefire runOrder=random`, `vitest --sequence.shuffle`, `jest --randomize` or
   `node --test-random-seed`.
 - **Applies:** to a project with a test suite the repository model finds. A project with a
-  pytest suite runs flake-hunter, whatever other suites it has. Otherwise the first of these
-  that can run: a JavaScript suite (from `package.json`), then Go, then Maven.
+  pytest suite runs flake-hunter, whatever other suites it has. Otherwise it tries a JavaScript suite
+  (from `package.json`), then Go, then Maven, using the first available runner. A standalone
+  Rust suite uses the [Rust order check](#running-a-rust-suite).
 - **Status:** `passed` requires every planned run to finish and pass. A flaky test or a
   later run that hangs gives `review` unless a blocker makes the lane `failed`.
 - **Severities:** a flaky test is major. The finding points to its `def` line for pytest
@@ -163,15 +191,15 @@ The lane plans seven runs, the first as collected and then the seeds 2026, 31, 4
   finished run under another runner, gives one blocker.
 - **Unfinished runs:** if run 1 finishes but a later order times out, the lane reports
   one major finding for the unfinished runs and a command to replay the first of them.
-  With Go, Maven or JavaScript, this can also happen when a later run exits nonzero
+  With Go, Rust, Maven or JavaScript, this can also happen when a later run exits nonzero
   without a failing test or leaves out tests that ran in the first order.
 - **Rule ids:** `flakiness.flaky_test`, `flakiness.always_fails`, `flakiness.does_not_finish`.
 - **Not run:** the lane reports `not_run` if run 1 times out or the time budget ends
-  after only passes, before all planned orders have run. For Go, Maven and JavaScript it
+  after only passes, before all planned orders have run. For Go, Rust, Maven and JavaScript it
   also reports `not_run` if the first run produces no usable results, or if every other
   order skips all tests or returns no results without timing out.
   If the lane cannot reorder a suite, read the reason for the missing tool or unsupported
-  runner. Examples include a missing `go` or `mvn`, a Gradle build, a Rust suite, missing
+  runner. Examples include a missing `go` or `mvn`, a Gradle build, stable Rust alone, missing
   Vitest or Jest, an older Node for `node --test`, or an unfamiliar runner in `package.json`.
 - **Alone:** `sdetkit attack --lane flakiness`.
 

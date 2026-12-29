@@ -12,7 +12,7 @@ the first run, as collected, does not finish (with a runner's own shuffle also w
 it reported skipped itself), or all shuffles skip every test or return no results without
 timing out, the lane is `not_run`. It passes only when every
 planned run finished and passed. A test suite
-flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Maven,
+flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Rust on nightly, Maven,
 Vitest, Jest and node --test (Node 26.1 and later) suites are reordered by their own runner
 instead (shuffled.py), each run one tool run of the lane.
 """
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -65,11 +65,15 @@ def _does_not_finish(
     as (run number, order, why); `command` replays the first of them."""
 
     named = ", ".join(f"run {number} ({order})" for number, order, _ in unfinished)
+    baseline = (
+        "some tests ran only in shuffled orders"
+        if unfinished[0][0] == 1
+        else f"as collected they finished in {first_seconds:.1f} s"
+    )
     return lanes.build_finding(
         severity="major",
         location={"command": command},
-        message=f"The tests did not finish in {len(unfinished)} of {total} runs: {named}; "
-        f"as collected they finished in {first_seconds:.1f} s",
+        message=f"The tests did not finish in {len(unfinished)} of {total} runs: {named}; {baseline}",
         evidence="; ".join(f"run {number} ({order}): {why}" for number, order, why in unfinished),
         fix=_UNFINISHED_FIX,
         verify=verify,
@@ -129,17 +133,12 @@ def _findings(root: Path, report: Mapping[str, Any]) -> list[dict[str, Any]]:
     return findings
 
 
-# Why a suite cannot be reordered yet, by ecosystem.
-_NO_SHUFFLE = {
-    "rust": "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)",
-}
-
-
 def _gradle(root: Path) -> bool:
     return (root / "build.gradle").is_file() or (root / "build.gradle.kts").is_file()
 
 
 _ENGINES = {
+    "cargo": "cargo test --shuffle-seed",
     "go": "go test -shuffle",
     "maven": "Maven Surefire runOrder=random",
     "vitest": "vitest --sequence.shuffle",
@@ -166,17 +165,30 @@ def _js_shuffle(root: Path) -> tuple[str, str]:
     return "", "package.json names no test runner sdetkit knows (vitest, jest or node --test)"
 
 
-def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
-    """Go, Maven and the JavaScript runners reorder their own tests: the first run as
+def _shuffled_lane(
+    runner: str, ctx: lanes.LaneContext, run_tests: Callable[..., dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Go, Rust, Maven and the JavaScript runners reorder their own tests: the first run as
     collected, then fixed seeds."""
 
     from . import shuffled
 
     engine = common.engine(_ENGINES[runner])
-    result = shuffled.run_shuffled(runner, ctx.root, ctx.evidence_dir / "runs")
+    if run_tests is None:
+        result = shuffled.run_shuffled(runner, ctx.root, ctx.evidence_dir / "runs")
+    else:
+        result = shuffled.run_shuffled(
+            runner, ctx.root, ctx.evidence_dir / "runs", run_tests=run_tests
+        )
     runs = result.tool_runs
-    as_collected = shuffled.reproduce(runner, None, "")
+
+    def replay(run: Mapping[str, Any], test: str = "") -> str:
+        if runner == "cargo" and run.get("command"):
+            return str(run["command"])
+        return shuffled.reproduce(runner, run.get("seed"), test)
+
     first = result.runs[0] if result.runs else {}
+    as_collected = replay(first)
     problem = shuffled.first_run_problem(first) if first else "did not run"
     if problem:
         tail = str(first.get("output_tail") or "").strip()[-400:]
@@ -192,7 +204,7 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
         return common.not_run(LANE_ID, ctx, engine, why, setup=as_collected, runs=runs)
     if shuffled.no_other_order_ran(result):
         second = result.runs[1]
-        command = shuffled.reproduce(runner, second.get("seed"), "")
+        command = replay(second)
         others = len(result.runs) - 2
         tail = str(second.get("output_tail") or "").strip()[-400:]
         if any(run.get("outcomes") for run in result.runs[1:]):
@@ -216,7 +228,7 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     for test, failed in flaky.items():
         # Filtering to the failing test removes the tests that may have triggered the failure.
-        command = shuffled.reproduce(runner, failed[0].get("seed"), "")
+        command = replay(failed[0])
         failed_in = {run["run"] for run in failed}
         passed_in_rest = all(run["outcomes"].get(test) == "passed"
                              for run in finished if run["run"] not in failed_in)  # fmt: skip
@@ -233,16 +245,16 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
     if always:
         findings.append(lanes.build_finding(
             severity="blocker",
-            location={"command": shuffled.reproduce(runner, None, always[0])},
+            location={"command": replay(first, always[0])},
             message=f"{len(always)} test(s) failed in all {len(finished)} runs, as collected too",
             evidence=", ".join(always[:10]),
             fix="Fix the failing tests; project checks names them.",
-            verify=shuffled.reproduce(runner, None, always[0]),
+            verify=replay(first, always[0]),
             rule_id=f"{LANE_ID}.always_fails",
         ))  # fmt: skip
     unfinished = shuffled.unfinished(result)
     if unfinished:
-        command = shuffled.reproduce(runner, unfinished[0][0].get("seed"), "")
+        command = replay(unfinished[0][0])
         named = [(int(run["run"]), shuffled.order(run), why) for run, why in unfinished]
         findings.append(_does_not_finish(named, len(result.runs),
                                          float(first.get("duration") or 0), command, command))  # fmt: skip
@@ -250,9 +262,20 @@ def _shuffled_lane(runner: str, ctx: lanes.LaneContext) -> dict[str, Any]:
         return common.not_run(LANE_ID, ctx, engine,
                               f"Only {len(result.runs)} of the {result.planned} planned runs ran.",
                               setup=as_collected, runs=runs)  # fmt: skip
+    gap = shuffled.cargo_order_problem(result) if runner == "cargo" else ""
+    if gap and not findings:
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            gap,
+            setup=as_collected,
+            runs=runs,
+        )
     status = lanes.FAILED if always else lanes.LANE_REVIEW if findings else lanes.PASSED
     return lanes.build_lane(lane=LANE_ID, status=status, engine=engine,
-                            evidence_dir=ctx.evidence_dir, tool_runs=runs, findings=findings)  # fmt: skip
+                            evidence_dir=ctx.evidence_dir, tool_runs=runs, findings=findings,
+                            not_run_reason=gap or None, setup_command=as_collected if gap else None)  # fmt: skip
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -269,6 +292,16 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
 
             if detect_java_runner(ctx.root) == "maven" and lanes.find_tool("mvn"):
                 return _shuffled_lane("maven", ctx)
+        if "rust" in kinds:
+            from . import shuffled
+
+            suites = model.test_suites
+            if len(suites) != 1 or suites[0].commands != ("cargo test",):
+                rust_why = "Rust order checks need a single cargo test suite"
+            else:
+                run_tests, rust_why = shuffled.cargo_runner(ctx.root, suites[0], ctx.evidence_dir)
+                if run_tests:
+                    return _shuffled_lane("cargo", ctx, run_tests)
         reasons = []
         for kind in kinds:
             if kind == "go":
@@ -279,8 +312,10 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 reasons.append("mvn is not installed, so the Java tests cannot be shuffled")
             elif kind == "javascript_typescript":
                 reasons.append(js_why)
+            elif kind == "rust":
+                reasons.append(rust_why)
             else:
-                reasons.append(_NO_SHUFFLE.get(kind, f"{kind} suites are not reordered yet"))
+                reasons.append(f"{kind} suites are not reordered yet")
         return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")
     python = lanes.find_tool(sys.executable)
     if python is None:
