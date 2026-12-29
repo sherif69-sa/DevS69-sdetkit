@@ -13,6 +13,16 @@ MANIFEST_SCHEMA = "sdetkit.release_distribution_manifest.v1"
 RECORD_SCHEMA = "sdetkit.release_candidate.python_qualification.v1"
 VERDICT_SCHEMA = "sdetkit.release_candidate.verdict.v2"
 SUPPORTED_PYTHON_VERSIONS = ("3.11", "3.12")
+REPORT_FILES = {
+    "doctor": "doctor.json",
+    "gate_fast": "gate-fast.json",
+    "gate_release": "gate-release.json",
+}
+# The strict checks for this repository, including its configured CI templates and pytest run.
+REQUIRED_STEPS = {
+    "fast": {"doctor", "ci_templates", "secrets", "ruff", "ruff_format", "mypy", "pytest"},
+    "release": {"doctor_release", "code_scanning", "gate_fast"},
+}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -24,11 +34,99 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _file_evidence(name: str, path: Path) -> dict[str, object]:
-    data = path.read_bytes()
-    payload = _read_json(path)
-    if not payload:
-        raise ValueError(f"qualification evidence must not be empty: {path}")
+def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
+    profile = name.removeprefix("gate_")
+    provenance = report.get("provenance")
+    verdict = report.get("verdict")
+    # Only the release command has a dry-run mode. A real run explicitly records false.
+    dry_run = report.get("dry_run") if profile == "release" else report.get("dry_run", False)
+    if (
+        report.get("profile") != profile
+        or report.get("gate_profile") != "strict"
+        or dry_run is not False
+        or report.get("failed_steps") != []
+        or report.get("skipped_steps")
+        or not isinstance(verdict, dict)
+        or verdict.get("decision") != "SHIP"
+    ):
+        raise ValueError(f"{name} must be a completed strict gate with a SHIP verdict")
+    if (
+        not isinstance(provenance, dict)
+        or provenance.get("head_sha") != source_sha
+        or provenance.get("tree_clean") is not True
+    ):
+        raise ValueError(f"{name} must come from the clean candidate commit")
+
+    steps = report.get("steps")
+    if not isinstance(steps, list):
+        raise ValueError(f"{name} is missing its steps")
+    ran: set[str] = set()
+    for step in steps:
+        if (
+            not isinstance(step, dict)
+            or not isinstance(step.get("id"), str)
+            or not step["id"]
+            or step["id"] in ran
+            or step.get("ok") is not True
+            or type(step.get("rc")) is not int
+            or step["rc"] != 0
+            or step.get("dry_run")
+            or step.get("skipped")
+        ):
+            raise ValueError(f"{name} has a failed, skipped or invalid step")
+        ran.add(step["id"])
+    missing = REQUIRED_STEPS[profile] - ran
+    if missing:
+        raise ValueError(f"{name} is missing required steps: {sorted(missing)}")
+
+
+def _check_doctor(report: dict[str, Any], version: str, python_version: str) -> None:
+    package = report.get("package")
+    python = report.get("python")
+    checks = report.get("checks")
+    if (
+        report.get("schema_version") != "sdetkit.doctor.v2"
+        or not isinstance(package, dict)
+        or package.get("name") != "sdetkit"
+        or package.get("version") != version
+        or not isinstance(python, dict)
+        or not re.fullmatch(re.escape(python_version) + r"\.\d+", str(python.get("version")))
+    ):
+        raise ValueError(f"doctor must report sdetkit {version} on Python {python_version}")
+    if not isinstance(checks, dict):
+        raise ValueError("doctor checks are missing")
+    ran = False
+    for name, check in checks.items():
+        if not isinstance(check, dict):
+            raise ValueError(f"doctor check is invalid: {name}")
+        # Plain --checkup leaves optional checks explicitly marked as not_run.
+        if (
+            check.get("skipped") is True
+            and check.get("status") == "not_run"
+            and check.get("ok") is None
+        ):
+            continue
+        if check.get("status") != "pass" or check.get("ok") is not True or check.get("skipped"):
+            raise ValueError(f"doctor check did not pass: {name}")
+        ran = True
+    if not ran:
+        raise ValueError("doctor ran no checks")
+
+
+def _file_evidence(
+    name: str, path: Path, *, source_sha: str, version: str, python_version: str
+) -> dict[str, object]:
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot read {name} qualification evidence: {path}") from exc
+    report = json.loads(data)
+    if not isinstance(report, dict) or report.get("ok") is not True:
+        raise ValueError(f"{name} report did not pass: {path}")
+    if name == "doctor":
+        _check_doctor(report, version, python_version)
+    else:
+        _check_gate(name, report, source_sha)
     return {
         "name": name,
         "file": path.name,
@@ -86,7 +184,7 @@ def build_python_record(
     if candidate_tag != f"v{version}":
         raise ValueError("candidate tag and version do not match")
 
-    required_evidence = {"gate_fast", "gate_release", "doctor"}
+    required_evidence = set(REPORT_FILES)
     if set(evidence_paths) != required_evidence:
         raise ValueError(
             "qualification evidence set mismatch: "
@@ -102,7 +200,14 @@ def build_python_record(
         "python_version": python_version,
         "wheel": _wheel_from_manifest(manifest),
         "evidence_artifacts": [
-            _file_evidence(name, evidence_paths[name]) for name in sorted(evidence_paths)
+            _file_evidence(
+                name,
+                evidence_paths[name],
+                source_sha=source_sha,
+                version=version,
+                python_version=python_version,
+            )
+            for name in sorted(evidence_paths)
         ],
         "clean_room_install": True,
         "installed_wheel_contract": "passed",
@@ -173,7 +278,7 @@ def build_verdict(
         if not isinstance(artifacts, list):
             raise ValueError("qualification record evidence artifacts are missing")
         names = {str(item.get("name", "")) for item in artifacts if isinstance(item, dict)}
-        if names != {"gate_fast", "gate_release", "doctor"}:
+        if len(artifacts) != len(REPORT_FILES) or names != set(REPORT_FILES):
             raise ValueError("qualification record evidence artifact set mismatch")
 
     if sorted(observed_versions) != list(SUPPORTED_PYTHON_VERSIONS):
@@ -209,6 +314,24 @@ def build_verdict(
         ],
         "next_action": f"verify external publishing settings before creating {candidate_tag}",
     }
+
+
+def _read_verified_record(path: Path) -> dict[str, Any]:
+    """Recheck the reports downloaded alongside each matrix record before aggregation."""
+    record = _read_json(path)
+    observed = [
+        _file_evidence(
+            name,
+            path.parent / filename,
+            source_sha=str(record.get("source_sha", "")),
+            version=str(record.get("version", "")),
+            python_version=str(record.get("python_version", "")),
+        )
+        for name, filename in sorted(REPORT_FILES.items())
+    ]
+    if record.get("evidence_artifacts") != observed:
+        raise ValueError(f"qualification record differs from downloaded reports: {path}")
+    return record
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
@@ -251,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         payload = build_verdict(
-            records=[_read_json(path) for path in args.record],
+            records=[_read_verified_record(path) for path in args.record],
             candidate_tag=args.candidate_tag,
             version=args.version,
             source_sha=args.source_sha,

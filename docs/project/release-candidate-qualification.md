@@ -16,6 +16,15 @@ The workflow:
 6. installs and exercises that exact wheel on Python 3.11 and 3.12;
 7. emits candidate, distribution-manifest, per-Python qualification, and final-verdict artifacts.
 
+Each qualification job checks the downloaded wheel and source archive against the
+build manifest before installing anything from the download. It checks the commit,
+version, tag, filenames, byte counts and SHA-256 digests. Extra files fail the check.
+
+Both strict gates must report `SHIP` on the clean candidate commit. Required steps
+must run and pass. Doctor must identify the expected package and Python version
+and run at least one check. Optional checks can remain explicitly unrun. The final
+job reads the downloaded reports again and checks them against both records.
+
 ## What it cannot do
 
 The workflow has read-only repository permissions. It does not request an OIDC token and does not:

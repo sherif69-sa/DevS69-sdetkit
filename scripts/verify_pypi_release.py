@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -19,23 +20,45 @@ ATTEMPTS = 20
 DELAY_SECONDS = 15.0
 
 
+def _distribution_hashes(rows: object, *, from_pypi: bool) -> dict[str, str]:
+    """Reject ambiguous inventories before comparing them by filename."""
+    if not isinstance(rows, list):
+        raise ValueError("expected a list of distributions")
+    result: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("invalid distribution record")
+        name = row.get("filename" if from_pypi else "name")
+        if not isinstance(name, str) or not name or name in result:
+            raise ValueError("missing or duplicate distribution filename")
+        if from_pypi and row.get("yanked"):
+            raise ValueError(f"PyPI has yanked {name}")
+        hashes = row.get("digests") if from_pypi else row
+        digest = hashes.get("sha256") if isinstance(hashes, dict) else None
+        if not isinstance(digest, str) or not digest:
+            raise ValueError(f"missing SHA-256 for {name}")
+        result[name] = digest
+    if not from_pypi:
+        if (
+            len(result) != 2
+            or not any(name.endswith(".whl") for name in result)
+            or not any(name.endswith(".tar.gz") for name in result)
+        ):
+            raise ValueError("the release manifest requires one wheel and one sdist")
+        if any(not re.fullmatch(r"[0-9a-f]{64}", digest) for digest in result.values()):
+            raise ValueError("invalid SHA-256 in release manifest")
+    return result
+
+
 def compare_distribution_hashes(
     manifest: dict[str, Any],
     pypi_payload: dict[str, Any],
 ) -> dict[str, object]:
-    expected = {
-        str(item["name"]): str(item["sha256"])
-        for item in manifest.get("files", [])
-        if isinstance(item, dict)
-    }
-    actual = {
-        str(item["filename"]): str(item["digests"]["sha256"])
-        for item in pypi_payload.get("urls", [])
-        if isinstance(item, dict) and isinstance(item.get("digests"), dict)
-    }
+    expected = _distribution_hashes(manifest.get("files"), from_pypi=False)
+    actual = _distribution_hashes(pypi_payload.get("urls"), from_pypi=True)
     return {
         "schema_version": SCHEMA_VERSION,
-        "ok": bool(expected) and actual == expected,
+        "ok": actual == expected,
         "expected": expected,
         "actual": actual,
         "missing": sorted(set(expected) - set(actual)),
@@ -144,17 +167,51 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    result = verify_release(manifest, lambda: fetch_sdetkit_release(args.version))
+    if args.manifest.resolve() == args.out.resolve():
+        parser.error("--out must differ from --manifest")
+    result: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "version": args.version,
+        "ok": False,
+        "files_ok": False,
+        "install_status": "not_run" if args.install else "not_requested",
+    }
+    # An interruption during either retry loop must not leave an old success on disk.
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    pending = {**result, "error": "Verification incomplete"}
+    args.out.write_text(json.dumps(pending, sort_keys=True) + "\n", encoding="utf-8")
+
+    stage = "Reading the release manifest"
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("version") != args.version
+            or manifest.get("tag") != f"v{args.version}"
+        ):
+            result["error"] = "Manifest version and tag must match --version"
+        else:
+            _distribution_hashes(manifest.get("files"), from_pypi=False)
+            stage = "Checking PyPI distribution hashes"
+            result.update(verify_release(manifest, lambda: fetch_sdetkit_release(args.version)))
+            result["files_ok"] = result["ok"]
+            if result["files_ok"] is True and args.install:
+                stage = "Installing the release from PyPI"
+                result["install_status"] = "failed"
+                result["ok"] = install_from_index(args.version)
+                if result["ok"] is True:
+                    result["install_status"] = "passed"
+                else:
+                    result["error"] = f"sdetkit=={args.version} did not install from PyPI's index"
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        result["ok"] = False
+        result["error"] = f"{stage} failed ({type(exc).__name__})"
+
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
-    if result["ok"] is not True:
-        return 1
-    if args.install and not install_from_index(args.version):
-        print(f"sdetkit=={args.version} did not install from PyPI's index", file=sys.stderr)
-        return 1
-    return 0
+    if "error" in result:
+        print(result["error"], file=sys.stderr)
+    return 0 if result["ok"] is True else 1
 
 
 if __name__ == "__main__":

@@ -101,6 +101,12 @@ The following are not publication proof:
 - a GitHub artifact containing distributions;
 - a local install from `dist/`.
 
+The verification report records `files_ok` separately from `install_status`. With
+`--install`, success requires both matching public files and a successful install.
+A missing file can be a delay while PyPI updates its index. A duplicate, a yanked
+file or a digest mismatch stops verification. An interrupted check leaves no
+success claim from an earlier attempt.
+
 ## Record public verification evidence
 
 After publication and independent verification, add a factual record to `docs/release-verification.md` with:

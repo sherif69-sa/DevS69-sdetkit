@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -188,7 +191,6 @@ def test_pypi_verifier_fails_at_once_on_a_wrong_file_and_gives_up_on_a_missing_o
 
 def test_pypi_lookup_retries_not_found_server_errors_and_the_network(monkeypatch) -> None:
     import io
-    import json
     import urllib.error
 
     module = _module("verify_pypi_release", ROOT / "scripts/verify_pypi_release.py")
@@ -239,3 +241,147 @@ def test_the_install_from_pypi_waits_for_the_index() -> None:
         module.install_from_index("2.0.0", attempts=2, run=lambda argv: 1, sleep=sleeps.append)
         is False
     )
+
+
+@pytest.fixture
+def pypi_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    module = _module("verify_pypi_release", ROOT / "scripts/verify_pypi_release.py")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(dict(MANIFEST, version="2.1.0", tag="v2.1.0")), encoding="utf-8")
+    out = tmp_path / "result.json"
+    out.write_text('{"ok":true}', encoding="utf-8")
+    argv = ["verify_pypi_release.py", "--version", "2.1.0", "--manifest", str(manifest)]
+    monkeypatch.setattr(sys, "argv", [*argv, "--out", str(out), "--install"])
+    monkeypatch.setattr(
+        module, "fetch_sdetkit_release", Mock(return_value={"urls": [WHEEL, SDIST]})
+    )
+    monkeypatch.setattr(module, "install_from_index", Mock(return_value=True))
+    return module, manifest, out
+
+
+@pytest.mark.parametrize(
+    ("requested", "installed", "status", "ok"),
+    [
+        (True, False, "failed", False),
+        (True, True, "passed", True),
+        (False, False, "not_requested", True),
+    ],
+)
+def test_pypi_report_includes_the_requested_install_outcome(
+    pypi_cli, capsys, requested: bool, installed: bool, status: str, ok: bool
+) -> None:
+    module, _, out = pypi_cli
+    if not requested:
+        sys.argv.remove("--install")
+    module.install_from_index.return_value = installed
+    assert module.main() == (0 if ok else 1)
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"] is ok
+    assert json.loads(capsys.readouterr().out) == report
+    assert report["files_ok"] is True
+    assert report["install_status"] == status
+    assert report["expected"] == report["actual"]
+    module.fetch_sdetkit_release.assert_called_once_with("2.1.0")
+    if requested:
+        module.install_from_index.assert_called_once_with("2.1.0")
+    else:
+        module.install_from_index.assert_not_called()
+
+
+def test_pypi_cli_never_installs_after_a_hash_mismatch(pypi_cli) -> None:
+    module, _, out = pypi_cli
+    other = dict(WHEEL, digests={"sha256": "c" * 64})
+    module.fetch_sdetkit_release.return_value = {"urls": [other, SDIST]}
+    assert module.main() == 1
+    module.install_from_index.assert_not_called()
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert report["files_ok"] is False
+    assert report["install_status"] == "not_run"
+    assert report["digest_mismatches"] == ["sdetkit.whl"]
+
+
+@pytest.mark.parametrize("failure", ["invalid_json", "wrong_version", "wrong_tag", "lookup", "pip"])
+def test_pypi_cli_replaces_old_success_even_when_verification_errors(
+    pypi_cli, failure: str
+) -> None:
+    module, manifest, out = pypi_cli
+    if failure == "invalid_json":
+        manifest.write_text("{", encoding="utf-8")
+    elif failure in ("wrong_version", "wrong_tag"):
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data.update({"version": "2.0.0"} if failure == "wrong_version" else {"tag": "v2.0.0"})
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+    elif failure == "lookup":
+        module.fetch_sdetkit_release.side_effect = TimeoutError("no response")
+    else:
+        module.install_from_index.side_effect = OSError("pip did not start")
+    assert module.main() == 1
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert report["error"]
+    assert report["install_status"] == ("failed" if failure == "pip" else "not_run")
+    if failure != "pip":
+        module.install_from_index.assert_not_called()
+    if failure not in ("lookup", "pip"):
+        module.fetch_sdetkit_release.assert_not_called()
+
+
+def test_pypi_cli_has_no_success_report_during_an_interrupted_install(pypi_cli) -> None:
+    module, _, out = pypi_cli
+    module.install_from_index.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        module.main()
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is False
+
+
+def test_pypi_cli_refuses_to_overwrite_its_input_manifest(pypi_cli) -> None:
+    module, manifest, out = pypi_cli
+    original = manifest.read_bytes()
+    sys.argv[sys.argv.index(str(out))] = str(manifest)
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 2
+    assert manifest.read_bytes() == original
+    module.fetch_sdetkit_release.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        [WHEEL, WHEEL, SDIST],
+        [dict(WHEEL, digests={"sha256": "c" * 64}), WHEEL, SDIST],
+        [WHEEL, SDIST, {"filename": "unknown.whl"}],
+        [WHEEL, SDIST, None],
+        [dict(WHEEL, yanked=True), SDIST],
+    ],
+)
+def test_pypi_cli_rejects_ambiguous_or_yanked_files(pypi_cli, urls) -> None:
+    module, _, out = pypi_cli
+    module.fetch_sdetkit_release.return_value = {"urls": urls}
+    assert module.main() == 1
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"] is False and report["files_ok"] is False
+    assert report["error"]
+    module.fetch_sdetkit_release.assert_called_once()
+    module.install_from_index.assert_not_called()
+
+
+@pytest.mark.parametrize("defect", ["duplicate", "missing", "invalid_digest"])
+def test_pypi_cli_requires_the_complete_build_manifest(pypi_cli, defect: str) -> None:
+    module, manifest, out = pypi_cli
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    if defect == "duplicate":
+        data["files"].append(data["files"][0])
+    elif defect == "missing":
+        data["files"].pop()
+        module.fetch_sdetkit_release.return_value = {"urls": [WHEEL]}
+    else:
+        data["files"][0]["sha256"] = ""
+        module.fetch_sdetkit_release.return_value = {
+            "urls": [dict(WHEEL, digests={"sha256": ""}), SDIST]
+        }
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    assert module.main() == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is False
+    module.install_from_index.assert_not_called()
