@@ -155,12 +155,12 @@ git diff tests/field_corpus/
 | [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
 | [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
 | [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
-| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
+| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 
-`attack` gives the hand-checked verdict on 4 of 8 entries, and `attack --profile release` on 3 of 8.
+`attack` gives the hand-checked verdict on 4 of 8 entries, and `attack --profile release` on 4 of 8.
 
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
@@ -170,7 +170,6 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 - **httpx**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The history check and test integrity pass. The weak hash and the file left by the tests still need review.
 - **requests**, `attack` reads `REVIEW`, hand-checked `SHIP`. Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review.
 - **requests**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The full history is available. The same timeout and weak hash findings need review.
-- **typer**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history.
 - **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
 - **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Full history is available, but the stable Rust test harness cannot run the seeded orders.
 

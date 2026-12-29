@@ -36,7 +36,7 @@ The targets: release 2.1.0 ships the front door with zero false SHIP paths. Rele
 
 ## Now: status and work queue
 
-**Checked 2026-12-29 against main at `47e0aed0` with the Q13 field corpus setup.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
+**Checked 2026-12-29 against main at `6320e251` with the Q13 field corpus setup.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
 
 ### Starting or resuming in Codex Cloud
 
@@ -63,8 +63,8 @@ Checkpoints:
 |---|---|---|
 | Real-repository corpus | Eight pinned commits across Python, Node, Rust and Go. Hand review gives seven SHIP and one REVIEW. Both `gate fast` and `doctor` return 7 SHIP, 1 REVIEW. Q8 still needs known-bad commits. | `tests/field_corpus/corpus.toml`, `expected/` |
 | Latest weekly corpus run on main | All eight records matched in the [28 December run](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/52315128953) at `a105f665`. That run covered `gate fast` and `doctor` before #2701 added both attack profiles. | `field-corpus.yml` |
-| The front door on real repositories | Default attack agrees with hand review on 4 of 8. Release agrees on 3 of 8. The comparison still uses the previous records where the new setup awaits verification. | [Verdicts and reasons](docs/field-corpus.md#the-corpus-today) |
-| Remaining differences | Awaiting a full corpus comparison for typer. The previous records remain in place for these projects. The attrs findings still need review. Stable Rust cannot shuffle semver. | Q13, `tests/field_corpus/corpus.toml` |
+| The front door on real repositories | Default attack agrees with hand review on 4 of 8. Release agrees on 4 of 8. Both profiles match on Click, Commander, Typer and uuid. | [Verdicts and reasons](docs/field-corpus.md#the-corpus-today) |
+| Remaining differences | Both profiles return REVIEW for attrs, HTTPX and Requests. Hand review gives all three SHIP. The Rust test harness on stable cannot shuffle semver, so both profiles report NOT_RUN. | Q13, `tests/field_corpus/corpus.toml` |
 | Planted matrix | Python 20 of 20, JavaScript 18 of 21, Go 16 of 21, Rust 19 of 22, Java 17 of 21. Some catches require `--online`. Q9 tracks the offline count by category. | [Planted defects](docs/planted-defect-proof.md) |
 | Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm, Rust), repo_health | `src/sdetkit/front_door/__init__.py` |
 | Release | [v2.0.0](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.0.0) from 2026-11-16 remains the latest release. The Phase 2 exit gate for 2.1.0 remains open. | `gh release list` |
@@ -851,4 +851,4 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q4 both attack profiles measured against hand review | Done. The corpus records each discrepancy. | #2701 |
 | Q10 shared pitch and runnable first example | Done. The four descriptions agree. The README reproduces a release blocker, and the docs explain the difference between cached evidence and file edits. | `tests/test_one_pitch.py` |
 | Q11 MCP attack, generated tool list, docs and root cleanup | Partial. Review remaining docs artifacts. | #2698, #2711, #2712, #2703 |
-| Q13 attack verdicts on the real corpus | In progress. Both fast commands catch the `TestClockSeq` panic in uuid. The corpus fetches each pinned history and supplies the missing Node and Python test tools. Default attack agrees with hand review on 4 of 8. Release agrees on 3 of 8. The comparison still uses the previous records where the new setup awaits verification. See the [current gaps](docs/field-corpus.md#the-corpus-today). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735 |
+| Q13 attack verdicts on the real corpus | In progress. Both fast commands catch the `TestClockSeq` panic in uuid. The corpus fetches each pinned history and supplies the missing Node and Python test tools. Default attack agrees with hand review on 4 of 8. Release agrees on 4 of 8. Both profiles match on Click, Commander, Typer and uuid. See the [current gaps](docs/field-corpus.md#the-corpus-today). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735 |

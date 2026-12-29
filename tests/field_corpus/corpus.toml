@@ -84,7 +84,6 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: test-latest-python, CodeQL, deploy-docs and smokeshow. Its pytest suite passes in the corpus, and no line code security flags holds a credential (a fake docs token, password parameter names)."
-attack_release_gap = "The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history."
 
 [[repository]]
 name = "commander"
