@@ -11,7 +11,7 @@ from typing import Any
 from . import lanes, verdict
 from .change_verifier import SCHEMA_VERSION as CHANGE_SCHEMA
 from .front_door.attack import RELEASE_LANES
-from .junit import Report
+from .junit import Report, failure_exit_code
 from .release_checks import _unique, read_review
 from .review_quality import evaluate_with_candidate
 from .security import SecurityError, safe_path
@@ -143,15 +143,12 @@ def _change(data: dict[str, Any], revision: str) -> str:
         else:
             code = run["exit_code"]
             # A baseline may have genuine failures that the candidate fixes.
-            # Cargo, for instance, reports test failures with exit code 101.
-            failure_exit = 101 if run.get("runner") == "cargo" else 1
-            if type(code) is not int or code < 0 or (code and "failed" not in cases.values()):
+            expected = failure_exit_code(run) if "failed" in cases.values() else 0
+            if type(code) is not int or code < 0:
                 state = _worst(state, "INCOMPLETE")
-            elif code == 0 and "failed" in cases.values():
-                state = _worst(state, "INCOMPLETE")
-            elif side == "head" and code not in (0, 1):
+            elif side == "head" and code not in (0, 1) and "failed" in cases.values():
                 state = _worst(state, "BLOCKED")
-            elif side == "base" and code not in (0, failure_exit):
+            elif code != expected:
                 state = _worst(state, "INCOMPLETE")
         if set(cases.values()) == {"skipped"}:
             state = _worst(state, "INCOMPLETE")

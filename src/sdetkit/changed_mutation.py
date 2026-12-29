@@ -28,6 +28,7 @@ from typing import Any
 from sdetkit.go_tests import mask as go_mask
 from sdetkit.java_tests import mask as java_mask
 from sdetkit.js_tests import mask as js_mask
+from sdetkit.junit import failure_exit_code
 from sdetkit.rust_tests import mask as rust_mask
 
 JsonObject = dict[str, Any]
@@ -508,7 +509,7 @@ def outcome(run: Mapping[str, Any], ignore: Collection[str] = ()) -> tuple[str, 
     if run.get("junit_error") or run.get("execution_errors"):
         return "not_built", ""
     if failed and "exit_code" in run:
-        expected = 101 if run.get("runner") == "cargo" else 1
+        expected = failure_exit_code(run)
         if type(run["exit_code"]) is not int or run["exit_code"] != expected:
             return "not_built", ""
     tests = [test for test in failed if not test.startswith("::")]

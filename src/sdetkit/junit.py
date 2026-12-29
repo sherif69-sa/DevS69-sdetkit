@@ -5,8 +5,23 @@ from __future__ import annotations
 import hashlib
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+def failure_exit_code(run: Mapping[str, object]) -> int:
+    """Expected process exit for a completed run with failing test cases."""
+    if run.get("runner") == "cargo":
+        return 101
+    # The Maven adapter lets Surefire finish so other modules and JaCoCo
+    # can run. In this mode the XML carries the individual test failures.
+    command = run.get("command")
+    if run.get("runner") == "maven" and isinstance(command, str):
+        flags = [arg for arg in command.split() if arg.startswith("-Dmaven.test.failure.ignore=")]
+        if flags == ["-Dmaven.test.failure.ignore=true"]:
+            return 0
+    return 1
 
 
 class ReportError(ValueError):

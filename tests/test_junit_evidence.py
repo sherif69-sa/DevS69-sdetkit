@@ -477,3 +477,30 @@ def test_mutation_requires_a_consistent_completion_exit() -> None:
     assert changed_mutation.outcome(failed) == ("killed", "cart::price")
     for code in (0, 5, 130):
         assert changed_mutation.outcome({**failed, "exit_code": code}) == ("not_built", "")
+
+
+@pytest.mark.parametrize(
+    ("runner", "flags", "code", "completed"),
+    [
+        ("maven", "-Dmaven.test.failure.ignore=true", 0, True),
+        ("maven", "-Dmaven.test.failure.ignore=true", 1, False),
+        ("maven", "-Dmaven.test.failure.ignore=true", 130, False),
+        ("maven", "-Dmaven.test.failure.ignore=false", 0, False),
+        ("maven", "", 0, False),
+        ("maven", "", 1, True),
+        ("pytest", "-Dmaven.test.failure.ignore=true", 0, False),
+    ],
+)
+def test_runner_exit_policy_preserves_actual_failures(
+    runner: str, flags: str, code: int, completed: bool
+) -> None:
+    failed = _run(
+        runner=runner,
+        command=f"mvn -B -fae {flags} test",
+        exit_code=code,
+        outcomes={"cart::price": "failed"},
+    )
+    passed = _run(runner=runner)
+    assert _decision(passed, failed)[0] == ("VERIFIED" if completed else "NOT_RUN")
+    assert _decision(failed, passed)[0] == "FAILED"
+    assert changed_mutation.outcome(failed)[0] == ("killed" if completed else "not_built")

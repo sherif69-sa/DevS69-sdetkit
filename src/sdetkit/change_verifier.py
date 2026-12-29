@@ -99,7 +99,7 @@ from sdetkit.js_tests import (
     package_test_config,
     run_js_tests,
 )
-from sdetkit.junit import ReportError, read_report
+from sdetkit.junit import ReportError, failure_exit_code, read_report
 from sdetkit.network_boundary import (
     PROOF_EXECUTION_ALLOWED,
     assess_network_boundary,
@@ -2025,8 +2025,7 @@ def decide(
                 outcome == "failed" and test not in unimportable
                 for test, outcome in base_run["outcomes"].items()
             )
-            failure_code = 101 if base_run.get("runner", runner) == "cargo" else 1
-            expected = failure_code if failed else 0
+            expected = failure_exit_code(base_run) if failed else 0
         if type(code) is not int or code != expected:
             return NOT_RUN, [f"{runner} baseline exit code {code} disagrees with the test results"]
     for finding in findings:

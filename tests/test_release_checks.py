@@ -502,3 +502,19 @@ def test_baseline_execution_error_cannot_prove_recovery(tmp_path: Path) -> None:
     reports["reports"]["base"]["counts"].update(passed=0, error=1)
     code, report = _summary(tmp_path, reports)
     assert (code, report["components"]["reports"]) == (2, "INCOMPLETE")
+
+
+def test_maven_recorded_failure_is_still_a_failure_when_the_build_continues(tmp_path: Path) -> None:
+    from sdetkit.release_summary import _change
+
+    change = _reports(tmp_path)["regression"]
+    baseline = change["tests"]["base"]
+    head = change["tests"]["head"]
+    for run in (baseline, head):
+        run.update(runner="maven", command="mvn -B -fae -Dmaven.test.failure.ignore=true test")
+    baseline["outcomes"]["cart::test"] = "failed"
+    assert _change(change, REV) == "READY_FOR_REVIEW"
+    head["outcomes"]["cart::test"] = "failed"
+    assert _change(change, REV) == "REVIEW"
+    baseline["outcomes"]["cart::test"] = "passed"
+    assert _change(change, REV) == "BLOCKED"
