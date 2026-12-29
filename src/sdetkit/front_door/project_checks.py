@@ -176,6 +176,11 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     verdict = _verdict(report)
     decision = str(verdict.get("decision") or "")
     status = _STATUS_FOR_DECISION.get(decision)
+    if status == lanes.PASSED and tool_run["rc"] != 0:
+        return not_run(
+            f"sdetkit gate fast reported SHIP but exited with code {tool_run['rc']}.",
+            runs=[tool_run],
+        )
     if status is None:
         reasons = "; ".join(str(r) for r in verdict.get("reasons") or []) or "no reason given"
         return not_run(

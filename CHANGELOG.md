@@ -93,7 +93,7 @@ Prepared for release. Publication is pending.
 
 ### Fixed
 
-- **A previous flakiness result can no longer produce a false `SHIP`.** Each pytest hunt reads its own report. When a run writes no report or the results do not confirm every planned pass, the lane reports `NOT_RUN`. Concurrent runs keep their verdicts separate.
+- **A cached report can no longer decide a new run.** Each lane that reads a JSON report from an sdetkit command uses the report from its own invocation. Project checks report `NOT_RUN` when the gate writes no report or exits unsuccessfully despite reporting `SHIP`. Flakiness requires every planned run to confirm a pass.
 
 - **The field corpus checks release history at each pinned commit.** Projects can request all ancestors without picking up other branches or version tags. Commander runs on Node 26.15.1 so its test runner can shuffle. Requests installs Ruff 0.16.4, the version used by its pre-commit hooks.
 

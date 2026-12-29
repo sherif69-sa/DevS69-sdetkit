@@ -66,10 +66,13 @@ def test_a_failing_test_reads_failed_with_its_output_and_verify_command(tmp_path
     assert finding["severity"] == "blocker"
     assert "assert 2 + 2 == 5" in finding["evidence"]
     assert "pytest" in finding["verify"] and "test_add" in finding["verify"]
-    assert record["tool_runs"][0]["command"][-2:] == [
-        "--out",
-        str(tmp_path / "evidence" / "gate-fast.json"),
-    ]
+    out_flag, filename = record["tool_runs"][0]["command"][-2:]
+    assert out_flag == "--out"
+    report_path = Path(filename)
+    assert report_path.name == "gate-fast.json"
+    assert report_path.parent.parent == tmp_path / "evidence"
+    assert not report_path.parent.exists()
+    assert (tmp_path / "evidence" / "gate-fast.json").is_file()
 
 
 def test_a_passing_project_reads_passed_with_the_run_that_proved_it(tmp_path: Path) -> None:
@@ -81,6 +84,40 @@ def test_a_passing_project_reads_passed_with_the_run_that_proved_it(tmp_path: Pa
     assert record["status"] == lane.PASSED
     assert record["findings"] == []
     assert record["tool_runs"][0]["command"][2:5] == ["sdetkit", "gate", "fast"]
+
+
+@pytest.mark.parametrize("profile", ["default", "release"])
+@pytest.mark.parametrize("failure", ["interrupted", "concurrent", "bad_exit"])
+def test_gate_fast_must_supply_its_own_passing_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str, failure: str
+) -> None:
+    root = _project(tmp_path / "project", "assert 1 + 1 == 2")
+    evidence = tmp_path / "evidence"
+
+    def check() -> dict:
+        return attack.build_report(
+            root, only=["project_checks"], profile=profile, evidence_dir=evidence
+        )
+
+    assert check()["decision"] == "SHIP"
+    public = evidence / "project_checks" / "gate-fast.json"
+    old = public.read_bytes()
+    real = lane.run_tool
+
+    def interrupted(command, **kwargs):
+        if failure == "concurrent":
+            # Another invocation finishes successfully while this one is running.
+            public.write_bytes(old)
+            return real(["git", "--version"], **kwargs)
+        if failure == "bad_exit":
+            Path(command[command.index("--out") + 1]).write_bytes(old)
+        return real([command[0], "-c", "raise SystemExit(2)"], **kwargs)
+
+    monkeypatch.setattr(lane, "run_tool", interrupted)
+    report = check()
+    [record] = report["lanes"]
+    assert (report["decision"], record["status"]) == ("NOT_RUN", "not_run")
+    assert record["not_run_reason"] and record["setup_command"]
 
 
 def test_gate_fast_that_writes_no_report_reads_not_run(

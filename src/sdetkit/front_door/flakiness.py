@@ -19,9 +19,6 @@ instead (shuffled.py), each run one tool run of the lane.
 
 from __future__ import annotations
 
-import json
-import sys
-import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -279,29 +276,6 @@ def _shuffled_lane(
                             not_run_reason=gap or None, setup_command=as_collected if gap else None)  # fmt: skip
 
 
-def _hunt(ctx: lanes.LaneContext, python: str) -> tuple[dict[str, Any], object]:
-    # Concurrent hunts share the cache. Read only this process's report before
-    # replacing the public copy, so a missing result cannot inherit an earlier pass.
-    with tempfile.TemporaryDirectory(dir=ctx.evidence_dir, prefix="hunt-") as directory:
-        out = Path(directory) / "flake-hunter.json"
-        # A failing run's replay capsule stays with the lane's evidence, out of the project.
-        command = [python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root),
-                   "--runs", str(RUNS), "--timeout", str(RUN_TIMEOUT),
-                   "--max-seconds", str(MAX_SECONDS), "--format", "json",
-                   "--out", str(out), "--capsule-dir", str(ctx.evidence_dir / "capsules")]  # fmt: skip
-        tool_run = lanes.run_tool(
-            command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="flake-hunter",
-            interpreter=python,
-        )  # fmt: skip
-        try:
-            report = json.loads(out.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            report = None
-        else:
-            out.replace(ctx.evidence_dir / out.name)
-        return tool_run, report
-
-
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit flake-hunter")
     if not _python_suite(model):
@@ -346,11 +320,16 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             else:
                 reasons.append(f"{kind} suites are not reordered yet")
         return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")
-    python = lanes.find_tool(sys.executable)
-    if python is None:
+    # Replay capsules must outlive the private report directory.
+    args = [
+        "flake-hunter", "--repo-root", str(ctx.root), "--runs", str(RUNS),
+        "--timeout", str(RUN_TIMEOUT), "--max-seconds", str(MAX_SECONDS),
+        "--capsule-dir", str(ctx.evidence_dir / "capsules"),
+    ]  # fmt: skip
+    tool_run, _, report = common.run_report(ctx, args, name="flake-hunter")
+    if tool_run is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
-    tool_run, report = _hunt(ctx, python)
-    if not isinstance(report, Mapping):
+    if report is None:
         return common.not_run(
             LANE_ID,
             ctx,
