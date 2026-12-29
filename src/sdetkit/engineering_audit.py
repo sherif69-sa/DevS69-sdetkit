@@ -287,8 +287,8 @@ def _collection_paths(plan: dict[str, Any], evidence: _Evidence) -> None:
     inputs = {PurePosixPath(name) for name in evidence.files}
     if len(paths) != len(outputs) or paths & inputs:
         raise ValueError("choose separate output paths, distinct from the planned inputs")
-    for path in paths | inputs:
-        if any(parent in paths or parent in inputs for parent in path.parents):
+    for planned_path in paths | inputs:
+        if any(parent in paths or parent in inputs for parent in planned_path.parents):
             raise ValueError("a planned file cannot also be a directory")
 
 

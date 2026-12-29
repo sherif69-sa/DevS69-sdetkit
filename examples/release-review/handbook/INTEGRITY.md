@@ -78,7 +78,7 @@ Store separate, original XML files for the three completed jobs. Set each `xml` 
 
 ### 4. Check the result
 
-With the shell variable `evidence` set to the evidence directory, run this from the clean candidate checkout.
+Set the shell variable `evidence` to the absolute directory containing `integrity.json`. In the [team workflow](TEAM-WORKFLOW.md), use `evidence="$REVIEW_DIR/audit"` after setting `REVIEW_DIR` to the absolute review directory. Run this from the clean candidate checkout.
 
 ```bash
 revision=$(git rev-parse HEAD)
@@ -96,11 +96,14 @@ Inspect each entry in `checks` and read the reported reasons. The integrity comm
 
 The optional `--integrity` argument accepts the plan file. Use it alongside the [engineering audit](AUDIT.md) when both collections are available. Prepare the completed [team review](TEAM-WORKFLOW.md) and its attachments first. The candidate XML must match the primary candidate report in the release comparison. The audit also uses the same baseline XML.
 
+Set `REVIEW_DIR` to the absolute directory containing `review.json`. Keep `audit.json`, `integrity.json` and their inputs in the `audit/` subdirectory. Run this from the trusted candidate checkout. For a review with runner controls alone, omit the `--audit` line. The omitted assessment will be absent from the result.
+
 ```bash
+revision=$(git rev-parse HEAD)
 python -m sdetkit experimental report release \
-  --review "$evidence/review.json" --revision "$revision" \
-  --audit "$evidence/audit.json" \
-  --integrity "$evidence/integrity.json" --format md
+  --review "$REVIEW_DIR/review.json" --revision "$revision" \
+  --audit "$REVIEW_DIR/audit/audit.json" \
+  --integrity "$REVIEW_DIR/audit/integrity.json" --format md
 ```
 
 ## What the evidence covers

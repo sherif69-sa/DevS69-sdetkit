@@ -40,19 +40,32 @@ A test ID uses its class name and test name. A file name can stand in for a miss
 ## Prepare a review for a specific revision
 
 ```bash
-review_dir=$(mktemp -d)
-python -m sdetkit experimental report checks --format html > "$review_dir/review.html"
-python -m sdetkit experimental report checks --format md > "$review_dir/checks.md"
+REVIEW_DIR=$(mktemp -d)
+printf 'Review directory: %s\n' "$REVIEW_DIR"
+python -m sdetkit experimental report checks --format html > "$REVIEW_DIR/review.html"
+python -m sdetkit experimental report checks --format md > "$REVIEW_DIR/checks.md"
 git rev-parse HEAD
 ```
 
 Open the HTML file in a modern browser. Enter the commit being reviewed. Follow each applicable procedure, record the result and choose a local evidence file for the group. Include a rationale in the observation if a step is inapplicable. Keep the group open if the evidence is insufficient. Export the JSON record before closing the page. Place the record and the evidence files together. The form saves file names and SHA-256 digests. It never copies attachments.
 
-For a text-only workflow, generate a blank record with `python -m sdetkit experimental report checks --init --revision "$(git rev-parse HEAD)"`. Each group has a status, a note, a list of completed zero-based indexes, and one relative evidence path and file digest. Keep the original schema, catalog digest, revision and group IDs.
+Save the browser export as `review.json` in the printed directory. For a text-only review, start with a blank record in that directory. Run this block from the trusted candidate checkout only when starting a new record. The subshell protects an existing export from being overwritten.
+
+```bash
+(
+  set -eC
+  : "${REVIEW_DIR:?Set REVIEW_DIR to the printed directory}"
+  revision=$(git rev-parse HEAD)
+  python -m sdetkit experimental report checks --init \
+    --revision "$revision" > "$REVIEW_DIR/review.json"
+)
+```
+
+Fill in each group's status, note, completed zero-based indexes, relative evidence path and file digest. Keep the original schema, catalog digest, revision and group IDs. Validate either kind of record from the candidate checkout.
 
 ```bash
 python -m sdetkit experimental report checks \
-  --review "$review_dir/review.json" --revision "$(git rev-parse HEAD)" --format json
+  --review "$REVIEW_DIR/review.json" --revision "$(git rev-parse HEAD)" --format json
 ```
 
 A complete record exits 0. A pending judgment exits 1. Failed checks, incomplete records, stale revisions and missing or changed evidence exit 2. This command checks record completeness and local file identity. A maintainer still needs to judge whether the observations support release. The form does not run the example commands, parse the contents of attachments or sign an approval.
@@ -94,11 +107,15 @@ From a clean candidate checkout, save the three JSON outputs and quality plan be
 | `qualification` | `python -m sdetkit attack --profile release --format json` |
 | `decision` | Attach the input plan for `experimental report quality` with its supporting files in place. The summary reevaluates this plan. |
 
-The combined workflow requires a single project with one verifier XML report per side. Use the verifier's own base and candidate files for the first comparison. Keep later attempts as additional `--head` groups. Record the job identity and checkout separately for the project report. SDETKit can check attachment digests and compare report contents, but the review still depends on a trustworthy producer.
+The combined workflow requires a single project with one verifier XML report per side. Replace `<base>` and `<commit>` with the reviewed commit IDs and `<run-dir>` with the verifier output directory. Use the verifier's own base and candidate files for the first comparison. Keep later attempts as additional `--head` groups. Record the job identity and checkout separately for the project report. SDETKit can check attachment digests and compare report contents, but the review still depends on a trustworthy producer.
+
+For the full [team workflow](handbook/TEAM-WORKFLOW.md), put the recorded `audit.json`, the runner plan `integrity.json` and their supporting files under `$REVIEW_DIR/audit/`. Set `REVIEW_DIR` to the absolute path of the completed review directory if you changed shells. Run this command from the trusted candidate checkout.
 
 ```bash
 python -m sdetkit experimental report release \
-  --review "$review_dir/review.json" --revision "$(git rev-parse HEAD)" --format md
+  --review "$REVIEW_DIR/review.json" --revision "$(git rev-parse HEAD)" \
+  --audit "$REVIEW_DIR/audit/audit.json" \
+  --integrity "$REVIEW_DIR/audit/integrity.json" --format md
 ```
 
-A failure blocks the review even if another check is missing. `BLOCKED` and `INCOMPLETE` exit 2, `REVIEW` exits 1 and `READY_FOR_REVIEW` exits 0. No result authorizes publication.
+For a narrower review, omit one or both options. Each omitted assessment is skipped even if its file is present. A failure blocks the review even if another check is missing. `BLOCKED` and `INCOMPLETE` exit 2, `REVIEW` exits 1 and `READY_FOR_REVIEW` exits 0. No result authorizes publication.

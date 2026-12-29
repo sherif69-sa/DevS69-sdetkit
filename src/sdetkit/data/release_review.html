@@ -134,8 +134,8 @@ textarea{resize:vertical;width:100%;min-height:97px;display:block;margin-top:6px
 <div class="between"><button id="prev">← Previous</button><button id="next" class="primary">Next group →</button></div>
 <div class="foot">Work stays in this tab until you export it. Import an exported review to resume. The checklist records human observations. It runs no commands and grants no release approval. Validate saved evidence from the review folder.
 <code>python -m sdetkit experimental report checks --review review.json --revision &lt;commit&gt; --format json</code>
-Combine the review with the three JSON reports and a test quality plan using
-<code>python -m sdetkit experimental report release --review review.json --revision &lt;commit&gt; --format md</code></div>
+For a full review, include the recorded audit and the runner integrity plan for this candidate. Omitting either option leaves that evidence unchecked.
+<code>python -m sdetkit experimental report release --review review.json --revision &lt;commit&gt; --audit audit.json --integrity integrity.json --format md</code></div>
 </main></div>
 <script>
 "use strict";

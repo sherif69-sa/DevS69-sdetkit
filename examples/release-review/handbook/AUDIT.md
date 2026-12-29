@@ -2,7 +2,7 @@
 
 Start with a question such as “Would the tests catch a missing discount on both the app and the website?” Write down the expected outputs and the test that should detect the defect. Then compare those expectations with the actual job artifacts.
 
-SDETKit reads local evidence. The commands here do not run your application, start workers, call an AI service, upload files or publish a release.
+The SDETKit reporting commands read local evidence. They do not run your application, start workers, call an AI service, upload files or publish a release. The separate coverage example below runs project tests and belongs on a trusted worker.
 
 ## Try the example
 
@@ -67,7 +67,7 @@ Expect a nonzero exit. The changed bytes invalidate the recorded collection and 
 
 ## Collect evidence for a real change
 
-Start with a new evidence directory for each revision. Use the example's `draft.json` as a schema reference and replace all synthetic data. In a clean checkout of the candidate, use `revision=$(git rev-parse HEAD)` and put that full lowercase commit ID in the plan and each attempt. Use paths relative to the manifest directory with forward slashes. Keep regular files inside that directory and avoid links, parent traversals and overlapping snapshot roots.
+Start with a new evidence directory for each revision. In the [team workflow](TEAM-WORKFLOW.md), keep this collection under `$REVIEW_DIR/audit/` when assembling the review. Use the example's `draft.json` as a schema reference and replace all synthetic data. In a clean checkout of the candidate, use `revision=$(git rev-parse HEAD)` and put that full lowercase commit ID in the plan and each attempt. Use paths relative to the manifest directory with forward slashes. Keep regular files inside that directory and avoid links, parent traversals and overlapping snapshot roots.
 
 Keep all eight keys under `checks`. During full verification, a section other than `replay` that genuinely cannot apply can use a value such as `{"not_applicable":"This change has no Python source."}` to request human review. Exclusions can prevent a successful preflight. Missing evidence for an applicable check needs investigation.
 
@@ -100,12 +100,17 @@ Keep the original exit code even on failure. The comparison expects 0 for succes
 
 ### 4. Measure changed paths with `branches`
 
-Point `diff` at the primary candidate's patch and `coverage` at coverage.py JSON generated with branch measurement enabled. For a pytest project using coverage.py, run the following in an isolated candidate checkout with a fresh coverage data file. Set `evidence` to the absolute directory containing the new draft and `base_commit` to the reviewed base revision.
+Point `diff` at the primary candidate's patch and `coverage` at coverage.py JSON generated with branch measurement enabled. For a standalone pytest collection, use an isolated candidate checkout with a fresh coverage data file. Set `evidence` to the absolute directory containing the new draft and `base_commit` to the reviewed base revision. Prepare the diff before preflight.
 
 ```bash
 git diff --no-ext-diff "$base_commit" "$revision" > "$evidence/change.diff"
-python -m coverage run --branch -m pytest --junitxml="$evidence/head.xml"
-test_exit=$?
+```
+
+After successful preflight, use this block for a standalone collection with a fresh `head.xml` path. If the team verifier already produced the primary XML, omit `--junitxml="$evidence/head.xml"` to preserve that file. Collect coverage with the same selection.
+
+```bash
+test_exit=0
+python -m coverage run --branch -m pytest --junitxml="$evidence/head.xml" || test_exit=$?
 printf 'Candidate exit %s\n' "$test_exit"
 python -m coverage json -o "$evidence/coverage.json"
 ```
@@ -138,7 +143,7 @@ At least one target must fail by assertion. Missing or skipped targets, unrelate
 
 ## Interpret the result and include it in review
 
-Rerun preflight, recording and verification with the real paths. Keep each collection unchanged. If an input changes, create a fresh collection and retain the earlier evidence.
+For a real collection, set `work` to your evidence directory and `revision` to the trusted checkout's full commit ID. Follow the preflight and fingerprint steps above **before** running the tests. Use that saved fingerprint for recording after collection, then verify the recorded manifest. If a planned input changes, create a fresh collection and retain the earlier evidence.
 
 | Verification result | Exit | Next step |
 | --- | --- | --- |
@@ -147,12 +152,15 @@ Rerun preflight, recording and verification with the real paths. Keep each colle
 | `INCOMPLETE` | 2 | Recover missing or inconsistent inputs and repeat the affected checks. |
 | `BLOCKED` | 2 | Reproduce the defect, correct it and collect evidence again. |
 
-To include an audit in a complete review, prepare the checklist and its attachments using the [team workflow](TEAM-WORKFLOW.md). Place the completed review at `$evidence/review.json` and the recorded manifest at `$evidence/audit.json`. Use the same baseline and primary candidate XML bytes for the audit and the first JUnit comparison. The synthetic example alone cannot supply a complete project review.
+To include an audit, prepare the checklist and its attachments using the [team workflow](TEAM-WORKFLOW.md). Set `REVIEW_DIR` to the absolute directory containing the completed `review.json`. Put the recorded manifest and its inputs in the `audit/` subdirectory, preserving their relative paths. Use the same baseline and primary candidate XML bytes for the audit and the first JUnit comparison. The synthetic example alone cannot supply a complete project review.
+
+Run this from the trusted candidate checkout to include the audit alone. The [runner integrity guide](INTEGRITY.md#include-the-controls-in-a-release-review) shows how to include both optional assessments.
 
 ```bash
+revision=$(git rev-parse HEAD)
 python -m sdetkit experimental report release \
-  --review "$evidence/review.json" --revision "$revision" \
-  --audit "$evidence/audit.json" --format md
+  --review "$REVIEW_DIR/review.json" --revision "$revision" \
+  --audit "$REVIEW_DIR/audit/audit.json" --format md
 ```
 
 The release report reevaluates the supplied audit and checks the primary XML alignment. Even `READY_FOR_REVIEW` leaves the release decision with the team. No command in this guide grants publication approval.

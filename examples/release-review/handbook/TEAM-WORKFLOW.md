@@ -59,6 +59,15 @@ Collect the [runner integrity controls](INTEGRITY.md) through the same entry poi
 
 ## 2. Reviewer
 
+In the reviewer's shell, set `REVIEW_DIR` to the absolute folder printed by the producer or the root of the downloaded artifact. The producer's shell variables expire when the script exits. Run the following commands from the trusted candidate checkout. Compare the printed commit with `candidate.sha` and the CI job before proceeding.
+
+```bash
+: "${REVIEW_DIR:?Set REVIEW_DIR to the absolute review directory}"
+commit=$(git rev-parse HEAD)
+printf 'Checkout: %s\n' "$commit"
+cat "$REVIEW_DIR/candidate.sha"
+```
+
 Open `review.html` from the trusted installation. Enter the full candidate commit from the checkout and choose **Set revision**. For each group, check only the procedures performed, record the result in **Observations**, select the evidence file and choose the actual outcome.
 
 | Review group | Required JSON attachment | Inspect |
@@ -68,21 +77,24 @@ Open `review.html` from the trusted installation. Enter the full candidate commi
 | `qualification` | `project.json` | Full release profile, applicable checks, omissions and unresolved findings |
 | `decision` | `plan.json` | Requirement IDs, controls, the verifier's candidate XML, and finding dispositions |
 
-Build the quality plan in the review directory using the [quality examples](../README.md#check-test-quality-and-review-findings). Use the current revision, `run/tests-head.xml` as the candidate, and separate files for the valid and defective examples. Record the paths relative to the plan. The [independent review guide](REVIEW-GUIDE.md) covers code quality, new features, false alarms and missed defects. Validate the plan with the following command, using the folder and commit from step 1.
+Build `plan.json` in the review directory using the [quality examples](../README.md#check-test-quality-and-review-findings). Use the current revision, `run/tests-head.xml` as the candidate, and separate files for the valid and defective examples. Record the paths relative to the plan. The [independent review guide](REVIEW-GUIDE.md) covers code quality, new features, false alarms and missed defects. Validate the plan in the same shell.
 
 ```bash
-python -m sdetkit experimental report quality --plan "$folder/plan.json" --revision "$commit" --format json
+python -m sdetkit experimental report quality --plan "$REVIEW_DIR/plan.json" --revision "$commit" --format json
 ```
 
 Attach the plan itself so the final summary can recheck every observation. Keep all referenced files in place. The first comparison must use exactly the XML files from the full verifier run. Add retries as later attempts. This combined workflow supports one project with one base file and one candidate file from that run.
 
 Complete the other groups with their own evidence. The browser computes SHA-256 locally. Choose **Export JSON** and keep `review.json` beside the selected files. Each attachment is referenced by relative filename and digest. Preserve its original bytes. The export does not contain the attachments.
 
-For a text-based review, initialize a blank record in a fresh review directory instead.
+For a text-based review, initialize a blank record from the same checkout. The subshell protects an existing `review.json` from being overwritten.
 
 ```bash
-python -m sdetkit experimental report checks --init \
-  --revision "$(git rev-parse HEAD)" > review.json
+(
+  set -eC
+  python -m sdetkit experimental report checks --init \
+    --revision "$commit" > "$REVIEW_DIR/review.json"
+)
 ```
 
 The blank record needs the same observations, completion records and relative evidence references with SHA-256 digests.

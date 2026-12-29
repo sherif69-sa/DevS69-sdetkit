@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -57,6 +58,82 @@ def test_unavailable_baseline_cannot_verify_a_change() -> None:
         _decision(_run(), _run(mode="targeted", outcomes={"cart::price": "collected"}))[0]
         == "VERIFIED"
     )
+
+
+@pytest.mark.parametrize(
+    ("runner", "code", "status"),
+    [
+        ("pytest", 1, "VERIFIED"),
+        ("cargo", 101, "VERIFIED"),
+        ("cargo", 1, "NOT_RUN"),
+        ("pytest", 0, "NOT_RUN"),
+        ("pytest", 2, "NOT_RUN"),
+        ("pytest", 5, "NOT_RUN"),
+        ("pytest", 130, "NOT_RUN"),
+        ("pytest", None, "NOT_RUN"),
+        ("pytest", True, "NOT_RUN"),
+    ],
+)
+def test_fixed_case_needs_a_completed_baseline(runner: str, code: object, status: str) -> None:
+    base = _run(runner=runner, exit_code=code, outcomes={"cart::price": "failed"})
+    assert _decision(_run(runner=runner), base)[0] == status
+
+
+def test_no_tests_exit_is_not_a_successful_baseline() -> None:
+    assert _decision(_run(), _run(exit_code=5, outcomes={}))[0] == "NOT_RUN"
+    assert _decision(_run(), _run(exit_code=5))[0] == "NOT_RUN"
+    assert _decision(_run())[0] == "VERIFIED"
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "status"),
+    [
+        (0, "cart.py::price\n", "VERIFIED"),
+        (2, "cart.py::price\nERROR test_extra.py - ModuleNotFoundError\n", "REVIEW"),
+        (4, "ImportError while loading conftest\n", "NOT_RUN"),
+        (2, "cart.py::price\nInterrupted during collection\n", "NOT_RUN"),
+        (5, "no tests collected\n", "NOT_RUN"),
+    ],
+)
+def test_targeted_baseline_keeps_the_collection_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, output: str, status: str
+) -> None:
+    def collect(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess([], code, output, "")
+
+    monkeypatch.setattr(verifier.subprocess, "run", collect)
+    base = verifier.targeted_base_run(
+        workspace=tmp_path,
+        python=sys.executable,
+        junit_path=tmp_path / "base.xml",
+        test_args=[],
+        head_run=_run(),
+        timeout_seconds=30,
+    )
+    assert _decision(_run(), base)[0] == status
+    assert base["exit_code"] == code
+
+
+def test_successful_rerun_cannot_erase_interrupted_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def collect(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess([], 2, "cart.py::price\n", "KeyboardInterrupt")
+
+    head = _run(outcomes={"cart::price": "skipped", "cart::other": "passed"})
+    monkeypatch.setattr(verifier.subprocess, "run", collect)
+    monkeypatch.setattr(verifier, "run_tests", lambda **kwargs: _run(counts={"failed": 0}))
+    base = verifier.targeted_base_run(
+        workspace=tmp_path,
+        python=sys.executable,
+        junit_path=tmp_path / "base.xml",
+        test_args=[],
+        head_run=head,
+        timeout_seconds=30,
+    )
+    assert _decision(head, base)[0] == "NOT_RUN"
+    assert base["exit_code"] == 0
+    assert base["collection_exit_code"] == 2
 
 
 def test_skipping_a_failing_test_is_not_recovery() -> None:
@@ -312,8 +389,6 @@ def test_reusing_a_shard_does_not_invent_a_second_failure(tmp_path: Path) -> Non
 def test_vitest_report_with_incomplete_results_cannot_verify_a_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import subprocess
-
     from sdetkit import js_tests
 
     def incomplete(*args: object, **kwargs: object) -> subprocess.CompletedProcess:

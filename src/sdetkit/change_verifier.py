@@ -1494,8 +1494,8 @@ def collect_ids(
     test_args: Sequence[str],
     timeout_seconds: int,
     isolate: Isolate | None = None,
-) -> tuple[list[str], str]:
-    """The node ids pytest collects in the workspace, and its output (for errors)."""
+) -> tuple[list[str], str, int]:
+    """The collected node IDs, pytest's diagnostic output and its collection exit code."""
 
     environment = _execution_environment()
     environment["PYTHONPATH"] = _import_path(workspace)
@@ -1511,7 +1511,7 @@ def collect_ids(
         shell=False,
     )
     ids = [line.strip() for line in completed.stdout.splitlines() if "::" in line]
-    return ids, f"{completed.stdout}\n{completed.stderr}"
+    return ids, f"{completed.stdout}\n{completed.stderr}", completed.returncode
 
 
 # pytest's short summary line for a module it could not collect (a test's has "::").
@@ -1542,7 +1542,7 @@ def targeted_base_run(
     base, its outcome there was not needed.
     """
 
-    collected, output = collect_ids(
+    collected, output, collection_code = collect_ids(
         workspace=workspace,
         python=python,
         test_args=test_args,
@@ -1577,7 +1577,7 @@ def targeted_base_run(
         run = {
             "runner": "pytest",
             "command": " ".join(["python", "-m", "pytest", "--collect-only", "-q", *test_args]),
-            "exit_code": 0,
+            "exit_code": collection_code,
             "timed_out": False,
             "pytest_missing": "No module named pytest" in output,
             "runner_missing": "No module named pytest" in output,
@@ -1596,7 +1596,14 @@ def targeted_base_run(
         **unimportable,
         **run["outcomes"],
     }
-    return {**run, "mode": "targeted", "collected": len(collected), "rerun": len(targets)}
+    return {
+        **run,
+        "mode": "targeted",
+        "collection_exit_code": collection_code,
+        "collection_errors": sorted(unimportable),
+        "collected": len(collected),
+        "rerun": len(targets),
+    }
 
 
 def _imports_the_clone(workspace: Path, python: str, change: Mapping[str, Any]) -> list[str]:
@@ -1992,24 +1999,31 @@ def decide(
         if base_run.get("junit_error"):
             return NOT_RUN, [f"unusable baseline report: {base_run['junit_error']}"]
         if (
-            not base_run["outcomes"]
-            and base_run.get("exit_code") == 0
-            and base_run.get("mode") != "targeted"
-        ):
-            return NOT_RUN, [f"{runner} reported no baseline test results"]
-        if (
             base_run.get("timed_out")
             or base_run.get("runner_missing")
             or base_run.get("pytest_missing")
         ):
             return NOT_RUN, ["the baseline test run did not finish"]
-        if (
-            base_run.get("exit_code") not in (None, 0, 5)
-            and "failed" not in base_run["outcomes"].values()
-        ):
-            return NOT_RUN, [
-                f"{runner} exited with code {base_run['exit_code']} on the baseline without a failed test"
-            ]
+        # Pytest exits 2 for both interrupted collection and module import errors.
+        # A reported module error remains comparable to the same error on the change.
+        collection_code = base_run.get("collection_exit_code", 0)
+        unimportable = set(base_run.get("collection_errors", ()))
+        if collection_code and not (collection_code == 2 and unimportable):
+            return NOT_RUN, [f"baseline collection exited with code {collection_code}"]
+        if not base_run["outcomes"]:
+            return NOT_RUN, [f"{runner} reported no baseline test results"]
+        code = base_run.get("exit_code")
+        if base_run.get("rerun") == 0:
+            expected = collection_code
+        else:
+            failed = any(
+                outcome == "failed" and test not in unimportable
+                for test, outcome in base_run["outcomes"].items()
+            )
+            failure_code = 101 if base_run.get("runner", runner) == "cargo" else 1
+            expected = failure_code if failed else 0
+        if type(code) is not int or code != expected:
+            return NOT_RUN, [f"{runner} baseline exit code {code} disagrees with the test results"]
     for finding in findings:
         if finding["blocking"]:
             reasons.append(f"{finding['code']}: {finding['message']}")
@@ -2990,7 +3004,8 @@ def _verify_project(
             # that did not import before it either (with -x, one stops the run before any test).
             leave_out: list[str] = []
             if known_failures:
-                collected, output = collect_ids(
+                # This lookup only proposes exclusions. The mutation run supplies its own exit.
+                collected, output, _ = collect_ids(
                     workspace=workspace,
                     python=interpreter,
                     test_args=test_args,

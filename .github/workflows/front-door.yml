@@ -117,8 +117,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'slow-lanes') }}
-          # What the slow lanes load or install: the modules the two lanes and the commands they
-          # run import (a directory: the whole package), recomputed by test_front_door_workflow.py.
+          # test_front_door_workflow.py checks these dependencies. A directory covers its whole package.
           SLOW_LANE_PATHS: |
             .github/workflows/front-door.yml
             locks/test-requirements.txt
