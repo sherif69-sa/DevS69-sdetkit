@@ -1,8 +1,9 @@
 """Shuffled runs for the `flakiness` lane, with the test runner's own shuffle (PRODUCT_PLAN.md 3.8).
 
-flake-hunter reorders pytest runs; Go, Maven and the JavaScript runners can reorder their own:
+flake-hunter reorders pytest runs. Go, Rust, Maven and the JavaScript runners can reorder their own:
 
 - Go: `go test -count=1 -shuffle=<seed>` (tests within each package, a fresh run each time);
+- Rust: nightly libtest with `--test-threads=1 --shuffle-seed <seed>` within each test binary;
 - Maven: Surefire's `-Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed=<seed>`
   (the test classes, in the same JVM: a class that needs another to run first fails);
 - Vitest: `--sequence.shuffle --sequence.seed=<seed>` (files and the tests in each file);
@@ -24,15 +25,19 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from .. import go_tests
+from ..repo_model import TestSuite
 
 JsonObject = dict[str, Any]
 # Fixed, so a finding is reproducible; six shuffles make an order that breaks a pair likely.
@@ -102,6 +107,16 @@ def shuffle_args(runner: str, seed: int | None) -> list[str]:
 
     if runner == "go":
         return go_tests.shuffle_args(seed)
+    if runner == "cargo":
+        return [
+            "--offline",
+            "--locked",
+            "--",
+            "-Z",
+            "unstable-options",
+            "--test-threads=1",
+            *(["--shuffle-seed", str(seed)] if seed is not None else []),
+        ]
     if seed is None:
         return []
     if runner == "vitest":
@@ -136,10 +151,136 @@ def node_cannot_shuffle() -> str:
             f"{version or 'an unknown version'}")  # fmt: skip
 
 
+def cargo_replay(
+    argv: Sequence[str],
+    directory: str,
+    env: Mapping[str, str],
+    unset: Sequence[str],
+    *,
+    windows: bool,
+) -> str:
+    """Run the same full suite from the project root with the same Cargo environment."""
+
+    assignments = [f"{key}={value}" for key, value in env.items()]
+    if windows:
+        # Windows has no env -u. The paths and flags are arguments, never Python code.
+        start = 2 + len(unset)
+        stop = start + len(assignments)
+        launch = (
+            "import os, subprocess, sys; a=sys.argv; "
+            f"env={{k:v for k,v in os.environ.items() if k not in a[2:{start}]}}; "
+            f"env.update(x.split('=',1) for x in a[{start}:{stop}]); "
+            f"sys.exit(subprocess.call(a[{stop}:], cwd=a[1], env=env))"
+        )
+        return subprocess.list2cmdline(
+            [sys.executable, "-c", launch, directory, *unset, *assignments, *argv]
+        )
+    unset_args = [arg for name in unset for arg in ("-u", name)]
+    command = shlex.join(["env", *unset_args, *assignments, *argv])
+    return command if directory == "." else f"cd {shlex.quote(directory)} && {command}"
+
+
+def cargo_runner(root: Path, suite: TestSuite, evidence: Path) -> tuple[Runner | None, str]:
+    """Use the active nightly or an explicitly selected, already installed dated nightly."""
+
+    from ..rust_tests import run_cargo_tests
+
+    option = "SDETKIT_RUST_SHUFFLE_TOOLCHAIN"
+    toolchain = os.environ.get(option, "")
+    if toolchain:
+        try:
+            if not re.fullmatch(r"nightly-\d{4}-\d\d-\d\d", toolchain):
+                raise ValueError
+            date.fromisoformat(toolchain[8:])
+        except ValueError:
+            return None, f"{option} must be an installed nightly-YYYY-MM-DD"
+    cwd = root / suite.working_directory
+    prefix = ["rustup", "run", toolchain] if toolchain else []
+    env = {
+        **suite.environment,
+        "RUSTUP_AUTO_INSTALL": "0",
+        "CARGO_TARGET_DIR": str(evidence.resolve() / "target"),
+        "CARGO_TERM_COLOR": "never",
+    }
+    # Do not let a caller shuffle the baseline or override the project's CI flags.
+    unset = ["RUST_TEST_SHUFFLE", "RUST_TEST_SHUFFLE_SEED"]
+    if "RUSTFLAGS" in env and "CARGO_ENCODED_RUSTFLAGS" not in env:
+        unset.append("CARGO_ENCODED_RUSTFLAGS")
+    try:
+        version = subprocess.run(
+            [*prefix, "rustc", "--version"],
+            cwd=cwd,
+            env={**os.environ, **env},
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        nightly = version.returncode == 0 and "-nightly" in version.stdout
+    except (OSError, subprocess.SubprocessError):
+        nightly = False
+    if not nightly:
+        if toolchain:
+            return None, f"{toolchain} is not available via rustup run"
+        return (
+            None,
+            "cargo test shuffles only on a nightly toolchain (-Z unstable-options --shuffle)",
+        )
+
+    def run_tests(**kwargs: Any) -> JsonObject:
+        kwargs.pop("runner_name")
+        kwargs["workspace"] = cwd
+        environment = kwargs["environment"]
+        for key in unset:
+            environment.pop(key, None)
+        environment.update(env)
+        run = run_cargo_tests(**kwargs, toolchain=toolchain, check_order=True)
+        command = cargo_replay(
+            run["argv"], suite.working_directory, env, unset, windows=os.name == "nt"
+        )
+        run.update(command=command, cwd=str(cwd))
+        return run
+
+    return run_tests, ""
+
+
+def cargo_order_problem(result: ShuffledRuns) -> str:
+    """Name each test binary whose tests never ran in another order."""
+
+    def ordered(run: JsonObject) -> dict[str, list[str]]:
+        by_target: dict[str, list[str]] = {}
+        for name, state in run["outcomes"].items():
+            if state != "skipped":
+                by_target.setdefault(name.partition("::")[0], []).append(name)
+        return by_target
+
+    baseline = result.runs[0]
+    original = ordered(baseline)
+    unchanged = {target for target, names in original.items() if len(names) >= 2}
+    if not unchanged:
+        return "No Rust test target ran two tests that could change order."
+    for run in result.finished[1:]:
+        # Tests that never run, including completely empty targets, are still part
+        # of the suite. A change in that inventory is not a verified permutation.
+        if set(run.get("cargo_targets", ())) != set(baseline.get("cargo_targets", ())):
+            return "Cargo did not report the same targets in every order."
+        if run["outcomes"].keys() != baseline["outcomes"].keys():
+            return "Cargo did not report the same test list in every order."
+        for target, names in ordered(run).items():
+            collected = original.get(target, [])
+            if names != collected and set(names) == set(collected):
+                unchanged.discard(target)
+    if unchanged:
+        return "No different order observed for: " + ", ".join(sorted(unchanged))
+    return ""
+
+
 def reproduce(runner: str, seed: int | None, test: str) -> str:
     """The command that runs `test` again in the order of the run it failed in ("": the whole
     suite in that order)."""
 
+    if runner == "cargo":
+        return shlex.join(["cargo", "test", "--no-fail-fast", *shuffle_args(runner, seed)])
     if runner in JS_COMMANDS:
         # The whole suite: the seed draws the order of every file and test, so only the same
         # run gives the same order.
@@ -174,6 +315,8 @@ def run_shuffled(
     """
 
     if run_tests is None:
+        if runner == "cargo":
+            raise ValueError("cargo shuffle needs a detected suite and an installed nightly")
         if runner == "go":
 
             def run_tests(**kwargs: Any) -> JsonObject:
@@ -207,11 +350,11 @@ def run_shuffled(
         run["run"], run["seed"], run["duration"] = index, seed, duration
         command = str(run.get("command") or reproduce(runner, seed, ""))
         log = evidence_dir / f"run-{index}.log"
-        output = str(run.get("output_tail") or "").strip()
+        output = str(run.pop("order_log", "") or run.get("output_tail") or "").strip()
         log.write_text(f"$ {command}\n\n{output}\n", encoding="utf-8")
         run["tool_run"] = {
-            "command": command.split(),
-            "cwd": str(root),
+            "command": run.get("argv", command.split()),
+            "cwd": run.get("cwd", str(root)),
             "rc": None if run.get("timed_out") else run.get("exit_code", 0),
             "duration": duration,
             "stdout": str(log),
@@ -250,7 +393,7 @@ def _listed(tests: set[str]) -> str:
 
 
 def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
-    """The runs after the first that did not get through the suite the first one got through,
+    """The incomplete runs (including a Rust baseline missing tests that passed later),
     each with why: it timed out, exited non-zero with no failing test, or left out tests the
     first run ran. Each failed in its order and is never a clean run; a run with a failing test
     is `classify`'s to read."""
@@ -266,6 +409,19 @@ def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
         if outcome == "passed" or (outcome == "failed" and not test.startswith("::"))
     }
     found: list[tuple[JsonObject, str]] = []
+    if result.runner == "cargo":
+        # A test may first appear in a shuffled order. Missing it in the baseline is
+        # just as important as missing it in any of the later runs.
+        absent = {
+            test
+            for run in result.finished[1:]
+            for test, state in run["outcomes"].items()
+            if state == "passed" and test not in expected
+        }
+        if absent:
+            found.append(
+                (first, f"did not run tests that passed in a later order ({_listed(absent)})")
+            )
     for run in later:
         if run.get("timed_out"):
             found.append((run, f"stopped at the {RUN_TIMEOUT}-s limit"))

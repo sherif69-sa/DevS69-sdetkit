@@ -40,7 +40,7 @@ This table is written from the server's own list by `python scripts/sync_mcp_too
 | [`gate_fast`](#gate_fast) | `sdetkit gate fast` | Run the repository's own checks (ruff, mypy, pytest, and other test suites it configures) and return one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the first failure and the command to run next. |
 | [`doctor`](#doctor) | `sdetkit doctor --checkup` | Run the setup checkup of `sdetkit doctor`: environment, packaging and repository checks, not the project's tests, linter or type checker. It runs no project code. Each boolean argument adds checks. Returns whether every check passed, the score, the failed checks, the judgment, the recommendations and the next action. |
 | [`diagnose_failure`](#diagnose_failure) | `sdetkit investigate failure` | Classify a failure log (test output, a traceback or a CI log) with `sdetkit investigate failure`. Give `log_text` or `log_path`, not both. Returns the classification, a summary, the confidence, the proof commands to run and the next actions. |
-| [`hunt_flakes`](#hunt_flakes) | `sdetkit flake-hunter` | Rerun the target tests with pytest (`runs` times, default 5) and report the tests that pass in some runs and fail in others. With `shuffle` (the default) each run gets another hash seed and another test order: run 1 as collected, run 2 reversed, the rest shuffled. Returns the verdict (deterministic, flaky, broken or not_run), the flaky tests, the flake rate and each run. When a run fails, a replay capsule is written under `.sdetkit/capsules/` in the repository. |
+| [`hunt_flakes`](#hunt_flakes) | `sdetkit flake-hunter` | Run pytest repeatedly and compare the outcomes. With shuffle enabled, the first run keeps collection order, the second reverses it and later runs use seeded orders. Check the verdict even when the tool succeeds. After a completed failure, look for the saved file in the project’s user cache via `replay_capsule`. |
 | [`run_mutation`](#run_mutation) | `sdetkit verify mutation` | Experimental: Run mutation analysis on specific files or working tree. |
 | [`auto_fix`](#auto_fix) | `sdetkit auto-fix` | Experimental: Automatically apply verified safe fixes from diagnosis. It previews the fix unless `apply` is true. |
 | [`select_impacted_tests`](#select_impacted_tests) | `sdetkit test-impact` | Experimental: Predict and select impacted tests via AST dependency graph traversal. |
@@ -135,17 +135,33 @@ Runs [`sdetkit investigate failure`](adaptive-diagnosis.md) on a failure log (te
 
 ### `hunt_flakes`
 
-Runs `sdetkit flake-hunter`: it reruns the target tests with pytest and reports the tests that pass in some runs and fail in others. With `shuffle` (the default) each run gets another hash seed and another test order: run 1 as collected, run 2 reversed, the rest shuffled.
+[`sdetkit flake-hunter`](flake-hunter.md) compares repeated pytest runs. By default
+the first run uses collection order, the second reverses it and the rest use
+seeded shuffles. Inspect `structuredContent.verdict` even when `isError` is false.
+A hunt can return `not_run` when it cannot verify the test order.
 
 | Argument | What it does |
 | --- | --- |
-| `repo_root` | Repository to check (default: the server's working directory) |
-| `target` | Target test file or test ID (e.g. `tests/test_api.py::test_case`) |
-| `runs` | Number of test iterations to execute (2-100, default 5) |
-| `shuffle` | Whether to randomize hash seeds and execution order (default: `true`) |
-| `max_seconds` | Maximum total runtime budget in seconds for flake hunting |
+| `repo_root` | Repository to check. Defaults to the server's working directory. |
+| `target` | Test file or test ID such as `tests/test_api.py::test_case`. If omitted, the project’s gate selects the tests. |
+| `runs` | Number of test iterations, from 2 to 100. Defaults to 5. |
+| `shuffle` | Vary the hash seed and execution order. Defaults to `true`. |
+| `max_seconds` | Stop starting new runs after this many seconds. A run in progress can finish. |
 
-The tool returns a verdict (`deterministic`, `flaky`, `broken` or `not_run`), the flake rate, duration statistics, the flaky test IDs and each run. When a run fails, it writes a replay capsule under `.sdetkit/capsules/` in the repository.
+**Replay a failure**
+
+1. Inspect `runs` for failed tests and timeouts. Check `pytest.runs` to see how
+   many tests were selected and deselected.
+2. After a completed failure, look for `replay_capsule`. If present, it gives the
+   absolute path in the project's user cache. A timeout alone produces no file.
+3. Pass that path as `capsule_path` to [`replay_test_capsule`](#replay_test_capsule)
+   with the same `repo_root`. The CLI equivalent is in `replay_cmd` when the
+   file was saved.
+
+Replay retries the recorded target with its hash seed. A test can pass on its
+own when another test caused the failure. Check `output` for the original failure
+before treating `REPRODUCED` as confirmation. A timeout or launch error can give
+that result too.
 
 ## Experimental tools
 
@@ -478,9 +494,9 @@ Runs `sdetkit replay`.
 | Argument | What it does |
 | --- | --- |
 | `repo_root` | Repository to check (default: the server's working directory). |
-| `capsule_path` (required) | Path to the replay capsule JSON file (e.g. .sdetkit/capsules/cap_001.json). |
-| `timeout_seconds` | Execution timeout in seconds (default: 60). |
-| `format` | Output representation format (default: md). One of: `text`, `json`, `md`. |
+| `capsule_path` (required) | Path to the capsule JSON. Use the absolute `replay_capsule` path returned by `hunt_flakes`. |
+| `timeout_seconds` | Timeout for the pytest replay in seconds. Defaults to 60. Use whole seconds. |
+| `format` | Accepted for compatibility. The tool returns a Markdown summary and structured data. One of: `text`, `json`, `md`. |
 
 ### `audit_test_suite_bloat`
 
@@ -527,4 +543,4 @@ finding. On FAILED, fix the tests it lists under failures and call it again.
 ## Boundaries
 
 - The tools run the repository's own tests and tools, as the agent's own commands would. Most run `python -m sdetkit` with their command in a subprocess and read its report; the others call the command's own function.
-- No tool commits, pushes or merges in the repository. The experimental `auto_fix` and `heal_workspace` apply their fixes only with `apply: true`. A tool call can take as long as the test suite; `--timeout-seconds` (default 1800) caps it.
+- No tool commits, pushes or merges in the repository. The experimental `auto_fix` and `heal_workspace` apply their fixes only with `apply: true`. `--timeout-seconds` defaults to 1800 seconds. It limits the tool subprocess or, for `hunt_flakes`, each pytest invocation. A hunt can take longer across multiple runs.

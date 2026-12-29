@@ -349,12 +349,10 @@ TOOLS: list[JsonObject] = [
         "commands": ("flake-hunter",),
         "title": "Hunt flaky tests",
         "description": (
-            "Rerun the target tests with pytest (`runs` times, default 5) and report the tests "
-            "that pass in some runs and fail in others. With `shuffle` (the default) each run "
-            "gets another hash seed and another test order: run 1 as collected, run 2 reversed, "
-            "the rest shuffled. Returns the verdict (deterministic, flaky, broken or not_run), "
-            "the flaky tests, the flake rate and each run. When a run fails, a replay capsule "
-            "is written under `.sdetkit/capsules/` in the repository."
+            "Run pytest repeatedly and compare the outcomes. With shuffle enabled, the first "
+            "run keeps collection order, the second reverses it and later runs use seeded "
+            "orders. Check the verdict even when the tool succeeds. After a completed failure, "
+            "look for the saved file in the project’s user cache via `replay_capsule`."
         ),
         "inputSchema": {
             "type": "object",
@@ -374,7 +372,7 @@ TOOLS: list[JsonObject] = [
                 },
                 "max_seconds": {
                     "type": "number",
-                    "description": "Maximum total runtime budget in seconds for flake hunting.",
+                    "description": "Stop starting new runs after this many seconds. A run in progress can finish.",
                 },
             },
             "additionalProperties": False,
@@ -987,16 +985,16 @@ TOOLS: list[JsonObject] = [
                 "repo_root": _REPO_ROOT,
                 "capsule_path": {
                     "type": "string",
-                    "description": "Path to the replay capsule JSON file (e.g. .sdetkit/capsules/cap_001.json).",
+                    "description": "Path to the capsule JSON. Use the absolute `replay_capsule` path returned by `hunt_flakes`.",
                 },
                 "timeout_seconds": {
                     "type": "number",
-                    "description": "Execution timeout in seconds (default: 60).",
+                    "description": "Timeout for the pytest replay in seconds. Defaults to 60. Use whole seconds.",
                 },
                 "format": {
                     "type": "string",
                     "enum": ["text", "json", "md"],
-                    "description": "Output representation format (default: md).",
+                    "description": "Accepted for compatibility. The tool returns a Markdown summary and structured data.",
                 },
             },
             "required": ["capsule_path"],
@@ -3328,7 +3326,7 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout-seconds",
         type=int,
         default=DEFAULT_TIMEOUT_SECONDS,
-        help="Longest a tool may run",
+        help="Timeout for a tool subprocess or for each pytest invocation in hunt_flakes",
     )
     args = parser.parse_args(argv)
     serve(sys.stdin, sys.stdout, cwd=Path.cwd(), timeout=args.timeout_seconds)

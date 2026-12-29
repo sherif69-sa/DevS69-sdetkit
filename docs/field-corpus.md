@@ -32,7 +32,9 @@ check.
 ## What a record holds
 
 The runner checks out the pinned commit of each project. By default it fetches that commit
-alone. Projects that derive their version from Git can pin a `version_tag` in the corpus file.
+alone. The eight reference projects also fetch the history needed for the release check.
+An entry with `full_history = true` gets the commit and its ancestors without other branches
+or tags. Projects that derive their version from Git can pin a `version_tag` in the corpus file.
 For these entries the runner fetches the commit's history and only the named tag. It checks
 the tag's object ID and verifies that the tagged commit is an ancestor of the pin before
 installing. For attrs, the tag `26.1.0` is 106 commits behind the pin, so the build installs
@@ -125,11 +127,17 @@ A pinned commit does not pin what the project installs: its requirements name ra
 release of one dependency can fail its tests, or pass them, while sdetkit and the project stay
 the same. So each Python entry has a constraints file, `tests/field_corpus/constraints/<name>.txt`:
 the `pip freeze` of the project's `.venv` when its expected record was made. The runner passes
-it to the install as `PIP_CONSTRAINT`, so the documented install command stays as the project
-wrote it and resolves to the same versions every week. Node entries are held by their
-`package-lock.json` (`npm ci`), Go entries by `go.sum`. A Rust entry without a checked-in
-`Cargo.lock` (semver has none) resolves its dev-dependencies afresh; when one of them breaks its
-build, the job says so in the cargo log.
+it to the install as `PIP_CONSTRAINT`. Requests runs Ruff through pre-commit, so the
+corpus adds the matching version (`0.16.4`) to its test environment. The development
+requirements alone leave the configured linter unavailable.
+
+Commander uses Node 26.15.1 for `node --test-random-seed`. The other matrix jobs keep
+Node 22. Node entries are held by their
+`package-lock.json` (`npm ci`), Go entries by `go.sum`. The semver pin has no
+`Cargo.lock`. Its first stable Cargo run resolves the development dependencies.
+The [Rust order check](lanes.md#running-a-rust-suite) then uses that lockfile
+and cached crates, with a dated nightly for the seeded test harness. If the
+lockfile or the harness is missing, the lane reports `NOT_RUN`.
 
 To move a Python entry's dependencies forward on purpose, install without the constraints and
 record what resolved:
@@ -145,34 +153,25 @@ git diff tests/field_corpus/
 
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
+| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
-| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | no |
-| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | no |
-| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
-| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
-| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
-| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `NOT_RUN` | default profile only |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
+| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
+| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 
-`attack` gives the hand-checked verdict on 3 of 8 entries, and `attack --profile release` on 0 of 8.
+`attack` gives the hand-checked verdict on 5 of 8 entries, and `attack --profile release` on 5 of 8.
 
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
-- **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Click's usual pytest selection now passes. The corpus fetches a single commit, so the release check cannot read the full Git history.
 - **attrs**, `attack` reads `REVIEW`, hand-checked `SHIP`. The project checks and all five test orders pass. Code security asks for review of one generated-code call and eight test calls involving imports and serialized data.
 - **attrs**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The complete history is available. The same nine calls need review even though the packaging tests and type checks now pass.
-- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. The runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
-- **httpx**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding.
-- **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
-- **requests**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment.
-- **requests**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter.
-- **requests**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Ruff is missing from the project environment, and the shallow clone prevents a full history check.
-- **typer**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history.
-- **commander**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses Node 22. Shuffling `node --test` requires Node 26.1 or later.
-- **commander**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Node 22 cannot shuffle the tests, and the shallow clone prevents a full history check.
-- **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
-- **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Stable Rust cannot shuffle the tests, and the shallow clone prevents a full history check.
-- **uuid**, `attack --profile release` reads `NOT_RUN`, hand-checked `REVIEW`. Project checks and flakiness both find the order-dependent Go test. The release check also needs full Git history, which this shallow clone lacks.
+- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
+- **httpx**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The history check and test integrity pass. The weak hash and the file left by the tests still need review.
+- **requests**, `attack` reads `REVIEW`, hand-checked `SHIP`. Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review.
+- **requests**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The full history is available. The same timeout and weak hash findings need review.
 
 The hand-checked verdicts and their evidence:
 
@@ -191,9 +190,8 @@ The table, the counts and the two lists are written by
 `python scripts/field_corpus.py --write-page` from the corpus file and the expected records. A
 test fails when they are out of date.
 
-The expected files were recorded on Linux with the toolchains the workflow sets up: Python 3.12,
-Node 22, Go 1.25 and Rust 1.100.1 with clippy. Changing one is an intended change (see
-below).
+The Linux jobs use Python 3.12, Node 22, Go 1.25 and Rust 1.100.1 with clippy.
+Commander uses Node 26.15.1. Only semver also needs Rust nightly-2026-12-15.
 
 ## Run it
 
@@ -209,6 +207,15 @@ python scripts/field_corpus.py --only click
 Install sdetkit with its runtime dependencies only, as the workflow does: a ruff or pytest next
 to sdetkit would be on PATH for the corpus projects, whose own environments decide what sdetkit
 finds.
+
+For semver, keep Rust 1.100.1 as the default and install the extra test harness
+with rustup. The corpus entry sets `SDETKIT_RUST_SHUFFLE_TOOLCHAIN` for this
+project only.
+
+```bash
+rustup toolchain install nightly-2026-12-15 --profile minimal --no-self-update
+python scripts/field_corpus.py --only semver
+```
 
 - `--only NAME` runs one entry (repeatable); without it every entry runs.
 - `--workdir DIR` is where the clones go (default: `sdetkit-field-corpus` in the temporary

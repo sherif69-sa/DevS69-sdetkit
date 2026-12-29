@@ -6,13 +6,11 @@
     `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
 
 `sdetkit flake-hunter` runs a pytest suite several times, in different orders and with different
-hash seeds, and says whether the result changes. A test that passes in some runs and fails in
-others is flaky. It runs pytest suites only; the [flakiness lane](lanes.md#flakiness) of
-`sdetkit attack` runs it for them, and reorders Go, Maven and JavaScript suites with their own
-test runners.
+hash seeds, and reports whether the result changes. To check suites that use
+other runners, see the [flakiness lane](lanes.md#flakiness) of `sdetkit attack`.
 
 ```bash
-# The whole suite, five runs, a Markdown summary.
+# Run the project's usual pytest selection five times.
 python -m sdetkit flake-hunter
 
 # Ten runs of one file, with an option passed on to pytest after `--`.
@@ -30,7 +28,7 @@ release." on stderr, then runs flake-hunter with the same arguments.
 
 | Argument | Default | What it does |
 | --- | --- | --- |
-| `target` | none: the whole suite, as pytest collects it | A test path or id for pytest, such as `tests/test_api.py::test_case`. |
+| `target` | the gate's pytest selection | A test path or id for pytest, such as `tests/test_api.py::test_case`. |
 | `--repo-root PATH` | `.` | The project. pytest runs in this folder. |
 | `--runs N` | `5` | How many runs. Fewer than 2 becomes 2, more than 100 becomes 100. |
 | `--no-shuffle` | off | Every run as collected, with the same hash seed: `--seed`, or 0. |
@@ -45,22 +43,26 @@ release." on stderr, then runs flake-hunter with the same arguments.
 
 ## How the runs are ordered
 
-Each run is one pytest process in the project folder:
-`<python> -m pytest -o addopts= -q --tb=short -p _sdetkit_flake_order <target> <extra args>`
-(`--no-shuffle` leaves out `-p _sdetkit_flake_order`).
+The hunt uses the project's pytest configuration, including `addopts`. With
+no target or extra arguments it uses `pytest_args` from `[tool.sdetkit.gate]`
+when configured, otherwise `-q`. A target or extra arguments replace the gate's
+arguments after `-q`. Project options such as a marker filter still apply.
 
-- Run 1 keeps the order pytest collects, run 2 reverses it, and every later run shuffles it.
-  Reversing puts every pair of tests that depend on each other the wrong way round once.
-- Each run draws a seed from the generator (see `--seed`). It is the run's `PYTHONHASHSEED`, and
-  the seed of its shuffle: a shuffled run's order is `shuffled:<seed>` in the record.
-- The order comes from a small pytest plugin flake-hunter writes to a temporary folder and
-  loads with `-p`. It imports nothing from sdetkit, so it loads in the project's own Python.
-- `--no-shuffle` turns the reordering off: every run as collected, with one hash seed.
+The hunt leaves out the caller's `PYTEST_ADDOPTS` and `PYTEST_XDIST_WORKER`.
+It honors exports from a detected project test script. The order plugin removes
+options that can hide failures or change the requested order, including worker
+distribution, reruns and early stops. It also records what ran.
 
-`-o addopts=` clears the project's own `addopts`, and flake-hunter removes `PYTEST_ADDOPTS`
-and `PYTEST_XDIST_WORKER` from the environment of each run. Options a project sets there (a
-marker it deselects, a plugin it loads, parallel workers) do not apply: pass the ones a run needs
-after `--`.
+- Run 1 keeps collection order. Run 2 reverses it. Later runs use a seeded shuffle.
+- Each run gets a `PYTHONHASHSEED`. A shuffled run uses the same seed for its
+  order, recorded as `shuffled:<seed>`.
+- With `--no-shuffle`, every run keeps collection order and the same hash seed.
+  The temporary `_sdetkit_flake_order` plugin still records the test selection.
+
+Inspect `pytest.command` for the actual command and `pytest.runs` for selected
+and deselected counts. Individual run records can include `removed_options`.
+If the project selected fewer tests than expected, check its marker filters
+before comparing the results.
 
 pytest runs in the project's own Python: `.venv` or `venv` in the project, else the Poetry or
 Pipenv environment when the project has their lockfile, else an activated virtual environment
@@ -69,7 +71,9 @@ Pipenv environment when the project has their lockfile, else an activated virtua
 
 ## Verdicts and exit codes
 
-A run passes when pytest exits 0. The report counts timeouts separately in `timed_out_runs`.
+A passing run needs evidence that tests ran in the requested order. A failure
+hidden by a retry can still count as a failure. The report counts timeouts
+separately in `timed_out_runs`.
 Run 1 sets the baseline. If it times out, the hunt stops before trying another order.
 
 | Verdict | When | `ok` | Exit code |
@@ -77,7 +81,7 @@ Run 1 sets the baseline. If it times out, the hunt stops before trying another o
 | `deterministic` | every planned run finished and passed | `true` | 0 |
 | `flaky` | at least one run passed and another failed or timed out | `false` | 1 |
 | `broken` | at least one run finished and every finished run failed | `false` | 1 |
-| `not_run` | run 1 timed out, or the `--max-seconds` budget ran out before run 1 or after only passes | `true` | 0 |
+| `not_run` | the baseline timed out, no tests ran, the order could not be verified, or the time budget expired before any run or after only passes | `true` | 0 |
 
 An option argparse rejects exits 2. In scripts, check `verdict` even when the command exits 0.
 For example, if only one of five runs starts before the time budget expires and that run passes,
@@ -127,7 +131,8 @@ snippet can hold only those warnings.
 
 ## Replay capsules
 
-When a pytest run fails, `flake-hunter` tries to save a file named `cap_<id>.json`.
+After a completed failure, `flake-hunter` tries to save one file named
+`cap_<id>.json` for the first failed run. Timeouts alone produce no capsule.
 It records the first failing test ID, the seed and the environment settings
 (`PYTHONHASHSEED` and `TZ=UTC`). If pytest reports no failing ID, the capsule uses the
 target or `all`.
@@ -141,6 +146,13 @@ target or `all`.
 The JSON record gives the absolute path in `replay_capsule`. Run the command in
 `replay_cmd` from the project root to retry the recorded test with its seed. If saving
 fails, `replay_capsule` is `null` and `replay_cmd` contains the error.
+
+Replay runs the recorded test or target with the saved hash seed and clears
+pytest's configured options with `-o addopts=`. It does not recreate the suite
+order. If the test passes alone, repeat the original hunt from the same checkout
+with the same arguments. If replay reports `REPRODUCED`, inspect its output
+to confirm the failure. A timeout or a failure to launch pytest can produce the
+same result.
 
 `sdetkit experimental replay` also accepts the name of a capsule in the standalone cache
 folder or the old `.sdetkit/capsules/` directory. For a lane or custom directory, use

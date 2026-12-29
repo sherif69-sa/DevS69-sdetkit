@@ -143,6 +143,8 @@ _GOOD = (
             + '" }\n',
             "version_tag",
         ),
+        (_GOOD + 'ecosystem = "go"\nfull_history = "false"\n', "must be a boolean"),
+        (_GOOD + 'ecosystem = "go"\nfull_history = 1\n', "must be a boolean"),
         # The verdict a careful engineer gives the commit: an entry without one is not a
         # corpus entry, and NOT_RUN is what sdetkit says, never what a person concludes.
         (_GOOD.replace(_HAND, "") + 'ecosystem = "go"\n', "hand_checked must be one of SHIP"),
@@ -204,6 +206,20 @@ def test_fetch_keeps_only_the_pinned_version_tag_and_its_history(tmp_path: Path)
     assert git(dest, "tag") == "1.0.0"
     assert git(dest, "describe", "--tags", "--long").startswith("1.0.0-1-g")
     assert git(dest, "status", "--porcelain") == ""
+
+    # Release needs all ancestors but no unrelated tags or newer branches.
+    corpus.write_text(
+        "[[repository]]\n"
+        + _GOOD.replace("a" * 40, pin)
+        + 'ecosystem = "python"\nfull_history = true\n',
+        encoding="utf-8",
+    )
+    full = replace(fc.load_corpus(corpus)[0], url=upstream.as_uri())
+    fc.fetch(full, dest, env)
+    assert git(dest, "rev-parse", "HEAD") == pin
+    assert git(dest, "rev-parse", "--is-shallow-repository") == "false"
+    assert git(dest, "rev-list", "--count", "--all") == "2"
+    assert git(dest, "tag") == ""
 
     git(upstream, "tag", "-f", "1.0.0")
     with pytest.raises(fc.CorpusError, match="tag object"):
@@ -1267,6 +1283,49 @@ def test_the_workflow_only_reads_and_runs_one_job_per_entry() -> None:
     upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
     assert upload["if"] == "always()"
     assert upload["with"]["path"] == "build/field-corpus/"
+
+
+def test_each_release_check_can_read_the_pinned_history() -> None:
+    for entry in fc.load_corpus(CORPUS):
+        assert entry.full_history or entry.version_tag is not None, entry.name
+
+
+def test_commander_has_a_seeded_node_runner_without_moving_the_other_projects() -> None:
+    workflow = _workflow()
+    steps = workflow["jobs"]["corpus"]["steps"]
+    node = next(s for s in steps if s.get("uses", "").startswith("actions/setup-node@"))
+    assert node["with"]["node-version"] == (
+        "${{ matrix.name == 'commander' && env.COMMANDER_NODE_VERSION || env.NODE_VERSION }}"
+    )
+    env = workflow["env"]
+    assert env["NODE_VERSION"] == "22"
+    version = env["COMMANDER_NODE_VERSION"]
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+    assert tuple(map(int, version.split("."))) >= (26, 1, 0)
+    assert f"Node {version}" in CORPUS.read_text(encoding="utf-8")
+
+
+def test_requests_installs_the_ruff_version_its_pre_commit_hooks_use() -> None:
+    requests = next(r for r in fc.load_corpus(CORPUS) if r.name == "requests")
+    pin = "ruff==0.16.4"
+    assert pin in " ".join(requests.install).split()
+    constraints = fc.constraints_path(CORPUS, requests.name)
+    assert pin in constraints.read_text(encoding="utf-8").splitlines()
+
+
+def test_semver_alone_gets_the_dated_shuffle_toolchain() -> None:
+    workflow = _workflow()
+    steps = workflow["jobs"]["corpus"]["steps"]
+    nightly = workflow["env"]["RUST_SHUFFLE_TOOLCHAIN"]
+    assert re.fullmatch(r"nightly-\d{4}-\d\d-\d\d", nightly)
+    [setup] = [s for s in steps if "$RUST_SHUFFLE_TOOLCHAIN" in s.get("run", "")]
+    assert setup["if"] == "matrix.name == 'semver'"
+    assert 'rustup toolchain install "$RUST_SHUFFLE_TOOLCHAIN"' in setup["run"]
+    assert "rustup default" not in setup["run"]
+    assert any('rustup default "$RUST_VERSION"' in s.get("run", "") for s in steps)
+    for entry in fc.load_corpus(CORPUS):
+        configured = fc.corpus_env(entry, {}).get("SDETKIT_RUST_SHUFFLE_TOOLCHAIN")
+        assert configured == (nightly if entry.name == "semver" else None), entry.name
 
 
 def test_the_corpus_names_the_toolchains_the_workflow_sets_up() -> None:
