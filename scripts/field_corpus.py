@@ -5,7 +5,7 @@ Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit
 project installs its development environment, and the verdict a careful engineer gives that
 commit (``hand_checked``). For each entry this script:
 
-1. fetches that commit, including its history only when a version tag is pinned;
+1. fetches that commit, including its ancestors for full-history or version-tag entries;
 2. installs the project the way it documents (a ``.venv`` of its own for Python, ``npm ci``
    for Node, nothing for Rust and Go);
 3. runs ``sdetkit gate fast --format json --stable-json``, ``sdetkit doctor --format json``,
@@ -126,6 +126,7 @@ class Entry:
     gaps: Mapping[str, str] = field(default_factory=dict)
     """By verdict block: why sdetkit's decision is not the hand-checked one today."""
     version_tag: VersionTag | None = None
+    full_history: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +180,9 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
             if not _one_line(raw[key]):
                 raise CorpusError(f"{where}: {key} must be one line of text")
             gaps[block] = str(raw[key])
+    full_history = raw.get("full_history", False)
+    if not isinstance(full_history, bool):
+        raise CorpusError(f"{where}: full_history must be a boolean")
     version_tag = None
     if "version_tag" in raw:
         tag = raw["version_tag"]
@@ -192,7 +196,7 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
         ):
             raise CorpusError(f"{where}: version_tag needs a simple tag name and full object SHA")
         version_tag = VersionTag(tag["name"], tag["object"])
-    known = {"name", "url", "commit", "ecosystem", "install", "env", "version_tag"}
+    known = {"name", "url", "commit", "ecosystem", "install", "env", "version_tag", "full_history"}
     unknown = sorted(set(raw) - known - {"hand_checked", "hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
@@ -207,6 +211,7 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
         str(why),
         gaps,
         version_tag,
+        full_history,
     )
 
 
@@ -316,7 +321,7 @@ def _remove_tree(path: Path) -> None:
 
 
 def fetch(entry: Entry, dest: Path, env: Mapping[str, str]) -> None:
-    """Check out the pin, with the ancestry needed for a declared version tag."""
+    """Check out only the pin and any requested ancestry, never unrelated branches."""
 
     if dest.exists():
         _remove_tree(dest)
@@ -326,7 +331,7 @@ def fetch(entry: Entry, dest: Path, env: Mapping[str, str]) -> None:
     _check(run_command([*git, "init", "-q"], cwd=dest, env=env, timeout=60), "git init")
     tag = entry.version_tag
     fetch_argv = [*git, "fetch", "-q", "--no-tags"]
-    if tag is None:
+    if tag is None and not entry.full_history:
         fetch_argv.extend(["--depth", "1"])
     fetch_argv.extend([entry.url, entry.commit])
     if tag is not None:

@@ -104,6 +104,8 @@
 
 ### Fixed
 
+- **The field corpus checks release history at each pinned commit.** Projects can request all ancestors without picking up other branches or version tags. Commander runs on Node 26.15.1 so its test runner can shuffle. Requests installs Ruff 0.16.4, the version used by its pre-commit hooks.
+
 - **Go test order in `gate fast` and `doctor`.** Both commands now repeat a passing default Go suite with shuffle seed 2026. On the pinned google/uuid commit, the second order exposes a panic in `TestClockSeq`. Both verdicts change from `SHIP` to `REVIEW` and include a full-suite replay.
 
 - **The field corpus now builds attrs at its real version.** It verifies the pinned version tag, fetches the commit’s history and makes the project’s own mypy executable available to its tests. Both attack profiles report REVIEW for the generated methods and test fixtures that previously blocked attrs. The standalone scanner still counts those findings, and calls without the supporting evidence still block.

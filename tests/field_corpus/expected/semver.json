@@ -15,12 +15,7 @@
         "status": "not_run"
       },
       {
-        "findings": [
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
-          }
-        ],
+        "findings": [],
         "lane": "code_security",
         "status": "passed"
       },
@@ -71,15 +66,9 @@
         "status": "not_run"
       },
       {
-        "findings": [
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
-          }
-        ],
+        "findings": [],
         "lane": "code_security",
-        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [],
