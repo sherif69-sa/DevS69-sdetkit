@@ -7,6 +7,7 @@
 #   name       the expected file's name, and the matrix job's (lowercase, unique)
 #   url        the repository to fetch
 #   commit     the full commit SHA to fetch (shallow by default)
+#   full_history  fetch the pinned commit and its ancestors, without importing upstream tags
 #   version_tag  optional tag name and object SHA for builds that need the commit history
 #   ecosystem  python, node, rust or go
 #   install    the commands that install the project's development environment, the way the
@@ -24,18 +25,20 @@
 # A Python entry installs with constraints/<name>.txt as PIP_CONSTRAINT: the versions its
 # expected record was made with.
 #
-# The expected files were recorded on Linux with Python 3.12, Node 22, Go 1.25 and
-# Rust 1.100.1 with clippy, the toolchains .github/workflows/field-corpus.yml sets up.
+# CI records these entries on Linux with Python 3.12, Node 22, Go 1.25 and Rust 1.100.1
+# with clippy. Commander uses Node 26.15.1 for deterministic test shuffling. Requests
+# installs the Ruff version from the pinned commit's pre-commit configuration.
+# Only semver uses nightly-2026-12-15 for the seeded Rust orders. Stable remains the default.
 
 [[repository]]
 name = "click"
 url = "https://github.com/pallets/click"
 commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
+full_history = true
 ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests --group typing"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on CPython 3.11 to 3.15t, PyPy, macOS and Windows, typing, and the random-order and stress jobs; ruff, mypy and pytest pass in the corpus."
-attack_release_gap = "Click's usual pytest selection now passes. The corpus fetches a single commit, so the release check cannot read the full Git history."
 
 [[repository]]
 name = "attrs"
@@ -53,64 +56,63 @@ attack_release_gap = "the complete history is available. The same nine calls nee
 name = "httpx"
 url = "https://github.com/encode/httpx"
 commit = "e347fb5e93b91f7cf63a575f595f33db8d90fe20"
+full_history = true
 ecosystem = "python"
 install = ["{python} -m pip install -e . -r requirements.txt"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords)."
-attack_gap = "the runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review."
-attack_release_gap = "the shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding."
+attack_gap = "HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review."
+attack_release_gap = "The history check and test integrity pass. The weak hash and the file left by the tests still need review."
 
 [[repository]]
 name = "requests"
 url = "https://github.com/psf/requests"
 commit = "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
+full_history = true
 ecosystem = "python"
-install = ["{python} -m pip install -e . --group test -r requirements-dev.txt"]
+install = ["{python} -m pip install -e . --group test -r requirements-dev.txt ruff==0.16.4"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests. No line code security flags holds a credential: each assigns a password variable."
-gate_fast_gap = "NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs."
-doctor_gap = "NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment."
-attack_gap = "Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter."
-attack_release_gap = "ruff is missing from the project environment, and the shallow clone prevents a full history check."
+attack_gap = "Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review."
+attack_release_gap = "The full history is available. The same timeout and weak hash findings need review."
 
 [[repository]]
 name = "typer"
 url = "https://github.com/fastapi/typer"
 commit = "ee53314c1a832640a440b857f74d3f886ca521d5"
+full_history = true
 ecosystem = "python"
 install = ["{python} -m pip install -e . --group dev --group tests"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: test-latest-python, CodeQL, deploy-docs and smokeshow. Its pytest suite passes in the corpus, and no line code security flags holds a credential (a fake docs token, password parameter names)."
-attack_release_gap = "The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history."
 
 [[repository]]
 name = "commander"
 url = "https://github.com/tj/commander.js"
 commit = "a5a7dc084d4d2b7932e85ca049c5204e50a2c721"
+full_history = true
 ecosystem = "node"
 install = ["npm ci"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on Node 22, 24 and 26 on Linux, macOS and Windows, and CodeQL; eslint, prettier, tsc and npm test pass in the corpus."
-attack_gap = "the corpus uses Node 22. Shuffling `node --test` requires Node 26.1 or later."
-attack_release_gap = "Node 22 cannot shuffle the tests, and the shallow clone prevents a full history check."
 
 [[repository]]
 name = "semver"
 url = "https://github.com/dtolnay/semver"
 commit = "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe"
+full_history = true
 ecosystem = "rust"
+env = { SDETKIT_RUST_SHUFFLE_TOOLCHAIN = "nightly-2026-12-15" }
 install = []
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus."
-attack_gap = "the corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain."
-attack_release_gap = "stable Rust cannot shuffle the tests, and the shallow clone prevents a full history check."
 
 [[repository]]
 name = "uuid"
 url = "https://github.com/google/uuid"
 commit = "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+full_history = true
 ecosystem = "go"
 install = []
 hand_checked = "REVIEW"
 hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them."
-attack_release_gap = "Project checks and flakiness both find the order-dependent Go test. The release check also needs full Git history, which this shallow clone lacks."

@@ -32,6 +32,7 @@ pytest-httpbin==2.1.0
 pytest-mock==3.17.0
 pytest-xdist==3.8.0
 pytest==9.2.0
+ruff==0.16.4
 six==1.17.0
 trustme==1.2.1
 urllib3==2.8.0
