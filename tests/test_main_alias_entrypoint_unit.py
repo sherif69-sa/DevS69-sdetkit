@@ -84,7 +84,13 @@ def test_main_alias_cassette_get_helper_wires_module_globals(
     monkeypatch.setattr(main_alias, "SecurityError", MarkerError)
     monkeypatch.setattr(main_alias, "_cassette_get_impl", lambda argv: 5)
 
-    assert main_alias._cassette_get(["x"]) == 5
-    assert mod.atomic_write_text is marker_write
-    assert mod.safe_path is marker_safe
-    assert mod.SecurityError is MarkerError
+    # The alias copies its helpers into the real module. Those assignments bypass
+    # monkeypatch, so restore them even if a wiring assertion fails.
+    original = mod.atomic_write_text, mod.safe_path, mod.SecurityError
+    try:
+        assert main_alias._cassette_get(["x"]) == 5
+        assert mod.atomic_write_text is marker_write
+        assert mod.safe_path is marker_safe
+        assert mod.SecurityError is MarkerError
+    finally:
+        mod.atomic_write_text, mod.safe_path, mod.SecurityError = original
