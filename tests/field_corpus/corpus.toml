@@ -28,6 +28,7 @@
 # CI records these entries on Linux with Python 3.12, Node 22, Go 1.25 and Rust 1.100.1
 # with clippy. Commander uses Node 26.15.1 for deterministic test shuffling. Requests
 # installs the Ruff version from the pinned commit's pre-commit configuration.
+# Only semver uses nightly-2026-12-15 for the seeded Rust orders. Stable remains the default.
 
 [[repository]]
 name = "click"
@@ -101,11 +102,10 @@ url = "https://github.com/dtolnay/semver"
 commit = "280ebcb6edac3aa4cdc545dbff8a26c5ac4861fe"
 full_history = true
 ecosystem = "rust"
+env = { SDETKIT_RUST_SHUFFLE_TOOLCHAIN = "nightly-2026-12-15" }
 install = []
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus."
-attack_gap = "the corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain."
-attack_release_gap = "full history is available, but the stable Rust test harness cannot run the seeded orders."
 
 [[repository]]
 name = "uuid"

@@ -133,9 +133,11 @@ requirements alone leave the configured linter unavailable.
 
 Commander uses Node 26.15.1 for `node --test-random-seed`. The other matrix jobs keep
 Node 22. Node entries are held by their
-`package-lock.json` (`npm ci`), Go entries by `go.sum`. A Rust entry without a checked-in
-`Cargo.lock` (semver has none) resolves its dev-dependencies afresh; when one of them breaks its
-build, the job says so in the cargo log.
+`package-lock.json` (`npm ci`), Go entries by `go.sum`. The semver pin has no
+`Cargo.lock`. Its first stable Cargo run resolves the development dependencies.
+The [Rust order check](lanes.md#running-a-rust-suite) then uses that lockfile
+and cached crates, with a dated nightly for the seeded test harness. If the
+lockfile or the harness is missing, the lane reports `NOT_RUN`.
 
 To move a Python entry's dependencies forward on purpose, install without the constraints and
 record what resolved:
@@ -157,10 +159,10 @@ git diff tests/field_corpus/
 | [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
+| [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 
-`attack` gives the hand-checked verdict on 4 of 8 entries, and `attack --profile release` on 4 of 8.
+`attack` gives the hand-checked verdict on 5 of 8 entries, and `attack --profile release` on 5 of 8.
 
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
@@ -170,8 +172,6 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 - **httpx**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The history check and test integrity pass. The weak hash and the file left by the tests still need review.
 - **requests**, `attack` reads `REVIEW`, hand-checked `SHIP`. Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review.
 - **requests**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The full history is available. The same timeout and weak hash findings need review.
-- **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
-- **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Full history is available, but the stable Rust test harness cannot run the seeded orders.
 
 The hand-checked verdicts and their evidence:
 
@@ -190,9 +190,8 @@ The table, the counts and the two lists are written by
 `python scripts/field_corpus.py --write-page` from the corpus file and the expected records. A
 test fails when they are out of date.
 
-The expected files were recorded on Linux with the toolchains the workflow sets up: Python 3.12,
-Node 22, Go 1.25 and Rust 1.100.1 with clippy. Changing one is an intended change (see
-below).
+The Linux jobs use Python 3.12, Node 22, Go 1.25 and Rust 1.100.1 with clippy.
+Commander uses Node 26.15.1. Only semver also needs Rust nightly-2026-12-15.
 
 ## Run it
 
@@ -208,6 +207,15 @@ python scripts/field_corpus.py --only click
 Install sdetkit with its runtime dependencies only, as the workflow does: a ruff or pytest next
 to sdetkit would be on PATH for the corpus projects, whose own environments decide what sdetkit
 finds.
+
+For semver, keep Rust 1.100.1 as the default and install the extra test harness
+with rustup. The corpus entry sets `SDETKIT_RUST_SHUFFLE_TOOLCHAIN` for this
+project only.
+
+```bash
+rustup toolchain install nightly-2026-12-15 --profile minimal --no-self-update
+python scripts/field_corpus.py --only semver
+```
 
 - `--only NAME` runs one entry (repeatable); without it every entry runs.
 - `--workdir DIR` is where the clones go (default: `sdetkit-field-corpus` in the temporary

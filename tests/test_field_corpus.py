@@ -1313,6 +1313,21 @@ def test_requests_installs_the_ruff_version_its_pre_commit_hooks_use() -> None:
     assert pin in constraints.read_text(encoding="utf-8").splitlines()
 
 
+def test_semver_alone_gets_the_dated_shuffle_toolchain() -> None:
+    workflow = _workflow()
+    steps = workflow["jobs"]["corpus"]["steps"]
+    nightly = workflow["env"]["RUST_SHUFFLE_TOOLCHAIN"]
+    assert re.fullmatch(r"nightly-\d{4}-\d\d-\d\d", nightly)
+    [setup] = [s for s in steps if "$RUST_SHUFFLE_TOOLCHAIN" in s.get("run", "")]
+    assert setup["if"] == "matrix.name == 'semver'"
+    assert 'rustup toolchain install "$RUST_SHUFFLE_TOOLCHAIN"' in setup["run"]
+    assert "rustup default" not in setup["run"]
+    assert any('rustup default "$RUST_VERSION"' in s.get("run", "") for s in steps)
+    for entry in fc.load_corpus(CORPUS):
+        configured = fc.corpus_env(entry, {}).get("SDETKIT_RUST_SHUFFLE_TOOLCHAIN")
+        assert configured == (nightly if entry.name == "semver" else None), entry.name
+
+
 def test_the_corpus_names_the_toolchains_the_workflow_sets_up() -> None:
     env = _workflow()["env"]
     header = CORPUS.read_text(encoding="utf-8")
