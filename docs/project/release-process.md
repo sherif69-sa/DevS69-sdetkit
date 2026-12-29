@@ -42,6 +42,7 @@ Manual dispatch accepts only an existing tag matching `vX.Y.Z`. The input is pas
 2. Run local preflight:
 
    ```bash
+   make first-proof-verify
    make release-preflight
    ```
 

@@ -36,7 +36,7 @@ The targets: release 2.1.0 ships the front door with zero false SHIP paths. Rele
 
 ## Now: status and work queue
 
-**Checked 2026-12-29 against #2742 (`34a1bc61`) with the Q13 evidence changes.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
+**Checked 2026-12-29 against #2743 (`79467608`) for Q7 release preparation.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
 
 ### Starting or resuming in Codex Cloud
 
@@ -67,7 +67,7 @@ Checkpoints:
 | Reviewed findings | Both profiles retain the minor findings on attrs, HTTPX and Requests. The original scanner counts, doctor checks and hand verdicts are unchanged. | [Lane evidence](docs/lanes.md#code_security) |
 | Planted matrix | Python 20 of 20, JavaScript 18 of 21, Go 16 of 21, Rust 19 of 22, Java 17 of 21. Some catches require `--online`. Q9 tracks the offline count by category. | [Planted defects](docs/planted-defect-proof.md) |
 | Lanes | 8 built: project_checks, test_strength, test_integrity, flakiness, code_security, dependencies, install (Python, npm, Rust), repo_health | `src/sdetkit/front_door/__init__.py` |
-| Release | [v2.0.0](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.0.0) from 2026-11-16 remains the latest release. The Phase 2 exit gate for 2.1.0 remains open. | `gh release list` |
+| Release | [v2.0.0](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.0.0) from 2026-11-16 remains the latest release. The [Q13 corpus run](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/52489333721) meets the Phase 2 verdict target on source. Q7 checks the installed 2.1.0 wheel. | `gh release list` |
 | Trust signals | Scorecard 8.1 (2026-12-16); OpenSSF Best Practices passing (project 17932, 2026-12-10) | api.scorecard.dev, bestpractices.dev |
 
 ### The queue
@@ -83,7 +83,7 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 | Q5 | **No false NO_SHIP on healthy projects.** In repo_health, CI hygiene and missing governance files are at most minor. No CI at all is major. Code security treats SEC_EMPTY_EXCEPT, SEC_POTENTIAL_UNSAFE_WRITE, SEC_POTENTIAL_PATH_TRAVERSAL and SEC_HIGH_ENTROPY_STRING as minor and recognizes lockfile integrity hashes. The clean planted project runs only its tests in CI. | Check Click, uuid and Commander against their hand-checked verdicts. | #2692 corrected the two lanes. Q13 aligns both full profiles with hand review. The expected result for uuid is REVIEW because test order matters. |
 | Q6 | **Detect weakened checks and keep reports outside the project.** For supported pytest edits, run the original tests on the changed code. A failure of the old tests on the new code triggers REVIEW when the edited expectations mask it. A weakened CI test step reads REVIEW or FAILED. | Regression tests cover both cases and the project tree stays clean. | Done. #2697 moved reports to the user cache, #2700 detects weakened CI and #2699 checks the original tests. |
 | Q13 | **Match the hand-checked verdicts.** Review the remaining differences on attrs, HTTPX and Requests. | For each profile, match hand review or explain a genuine NOT_RUN with evidence. Guard every fix against a false SHIP. | Done for the eight current pins. #2734 corrected the attrs build, #2735 exposed the uuid panic, #2737 supplied histories and test tools, and #2741 checked Rust test order. The last three reviews now have call-specific evidence and a check for a single empty test log. Both profiles agree on all eight. |
-| Q7 | **Release 2.1.0.** Correct the 2.0.0 changelog entries for the cockpit, verify change and MCP. Update the installation pins. Publish with provenance after the Phase 2 exit gate. | The installed 2.1.0 package reproduces the corpus verdicts. | Q1, Q2, Q5 and Q13 are complete for the current corpus. Verify the Phase 2 exit gate and the installed package before publishing. Shiko publishes. |
+| Q7 | **Release 2.1.0.** Correct the 2.0.0 changelog entries for the cockpit, verify change and MCP. Update the installation pins. Publish with provenance after the Phase 2 exit gate. | The installed 2.1.0 package reproduces the corpus verdicts. | The [candidate](docs/install.md#test-the-210-wheel) uses 2.1.0. Check all eight records from the installed wheel and the release qualification for the reviewed source. Shiko publishes. Promote the 2.0.0 public pins after verification. |
 | Q8 | **Grow the corpus:** 15 repositories in 6 or more languages by 2.2.0, each ecosystem with one known-bad commit (its CI failed on a named test, and the next commit fixed it); 30 or more in 7 languages by 3.0.0 | `corpus.toml` | |
 | Q9 | **Count the planted matrix honestly:** offline and online per category; the dependencies lane reads not_run, naming the pins it could not look up, when a pin is outside the offline table; `--profile release` turns `--online` on | the proof page shows both counts | |
 | Q10 | **One true front page.** Use the same pitch in the package, README, docs home and site metadata. Lead with a real `attack` result. Distinguish source features from the release, point to current evidence and explain what can edit files. | `tests/test_one_pitch.py` | Done. The README example checks the bundled project. Both pages link to the live corpus and planted proof. |
@@ -96,7 +96,7 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 
 ### Waiting on Shiko
 
-1. **Publish 2.1.0.** The Phase 2 verdict target and release preparation remain open. Once both are complete, Shiko signs the tag (`git tag -s v2.1.0`), approves the `pypi` environment, selects “Publish this Action to the GitHub Marketplace” and enables release immutability.
+1. **Publish 2.1.0.** Both profiles matched all eight hand verdicts in #2743. After reviewing the installed wheel results, [qualification](docs/project/release-candidate-qualification.md) and publisher configuration, Shiko signs the tag (`git tag -s v2.1.0`), approves the `pypi` environment, selects “Publish this Action to the GitHub Marketplace” and enables release immutability.
 2. **The exit code of `gate fast`'s "nothing to check" NOT_RUN:** 2, like attack (recommended), or 0 as today. It affects the pre-commit hook on new repositories.
 3. **Agent permissions.** Decide whether agents should open PRs and enable squash auto-merge by default. The current rules in `AGENTS.md` apply pending that decision. Shiko retains control of releases, dependencies, command removal, branch protection and repository settings.
 4. **The languages in the goal:** keep C# and C++ (then their planted matrices and corpus entries), or narrow to five.
@@ -851,4 +851,5 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q4 both attack profiles measured against hand review | Done. The corpus records each discrepancy. | #2701 |
 | Q10 shared pitch and runnable first example | Done. The four descriptions agree. The README reproduces a release blocker, and the docs explain the difference between cached evidence and file edits. | `tests/test_one_pitch.py` |
 | Q11 MCP attack, generated tool list, docs and root cleanup | Partial. The MCP tools and guides explain how to replay a failed pytest run. Review remaining docs artifacts. | #2698, #2711, #2712, #2703 |
-| Q13 attack verdicts on the real corpus | Done for all eight pinned commits. Both profiles retain the evidence behind the Python findings. The seeded Go order still reproduces the panic in uuid. See the [recorded verdicts](docs/field-corpus.md#the-corpus-today) and [lane rules](docs/lanes.md#code_security). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735, #2737, #2741 |
+| Q13 attack verdicts on the real corpus | Done for all eight pinned commits. Both profiles retain the evidence behind the Python findings. The seeded Go order still reproduces the panic in uuid. See the [recorded verdicts](docs/field-corpus.md#the-corpus-today) and [lane rules](docs/lanes.md#code_security). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735, #2737, #2741, #2743 |
+| Q7 prepare 2.1.0 | The candidate metadata, changelog and wheel installation instructions are ready for qualification. Each corpus job checks the same wheel against the source commit and digest. Publication and the public pin update are pending. | [Release checklist](docs/releasing.md#release-checklist) |

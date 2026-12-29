@@ -23,9 +23,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 GITLAB = ROOT / "examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml"
 JENKINS = ROOT / "examples/adoption/jenkins/sdetkit-gate.Jenkinsfile"
-VERSION = re.search(
-    r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M
-)
+# Copyable pipelines install from PyPI, even while the checkout builds a new candidate.
+PUBLISHED_VERSION = json.loads(
+    (ROOT / "docs/contracts/current-product-delta.v1.json").read_text(encoding="utf-8")
+)["published_package_contract"]["version"]
 # Keywords a GitLab CI job accepts (https://docs.gitlab.com/ci/yaml/), the ones used here.
 GITLAB_JOB_KEYS = {
     "stage",
@@ -72,9 +73,9 @@ def test_the_gitlab_job_uses_known_keywords_and_keeps_the_report() -> None:
     ]
 
 
-def test_both_templates_pin_this_release() -> None:
-    assert VERSION is not None
-    pin = f"sdetkit=={VERSION[1]}"
+def test_both_templates_pin_the_published_release() -> None:
+    assert re.fullmatch(r"\d+\.\d+\.\d+", PUBLISHED_VERSION)
+    pin = f"sdetkit=={PUBLISHED_VERSION}"
 
     assert _gitlab_job()["variables"]["SDETKIT_PACKAGE"] == pin
     assert _jenkins()[0]["SDETKIT_PACKAGE"] == pin

@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python -m pip install sdetkit ruff pre-commit
+      - run: python -m pip install sdetkit==2.0.0 ruff pre-commit
       - run: |
           mkdir -p build/ci-logs/lint
           { echo "Run python -m ruff format --check ."; python -m ruff format --check .; } \

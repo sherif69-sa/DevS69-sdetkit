@@ -45,8 +45,7 @@ jobs:
           upload_sarif: true
 ```
 
-!!! note "Before 2.0.0 is tagged"
-    Until the `v2.0.0` tag exists, use `@main`, or pin a commit SHA from `main`.
+The example uses the published `v2.0.0` tag. To try a candidate, pin the full commit SHA you reviewed.
 
 **Installation:** the action installs sdetkit from its own source, the version you reference, into a separate virtual environment. Your project and its dependencies are not installed or changed. To install a release from PyPI instead, set `sdetkit_version`. The action does not check the repository out itself; run `actions/checkout` first.
 

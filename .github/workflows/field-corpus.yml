@@ -3,35 +3,18 @@
 #   See docs/ci/workflow-local-equivalents.md#field-corpus for workflow-specific operator notes.
 name: Field corpus
 
-# sdetkit on real public repositories, each at a pinned commit (tests/field_corpus/corpus.toml).
-# Each corpus job reduces the reports for one repository to a small record and fails when it
-# differs from tests/field_corpus/expected/<name>.json, so a wrong verdict on a real project
-# fails here instead of being found by hand. See docs/field-corpus.md.
-#
-# When: weekly, by hand, and on a pull request that changes what decides those verdicts (the
-# paths below). One job per repository, in parallel.
-#
-# The check: the job "Field corpus" fails unless every corpus job succeeded. As it is, it
-# cannot be a required check: a pull request outside the paths skips this workflow, a skipped
-# workflow reports no check, and a required check that never reports blocks the merge. Making
-# it required is the owner's call.
-#
-# The weekly run: when it is red, the last job opens the issue "Field corpus is red on main",
-# or comments on the open one; the next green weekly run comments on it and closes it.
-#
-# The jobs run the corpus projects' own installs and tests, so they hold no secrets and only
-# read this repository. Only that last job may write, and only issues.
+# Each pinned project must match its record in tests/field_corpus/expected/.
+# See docs/field-corpus.md for verdicts and reproduction steps.
+# The path filter skips some PRs, so requiring this check would block them.
+# Project jobs get read access only. The weekly issue job handles failures and recovery.
 on:
   pull_request:
     paths:
-      # The commands that give a verdict: gate fast and the security scan, attack and its
-      # lanes, doctor.
+      # Gate, attack and doctor.
       - "src/sdetkit/gates/**"
       - "src/sdetkit/front_door/**"
       - "src/sdetkit/doctor*"
-      # What they share to reach it: the verdict, lane and finding records, the repository
-      # model (which checks apply), the readers of a tool's output (a failure, or NOT_RUN),
-      # and the lockfile reader behind the dependency checks.
+      # Shared verdicts, project detection and tool output readers.
       - "src/sdetkit/verdict.py"
       - "src/sdetkit/lanes.py"
       - "src/sdetkit/findings.py"
@@ -39,7 +22,10 @@ on:
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/tool_readers.py"
       - "src/sdetkit/lockfiles.py"
-      # The corpus itself.
+      # The wheel, its runtime dependencies and the corpus itself.
+      - "pyproject.toml"
+      - "locks/runtime.txt"
+      - "scripts/check_corpus_install.py"
       - "scripts/field_corpus.py"
       - "tests/field_corpus/**"
       - ".github/workflows/field-corpus.yml"
@@ -50,16 +36,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels that pull request's older run, and a newer run
-# started by hand cancels the older one on the same branch. The event is part of the group,
-# so the weekly run shares it with neither, and no other run cancels the weekly run.
+# Only supersede older runs for the same event and ref. Never cancel the weekly run.
 concurrency:
   group: field-corpus-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
-  # The toolchains the expected files were recorded with. Changing one is an intended change:
-  # run the corpus with --update and review the expected files it rewrites.
+  # For toolchain changes, rerun with --update and review all changed records.
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "22"
   COMMANDER_NODE_VERSION: "26.15.1"
@@ -74,6 +57,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       names: ${{ steps.list.outputs.names }}
+      source_sha: ${{ steps.build.outputs.source_sha }}
+      wheel_sha256: ${{ steps.build.outputs.wheel_sha256 }}
+      wheel_artifact: ${{ steps.build.outputs.wheel_artifact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -86,6 +72,22 @@ jobs:
       - name: List the corpus entries
         id: list
         run: echo "names=$(python scripts/field_corpus.py --list-json)" >> "$GITHUB_OUTPUT"
+
+      - name: Build one wheel for the corpus
+        id: build
+        run: |
+          python -m pip install --require-hashes -r locks/runtime.txt
+          python -m pip wheel --no-build-isolation --no-index --no-deps \
+            --wheel-dir "$RUNNER_TEMP/corpus-wheel" .
+          python -I scripts/check_corpus_install.py build "$RUNNER_TEMP/corpus-wheel" >> "$GITHUB_OUTPUT"
+          echo "wheel_artifact=corpus-wheel-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.wheel_artifact }}
+          path: ${{ runner.temp }}/corpus-wheel/*.whl
+          retention-days: 30
+          if-no-files-found: error
 
   corpus:
     name: Field corpus ${{ matrix.name }}
@@ -127,12 +129,24 @@ jobs:
         if: matrix.name == 'semver'
         run: rustup toolchain install "$RUST_SHUFFLE_TOOLCHAIN" --profile minimal --no-self-update
 
-      - name: Install sdetkit
+      # A retry of just the failed jobs needs the original plan's wheel.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.wheel_artifact }}
+          path: ${{ runner.temp }}/corpus-wheel
+
+      - name: Install the verified corpus wheel
         # Its runtime dependencies only: a test tool installed here would be on PATH for the
         # corpus projects, whose own environments decide what sdetkit finds.
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+          WHEEL_SHA256: ${{ needs.plan.outputs.wheel_sha256 }}
         run: |
+          python -I scripts/check_corpus_install.py verify "$RUNNER_TEMP/corpus-wheel"
           python -m pip install --require-hashes -r locks/runtime.txt
-          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip install --no-index --no-deps --force-reinstall "$RUNNER_TEMP"/corpus-wheel/*.whl
+          python -m pip check
+          python -I scripts/check_corpus_install.py installed "$RUNNER_TEMP/corpus-wheel"
 
       - name: Run sdetkit on ${{ matrix.name }}
         env:
@@ -152,8 +166,7 @@ jobs:
           if-no-files-found: warn
 
   check:
-    # One check name for a whole run. always(): it must report when a corpus job failed, was
-    # cancelled or never started; left to skip then, it would read as a pass.
+    # Report a failure even if a job was cancelled or never started.
     name: Field corpus
     needs: [plan, corpus]
     if: always()
@@ -172,8 +185,7 @@ jobs:
           fi
 
   issue:
-    # The weekly run on main only. With no checkout and no action, the one job that may write
-    # runs nothing but the script below, with the workflow's own token.
+    # Keep the only writer isolated from checkouts and third-party code.
     name: Report the weekly run in an issue
     needs: [plan, corpus, check]
     if: always() && github.event_name == 'schedule'

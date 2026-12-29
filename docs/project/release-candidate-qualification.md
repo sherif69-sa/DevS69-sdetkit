@@ -51,7 +51,12 @@ release-candidate-verdict
 
 ## Promotion boundary
 
-A green qualification run is repository evidence, not publication proof. Before creating `v2.0.0`, a maintainer must independently verify:
+For 2.1.0, compare the source SHA in `distribution-manifest.json` with the commit you
+intend to tag. Review both wheel qualification jobs and the [field corpus](../field-corpus.md).
+The corpus builds its own wheel once and verifies its digest in each job. Compare the two
+builds by source commit. Each workflow records the identity of the files it actually tested.
+
+Before creating `v2.1.0`, a maintainer must independently verify:
 
 1. the protected GitHub environment is named `pypi` and has the intended reviewers and deployment rules;
 2. the PyPI Trusted Publisher is bound to owner `sherif69-sa`, repository `DevS69-sdetkit`, workflow `release.yml`, and environment `pypi`.
