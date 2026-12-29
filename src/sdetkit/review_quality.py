@@ -219,7 +219,11 @@ def evaluate_with_candidate(
             reasons.append(key + " " + ", ".join(row["issues"]))
     for finding in plan["findings"]:
         key = _identifier(finding["id"], identifiers)
-        row = _finding(root, finding, required)
+        try:
+            row = _finding(root, finding, required)
+        except (OSError, ValueError, TypeError, LookupError, RuntimeError):
+            # Invalid reviewer evidence must not conceal an observed control failure.
+            row = {"id": key, "status": "INCOMPLETE", "verdict": "invalid review evidence"}
         findings.append(row)
         if row["status"] != "VERIFIED":
             reasons.append(key + " " + row["verdict"])

@@ -138,6 +138,15 @@ def _change(data: dict[str, Any], revision: str) -> str:
         flags = ("timed_out", "runner_missing", "pytest_missing")
         if any(run.get(key, False) is not False for key in flags) or run.get("junit_error"):
             state = _worst(state, "INCOMPLETE")
+        collection_code = run.get("collection_exit_code", 0)
+        if (
+            run.get("mode", "full") != "full"
+            or type(collection_code) is not int
+            or collection_code != 0
+            or run.get("collection_errors", []) != []
+            or run.get("execution_errors", []) != []
+        ):
+            state = _worst(state, "INCOMPLETE")
         if "exit_code" not in run:
             state = _worst(state, "INCOMPLETE")
         else:
@@ -180,6 +189,7 @@ def _check_counts(run: dict[str, Any]) -> str:
             and bool(re.fullmatch("[a-f0-9]{64}", item["sha256"])),
             "invalid XML metadata",
         )
+    _require(len({item["sha256"] for item in files}) == len(files), "duplicate report shard")
     total = sum(counts.values())
     _require(total == sum(x["tests"] for x in files), "case counts differ")
     if total == counts["skipped"] + counts["error"]:
@@ -209,12 +219,17 @@ def _comparison(data: dict[str, Any]) -> str:
     state = _worst(_STATUS[data["status"]], _check_counts(data["base"]))
     if data["inconsistent"] or data["repeated_failures"]:
         state = _worst(state, "REVIEW")
+    seen_shards: set[str] = set()
     for number, run in enumerate(runs, 1):
         _require(type(run["run"]) is int and run["run"] == number, "missing or repeated run")
         state = _worst(state, _STATUS[run["status"]])
         if run["status"] == "NOT_RUN":
             continue
         state = _worst(state, _check_counts(run))
+        digests = {item["sha256"] for item in run["files"]}
+        if seen_shards & digests:
+            state = _worst(state, "REVIEW")
+        seen_shards.update(digests)
         diff = run["comparison"]
         for key in ("regressions", "new_failures", "missing", "still_failing", "skipped", "errors"):
             _require(isinstance(diff[key], list), "invalid case comparison")

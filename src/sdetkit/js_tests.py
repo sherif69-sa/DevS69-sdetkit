@@ -17,7 +17,6 @@ import os
 import re
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -25,6 +24,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from .junit import ReportError, read_report
+from .junit import write_junit as write_junit
 
 JsonObject = dict[str, Any]
 
@@ -506,25 +506,6 @@ def read_vitest_junit(path: Path) -> dict[str, str]:
 
 def read_jest_json(path: Path, workspace: Path) -> dict[str, str]:
     return _outcomes(_jest_records(path, workspace))
-
-
-def write_junit(
-    outcomes: Mapping[str, str],
-    path: Path,
-    *,
-    errors: set[str] | None = None,
-) -> None:
-    """The outcomes as a JUnit file, so every runner leaves the same kind of evidence."""
-
-    suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
-    for test_id, outcome in sorted(outcomes.items()):
-        file, _, name = test_id.partition("::")
-        case = ET.SubElement(suite, "testcase", classname=file, name=name)
-        if outcome == "failed":
-            ET.SubElement(case, "error" if errors and test_id in errors else "failure")
-        elif outcome == "skipped":
-            ET.SubElement(case, "skipped")
-    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def coverage_unavailable(runner: str, workspace: Path) -> str:

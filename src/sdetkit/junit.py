@@ -50,10 +50,18 @@ def _execution_error(problem: ET.Element) -> bool:
     if kind.rsplit(".", 1)[-1].lower() in {"", "exception", "failure", "error"}:
         labels.append(problem.get("message") or problem.text or "")
     for label in labels:
+        if label.startswith("Failed: Timeout (") and "from pytest-timeout" in label:
+            return True
         name = label.strip().partition(":")[0]
         if not all(part.isidentifier() for part in name.split(".")):
             continue
-        if name.rsplit(".", 1)[-1] in {"TimeoutError", "ModuleNotFoundError", "ImportError"}:
+        if name.rsplit(".", 1)[-1] in {
+            "TimeoutError",
+            "TimeoutException",
+            "TestTimedOutException",
+            "ModuleNotFoundError",
+            "ImportError",
+        }:
             return True
     return False
 
@@ -156,3 +164,22 @@ def read_report(path: Path, *, pytest: bool = False) -> Report:
     if not report.outcomes:
         raise ReportError("no test cases in report")
     return report
+
+
+def write_junit(
+    outcomes: Mapping[str, str],
+    path: Path,
+    *,
+    errors: set[str] | None = None,
+) -> None:
+    """The outcomes as a JUnit file, so every runner leaves the same kind of evidence."""
+
+    suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
+    for test_id, outcome in sorted(outcomes.items()):
+        file, _, name = test_id.partition("::")
+        case = ET.SubElement(suite, "testcase", classname=file, name=name)
+        if outcome == "failed":
+            ET.SubElement(case, "error" if errors and test_id in errors else "failure")
+        elif outcome == "skipped":
+            ET.SubElement(case, "skipped")
+    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)

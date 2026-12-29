@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sdetkit.go_tests import write_junit
+from sdetkit.junit import ReportError, read_report, write_junit
 
 JsonObject = dict[str, Any]
 
@@ -360,7 +360,10 @@ def _clean_stack(text: str) -> str:
 
 
 def read_java_reports(
-    paths: Sequence[Path], names: Mapping[tuple[str, str], str] | None = None
+    paths: Sequence[Path],
+    names: Mapping[tuple[str, str], str] | None = None,
+    *,
+    errors: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """({test id: passed | failed | skipped}, {test id: why it failed}) from JUnit XML reports.
     `names` gives the id of a (class, report name) pair where the report's name is not one."""
@@ -368,22 +371,17 @@ def read_java_reports(
     outcomes: dict[str, str] = {}
     failures: dict[str, str] = {}
     for path in paths:
-        try:
-            root = ET.parse(path).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        for case in root.iter("testcase"):
-            classname, raw = case.get("classname") or "", case.get("name") or ""
+        report = read_report(path)
+        for key, outcome in report.outcomes.items():
+            classname, _, raw = key.partition("::")
             test_id = (names or {}).get((classname, raw)) or f"{classname}::{_method(raw)}"
-            problem = next((c for c in case if c.tag in {"failure", "error"}), None)
-            if problem is not None:
-                outcomes[test_id] = "failed"
-                why = (problem.text or "").strip() or problem.get("message") or ""
-                failures[test_id] = _clean_stack(why).strip()
-            elif case.find("skipped") is not None:
-                outcomes.setdefault(test_id, "skipped")
-            else:
-                outcomes.setdefault(test_id, "passed")
+            if test_id in outcomes:
+                raise ReportError(f"duplicate Java test ID: {test_id}")
+            outcomes[test_id] = outcome
+            if outcome == "failed":
+                failures[test_id] = _clean_stack(report.failures.get(key, "")).strip()
+            if errors is not None and key in report.errors:
+                errors.add(test_id)
     return outcomes, failures
 
 
@@ -693,9 +691,18 @@ def run_java_tests(
             for part in (exc.stdout, exc.stderr)
         )
     events, names = read_gradle_events(output) if runner == "gradle" else ({}, {})
-    outcomes, failures = read_java_reports(_report_files(workspace, runner), names)
+    errors: set[str] = set()
+    try:
+        paths = _report_files(workspace, runner)
+        outcomes, failures = read_java_reports(paths, names, errors=errors)
+    except ReportError as exc:
+        result["junit_error"] = str(exc)
+        result["output_tail"] = output.strip()[-output_tail_chars:]
+        return result
     if events:
         outcomes = events
+        if errors - events.keys():
+            result["junit_error"] = "unmatched Gradle execution error"
     broken = read_build_failures(output, runner, workspace) if result["exit_code"] else {}
     if broken:
         # The classes the run asked for that never ran did not compile with the rest.
@@ -709,7 +716,8 @@ def run_java_tests(
     for test_id, why in broken.items():
         outcomes[test_id] = "failed"
         failures[test_id] = why
-    write_junit(outcomes, junit_path)
+    write_junit(outcomes, junit_path, errors=errors)
+    result["execution_errors"] = sorted(errors)
     result["outcomes"] = outcomes
     result["failures"] = {
         test: why for test, why in failures.items() if why and outcomes.get(test) == "failed"

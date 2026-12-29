@@ -229,6 +229,9 @@ def test_human_finding_cannot_be_outvoted_by_the_same_reviewer(tmp_path: Path) -
     "failure",
     [
         '<failure type="TimeoutError"/>',
+        '<failure type="java.util.concurrent.TimeoutException"/>',
+        '<failure type="org.junit.runners.model.TestTimedOutException"/>',
+        '<failure message="Failed: Timeout (&gt;5.0s) from pytest-timeout."/>',
         '<failure type="builtins.ModuleNotFoundError"/>',
         '<failure type="ImportError"/>',
         '<failure type="Exception" message="TimeoutError: worker stalled"/>',
@@ -252,3 +255,23 @@ def test_assertion_mentioning_an_exception_remains_an_assertion(tmp_path: Path) 
     tag = '<failure message="AssertionError: missing TimeoutError"/>'
     rule["defective"] = _xml(tmp_path, "broken.xml", tag)
     assert _run(tmp_path, plan)[1]["requirements"][0]["detected_by"] == ["cart::test"]
+
+
+def test_invalid_review_cannot_hide_a_rejected_valid_control(tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    plan["requirements"][0]["valid"] = _xml(tmp_path, "rejected.xml", "<failure/>")
+    vote = _vote(tmp_path, "qa", "dismissed")
+    plan["findings"] = [
+        {
+            "id": "H1",
+            "requirement": "R1",
+            "source": "human",
+            "claim": "Discount appears twice.",
+            "location": "checkout.py:8",
+            "reviews": [vote, vote],
+        }
+    ]
+    code, result = _run(tmp_path, plan)
+    assert (code, result["status"]) == (2, "BLOCKED")
+    assert result["requirements"][0]["rejected_valid"] == ["cart::test"]
+    assert result["findings"][0]["status"] == "INCOMPLETE"

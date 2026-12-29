@@ -250,6 +250,11 @@ def test_failed_change_with_no_collected_tests_stays_blocked(tmp_path: Path) -> 
         ("runner_missing", True),
         ("pytest_missing", True),
         ("junit_error", "partial XML"),
+        ("mode", "targeted"),
+        ("collection_exit_code", 130),
+        ("collection_exit_code", False),
+        ("collection_errors", ["cart"]),
+        ("execution_errors", ["cart::test"]),
     ],
 )
 def test_unfinished_run_cannot_pass_with_green_counts(
@@ -518,3 +523,11 @@ def test_maven_recorded_failure_is_still_a_failure_when_the_build_continues(tmp_
     assert _change(change, REV) == "REVIEW"
     baseline["outcomes"]["cart::test"] = "passed"
     assert _change(change, REV) == "BLOCKED"
+
+
+def test_reused_retry_evidence_is_checked_even_when_labelled_verified(tmp_path: Path) -> None:
+    reports = _reports(tmp_path)
+    runs = reports["reports"]["runs"]
+    runs.append({**runs[0], "run": 2})
+    code, result = _summary(tmp_path, reports)
+    assert (code, result["components"]["reports"]) == (1, "REVIEW")

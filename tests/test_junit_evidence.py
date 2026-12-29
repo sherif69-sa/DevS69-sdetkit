@@ -504,3 +504,24 @@ def test_runner_exit_policy_preserves_actual_failures(
     assert _decision(passed, failed)[0] == ("VERIFIED" if completed else "NOT_RUN")
     assert _decision(failed, passed)[0] == "FAILED"
     assert changed_mutation.outcome(failed)[0] == ("killed" if completed else "not_built")
+
+
+def test_copied_passing_report_cannot_verify_an_independent_retry(tmp_path: Path) -> None:
+    first = str(_file(tmp_path, "first.xml", _suite(PASS)))
+    copy = str(_file(tmp_path, "copy.xml", _suite(PASS)))
+    result = run_cli(
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        first,
+        "--head",
+        first,
+        "--head",
+        copy,
+        "--format",
+        "json",
+    )
+    report = json.loads(result.stdout)
+    assert (result.returncode, report["status"]) == (1, "REVIEW")
+    assert "repeated shard digest" in report["reasons"][0]

@@ -99,6 +99,8 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
     failures: dict[str, set[str]] = {}
     runs: list[dict[str, Any]] = []
     observations: list[dict[str, str]] = []
+    seen_shards: set[str] = set()
+    reused = False
     reasons = []
     for index, paths in enumerate(heads, 1):
         try:
@@ -107,6 +109,11 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
             reasons.append(f"run {index}: {exc}")
             runs.append({"run": index, "status": NOT_RUN, "reason": str(exc)})
             continue
+        digests = {item["sha256"] for item in run["files"]}
+        if seen_shards & digests:
+            reused = True
+            reasons.append(f"run {index}: repeated shard digest, verify retry provenance")
+        seen_shards.update(digests)
         after = run.pop("cases")
         for test, digest in run.pop("failed_sources").items():
             failures.setdefault(test, set()).add(digest)
@@ -124,7 +131,7 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
     recurring = sorted(test for test, digests in failures.items() if len(digests) > 1)
     priority = (FAILED, NOT_RUN, REVIEW, VERIFIED)
     status = min((r["status"] for r in runs), key=priority.index, default=NOT_RUN)
-    if status == VERIFIED and inconsistent:
+    if status == VERIFIED and (inconsistent or reused):
         status = REVIEW
     return {
         "schema_version": _SCHEMA,

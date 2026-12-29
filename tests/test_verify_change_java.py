@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from sdetkit import change_verifier, changed_coverage, java_tests
+from sdetkit import change_verifier, changed_coverage, changed_mutation, java_tests
+from sdetkit.junit import read_report
 
 needs_maven = pytest.mark.skipif(
     shutil.which("git") is None or shutil.which("mvn") is None or shutil.which("java") is None,
@@ -663,3 +664,47 @@ def test_coverage_is_measured_when_the_pom_sets_its_own_arg_line(tmp_path: Path)
     assert report["status"] == "VERIFIED", report["reasons"]
     coverage = report["changed_coverage"]
     assert (coverage["tool"], coverage["changed_lines"], coverage["run_lines"]) == ("JaCoCo", 2, 2)
+
+
+@posix_only
+@pytest.mark.parametrize("issue", ["timeout", "malformed", "duplicate", "wrong_count"])
+def test_surefire_errors_cannot_prove_a_fix_or_mutation(tmp_path: Path, issue: str) -> None:
+    workspace = tmp_path / "clone"
+    workspace.mkdir()
+    script = FAKE_MVN
+    if issue == "timeout":
+        script = script.replace(
+            'classname="com.example.CartTest"/>',
+            'classname="com.example.CartTest">'
+            '<error type="java.util.concurrent.TimeoutException"/></testcase>',
+        )
+    elif issue == "malformed":
+        script += "echo '<testsuite>' > target/surefire-reports/TEST-broken.xml\n"
+    elif issue == "duplicate":
+        script += "cp target/surefire-reports/TEST-*.xml target/surefire-reports/TEST-copy.xml\n"
+    else:
+        script = script.replace("<testsuite>", '<testsuite tests="2">')
+    tool = tmp_path / "mvn"
+    tool.write_text(script, encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    junit = tmp_path / "result.xml"
+    result = java_tests.run_java_tests(
+        "maven",
+        workspace=workspace,
+        junit_path=junit,
+        test_args=[],
+        timeout_seconds=60,
+        environment={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        output_tail_chars=1000,
+    )
+    assert result["exit_code"] == 0
+    assert changed_mutation.outcome(result) == ("not_built", "")
+    case = "com.example.CartTest::adds"
+    passing = {"outcomes": {case: "passed"}}
+    assert change_verifier.proving_tests(result, passing)["proving"] == []
+    if issue == "timeout":
+        assert result["execution_errors"] == [case]
+        assert read_report(junit).errors == {case}
+    else:
+        assert result["junit_error"]
+        assert not junit.exists()

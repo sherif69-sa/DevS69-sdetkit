@@ -16,10 +16,11 @@ import json
 import re
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from .junit import write_junit as write_junit
 
 JsonObject = dict[str, Any]
 
@@ -371,18 +372,6 @@ def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, s
         if why:
             failures[key] = why
     return failures
-
-
-def write_junit(outcomes: Mapping[str, str], path: Path) -> None:
-    suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
-    for test_id, outcome in sorted(outcomes.items()):
-        directory, _, name = test_id.partition("::")
-        case = ET.SubElement(suite, "testcase", classname=directory, name=name)
-        if outcome == "failed":
-            ET.SubElement(case, "failure")
-        elif outcome == "skipped":
-            ET.SubElement(case, "skipped")
-    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def run_go_tests(
