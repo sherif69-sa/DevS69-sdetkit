@@ -3453,7 +3453,7 @@ requires-dist = [
     { name = "python-telegram-bot", marker = "extra == 'telegram'", specifier = ">=22.7,<23" },
     { name = "pyyaml", marker = "extra == 'test'" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.8" },
-    { name = "twilio", marker = "extra == 'whatsapp'", specifier = ">=9.10.9,<10" },
+    { name = "twilio", marker = "extra == 'whatsapp'", specifier = ">=9.14.1,<10" },
     { name = "twine", marker = "extra == 'dev'", specifier = "==7.0.0" },
     { name = "twine", marker = "extra == 'packaging'", specifier = "==7.0.0" },
 ]
@@ -3729,7 +3729,7 @@ wheels = [
 
 [[package]]
 name = "twilio"
-version = "9.12.0"
+version = "9.14.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -3737,9 +3737,9 @@ dependencies = [
     { name = "pyjwt" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/49/46adaea4c90b24247db92ea15f41c4d747be651a627c9e01c5ccc55d60d5/twilio-9.12.0.tar.gz", hash = "sha256:ff4ae81d784a32e1e09387e65b9567ade525047cbecb47b02cad552b4aac20f4", size = 1790472, upload-time = "2026-10-12T16:11:38.497Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/24/fcfc55fab006400c31ffb23084371c137399b54f74767bed0877031bbff0/twilio-9.14.1.tar.gz", hash = "sha256:ed07c3ab44cac4f9e607175e652f7647f91b58ec5eef4d9fe1261362fa928ea7", size = 1836005, upload-time = "2026-12-15T13:52:03.155Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/12/94/7b541ce907c05df4dde0e1cc18179a0140d96ed045a7aa427801852a3f4f/twilio-9.12.0-py2.py3-none-any.whl", hash = "sha256:bbca81e0317fe92649458a9c3295154ac9c82f9c8fc36c4d4efc716b3b2f8fb4", size = 2488344, upload-time = "2026-10-12T16:11:36.643Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/1e/3ee88e79510c8a983afaa5c8ec6ff7612f38444fdf9f4f5a7cc42fb5ae71/twilio-9.14.1-py2.py3-none-any.whl", hash = "sha256:cfb1e5bb411fb3784d4fb339be8dd90b8c4fdcedd80a3219724468eda2ce2cec", size = 2551869, upload-time = "2026-12-15T13:52:01.059Z" },
 ]
 
 [[package]]
