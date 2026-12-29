@@ -40,6 +40,7 @@ release." on stderr, then runs flake-hunter with the same arguments.
 | `--fail-fast` | off | Stop at the first run that disagrees with an earlier one (a pass and a failure). |
 | `--format {md,json,text}` | `md` | What to print: a Markdown summary, the JSON record, or one line. |
 | `--out PATH` | none | Also write the JSON record to this file, whatever `--format` says. The folder must exist: a missing folder stops flake-hunter with an error, after the runs. |
+| `--capsule-dir PATH` | `capsules/` in the project's cache folder | Save [replay capsules](#replay-capsules) in this directory. |
 | `extra_args` | none | More arguments, passed to pytest after the target. Put `--` before them when they start with `-`. |
 
 ## How the runs are ordered
@@ -126,15 +127,24 @@ snippet can hold only those warnings.
 
 ## Replay capsules
 
-When a run fails, flake-hunter writes a replay file into the project:
-`.sdetkit/capsules/cap_<id>.json`. It holds the failing test's id (the first one the first
-failed run printed; the target, or `all`, when it printed none), the run's seed, and the
-environment to run it with (`PYTHONHASHSEED`, `TZ=UTC`). The record names it in `replay_capsule`,
-and `replay_cmd` is the command that replays it,
-`sdetkit experimental replay .sdetkit/capsules/cap_<id>.json`. When the file cannot be written,
-`replay_capsule` is `null` and `replay_cmd` is not a command: it reads "sdetkit hunt (capsule
-unavailable: ...)" with the error, and sdetkit has no hunt command. The `.sdetkit/` folder is
-not ignored for you: add it to `.gitignore`, or delete it, if you do not want it.
+When a pytest run fails, `flake-hunter` tries to save a file named `cap_<id>.json`.
+It records the first failing test ID, the seed and the environment settings
+(`PYTHONHASHSEED` and `TZ=UTC`). If pytest reports no failing ID, the capsule uses the
+target or `all`.
+
+- Run `flake-hunter` directly and the file goes under `capsules/` in the project's folder
+  in your user cache by default. Use `--capsule-dir PATH` to choose another directory.
+- The [flakiness lane](lanes.md#flakiness) of `sdetkit attack` keeps the file with its
+  [evidence](attack.md#evidence), under `lanes/flakiness/capsules/` in that cache folder
+  by default. With `--evidence-dir PATH`, look under `PATH/flakiness/capsules/`.
+
+The JSON record gives the absolute path in `replay_capsule`. Run the command in
+`replay_cmd` from the project root to retry the recorded test with its seed. If saving
+fails, `replay_capsule` is `null` and `replay_cmd` contains the error.
+
+`sdetkit experimental replay` also accepts the name of a capsule in the standalone cache
+folder or the old `.sdetkit/capsules/` directory. For a lane or custom directory, use
+the full path.
 
 ## Commands it routes to (experimental)
 

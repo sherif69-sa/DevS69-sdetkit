@@ -203,8 +203,11 @@ run reads `NOT_RUN`. A test missing in only one order needs review.
   Vitest or Jest, an older Node for `node --test`, or an unfamiliar runner in `package.json`.
 - **Alone:** `sdetkit attack --lane flakiness`.
 
-When a pytest run fails, flake-hunter writes a replay file into the project, at
-`.sdetkit/capsules/cap_<id>.json`.
+For pytest failures, the lane keeps [replay capsules](flake-hunter.md#replay-capsules)
+with its evidence. The default is `lanes/flakiness/capsules/` under the project's folder
+in your user cache. With [`--evidence-dir PATH`](attack.md#evidence), look in
+`PATH/flakiness/capsules/`. The lane's `flake-hunter.json` gives the exact path in
+`replay_capsule` when a capsule was saved.
 
 ## code_security
 

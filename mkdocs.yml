@@ -1,5 +1,5 @@
 site_name: DevS69 SDETKit
-site_description: Deterministic release confidence with machine-readable evidence and one repeatable command path from local to CI.
+site_description: SDETKit checks your project before you ship. One verdict shows the evidence, what to fix, and what went untested.
 site_url: https://sherif69-sa.github.io/DevS69-sdetkit/
 repo_name: sherif69-sa/DevS69-sdetkit
 repo_url: https://github.com/sherif69-sa/DevS69-sdetkit
