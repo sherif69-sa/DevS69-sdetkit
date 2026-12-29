@@ -4,6 +4,12 @@ This project uses semantic versioning and a tag-driven, fail-closed release work
 
 Current baseline release: **v2.0.0**.
 
+The [2.1.0 candidate](project/release-candidate-qualification.md) is prepared for testing.
+Keep public installation and Action examples on the verified release until the release
+workflow confirms the new distributions and a clean install. Then update the published
+contract, installation pins, workflow examples and [verification log](release-verification.md)
+together.
+
 ## Version bump rules
 
 - **PATCH** (`x.y.Z`): bug fixes, documentation-only operational improvements, and non-breaking internal changes.
@@ -40,6 +46,7 @@ The workflow uses OIDC and does not consume a long-lived PyPI API token. Missing
 5. Run release metadata preflight:
 
    ```bash
+   make first-proof-verify
    make release-preflight
    ```
 

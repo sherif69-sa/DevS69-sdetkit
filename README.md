@@ -26,7 +26,7 @@
 
 ### Try `attack` from source
 
-Use Python 3.11 or newer. [`sdetkit attack`](docs/attack.md) requires the source version on `main`. For [PyPI 2.0.0](#use-the-published-release), use the release instructions below.
+Use Python 3.11 or newer. Try [`sdetkit attack`](docs/attack.md) from `main` or the [2.1.0 candidate wheel](docs/install.md#test-the-210-wheel). [PyPI 2.0.0](#use-the-published-release) remains the published release.
 
 From the root of a fresh SDETKit checkout, run just the repository health check on the [bundled Python project](examples/adoption/real-repo/).
 

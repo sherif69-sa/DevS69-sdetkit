@@ -1,6 +1,6 @@
 # Changelog
 
-This page does not hold the changelog. The changelog is [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) in the repository: its `Unreleased` section lists the changes on `main` since the latest release, 2.0.0, and a section per release lists what that release changed.
+Read the 2.1.0 section for candidate changes and the 2.0.0 section for the latest published release. Later work goes under `Unreleased`.
 
 - Repository changelog: [CHANGELOG.md](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md)
 - How a release is made: [Releasing](releasing.md)

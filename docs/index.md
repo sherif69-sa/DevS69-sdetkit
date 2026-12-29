@@ -4,7 +4,7 @@
 
 ## Get started
 
-Use Python 3.11 or newer in an isolated environment. Choose the source version for [`attack`](attack.md) or the published release for the gate commands.
+Use Python 3.11 or newer in an isolated environment. Try [`attack`](attack.md) from source or [test the 2.1.0 wheel](install.md#test-the-210-wheel). The published 2.0.0 package provides the gate commands.
 
 ### Run `attack` from source
 

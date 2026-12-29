@@ -1,11 +1,11 @@
 {
   "schema_version": "sdetkit.current_product_delta.v1",
-  "generated_on": "2026-11-23",
+  "generated_on": "2026-12-29",
   "released_version": "2.0.0",
   "released_on": "2026-11-16",
-  "project_version": "2.0.0",
-  "release_candidate_version": "2.0.0",
-  "release_status": "published_verified",
+  "project_version": "2.1.0",
+  "release_candidate_version": "2.1.0",
+  "release_status": "release_candidate_scope_established_not_qualified",
   "canonical_first_path": [
     "python -m sdetkit gate fast",
     "python -m sdetkit gate release",
@@ -18,14 +18,49 @@
     "documentation_must_not_imply_release_candidate_capabilities_are_published": true
   },
   "release_candidate_contract": {
-    "version": "2.0.0",
+    "version": "2.1.0",
     "scope": "repository_full_product_candidate",
-    "publication_claimed": true,
-    "tag_created": true,
-    "public_install_verified": true
+    "publication_claimed": false,
+    "tag_created": false,
+    "public_install_verified": false
   },
-  "main_only_capability_groups": [],
-  "release_blockers": [],
+  "main_only_capability_groups": [
+    {
+      "id": "attack",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Run the applicable lanes and report one verdict, findings, evidence and checks that could not run."
+      ]
+    },
+    {
+      "id": "test_order",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Repeat test suites in controlled orders and record how to replay failures."
+      ]
+    },
+    {
+      "id": "mcp_attack",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Run the same attack through the MCP server."
+      ]
+    },
+    {
+      "id": "cockpit",
+      "stability": "experimental",
+      "capabilities": [
+        "Summarize the fast gate and surface the next investigation in the terminal."
+      ]
+    }
+  ],
+  "release_blockers": [
+    "Check the candidate wheel against the pinned corpus and review the qualification verdict for the release commit.",
+    "Verify the protected pypi environment and PyPI Trusted Publisher binding.",
+    "Create the signed v2.1.0 tag on the reviewed commit.",
+    "Review provenance and approve publication of the qualified files.",
+    "Verify the public file digests and a clean install before updating published pins."
+  ],
   "authority_boundary": {
     "automation_allowed": false,
     "patch_application_allowed": false,

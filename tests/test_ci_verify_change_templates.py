@@ -25,9 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 GITLAB = ROOT / "examples/adoption/gitlab/sdetkit-verify-change.gitlab-ci.yml"
 JENKINS = ROOT / "examples/adoption/jenkins/sdetkit-verify-change.Jenkinsfile"
 MONOREPO = ROOT / "examples/adoption/github/sdetkit-verify-change-monorepo.yml"
-VERSION = re.search(
-    r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M
-)
+# Copyable pipelines install from PyPI, even while the checkout builds a new candidate.
+PUBLISHED_VERSION = json.loads(
+    (ROOT / "docs/contracts/current-product-delta.v1.json").read_text(encoding="utf-8")
+)["published_package_contract"]["version"]
 GITLAB_JOB_KEYS = {
     "stage",
     "image",
@@ -77,9 +78,9 @@ def test_the_gitlab_job_verifies_the_merge_request_and_keeps_its_evidence() -> N
     assert '--base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"' in script
 
 
-def test_both_templates_pin_this_release_and_jenkins_maps_the_statuses() -> None:
-    assert VERSION is not None
-    pin = f"sdetkit=={VERSION[1]}"
+def test_both_templates_pin_the_published_release_and_jenkins_maps_the_statuses() -> None:
+    assert re.fullmatch(r"\d+\.\d+\.\d+", PUBLISHED_VERSION)
+    pin = f"sdetkit=={PUBLISHED_VERSION}"
     text = JENKINS.read_text(encoding="utf-8")
 
     assert _gitlab_job()["variables"]["SDETKIT_PACKAGE"] == pin

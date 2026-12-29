@@ -7,11 +7,23 @@ Contract: [`docs/contracts/current-product-delta.v1.json`](contracts/current-pro
 | Surface | Current truth |
 |---|---|
 | Published package | `sdetkit==2.0.0` |
-| Repository package metadata | `2.0.0` |
+| Repository package metadata | `2.1.0` |
+| Candidate | Prepared for qualification. Tag, publication and public install verification are pending. |
 | Release state | 2.0.0 published on 2026-11-16 |
 | Last published source SHA | `5b2b409910406cb7e637b7116436552824107e38` (`v2.0.0`) |
 
 The release verification log records the published 2.0.0 distributions and clean installation. Python 3.11 or newer is required. Development on `main` continues after the release; use a tagged release when you need a fixed version.
+
+## What changes in 2.1.0
+
+The [candidate wheel](install.md#test-the-210-wheel) adds `attack` with default and release
+profiles, test order checks and replay, and the MCP `attack` tool. The terminal cockpit is
+experimental. Version 2.0.0 already includes `verify change` and the original MCP tools.
+
+The [field corpus](field-corpus.md#the-corpus-today) compares each profile with hand review.
+The [candidate qualification](project/release-candidate-qualification.md) also checks the
+wheel on Python 3.11 and 3.12. Publishing requires a signed tag, verified publisher settings,
+provenance and approval of the protected deployment.
 
 ## Released 2.0.0 baseline
 

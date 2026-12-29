@@ -48,6 +48,9 @@ PATHS = [
     "src/sdetkit/suite_readers.py",
     "src/sdetkit/tool_readers.py",
     "src/sdetkit/lockfiles.py",
+    "pyproject.toml",
+    "locks/runtime.txt",
+    "scripts/check_corpus_install.py",
     "scripts/field_corpus.py",
     "tests/field_corpus/**",
     ".github/workflows/field-corpus.yml",
@@ -123,6 +126,9 @@ def _runs_the_corpus(path: str) -> bool:
         "src/sdetkit/suite_readers.py",
         "src/sdetkit/tool_readers.py",
         "src/sdetkit/lockfiles.py",
+        "pyproject.toml",
+        "locks/runtime.txt",
+        "scripts/check_corpus_install.py",
         "scripts/field_corpus.py",
         "tests/field_corpus/corpus.toml",
         "tests/field_corpus/expected/click.json",
@@ -163,13 +169,14 @@ def test_the_patterns_are_read_as_github_reads_them() -> None:
 
 def test_every_path_of_the_filter_names_something_that_exists() -> None:
     # A pattern left behind by a rename matches nothing, and the corpus stops running there.
-    folders = ("src/sdetkit", "scripts", "tests/field_corpus", ".github/workflows")
+    folders = ("src/sdetkit", "scripts", "tests/field_corpus", ".github/workflows", "locks")
     files = [
         path.relative_to(ROOT).as_posix()
         for folder in folders
         for path in (ROOT / folder).rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
     ]
+    files.extend(path.name for path in ROOT.glob("*.toml") if path.is_file())
 
     for pattern in _triggers()["pull_request"]["paths"]:
         assert any(_matches(pattern, name) for name in files), pattern

@@ -23,16 +23,39 @@ uv tool install sdetkit==2.0.0
 
 Do not install it with the system `pip` on Ubuntu or WSL: it may stop with an externally-managed-environment error. Use a virtual environment, pipx or uv instead.
 
-## Install from `main` for what is new in 2.1.0
+## Test the 2.1.0 wheel
 
-`sdetkit attack` and `sdetkit flake-hunter` are new in 2.1.0, which is not on PyPI yet; 2.0.0 does not have them. To use them now, install from the `main` branch:
+The 2.1.0 candidate adds `sdetkit attack` and `sdetkit flake-hunter`. The public PyPI pin
+above stays at 2.0.0 until the new files and a clean install have been verified.
+
+Use a fresh checkout of the reviewed commit. In a clean virtual environment, build the
+candidate into an empty `dist/` directory and install from that directory only.
 
 ```bash
-python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --require-hashes -r locks/runtime.txt
+python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
+python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.1.0"
+python -m pip check
+python -I -m sdetkit attack --help
+```
+
+To test the exact [qualification artifact](project/release-candidate-qualification.md),
+check the source commit and wheel digest against its manifest, then put that wheel alone
+in `dist/` and skip the build command. Run the [field corpus](field-corpus.md#run-it)
+using the same interpreter.
+
+## Install from `main` for what is new in 2.1.0
+
+For a development install that follows the branch, use a separate environment.
+
+```bash
+python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit.git@main"
 python -m sdetkit attack --help
 ```
 
-The `Unreleased` section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) lists the changes on `main` since 2.0.0.
+The 2.1.0 section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) lists the candidate changes.
 
 ## What your project needs installed
 

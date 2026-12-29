@@ -188,12 +188,21 @@ Commander uses Node 26.15.1. Only semver also needs Rust nightly-2026-12-15.
 
 ## Run it
 
-On Linux (or WSL), with git and network access, and Node, Go and Rust for the entries that need
-them:
+The workflow builds one wheel for all eight entries. Each job checks its source commit,
+version and SHA-256 digest before installation, then checks pip's installation record and
+the imported package location. The [release qualification](project/release-candidate-qualification.md)
+builds a separate distribution from the reviewed source.
+
+To run one entry on Linux or WSL, use a fresh virtual environment and an empty `dist/`
+directory. You need Git and network access, plus Node, Go or Rust for projects that use them.
+If you already installed the [candidate wheel](install.md#test-the-210-wheel), run just the
+last command.
 
 ```bash
 python -m pip install --require-hashes -r locks/runtime.txt
-python -m pip install --no-deps --no-build-isolation -e .
+python -m pip wheel --no-build-isolation --no-index --no-deps --wheel-dir dist .
+python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.1.0"
+python -m pip check
 python scripts/field_corpus.py --only click
 ```
 

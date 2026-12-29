@@ -115,8 +115,8 @@ sdetkit notify telegram --message "Build done" --dry-run
 Optional extras:
 
 ```bash
-pip install sdetkit[telegram]
-pip install sdetkit[whatsapp]
+python -m pip install "sdetkit[telegram]==2.0.0"
+python -m pip install "sdetkit[whatsapp]==2.0.0"
 ```
 
 Posture by adapter:

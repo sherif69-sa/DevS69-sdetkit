@@ -11,10 +11,13 @@ and its weekly issue.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 from dataclasses import replace
@@ -1283,6 +1286,125 @@ def test_the_workflow_only_reads_and_runs_one_job_per_entry() -> None:
     upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
     assert upload["if"] == "always()"
     assert upload["with"]["path"] == "build/field-corpus/"
+
+
+def test_every_corpus_job_installs_the_one_wheel_from_the_plan() -> None:
+    jobs = _workflow()["jobs"]
+    plan = jobs["plan"]
+    steps = jobs["corpus"]["steps"]
+    builds = [s for s in plan["steps"] if "pip wheel" in s.get("run", "")]
+    assert len(builds) == 1, "the plan must build one wheel for every corpus job"
+    [build] = builds
+    assert "pip wheel --no-build-isolation --no-index --no-deps" in build["run"]
+    assert "python -I scripts/check_corpus_install.py build" in build["run"]
+    upload = next(s for s in plan["steps"] if "actions/upload-artifact@" in s.get("uses", ""))
+    download = next(s for s in steps if "actions/download-artifact@" in s.get("uses", ""))
+    assert upload["with"]["name"] == plan["outputs"]["wheel_artifact"]
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert download["with"]["name"] == "${{ needs.plan.outputs.wheel_artifact }}"
+    assert download["with"]["path"] == "${{ runner.temp }}/corpus-wheel"
+    install = next(s for s in steps if "pip check" in s.get("run", ""))
+    assert steps.index(download) < steps.index(install)
+    for key in ("source_sha", "wheel_sha256"):
+        assert plan["outputs"][key] == "${{ steps.build.outputs." + key + " }}"
+        assert install["env"][key.upper()] == "${{ needs.plan.outputs." + key + " }}"
+    locked = "python -m pip install --require-hashes -r locks/runtime.txt"
+    assert build["run"].index(locked) < build["run"].index("pip wheel")
+    run = install["run"]
+    before = run.index("python -I scripts/check_corpus_install.py verify")
+    wheel = run.index("pip install --no-index --no-deps")
+    after = run.index("python -I scripts/check_corpus_install.py installed")
+    assert before < wheel < run.index("pip check") < after
+    assert run.index(locked) < wheel
+    assert all(" -e ." not in s.get("run", "") for s in steps)
+
+
+def test_corpus_wheel_guard_checks_source_version_digest_and_count(tmp_path: Path) -> None:
+    script = ROOT / "scripts" / "check_corpus_install.py"
+    version = "2.1.0"
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "sdetkit"\nversion = "{version}"\n', encoding="utf-8"
+    )
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    directory = tmp_path / "wheel"
+    directory.mkdir()
+    wheel = directory / f"sdetkit-{version}-py3-none-any.whl"
+    wheel.write_bytes(b"synthetic wheel")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+
+    def check(stage: str = "verify", **changes: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", str(script), stage, str(directory)],
+            env={**os.environ, "SOURCE_SHA": sha, "WHEEL_SHA256": digest, **changes},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    built = check("build")
+    assert built.returncode == 0, built.stderr
+    assert set(built.stdout.splitlines()) == {f"source_sha={sha}", f"wheel_sha256={digest}"}
+    assert check().returncode == 0
+    assert check(SOURCE_SHA="0" * 40).returncode != 0
+    assert check(WHEEL_SHA256="").returncode != 0
+    wheel.write_bytes(b"changed")
+    assert check().returncode != 0
+    wheel.write_bytes(b"synthetic wheel")
+    second = directory / "sdetkit-0.1.0-py3-none-any.whl"
+    second.write_bytes(wheel.read_bytes())
+    assert check().returncode != 0
+    wheel.unlink()
+    assert check().returncode != 0
+    second.unlink()
+    assert check().returncode != 0
+
+
+def test_corpus_checks_pip_origin_version_and_actual_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check = runpy.run_path(str(ROOT / "scripts/check_corpus_install.py"))["check_installed"]
+    info = tmp_path / "sdetkit-2.1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: sdetkit\nVersion: 2.1.0\n", encoding="utf-8")
+    (info / "RECORD").write_text("sdetkit/__init__.py,,\n", encoding="utf-8")
+    dist = importlib.metadata.PathDistribution(info)
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: dist)
+    package = ModuleType("sdetkit")
+    package.__file__ = str(tmp_path / "sdetkit/__init__.py")
+    (tmp_path / "sdetkit").mkdir()
+    Path(package.__file__).touch()
+    monkeypatch.setitem(sys.modules, "sdetkit", package)
+    digest = "a" * 64
+    with pytest.raises(SystemExit, match="pip"):
+        check("2.1.0", digest)
+    (info / "direct_url.json").write_text(
+        json.dumps({"archive_info": {"hashes": {"sha256": digest}}}), encoding="utf-8"
+    )
+    check("2.1.0", digest)
+    with pytest.raises(SystemExit, match="pyproject"):
+        check("0.1.0", digest)
+    with pytest.raises(SystemExit, match="pip"):
+        check("2.1.0", "b" * 64)
+    package.__file__ = str(tmp_path / "src/sdetkit/__init__.py")
+    with pytest.raises(SystemExit, match="outside"):
+        check("2.1.0", digest)
 
 
 def test_each_release_check_can_read_the_pinned_history() -> None:
