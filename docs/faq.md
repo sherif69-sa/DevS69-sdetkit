@@ -38,11 +38,13 @@ Otherwise `next_action.next_command` gives the setup command for your repository
 
 ## Does SDETKit change my repository?
 
-The stable commands change your files only with these options: `gate fast --fix` (or `--fix-only`) and `doctor --treat` (or `--treat-only`, or `--apply-plan`) run `ruff check --fix` and `ruff format`, and `security fix --apply` makes three rewrites in `.py` files.
+Some options edit source files. For example, `gate fast --fix` (or `--fix-only`) and `doctor --treat` (or `--treat-only` or `--apply-plan`) run `ruff check --fix` and `ruff format`. `security fix --apply` can rewrite Python files.
 
-What the stable commands record about a project (the latest gate run, the evidence of `sdetkit attack`, the reports of `verify change`) goes to one folder per project in your user cache, and a report goes into the project only where an option such as `--out` points. The user cache is new in 2.1.0: 2.0.0 writes these records under `.sdetkit/` and `build/` in the project. A few things are written into the project all the same: when a test fails in one of its runs, `flake-hunter` (new in 2.1.0, and run by the flakiness lane of `sdetkit attack`) writes a replay capsule to `.sdetkit/capsules/`; doctor's upgrade audit, when an option turns it on, keeps PyPI's answers in `.sdetkit/cache/`; and the hidden `gate baseline check` and `doctor baseline check` commands leave an empty `.sdetkit/` folder behind.
+On `main`, the latest gate run, [`attack` evidence](attack.md#evidence) and `verify change` reports default to a folder for your project in the user cache. In 2.0.0, gate records use `.sdetkit/` and `build/` in the project. You can choose a report file with `--out`.
 
-The checks run your project's own tools, which write what they write when you run them yourself, such as `.pytest_cache` and `.ruff_cache`. Experimental commands are not held to this rule: several write into the folder they run from. The [security model](security-model.md#what-writes-into-your-project) lists every command that writes into a project.
+For a pytest failure, [`flake-hunter`](flake-hunter.md#replay-capsules) saves replay capsules under `capsules/` in the project's cache folder by default. The `attack` flakiness lane uses `lanes/flakiness/capsules/` there. To change the location, use `--capsule-dir` with `flake-hunter` or `--evidence-dir` with `attack`.
+
+Your project's tools can create files such as `.pytest_cache` and `.ruff_cache`. Doctor's upgrade audit can cache PyPI responses in `.sdetkit/cache/`. The hidden `gate baseline check` and `doctor baseline check` commands can create an empty `.sdetkit/` folder. Several experimental commands also write into the folder they run from. See [what writes into your project](security-model.md#what-writes-into-your-project).
 
 ## Does it run my code?
 

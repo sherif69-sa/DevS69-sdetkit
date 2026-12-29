@@ -86,7 +86,7 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 | Q7 | **Release 2.1.0.** Correct the 2.0.0 changelog entries for the cockpit, verify change and MCP. Update the installation pins. Publish with provenance after the Phase 2 exit gate. | The installed 2.1.0 package reproduces the corpus verdicts. | Q1, Q2 and the Q5 lane changes landed. Q13 and release preparation remain open. Shiko publishes. |
 | Q8 | **Grow the corpus:** 15 repositories in 6 or more languages by 2.2.0, each ecosystem with one known-bad commit (its CI failed on a named test, and the next commit fixed it); 30 or more in 7 languages by 3.0.0; attrs reads its real verdict | `corpus.toml` | |
 | Q9 | **Count the planted matrix honestly:** offline and online per category; the dependencies lane reads not_run, naming the pins it could not look up, when a pin is outside the offline table; `--profile release` turns `--online` on | the proof page shows both counts | |
-| Q10 | **One true front page:** one pitch, the same in pyproject, README, the docs home and mkdocs; the README leads with `attack` and its real output; the April proof block goes; the safety statements match the `--apply` commands | `tests/test_one_pitch.py` | |
+| Q10 | **One true front page.** Use the same pitch in the package, README, docs home and site metadata. Lead with a real `attack` result. Distinguish source features from the release, point to current evidence and explain what can edit files. | `tests/test_one_pitch.py` | Done. The README example checks the bundled project. Both pages link to the live corpus and planted proof. |
 | Q11 | **Keep the docs and agent tools consistent with the code.** Generate the MCP tool list, keep one roadmap and remove unreferenced artifacts from `docs/artifacts` and `plans/*.json`. | The MCP tool list matches the server. Public page removals require Shiko’s approval. | Partial. #2698 added MCP attack and experimental labels. #2711 and #2712 updated the docs. #2703 cleaned the root and kept `ROADMAP.md` pointing here. The `docs/artifacts` review remains open. |
 | Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | Slow lanes landed in #2717 and dependency concurrency in #2695. The cassette alias test now restores the real helpers before the next test runs. Full runs on 3.11 and 3.13 and workflow consolidation remain open. |
 
@@ -680,7 +680,7 @@ Every change to a public page of the docs site needs Shiko's yes.
 
 - **5.1 One version everywhere.** Install, Quickstart, the FAQ and every page pin the same release as the home page (2.0.0 today). A test greps the docs for stale pins.
 - **5.2 One count everywhere.** The MCP tool count and the command count are generated from the code into the docs at build time, never typed.
-- **5.3 One safety story:** "sdetkit never changes your project unless you pass `--apply`, and then only after showing the diff". It goes on every page that mentions fixing. Pages that contradict it are removed.
+- **5.3 Explain what can change.** Name each command that writes files and the option that enables it. Show the preview or diff command where one exists. Project tools may write their own files during a check.
 - **5.4 Cut:**
   - six tier schemes become one;
   - three or four roadmaps become this file only;
@@ -849,5 +849,6 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q12 slow lanes on relevant changes, label or schedule and concurrency for dependency updates | Done for these two parts. The cassette replay and alias tests also pass in either order on the same worker. | #2717, #2695 |
 | Flakiness when shuffled runs hang or skip tests, pytest selection and replay files | Done | #2709, #2710 |
 | Q4 both attack profiles measured against hand review | Done. The corpus records each discrepancy. | #2701 |
+| Q10 shared pitch and runnable first example | Done. The four descriptions agree. The README reproduces a release blocker, and the docs explain the difference between cached evidence and file edits. | `tests/test_one_pitch.py` |
 | Q11 MCP attack, generated tool list, docs and root cleanup | Partial. Review remaining docs artifacts. | #2698, #2711, #2712, #2703 |
 | Q13 attack verdicts on the real corpus | In progress. Both fast commands catch the `TestClockSeq` panic in uuid. The corpus fetches each pinned history and supplies the missing Node and Python test tools. Default attack agrees with hand review on 4 of 8. Release agrees on 3 of 8. The comparison still uses the previous records where the new setup awaits verification. See the [current gaps](docs/field-corpus.md#the-corpus-today). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735 |
