@@ -3,35 +3,18 @@
 #   See docs/ci/workflow-local-equivalents.md#field-corpus for workflow-specific operator notes.
 name: Field corpus
 
-# sdetkit on real public repositories, each at a pinned commit (tests/field_corpus/corpus.toml).
-# Each corpus job reduces the reports for one repository to a small record and fails when it
-# differs from tests/field_corpus/expected/<name>.json, so a wrong verdict on a real project
-# fails here instead of being found by hand. See docs/field-corpus.md.
-#
-# When: weekly, by hand, and on a pull request that changes what decides those verdicts (the
-# paths below). One job per repository, in parallel.
-#
-# The check: the job "Field corpus" fails unless every corpus job succeeded. As it is, it
-# cannot be a required check: a pull request outside the paths skips this workflow, a skipped
-# workflow reports no check, and a required check that never reports blocks the merge. Making
-# it required is the owner's call.
-#
-# The weekly run: when it is red, the last job opens the issue "Field corpus is red on main",
-# or comments on the open one; the next green weekly run comments on it and closes it.
-#
-# The jobs run the corpus projects' own installs and tests, so they hold no secrets and only
-# read this repository. Only that last job may write, and only issues.
+# Each pinned project must match its record in tests/field_corpus/expected/.
+# See docs/field-corpus.md for verdicts and reproduction steps.
+# The path filter skips some PRs, so requiring this check would block them.
+# Project jobs get read access only. The weekly issue job handles failures and recovery.
 on:
   pull_request:
     paths:
-      # The commands that give a verdict: gate fast and the security scan, attack and its
-      # lanes, doctor.
+      # Gate, attack and doctor.
       - "src/sdetkit/gates/**"
       - "src/sdetkit/front_door/**"
       - "src/sdetkit/doctor*"
-      # What they share to reach it: the verdict, lane and finding records, the repository
-      # model (which checks apply), the readers of a tool's output (a failure, or NOT_RUN),
-      # and the lockfile reader behind the dependency checks.
+      # Shared verdicts, project detection and tool output readers.
       - "src/sdetkit/verdict.py"
       - "src/sdetkit/lanes.py"
       - "src/sdetkit/findings.py"
@@ -53,16 +36,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels that pull request's older run, and a newer run
-# started by hand cancels the older one on the same branch. The event is part of the group,
-# so the weekly run shares it with neither, and no other run cancels the weekly run.
+# Only supersede older runs for the same event and ref. Never cancel the weekly run.
 concurrency:
   group: field-corpus-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
-  # The toolchains the expected files were recorded with. Changing one is an intended change:
-  # run the corpus with --update and review the expected files it rewrites.
+  # For toolchain changes, rerun with --update and review all changed records.
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "22"
   COMMANDER_NODE_VERSION: "26.15.1"
@@ -186,8 +166,7 @@ jobs:
           if-no-files-found: warn
 
   check:
-    # One check name for a whole run. always(): it must report when a corpus job failed, was
-    # cancelled or never started; left to skip then, it would read as a pass.
+    # Report a failure even if a job was cancelled or never started.
     name: Field corpus
     needs: [plan, corpus]
     if: always()
@@ -206,8 +185,7 @@ jobs:
           fi
 
   issue:
-    # The weekly run on main only. With no checkout and no action, the one job that may write
-    # runs nothing but the script below, with the workflow's own token.
+    # Keep the only writer isolated from checkouts and third-party code.
     name: Report the weekly run in an issue
     needs: [plan, corpus, check]
     if: always() && github.event_name == 'schedule'
