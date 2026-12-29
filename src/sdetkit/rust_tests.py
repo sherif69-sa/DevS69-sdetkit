@@ -15,6 +15,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -32,12 +33,15 @@ _ALWAYS_TRUE = re.compile(r"\s*true\s*[,)]")
 _CFG_TEST_MOD = re.compile(
     r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 )
-_RUNNING = re.compile(r"^\s*Running (?:unittests |tests? )?(?P<target>\S+)")
+# A source path can contain spaces. Cargo ends the header with the executable in
+# parentheses. Also accept a bare Rust path, but not a test printing "Running cleanup".
+_RUNNING = re.compile(r"^\s*Running (?:unittests |tests? )?(?P<target>.+?)(?: \(.+\)|(?<=\.rs))$")
 _DOC_TESTS = re.compile(r"^\s*Doc-tests\s+(?P<name>\S+)")
+_LIBTEST = re.compile(r"^running (\d+) tests?(?: \(shuffle seed: (\d+)\))?$", re.M)
 _RESULT = re.compile(
-    r"^test (?P<name>\S+?)(?: - should panic)? \.\.\. (?P<result>ok|FAILED|ignored)\b"
+    r"^test (?P<name>.+?)(?: - should panic)? \.\.\. (?P<result>ok|FAILED|ignored)\b"
 )
-_FAILURE = re.compile(r"^---- (?P<name>\S+) stdout ----$")
+_FAILURE = re.compile(r"^---- (?P<name>.+) stdout ----$")
 _OUTCOME = {"ok": "passed", "FAILED": "failed", "ignored": "skipped"}
 
 
@@ -233,8 +237,8 @@ def test_module_lines(source: str) -> set[int]:
 # --- running the tests ------------------------------------------------------------------
 
 
-def read_cargo_output(text: str) -> dict[str, str]:
-    """{test id: passed | failed | skipped} from `cargo test` output; doc tests are left out."""
+def read_cargo_output(text: str, *, include_doctests: bool = False) -> dict[str, str]:
+    """Read the suite's outcomes. Only order checks also count tests in documentation."""
 
     outcomes: dict[str, str] = {}
     target = ""
@@ -244,7 +248,11 @@ def read_cargo_output(text: str) -> dict[str, str]:
             target = running.group("target")
             continue
         if _DOC_TESTS.match(line):
-            target = ""  # doc tests run code from comments: not the change's tests
+            target = line.strip() if include_doctests else ""
+            continue
+        if line.startswith("failures:"):
+            # A failing test's captured output may itself look like test results.
+            target = ""
             continue
         result = _RESULT.match(line)
         if result and target:
@@ -265,9 +273,10 @@ def read_cargo_failures(text: str) -> dict[str, str]:
 
     for line in text.splitlines():
         running = _RUNNING.match(line)
-        if running:
+        if running or _DOC_TESTS.match(line):
             flush()
-            target, current, body = running.group("target"), "", []
+            target = running.group("target") if running else line.strip()
+            current, body = "", []
             continue
         header = _FAILURE.match(line)
         if header:
@@ -292,28 +301,35 @@ def run_cargo_tests(
     output_tail_chars: int,
     isolate: Callable[[list[str]], list[str]] | None = None,
     fail_fast: bool = False,
+    toolchain: str = "",
+    check_order: bool = False,
 ) -> JsonObject:
     """Run `cargo test` (every test, unless `fail_fast`); the result has a pytest run's shape.
     `isolate` wraps the command to run it without network access (the crates must then be in
     cargo's cache)."""
 
-    cargo = shutil.which("cargo", path=environment.get("PATH"))
+    program = "rustup" if toolchain else "cargo"
+    executable = shutil.which(program, path=environment.get("PATH"))
+    prefix = ["run", toolchain, "cargo"] if toolchain else []
+    args = [*prefix, "test", *([] if fail_fast else ["--no-fail-fast"]), *test_args]
     result: JsonObject = {
         "runner": "cargo",
         "command": " ".join(["cargo", "test", *test_args]),
         "exit_code": 127,
         "timed_out": False,
         "pytest_missing": False,
-        "runner_missing": not cargo,
+        "runner_missing": not executable,
         "counts": {"passed": 0, "failed": 0, "skipped": 0},
         "outcomes": {},
         "failures": {},
         "output_tail": "",
     }
-    if not cargo:
-        result["output_tail"] = "cargo is not installed"
+    if check_order:
+        result["argv"] = [program, *args]
+    if not executable:
+        result["output_tail"] = f"{program} is not installed"
         return result
-    argv = [cargo, "test", *([] if fail_fast else ["--no-fail-fast"]), *test_args]
+    argv = [executable, *args]
     env = {**environment, "CARGO_TERM_COLOR": "never"}
     try:
         completed = subprocess.run(isolate(argv) if isolate else argv, cwd=workspace, env=env,
@@ -328,7 +344,19 @@ def run_cargo_tests(
             for part in (exc.stdout, exc.stderr)
         )
     merged = merge_streams(stderr, stdout)
-    outcomes = read_cargo_output(merged)
+    outcomes = read_cargo_output(merged, include_doctests=check_order)
+    problem = ""
+    if check_order and not result["timed_out"]:
+        seed = (
+            test_args[test_args.index("--shuffle-seed") + 1]
+            if "--shuffle-seed" in test_args
+            else None
+        )
+        targets = _cargo_targets(stderr)
+        result["cargo_targets"] = targets
+        problem = _order_problem(targets, stdout, seed, outcomes)
+        if problem:
+            outcomes = {}
     write_junit(outcomes, junit_path)
     result["outcomes"] = outcomes
     result["failures"] = {
@@ -338,19 +366,70 @@ def run_cargo_tests(
     }
     result["counts"] = {key: sum(1 for v in outcomes.values() if v == key)
                         for key in ("passed", "failed", "skipped")}  # fmt: skip
-    result["output_tail"] = f"{stdout}\n{stderr}".strip()[-output_tail_chars:]
+    output = f"{stdout}\n{stderr}".strip()
+    if problem:
+        output = f"{output}\n{problem}"
+    result["output_tail"] = output[-output_tail_chars:]
+    if check_order:
+        # The run log needs every target's seed and the order, including long suites.
+        result["order_log"] = output
     return result
+
+
+def _cargo_targets(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if _RUNNING.match(line) or _DOC_TESTS.match(line)]
+
+
+def _libtest_blocks(stdout: str) -> list[tuple[re.Match[str], str]]:
+    """Keep a failed test's captured output in its block, even if it prints a test header."""
+
+    headers = []
+    captured = False
+    for marker in re.finditer(r"^(?:running .*|failures:|test result: .*)$", stdout, re.M):
+        line = marker[0]
+        if line == "failures:":
+            captured = True
+        elif line.startswith("test result: "):
+            captured = False
+        elif not captured and (header := _LIBTEST.match(stdout, marker.start())):
+            headers.append(header)
+    ends = [h.start() for h in headers[1:]] + [len(stdout)]
+    return [
+        (header, stdout[header.start() : end]) for header, end in zip(headers, ends, strict=False)
+    ]
+
+
+def _order_problem(
+    targets: list[str], stdout: str, seed: str | None, outcomes: Mapping[str, str]
+) -> str:
+    """libtest must confirm the requested order on every target, even a later binary."""
+
+    blocks = _libtest_blocks(stdout)
+    if len(targets) != len(blocks) or not blocks:
+        return "cargo did not report a libtest header for every target"
+    counts = Counter(name.partition("::")[0] for name in outcomes)
+    for target, (header, block) in zip(targets, blocks, strict=True):
+        if header[2] != seed:
+            return f"{target.strip()} did not confirm " + (
+                f"shuffle seed {seed}" if seed else "the original order"
+            )
+        running = _RUNNING.match(target)
+        name = running["target"] if running else target.strip()
+        lines = block.partition("\nfailures:")[0].splitlines()
+        reported = sum(bool(_RESULT.match(line)) for line in lines)
+        if reported != int(header[1]) or counts.pop(name, 0) != reported:
+            return f"cargo did not report each test result for {name} exactly once"
+    if counts:
+        return "cargo reported results outside a known target"
+    return ""
 
 
 def merge_streams(stderr: str, stdout: str) -> str:
     """One text with each `Running <target>` line (stderr) before that target's block of test
     lines (stdout): cargo writes them to different streams, in the same order."""
 
-    if "Running " in stdout:
+    targets = _cargo_targets(stderr)
+    if not targets and any(_RUNNING.match(line) for line in stdout.splitlines()):
         return stdout
-    targets = [
-        line for line in stderr.splitlines() if _RUNNING.match(line) or _DOC_TESTS.match(line)
-    ]
-    blocks = re.split(r"(?m)^(?=running \d+ tests?$)", stdout)
-    blocks = [block for block in blocks if block.startswith("running ")]
+    blocks = (block for _, block in _libtest_blocks(stdout))
     return "\n".join(f"{header}\n{block}" for header, block in zip(targets, blocks, strict=False))
