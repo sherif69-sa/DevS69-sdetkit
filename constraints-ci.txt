@@ -14,6 +14,8 @@ pytest-asyncio==1.5.0
 pytest-cov==7.1.0
 ruff==0.17.8
 twine==7.0.0
+# Twine pulls in Docutils through readme-renderer. Keep the patched version on lock refresh.
+docutils==0.23.1
 pytest-xdist==3.9.0
 psutil==7.2.2
 # Also pinned in requirements-test.txt and requirements-docs.txt; keep the lock on the same versions.
