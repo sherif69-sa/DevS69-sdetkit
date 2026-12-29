@@ -19,6 +19,7 @@ on:
       - "src/sdetkit/lanes.py"
       - "src/sdetkit/findings.py"
       - "src/sdetkit/repo_model.py"
+      - "src/sdetkit/adoption_surface/**"
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/tool_readers.py"
       - "src/sdetkit/lockfiles.py"

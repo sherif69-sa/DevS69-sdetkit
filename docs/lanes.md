@@ -188,6 +188,10 @@ run reads `NOT_RUN`. A test missing in only one order needs review.
   pytest suite runs flake-hunter, whatever other suites it has. Otherwise it tries a JavaScript suite
   (from `package.json`), then Go, then Maven, using the first available runner. A standalone
   Rust suite uses the [Rust order check](#running-a-rust-suite).
+- **Pytest discovery:** a root `pytest.ini`, `.pytest.ini`, `pytest.toml` or `.pytest.toml`
+  identifies a pytest suite. The detector also recognizes `[tool:pytest]` in `setup.cfg` and
+  `[pytest]` in `tox.ini`. Pytest selects the tests. If every test is skipped or deselected,
+  the lane reports `not_run`.
 - **Status:** `passed` requires every planned run to finish and pass. A flaky test or a
   later run that hangs gives `review` unless a blocker makes the lane `failed`.
 - **Severities:** a flaky test is major. The finding points to its `def` line for pytest
