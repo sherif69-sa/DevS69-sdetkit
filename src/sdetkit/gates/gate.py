@@ -15,7 +15,11 @@ from typing import Any
 from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import CheckScript, TestSuite, build_repo_model
 from ..state_dir import project_state_dir, shown
-from ..suite_readers import rust_toolchain_refusal, suite_environment_problem
+from ..suite_readers import (
+    GoOrder,
+    rust_toolchain_refusal,
+    suite_environment_problem,
+)
 from ..utils.bools import coerce_bool
 from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
 from .gate_config import (
@@ -213,7 +217,11 @@ def _run_with(cmd: list[str], cwd: Path, env: dict[str, str]) -> dict[str, Any]:
 
 
 def _run_chain(
-    commands: list[list[str]], cwd: Path, env: dict[str, str] | None = None
+    commands: list[list[str]],
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    *,
+    order: GoOrder | None = None,
 ) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
@@ -223,6 +231,12 @@ def _run_chain(
     for cmd in commands:
         result = _run_with(cmd, cwd, env or {})
         chain.append({"cmd": result.get("cmd", cmd), "rc": result.get("rc")})
+        if order:
+            result["stdout"] = order.read(
+                result.get("stdout", ""), result.get("stderr", ""), result.get("rc")
+            )
+            if order.failed or order.problem:
+                result["ok"] = False
         if not result.get("ok"):
             break
     # stdout/stderr belong to the last command run, so a failure is diagnosed
@@ -233,6 +247,20 @@ def _run_chain(
         "duration_ms": int((time.time() - started) * 1000),
         "chain": chain,
     }
+
+
+def _trim_go_output(steps: list[dict[str, Any]]) -> None:
+    """Bound the verbose output after diagnosis, keeping the failure and final summary."""
+
+    for step in steps:
+        if (step.get("cmd") or [])[:3] != ["go", "test", "-json"]:
+            continue
+        for stream in ("stdout", "stderr"):
+            text = step.get(stream, "")
+            if len(text) > 8000:
+                start = max(0, text.find("--- FAIL:"))
+                start = min(start, len(text) - 8000)
+                step[stream] = f"{text[start : start + 4000]}\n...\n{text[-4000:]}"
 
 
 def _step_command(step: dict[str, Any]) -> str:
@@ -1180,18 +1208,40 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 record_skip(suite.step_id, suite_plan.skip_reason)
                 unrunnable.append({"id": suite.step_id, "reason": suite_plan.skip_reason})
                 continue
+            order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
             suite_step = {
                 "id": suite.step_id,
                 "working_directory": suite.working_directory,
-                **_run_chain(suite.argv(), root / suite.working_directory, suite.environment),
+                **_run_chain(
+                    order.commands() if order else suite.argv(),
+                    root / suite.working_directory,
+                    suite.environment,
+                    order=order,
+                ),
             }
             if suite.env:  # the CI's RUSTFLAGS: a warning it denies fails here too
                 suite_step["env"], suite_step["env_from"] = suite.environment, suite.env_from
-            if not suite_step["ok"]:
+            output = f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}"
+            if order and order.problem:
+                _mark_environment_problem(
+                    suite_step, order.problem.reason, order.problem.next_command
+                )
+            elif order and order.findings:
+                first = order.findings[0]
+                suite_step["ok"] = True
+                suite_step["review"] = " ".join(item.message for item in order.findings)[:4000]
+                # The end of a long JSON stream can omit even the panic that failed the run.
+                suite_step["review_evidence"] = "\n".join(
+                    f"{item.id}: {item.output[0] if item.output else item.message}"
+                    for item in order.findings
+                )[:4000]
+                suite_step["review_fix"] = first.fix
+                suite_step["review_verify"] = first.verify_text()
+            elif not suite_step["ok"]:
                 # A toolchain too old for the project, or dependencies that could not be
                 # downloaded, says nothing about the code: NOT_RUN, naming the cause.
                 problem = suite_environment_problem(
-                    f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}",
+                    output,
                     suite,
                     suite_step.get("rc"),
                     root,
@@ -1262,15 +1312,17 @@ def _run_fast(ns: argparse.Namespace) -> int:
         )
     reviews = [step for step in steps if step.get("ok") and step.get("review")]
     if reviews and gate_payload["verdict"].get("decision") == "SHIP":
-        # Nothing blocks, but a check passed only without lints the CI denies on another
-        # toolchain: a person looks first.
+        # The ordinary suite passed but a shuffled test failed, or a lint failed only
+        # with flags the CI denies on another toolchain.
         reasons = [f"{step['id']}: {step['review']}" for step in reviews]
-        command = _step_command(reviews[0])
-        workdir = str(reviews[0].get("working_directory") or ".")
-        command = command if workdir == "." else f"cd {workdir} && {command}"
+        command = reviews[0].get("review_verify")
+        if not command:
+            command = _step_command(reviews[0])
+            workdir = str(reviews[0].get("working_directory") or ".")
+            command = command if workdir == "." else f"cd {workdir} && {command}"
         gate_payload["next_action"] = {
             "decision": "REVIEW",
-            "classification": "toolchain",
+            "classification": "test" if reviews[0]["id"].startswith("tests:") else "toolchain",
             "first_failure": reasons[0],
             "affected_file": "",
             "next_command": command,
@@ -1280,6 +1332,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
             source="gate fast", decision="REVIEW", reasons=reasons, next_action=command
         )
 
+    _trim_go_output(steps)
     if ns.format == "json":
         if getattr(ns, "stable_json", False):
             rendered = _stable_json(_normalize_gate_payload(gate_payload))

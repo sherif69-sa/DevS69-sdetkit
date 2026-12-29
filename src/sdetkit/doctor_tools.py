@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -54,7 +54,13 @@ from .gates.project_env import (
     uninstalled_tool_problem,
 )
 from .repo_model import RepoModel, build_repo_model
-from .suite_readers import read_suite_output, suite_environment_problem, suite_setup_problem
+from .suite_readers import (
+    GoOrder,
+    SuiteResult,
+    read_suite_output,
+    suite_environment_problem,
+    suite_setup_problem,
+)
 from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format, ruff_format_json
 
 # Doctor sets this for every tool it runs. A test suite that runs `sdetkit doctor` then gets the
@@ -597,8 +603,7 @@ class _Runner:
 
         for suite in model.non_python_suites():
             tool = suite.step_id
-            chain = suite.argv()
-            shown = chain[-1] if chain else []
+            shown = suite.argv()[-1] if suite.commands else []
             where = "" if suite.working_directory == "." else suite.working_directory
             if quick:
                 skipped = _not_run(tool, "--quick skips the tests")
@@ -623,7 +628,8 @@ class _Runner:
             ran: list[list[str]] = []
             total_ms = 0
             result = _Result(0, "", "", 0)
-            for argv in chain:
+            order = GoOrder.for_suite(suite, self.root, RERUN)
+            for argv in order.commands() if order else suite.argv():
                 # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
                 exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
                 folder = self.root / suite.working_directory
@@ -635,7 +641,10 @@ class _Runner:
                 )
                 ran.append(argv)
                 total_ms += result.duration_ms
-                if result.exit_code != 0:
+                if order:
+                    text = order.read(result.stdout, result.stderr, result.exit_code)
+                    result = replace(result, stdout=text)
+                if result.exit_code != 0 or (order and (order.problem or order.failed)):
                     break
             failed = ran[-1] if ran else shown
             unchecked = None
@@ -645,24 +654,33 @@ class _Runner:
                 )
             elif result.error:
                 unchecked = _not_run(tool, f"could not start: {result.error}", failed)
-            elif result.exit_code != 0:
+            elif order and order.problem:
+                unchecked = _not_run(tool, order.problem.reason, failed, order.problem.next_command)
+            elif result.exit_code != 0 and not (order and order.findings):
                 problem = suite_environment_problem(
                     result.output, suite, result.exit_code, self.root
                 )
                 if problem is not None:
                     unchecked = _not_run(tool, problem.reason, failed, problem.next_command)
             if unchecked is not None:
+                if order is not None:
+                    unchecked.command, unchecked.more_commands = ran[0], ran[1:]
                 unchecked.exit_code, unchecked.duration_ms = result.exit_code, total_ms
                 unchecked.working_directory = where
                 unchecked.env, unchecked.env_from = suite.environment, suite.env_from
                 self.add(unchecked)
                 continue
-            read = read_suite_output(
-                result.output,
-                suite=suite,
-                root=self.root,
-                exit_code=result.exit_code,
-                command=failed,
+            read = (
+                SuiteResult(findings=order.findings)
+                if order and order.findings
+                else read_suite_output(
+                    result.output,
+                    suite=suite,
+                    root=self.root,
+                    exit_code=result.exit_code,
+                    reported_failure=bool(order and order.failed),
+                    command=failed,
+                )
             )
             run = ToolRun(
                 tool,
@@ -670,7 +688,7 @@ class _Runner:
                 ran[0] if ran else shown,
                 more_commands=ran[1:],
                 summary=read.summary,
-                read_as="output" if read.unreadable else "text",
+                read_as="json" if order else "output" if read.unreadable else "text",
                 working_directory=where,
                 env=suite.environment,
                 env_from=suite.env_from,

@@ -294,4 +294,4 @@ def test_a_failing_suite_in_a_subfolder_keeps_its_own_command(
 
     assert payload["failed_steps"] == ["tests:go:svc"]
     assert payload["next_action"]["classification"] == "test"
-    assert payload["next_action"]["next_command"] == "cd svc && go test ./..."
+    assert payload["next_action"]["next_command"] == "cd svc && go test -json -count=1 ./..."

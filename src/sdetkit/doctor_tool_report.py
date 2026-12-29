@@ -7,6 +7,7 @@ what the tool said, a fix and the command that proves the fix worked.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from collections.abc import Sequence
 from typing import Any, TextIO
@@ -121,12 +122,13 @@ def next_action_card(data: dict[str, Any], report: ToolReport) -> dict[str, str]
         return None
     first = findings[0]
     location = first.get("location") or {}
+    verify = [str(part) for part in first.get("verify") or []]
     return {
         "decision": "NO-SHIP" if not data.get("ok") else "REVIEW",
         "classification": str(first.get("kind", "")),
         "first_failure": str(first.get("id", "")),
         "affected_file": str(location.get("file") or ""),
-        "next_command": " ".join(str(part) for part in first.get("verify") or []),
+        "next_command": shlex.join(verify) if first.get("tool") == "go" else " ".join(verify),
         "authority": "review-first",
     }
 

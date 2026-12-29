@@ -1190,6 +1190,9 @@ def _fake_go(monkeypatch: pytest.MonkeyPatch, output: str, exit_code: int) -> li
     def fake_run(cmd: list[str], root: Path, timeout: int | None) -> doctor_tools._Result:
         if Path(cmd[0]).stem == "go":
             calls.append([Path(cmd[0]).stem, *cmd[1:]])
+            if "-json" in cmd and not exit_code:
+                passed = '{"Action":"pass","Package":"example.com/shop","Test":"TestTotal"}'
+                return doctor_tools._Result(0, passed, "", 5)
             return doctor_tools._Result(exit_code, output, "", 5)
         return real(cmd, root, timeout)
 
@@ -1212,11 +1215,11 @@ def test_doctor_runs_a_go_repository_s_tests_and_reports_each_failure(
 
     payload = json.loads(out)
     assert rc == 2
-    assert calls == [["go", "test", "./..."]]
+    assert calls == [["go", "test", "-json", "-count=1", "./..."]]
     [run] = [run for run in payload["tool_runs"] if run["tool"] == "tests:go"]
     assert (run["status"], run["command"], run["findings"]) == (
         "failed",
-        ["go", "test", "./..."],
+        ["go", "test", "-json", "-count=1", "./..."],
         1,
     )
     [finding] = payload["findings"]
@@ -1236,7 +1239,7 @@ def test_doctor_calls_a_passing_go_suite_a_ship(
     tmp_path: Path, run_doctor: RunDoctor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _go_project(tmp_path / "shop")
-    _fake_go(monkeypatch, "ok  \texample.com/shop\t0.002s\n", 0)
+    calls = _fake_go(monkeypatch, "ok  \texample.com/shop\t0.002s\n", 0)
 
     rc, out, _ = run_doctor(root, "--format", "json")
 
@@ -1244,6 +1247,10 @@ def test_doctor_calls_a_passing_go_suite_a_ship(
     assert rc == 0
     assert payload["verdict"]["decision"] == "SHIP"
     assert payload["verdict"]["reasons"] == ["tests:go found no problems"]
+    assert calls == [
+        ["go", "test", "-json", "-count=1", "./..."],
+        ["go", "test", "-json", "-count=1", "-shuffle=2026", "./..."],
+    ]
 
 
 def test_a_suite_whose_toolchain_is_missing_fails_doctor_as_not_run(
