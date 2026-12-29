@@ -642,6 +642,62 @@ def test_hunt_flakes_validates_arguments(tmp_path: Path) -> None:
         assert result["isError"] is True
 
 
+def test_hunt_flakes_reports_the_cached_capsule_a_client_can_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache"
+    root = tmp_path / "project"
+    root.mkdir()
+    monkeypatch.setenv("SDETKIT_CACHE_DIR", str(cache))
+    (root / "pytest.ini").write_text("[pytest]\naddopts = -k chosen\n", encoding="utf-8")
+    (root / "test_example.py").write_text(
+        "def test_chosen():\n    assert 1 == 0\n\ndef test_extra():\n    assert True\n",
+        encoding="utf-8",
+    )
+    server = mcp_server.Server(cwd=root)
+    result = _call(server, "hunt_flakes", {"runs": 2})
+    hunt = result["structuredContent"]
+    assert hunt["verdict"] == "broken"
+    assert [(run["selected"], run["deselected"]) for run in hunt["pytest"]["runs"]] == [
+        (1, 1),
+        (1, 1),
+    ]
+    capsule = Path(hunt["replay_capsule"])
+    assert capsule.is_absolute() and capsule.is_relative_to(cache.resolve())
+    assert capsule.is_file() and capsule.parent.name == "capsules"
+    assert not (root / ".sdetkit" / "capsules").exists()
+
+    again = _call(server, "replay_test_capsule", {"capsule_path": str(capsule)})
+    replay = again["structuredContent"]
+    assert replay["node_id"] == "test_example.py::test_chosen"
+    assert replay["prng_seed"] == hunt["runs"][0]["seed"]
+    assert replay["verdict"] == "REPRODUCED"
+    assert "test_chosen" in replay["output"]
+
+
+def test_mcp_guides_point_to_the_hunt_result_for_replay() -> None:
+    served = {tool["name"]: tool for tool in _served()}
+    hunt = served["hunt_flakes"]
+    replay = served["replay_test_capsule"]["inputSchema"]["properties"]
+    assert "replay_capsule" in hunt["description"]
+    assert "cache" in hunt["description"]
+    assert "replay_capsule" in replay["capsule_path"]["description"]
+    assert "start" in hunt["inputSchema"]["properties"]["max_seconds"]["description"].lower()
+    page = _page("mcp.md")
+    guide = page.split("### `hunt_flakes`", 1)[1].split("## Experimental tools", 1)[0]
+    assert "replay_capsule" in guide and "capsule_path" in guide
+    assert ".sdetkit/capsules/" not in page
+
+
+def test_flake_guide_distinguishes_project_selection_from_replay() -> None:
+    guide = _page("flake-hunter.md")
+    ordering = guide.split("## How the runs are ordered", 1)[1].split("## Verdicts", 1)[0]
+    assert "pytest_args" in ordering and "addopts" in ordering
+    assert "-o addopts=" not in ordering
+    assert "pytest.command" in guide and "pytest.runs" in guide
+    assert "-o addopts=" in guide.split("## Replay capsules", 1)[1]
+
+
 def test_hunt_flakes_calls_flake_hunter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
 
