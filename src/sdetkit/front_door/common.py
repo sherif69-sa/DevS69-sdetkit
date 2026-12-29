@@ -81,3 +81,26 @@ def run_json_command(
             return tool_run, command, None
         out.replace(ctx.evidence_dir / out.name)
         return tool_run, command, loaded
+
+
+def install_result(
+    ctx: lanes.LaneContext,
+    engine: Mapping[str, Any],
+    runs: Sequence[Mapping[str, Any]],
+    findings: Sequence[Mapping[str, Any]],
+    *,
+    incomplete: Sequence[str] = (),
+    setup: str = "python -m sdetkit attack --lane install",
+) -> dict[str, Any]:
+    """Preserve incomplete install checks even when another check found a blocker."""
+    status = lanes.LANE_NOT_RUN if incomplete else lanes.PASSED
+    return lanes.build_lane(
+        lane="install",
+        status=lanes.FAILED if findings else status,
+        engine=engine,
+        evidence_dir=ctx.evidence_dir,
+        tool_runs=runs,
+        findings=findings,
+        not_run_reason=" ".join(incomplete) or None,
+        setup_command=setup if incomplete else None,
+    )

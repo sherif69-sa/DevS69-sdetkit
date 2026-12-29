@@ -10,7 +10,8 @@ checkout:
 - runs every console script it declares with `--help`, so an entry point that names a missing
   function fails here.
 
-Each failure is a blocker. When pip cannot reach the package index the lane is `not_run` with
+A confirmed failure is a blocker. Timeouts and an unreachable index leave checks untested.
+When pip cannot reach the package index the lane is `not_run` with
 the reason, never a pass. It applies to a Python project with packaging metadata
 (`[project]` or `[build-system]` in pyproject.toml, setup.py or setup.cfg); to an npm package
 someone installs (a package.json with a name, not private), which `install_npm` packs and
@@ -107,22 +108,6 @@ def _blocker(message: str, evidence: str, fix: str, rule: str) -> dict[str, Any]
     )
 
 
-def _lane(
-    ctx: lanes.LaneContext,
-    engine: dict[str, Any],
-    runs: list[dict[str, Any]],
-    findings: list[dict[str, Any]],
-) -> dict[str, Any]:
-    return lanes.build_lane(
-        lane=LANE_ID,
-        status=lanes.FAILED if findings else lanes.PASSED,
-        engine=engine,
-        evidence_dir=ctx.evidence_dir,
-        tool_runs=runs,
-        findings=findings,
-    )
-
-
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     halves: list[tuple[str, dict[str, Any]]] = []
     if _python_package(ctx.root):
@@ -147,29 +132,16 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
 
 
 def _merge(ctx: lanes.LaneContext, halves: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
-    """One record for a project that is both a Python and an npm package: failed when either
-    half found a fault, else not_run when either could not run, else passed."""
-
+    """Keep blockers and missing checks from every applicable package manager."""
     records = [record for _, record in halves]
     engine = common.engine("; ".join(str(record["engine"]["name"]) for record in records))
     runs = [run for record in records for run in record["tool_runs"]]
     findings = [finding for record in records for finding in record["findings"]]
-    if findings:
-        return _lane(ctx, engine, runs, findings)
-    skipped = [(kind, record) for kind, record in halves if record["status"] == lanes.LANE_NOT_RUN]
-    if skipped:
-        return lanes.build_lane(
-            lane=LANE_ID,
-            status=lanes.LANE_NOT_RUN,
-            engine=engine,
-            evidence_dir=ctx.evidence_dir,
-            tool_runs=runs,
-            not_run_reason=" ".join(
-                f"{kind}: {record['not_run_reason']}" for kind, record in skipped
-            ),
-            setup_command=str(skipped[0][1]["setup_command"]),
-        )
-    return _lane(ctx, engine, runs, findings)
+    gaps = [f"{kind}: {r['not_run_reason']}" for kind, r in halves if r.get("not_run_reason")]
+    setup = list(dict.fromkeys(str(r["setup_command"]) for r in records if r.get("setup_command")))
+    return common.install_result(
+        ctx, engine, runs, findings, incomplete=gaps, setup="\n".join(setup) or VERIFY
+    )
 
 
 def _run_python(ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -194,6 +166,15 @@ def _check(
                                timeout=RUN_TIMEOUT))  # fmt: skip
     bin_dir = venv / ("Scripts" if sys.platform == "win32" else "bin")
     venv_python = bin_dir / ("python.exe" if sys.platform == "win32" else "python")
+    if runs[-1]["rc"] is None:
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            "Creating the virtual environment timed out.",
+            setup=VERIFY,
+            runs=runs,
+        )
     if runs[-1]["rc"] != 0 or not venv_python.is_file():
         return common.not_run(LANE_ID, ctx, engine, "Could not create a virtual environment.",
                               runs=runs)  # fmt: skip
@@ -204,6 +185,10 @@ def _check(
         cwd=work, evidence_dir=ctx.evidence_dir, name="pip-install", interpreter=str(venv_python),
         timeout=INSTALL_TIMEOUT, env=env,
     ))  # fmt: skip
+    if runs[-1]["rc"] is None:
+        return common.not_run(
+            LANE_ID, ctx, engine, "`pip install .` timed out.", setup=VERIFY, runs=runs
+        )
     if runs[-1]["rc"] != 0:
         output = _tail(runs[-1]["stderr"], 4000) + _tail(runs[-1]["stdout"], 4000)
         offline = any(marker in output for marker in _OFFLINE)
@@ -220,7 +205,7 @@ def _check(
             return common.not_run(LANE_ID, ctx, engine,
                                   "pip could not reach the package index to install the project.",
                                   setup="Run it where pip can reach the index.", runs=runs)  # fmt: skip
-        return _lane(ctx, engine, runs, [_blocker(
+        return common.install_result(ctx, engine, runs, [_blocker(
             "`pip install .` fails on a fresh environment",
             _tail(runs[-1]["stderr"]) or _tail(runs[-1]["stdout"]),
             "Fix the packaging metadata or build so the project installs: read pip's error.",
@@ -236,6 +221,16 @@ def _check(
     runs.append(lanes.run_tool([str(venv_python), "-I", "-c", _INSPECT, name], cwd=work,
                                evidence_dir=ctx.evidence_dir, name="inspect",
                                interpreter=str(venv_python), timeout=RUN_TIMEOUT))  # fmt: skip
+    if runs[-1]["rc"] != 0:
+        reason = "timed out" if runs[-1]["rc"] is None else "failed"
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"Inspecting the installed {name} {reason}.",
+            setup=VERIFY,
+            runs=runs,
+        )
     try:
         provided = json.loads(Path(runs[-1]["stdout"]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -243,10 +238,14 @@ def _check(
             LANE_ID, ctx, engine, f"Could not read what the installed {name} provides.", runs=runs
         )
     findings: list[dict[str, Any]] = []
+    incomplete: list[str] = []
     for module in provided.get("modules") or []:
         runs.append(lanes.run_tool([str(venv_python), "-I", "-c", f"import {module}"], cwd=work,
                                    evidence_dir=ctx.evidence_dir, name=f"import-{module}",
                                    interpreter=str(venv_python), timeout=RUN_TIMEOUT))  # fmt: skip
+        if runs[-1]["rc"] is None:
+            incomplete.append(f"`import {module}` timed out.")
+            continue
         if runs[-1]["rc"] != 0:
             error = _tail(runs[-1]["stderr"])
             findings.append(_blocker(
@@ -261,15 +260,18 @@ def _check(
         runs.append(lanes.run_tool([str(path), "--help"], cwd=work, evidence_dir=ctx.evidence_dir,
                                    name=f"script-{script}", interpreter=str(venv_python),
                                    timeout=RUN_TIMEOUT))  # fmt: skip
+        if runs[-1]["rc"] is None:
+            incomplete.append(f"`{script} --help` timed out.")
+            continue
         error = _tail(runs[-1]["stderr"])
-        if runs[-1]["rc"] not in (0, None) and "Traceback" in error:
+        if runs[-1]["rc"] != 0 and "Traceback" in error:
             findings.append(_blocker(
                 f"The `{script}` command crashes after a fresh `pip install .`",
                 error,
                 "Point the console script at a function that exists, and declare what it imports.",
                 "script_fails",
             ))  # fmt: skip
-    return _lane(ctx, engine, runs, findings)
+    return common.install_result(ctx, engine, runs, findings, incomplete=incomplete)
 
 
 LANE = lanes.Lane(id=LANE_ID, applies=applies, run=run)

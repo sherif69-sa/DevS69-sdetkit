@@ -33,7 +33,7 @@ import json
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -288,22 +288,6 @@ def run(ctx: lanes.LaneContext, manifest: Mapping[str, Any]) -> dict[str, Any]:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _lane(
-    ctx: lanes.LaneContext,
-    engine: Mapping[str, Any],
-    runs: Sequence[Mapping[str, Any]],
-    findings: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    return lanes.build_lane(
-        lane=LANE_ID,
-        status=lanes.FAILED if findings else lanes.PASSED,
-        engine=engine,
-        evidence_dir=ctx.evidence_dir,
-        tool_runs=runs,
-        findings=findings,
-    )
-
-
 def _check(
     ctx: lanes.LaneContext,
     engine: dict[str, Any],
@@ -320,6 +304,10 @@ def _check(
         return runs[-1]
 
     version = tool([npm, "--version"], "npm-version", work, RUN_TIMEOUT)
+    if version["rc"] is None:
+        return common.not_run(
+            LANE_ID, ctx, engine, "`npm --version` timed out.", setup=VERIFY, runs=runs
+        )
     found = _version(_tail(str(version["stdout"])))
     if version["rc"] != 0 or found < NPM_MIN:
         return common.not_run(
@@ -333,13 +321,17 @@ def _check(
     pack = tool([npm, "pack", "--pack-destination", str(packed)], "npm-pack", ctx.root,
                 INSTALL_TIMEOUT)  # fmt: skip
     tarballs = sorted(packed.glob("*.tgz"))
+    if pack["rc"] is None:
+        return common.not_run(
+            LANE_ID, ctx, engine, "`npm pack` timed out.", setup=VERIFY, runs=runs
+        )
     if pack["rc"] != 0 or len(tarballs) != 1:
         output = _output(pack)
         if _offline(output):
             return common.not_run(LANE_ID, ctx, engine,
                                   "`npm pack` could not reach the registry for its scripts.",
                                   setup="Run it where npm can reach the registry.", runs=runs)  # fmt: skip
-        return _lane(ctx, engine, runs, [_blocker(
+        return common.install_result(ctx, engine, runs, [_blocker(
             "`npm pack` fails: the package does not pack",
             output.strip()[-1500:],
             "Fix the package's `prepack` or `prepare` script, or its package.json, so "
@@ -354,6 +346,10 @@ def _check(
     )
     install = tool([npm, "install", "--no-audit", "--no-fund", str(tarballs[0])], "npm-install",
                    consumer, INSTALL_TIMEOUT)  # fmt: skip
+    if install["rc"] is None:
+        return common.not_run(
+            LANE_ID, ctx, engine, "`npm install` timed out.", setup=VERIFY, runs=runs
+        )
     if install["rc"] != 0:
         output = _output(install)
         if _offline(output):
@@ -366,7 +362,7 @@ def _check(
                 f"The registry refused npm ({_npm_code(output)}): a dependency needs a login.",
                 setup="npm login, or set the registry token, then run it again.", runs=runs,
             )  # fmt: skip
-        return _lane(ctx, engine, runs, [_blocker(
+        return common.install_result(ctx, engine, runs, [_blocker(
             "`npm install` of the packed package fails on a new folder",
             output.strip()[-1500:],
             "Declare dependencies that exist on the registry, and fix the package's install "
@@ -400,6 +396,7 @@ def _check(
             unbuilt.append(rel)
         return found
 
+    incomplete: list[str] = []
     entries = entry_points(installed, package_dir, ctx.root)
     if entries:
         load = tool([node, "-e", _LOADER, name, json.dumps(entries)], "npm-load", consumer,
@@ -408,12 +405,12 @@ def _check(
             results = json.loads(Path(str(load["stdout"])).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             results = None
-        if not isinstance(results, list):
+        if load["rc"] != 0 or not isinstance(results, list):
             return common.not_run(
                 LANE_ID, ctx, engine,
                 f"Loading {name}'s entry points did not finish"
                 + (" in time." if load["rc"] is None else "; see the npm-load output."),
-                runs=runs,
+                setup=VERIFY, runs=runs,
             )  # fmt: skip
         for result in results:
             if not isinstance(result, dict) or result.get("code") not in _MISSING_CODES:
@@ -439,11 +436,14 @@ def _check(
             continue
         ran = tool([node, str(script), "--help"], f"npm-bin-{_slug(command)}", consumer,
                    RUN_TIMEOUT)  # fmt: skip
+        if ran["rc"] is None:
+            incomplete.append(f"`{command} --help` timed out.")
+            continue
         error = _tail(str(ran["stderr"]))
         cannot_find = _CANNOT_FIND.search(error)
         if cannot_find and _not_the_packages(cannot_find.group(1), provided):
             continue
-        if ran["rc"] not in (0, None) and _NODE_ERROR.search(error) and _NODE_STACK.search(error):
+        if ran["rc"] != 0 and _NODE_ERROR.search(error) and _NODE_STACK.search(error):
             findings.append(_blocker(
                 f"The `{command}` command crashes after a fresh install of the package",
                 error,
@@ -465,17 +465,15 @@ def _check(
                     "types_missing",
                 ))  # fmt: skip
             break
-    if findings:
-        return _lane(ctx, engine, runs, findings)
+    setup = VERIFY
     if unbuilt:
         build = "npm run build" if "build" in (installed.get("scripts") or {}) else ""
-        return common.not_run(
-            LANE_ID, ctx, engine,
+        incomplete.append(
             "The package needs files that are built, not committed, and neither the checkout "
-            f"nor the package has them: {', '.join(sorted(set(unbuilt))[:5])}.",
-            setup=f"{build or 'Build the package'}, then run the lane again.", runs=runs,
-        )  # fmt: skip
-    return _lane(ctx, engine, runs, findings)
+            f"nor the package has them: {', '.join(sorted(set(unbuilt))[:5])}."
+        )
+        setup = f"{build or 'Build the package'}, then run the lane again."
+    return common.install_result(ctx, engine, runs, findings, incomplete=incomplete, setup=setup)
 
 
 def _package_name(specifier: str) -> str:
