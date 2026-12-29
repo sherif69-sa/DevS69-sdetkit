@@ -66,7 +66,7 @@ packaging = [
   "twine==7.0.0"
 ]
 telegram = [
-  "python-telegram-bot>=22.7,<23"
+  "python-telegram-bot>=22.8,<23"
 ]
 whatsapp = [
   "twilio>=9.10.9,<10"
