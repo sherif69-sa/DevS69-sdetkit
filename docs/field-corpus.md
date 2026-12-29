@@ -153,8 +153,8 @@ git diff tests/field_corpus/
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
-| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | no |
-| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | no |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
+| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
@@ -166,12 +166,10 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 
 - **attrs**, `attack` reads `REVIEW`, hand-checked `SHIP`. The project checks and all five test orders pass. Code security asks for review of one generated-code call and eight test calls involving imports and serialized data.
 - **attrs**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The complete history is available. The same nine calls need review even though the packaging tests and type checks now pass.
-- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. The runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
-- **httpx**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding.
-- **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
-- **requests**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment.
-- **requests**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter.
-- **requests**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Ruff is missing from the project environment, and the shallow clone prevents a full history check.
+- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
+- **httpx**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The history check and test integrity pass. The weak hash and the file left by the tests still need review.
+- **requests**, `attack` reads `REVIEW`, hand-checked `SHIP`. Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review.
+- **requests**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The full history is available. The same timeout and weak hash findings need review.
 - **typer**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The default checks pass. The corpus fetches a single commit, so the release check cannot read the full Git history.
 - **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
 - **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Full history is available, but the stable Rust test harness cannot run the seeded orders.

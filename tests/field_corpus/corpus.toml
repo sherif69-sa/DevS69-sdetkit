@@ -60,8 +60,8 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . -r requirements.txt"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords)."
-attack_gap = "the runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review."
-attack_release_gap = "the shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding."
+attack_gap = "HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review."
+attack_release_gap = "The history check and test integrity pass. The weak hash and the file left by the tests still need review."
 
 [[repository]]
 name = "requests"
@@ -72,10 +72,8 @@ ecosystem = "python"
 install = ["{python} -m pip install -e . --group test -r requirements-dev.txt ruff==0.16.4"]
 hand_checked = "SHIP"
 hand_checked_why = "Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests. No line code security flags holds a credential: each assigns a password variable."
-gate_fast_gap = "NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs."
-doctor_gap = "NOT_RUN with the same true reason as `gate fast`: ruff is not installed in the project's environment."
-attack_gap = "Requests uses pre-commit for linting. Its development requirements leave ruff out of the corpus environment, so project checks cannot run the configured linter."
-attack_release_gap = "ruff is missing from the project environment, and the shallow clone prevents a full history check."
+attack_gap = "Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review."
+attack_release_gap = "The full history is available. The same timeout and weak hash findings need review."
 
 [[repository]]
 name = "typer"

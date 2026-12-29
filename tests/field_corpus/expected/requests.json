@@ -1,13 +1,12 @@
 {
   "attack": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "REVIEW",
+    "exit_code": 1,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -35,10 +34,6 @@
           {
             "rule_id": "security.SEC_WEAK_HASH",
             "severity": "major"
-          },
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
           }
         ],
         "lane": "code_security",
@@ -68,14 +63,13 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "REVIEW",
+    "exit_code": 1,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4; ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -103,15 +97,10 @@
           {
             "rule_id": "security.SEC_WEAK_HASH",
             "severity": "major"
-          },
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
-        "status": "not_run"
+        "status": "review"
       },
       {
         "findings": [],
@@ -138,27 +127,22 @@
   },
   "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
   "doctor": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "failed_checks": [],
     "findings": [],
-    "not_run_reasons": [
-      "ruff did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-      "ruff format did not run: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4"
-    ],
+    "not_run_reasons": [],
     "tool_runs": [
       {
         "applies": true,
-        "cmd": "python -m ruff check --output-format json --no-fix --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_lowlevel.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
-        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-        "status": "not_run",
+        "cmd": ".venv/bin/python -m ruff check --output-format json --no-fix --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_lowlevel.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
+        "status": "passed",
         "tool": "ruff"
       },
       {
         "applies": true,
-        "cmd": "python -m ruff format --check --output-format json --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
-        "reason": "ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-        "status": "not_run",
+        "cmd": ".venv/bin/python -m ruff format --check --output-format json --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
+        "status": "passed",
         "tool": "ruff format"
       },
       {
@@ -182,16 +166,10 @@
     ]
   },
   "gate_fast": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
-    "failed_steps": [
-      "ruff",
-      "ruff_format"
-    ],
-    "not_run_reasons": [
-      "ruff did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4",
-      "ruff_format did not run against this repository: ruff is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install ruff in the project's environment: .venv/bin/python -m pip install ruff==0.16.4"
-    ],
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
     "skipped_steps": [
       {
         "id": "ci_templates",
@@ -216,12 +194,12 @@
       {
         "cmd": "python -m ruff check --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_lowlevel.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
         "id": "ruff",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "cmd": "python -m ruff format --check --force-exclude setup.py src/requests/__init__.py src/requests/__version__.py src/requests/_internal_utils.py src/requests/_types.py src/requests/adapters.py src/requests/api.py src/requests/auth.py src/requests/certs.py src/requests/compat.py src/requests/cookies.py src/requests/exceptions.py src/requests/help.py src/requests/hooks.py src/requests/models.py src/requests/packages.py src/requests/sessions.py src/requests/status_codes.py src/requests/structures.py src/requests/utils.py tests/__init__.py tests/compat.py tests/conftest.py tests/test_adapters.py tests/test_help.py tests/test_hooks.py tests/test_packages.py tests/test_requests.py tests/test_structures.py tests/test_testserver.py tests/test_utils.py tests/testserver/__init__.py tests/testserver/server.py tests/utils.py",
         "id": "ruff_format",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "cmd": "python -m pytest -q",
