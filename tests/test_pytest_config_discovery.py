@@ -47,7 +47,12 @@ def test_unrelated_config_is_not_a_pytest_suite(tmp_path: Path, filename: str, t
 
 
 @pytest.mark.parametrize("profile", ["default", "release"])
-def test_pytest_ini_order_failure_is_reviewed(tmp_path: Path, profile: str) -> None:
+def test_pytest_ini_order_failure_is_reviewed(
+    tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This project passes as collected in one process. Inheriting CI's -n auto
+    # would split its shared state across workers before the order check.
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     root = tmp_path / "project"
     tests = root / "tests"
     tests.mkdir(parents=True)
