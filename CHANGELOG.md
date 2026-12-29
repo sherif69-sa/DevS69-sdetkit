@@ -93,6 +93,8 @@ Prepared for release. Publication is pending.
 
 ### Fixed
 
+- **Release checks validate the files and their reports.** Qualification checks both distributions against the original build manifest. Missing, stale or failed reports stop the candidate. PyPI verification records whether a requested installation succeeded.
+
 - **Test order counts for projects configured outside pyproject.toml.** A root pytest configuration such as `pytest.ini` now triggers the flakiness check. An order-dependent failure that previously went untested can change `SHIP` to `REVIEW`.
 
 - **A cached report can no longer decide a new run.** Each lane that reads a JSON report from an sdetkit command uses the report from its own invocation. Project checks report `NOT_RUN` when the gate writes no report or exits unsuccessfully despite reporting `SHIP`. Flakiness requires every planned run to confirm a pass.

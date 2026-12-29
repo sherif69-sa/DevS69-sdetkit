@@ -131,6 +131,17 @@ jobs:
         with:
           name: release-distributions
           path: ${{ runner.temp }}/release-candidate
+      - name: Verify the downloaded distributions against the build manifest
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python scripts/build_release_distribution_manifest.py \
+            --dist-dir "$RUNNER_TEMP/release-candidate/dist" \
+            --tag "$RELEASE_TAG" --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA" \
+            --verify "$RUNNER_TEMP/release-candidate/build/release/distribution-manifest.json"
       - name: Install exact release wheel in clean-room venv
         run: |
           wheel="$(find "$RUNNER_TEMP/release-candidate/dist" -name '*.whl' -print -quit)"
