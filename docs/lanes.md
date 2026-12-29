@@ -296,7 +296,9 @@ Does the package work when someone installs it fresh, outside the checkout?
   command runs with `--help`, and the `types` file must be there. Rust: `cargo package`, which
   builds the `.crate` file on its own, in a temporary folder, and puts back a `Cargo.lock` it
   changed. A Python or npm install may take 900 seconds and each import or command 120; a Rust
-  build may take 1,800.
+  build may take 1,800. A timeout leaves the check incomplete. The lane reports
+  `not_run` and names the step to retry. If a different check found a blocker, the lane
+  still fails and lists the incomplete check under **Not tested**.
 - **Applies:** to a Python package (`[project]` or `[build-system]` in `pyproject.toml`, or a
   `setup.py` or `setup.cfg`), an npm package someone installs (a `package.json` with a name, not
   private), and a crate someone publishes (a `[package]` in the root `Cargo.toml` with a

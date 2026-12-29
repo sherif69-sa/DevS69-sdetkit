@@ -515,6 +515,69 @@ def test_a_project_that_is_both_a_python_and_an_npm_package_gets_one_record(
     )  # fmt: skip
     assert install._merge(ctx, [("Python", passed), ("npm", passed)])["status"] == "passed"
     worst = install._merge(ctx, [("Python", failed), ("npm", skipped)])
+    assert worst["not_run_reason"] == "npm: npm is not installed."
+    assert worst["setup_command"] == "Install Node.js"
+    assert lane.lane_verdict(worst)["decision"] == "NO_SHIP"
     assert (worst["status"], [f["rule_id"] for f in worst["findings"]]) == (
         "failed", ["install.import_fails"]
     )  # fmt: skip
+
+
+@needs_npm
+def test_a_command_that_hangs_leaves_the_install_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = "#!/usr/bin/env node\nsetTimeout(() => {}, 30000);\n"
+    root = _package(
+        tmp_path / "pkg",
+        _manifest(bin={"tidy-sum": "cli.js"}),
+        {"index.js": _SUM, "cli.js": cli},
+    )
+    real_run = lane.run_tool
+
+    def limit_help(command: list[str], **kwargs: Any) -> dict[str, Any]:
+        if command[-1] == "--help":
+            kwargs["timeout"] = 1
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(lane, "run_tool", limit_help)
+    record = _record(root)
+    assert _ran(record)[-1] == "npm-bin-tidy-sum"
+    assert record["tool_runs"][-1]["rc"] is None
+    assert record["status"] == "not_run"
+    assert "tidy-sum" in record["not_run_reason"] and "timed out" in record["not_run_reason"]
+    assert "install" in record["setup_command"]
+    assert lane.lane_verdict(record)["decision"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize("slow", ["npm-version", "npm-pack", "npm-install", "npm-load"])
+def test_a_timed_out_npm_step_is_incomplete_even_when_it_left_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow: str
+) -> None:
+    root = _package(tmp_path / "pkg", _manifest(), {"index.js": _SUM})
+    monkeypatch.setattr(lane, "find_tool", lambda name: name)
+
+    def tool(command: list[str], *, cwd: Path, name: str, **kwargs: Any) -> dict[str, Any]:
+        output = tmp_path / name
+        output.write_text({"npm-version": "10.0.0", "npm-load": "[]"}.get(name, ""))
+        if name == "npm-pack":
+            (Path(command[-1]) / "tidy-sum.tgz").touch()
+        if name == "npm-install":
+            shutil.copytree(root, cwd / "node_modules" / "tidy-sum")
+        return {
+            "command": command,
+            "rc": None if name == slow else 0,
+            "stdout": str(output),
+            "stderr": str(output),
+            "duration": 1,
+            "cwd": str(cwd),
+            "interpreter": kwargs["interpreter"],
+        }
+
+    monkeypatch.setattr(lane, "run_tool", tool)
+    record = _record(root)
+    assert record["tool_runs"][-1]["rc"] is None
+    assert record["status"] == "not_run"
+    assert "time" in record["not_run_reason"]
+    assert record["setup_command"] == install.VERIFY
+    assert record["findings"] == []

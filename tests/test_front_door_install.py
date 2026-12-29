@@ -135,3 +135,70 @@ def test_a_dependency_that_does_not_exist_is_a_blocker_not_an_outage(project: Pa
 
     assert record["status"] == "failed"
     assert _rules(record) == ["install.install_fails"]
+
+
+def test_a_console_script_that_never_returns_is_not_a_pass(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package(
+        project,
+        source="import time\n\ndef main():\n    time.sleep(30)\n",
+        extra='[project.scripts]\nplanted = "planted:main"\n\n',
+    )
+    real_run = lane.run_tool
+
+    def limit_help(command: list[str], **kwargs: Any) -> dict[str, Any]:
+        if command[-1] == "--help":
+            kwargs["timeout"] = 1
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(lane, "run_tool", limit_help)
+    record = _record(project)
+    assert record["tool_runs"][-1]["command"][-1] == "--help"
+    assert record["tool_runs"][-1]["rc"] is None
+    assert record["status"] == "not_run"
+    assert "planted" in record["not_run_reason"] and "timed out" in record["not_run_reason"]
+    assert "install" in record["setup_command"]
+    assert lane.lane_verdict(record)["decision"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize(
+    "slow", ["venv", "pip-install", "inspect", "import-planted", "script-demo"]
+)
+def test_an_incomplete_install_check_cannot_count_as_a_failure_or_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow: str
+) -> None:
+    ctx = lane.LaneContext(root=tmp_path, evidence_dir=tmp_path / "evidence")
+    ctx.evidence_dir.mkdir()
+
+    def tool(command: list[str], *, cwd: Path, name: str, **kwargs: Any) -> dict[str, Any]:
+        text = ""
+        if name == "venv":
+            for executable in ("venv/bin/python", "venv/Scripts/python.exe"):
+                (cwd / executable).parent.mkdir(parents=True)
+                (cwd / executable).touch()
+        if name == "pip-install":
+            report = Path(command[command.index("--report") + 1])
+            report.write_text('{"install":[{"requested":true,"metadata":{"name":"demo"}}]}')
+        if name == "inspect":
+            # Even a complete-looking stdout cannot prove a timed-out process finished.
+            text = '{"modules":["planted"],"scripts":["demo"]}'
+        out = ctx.evidence_dir / name
+        out.write_text(text)
+        return {
+            "command": command,
+            "rc": None if name == slow else 0,
+            "stdout": str(out),
+            "stderr": str(out),
+            "duration": 1,
+            "cwd": str(cwd),
+            "interpreter": kwargs["interpreter"],
+        }
+
+    monkeypatch.setattr(lane, "run_tool", tool)
+    record = install._run_python(ctx)
+    assert lane.validate_lane(record) == []
+    assert record["status"] == "not_run"
+    assert "timed out" in record["not_run_reason"]
+    assert record["setup_command"] == install.VERIFY
+    assert not record["findings"]
