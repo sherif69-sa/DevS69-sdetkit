@@ -36,7 +36,7 @@ The targets: release 2.1.0 ships the front door with zero false SHIP paths. Rele
 
 ## Now: status and work queue
 
-**Checked 2026-12-29 against #2747 (`3db4af35`) for the Q7 release checks.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
+**Checked 2026-12-29 against #2748 (`f3643e88`) for Q7 and the Q12 Python matrix.** Take the first queue item without an open pull request, unless Shiko names another. Record each completed item here and in [section 6](#6-status-board).
 
 ### Starting or resuming in Codex Cloud
 
@@ -88,7 +88,7 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 | Q9 | **Count the planted matrix honestly:** offline and online per category; the dependencies lane reads not_run, naming the pins it could not look up, when a pin is outside the offline table; `--profile release` turns `--online` on | the proof page shows both counts | |
 | Q10 | **One true front page.** Use the same pitch in the package, README, docs home and site metadata. Lead with a real `attack` result. Distinguish source features from the release, point to current evidence and explain what can edit files. | `tests/test_one_pitch.py` | Done. The README example checks the bundled project. Both pages link to the live corpus and planted proof. |
 | Q11 | **Keep the docs and agent tools consistent with the code.** Generate the MCP tool list, keep one roadmap and remove unreferenced artifacts from `docs/artifacts` and `plans/*.json`. | The MCP tool list matches the server. Public page removals require Shiko’s approval. | Partial. #2698 added MCP attack and experimental labels. #2711 and #2712 updated the docs. #2703 cleaned the root and kept `ROADMAP.md` pointing here. The MCP and pytest guides now follow the cached replay path and project test selection. The `docs/artifacts` review remains open. |
-| Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | Slow lanes landed in #2717 and dependency concurrency in #2695. The cassette alias test now restores the real helpers before the next test runs. Full runs on 3.11 and 3.13 and workflow consolidation remain open. |
+| Q12 | **CI that guards the core and costs less:** the full suite on 3.11 and 3.13 too; the 45-minute slow-lanes job nightly and on a label; dependency auto-merge with a concurrency group; fewer duplicate workflows | the workflows' tests | Slow lanes landed in #2717 and dependency concurrency in #2695. The cassette alias test now restores the real helpers before the next test runs. The default suite runs on 3.11 and 3.13 alongside 3.12 coverage. The fast jobs fetch the PR merge commit’s parents for the changed-file gate. Workflow consolidation remains open. |
 
 **Flakiness on main.** [#2709](https://github.com/sherif69-sa/DevS69-sdetkit/pull/2709) covers hangs and skipped tests in shuffled runs. If all shuffles skip every test or return no results without timing out, report NOT_RUN. If one otherwise passing order skips a test that the other runs completed, report REVIEW. Replay order-dependent failures with the full suite and the original seed. #2710 preserves project test selection and keeps replay files outside the project.
 
@@ -846,6 +846,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q5 healthy projects read SHIP: CI without a linter or scanner and missing governance files are minor in repo_health, no CI at all is major; four code-smell scan rules are minor in code_security; lockfile integrity values are not secrets | done | #2692 |
 | Q2 field corpus on relevant PRs and one issue for weekly failures | done | #2696 |
 | Q6 reports in the user cache, weakened CI checks and original pytest expectations | Done | #2697, #2700, #2699 |
+| Q12 Python compatibility | The full 3.11 and 3.13 suites keep separate JUnit results. Coverage stays on 3.12 and the fast jobs keep their changed-file gate. | `tests/test_ci_python_full_matrix.py`, `tests/test_ci_workflow_premerge_gate.py` |
 | Q12 slow lanes on relevant changes, label or schedule and concurrency for dependency updates | Done for these two parts. The cassette replay and alias tests also pass in either order on the same worker. | #2717, #2695 |
 | Flakiness when shuffled runs hang or skip tests, pytest selection and replay files | Done | #2709, #2710 |
 | Q4 both attack profiles measured against hand review | Done. The corpus records each discrepancy. | #2701 |
