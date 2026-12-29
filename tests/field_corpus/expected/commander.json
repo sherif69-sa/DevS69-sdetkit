@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -11,17 +11,12 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "node --test shuffles from Node 26.1 (--test-random-seed); this machine has <node-version>.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [
           {
             "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
-            "severity": "minor"
-          },
-          {
-            "rule_id": "security.history_not_read",
             "severity": "minor"
           }
         ],
@@ -60,8 +55,8 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -71,23 +66,17 @@
       {
         "findings": [],
         "lane": "flakiness",
-        "not_run_reason": "node --test shuffles from Node 26.1 (--test-random-seed); this machine has <node-version>.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [
           {
             "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
             "severity": "minor"
-          },
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "not_run_reason": "history not read: shallow clone. The files were scanned; a release needs the git history read too.",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "findings": [],
