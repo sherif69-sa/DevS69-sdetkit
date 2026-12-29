@@ -15,7 +15,7 @@ import pytest
 
 from sdetkit import lanes
 from sdetkit.front_door import flakiness, shuffled
-from sdetkit.repo_model import RepoModel
+from sdetkit.repo_model import RepoModel, build_repo_model
 from sdetkit.repo_model import TestSuite as Suite
 
 OPT_IN = "SDETKIT_RUST_SHUFFLE_TOOLCHAIN"
@@ -413,3 +413,38 @@ def test_windows_replay_does_not_need_posix_env_or_change_the_callers_directory(
     )
     assert proc.stdout.strip() == "-D warnings None ['--shuffle-seed', '31']"
     assert os.environ["RUST_TEST_SHUFFLE_SEED"] == "555"
+
+
+@pytest.mark.parametrize(
+    ("args", "selection"),
+    [
+        ("-- --include-ignored", "--include-ignored"),
+        ("-- --ignored", "--ignored"),
+        ("--locked --all-features", "--all-features"),
+        ("--features=slow", "--features"),
+        ("-Fslow", "-F"),
+        ("--workspace", "--workspace"),
+        ("--test extra", "--test"),
+        ("--locked -- --nocapture", ""),
+    ],
+)
+def test_a_standard_shuffle_cannot_cover_an_extended_ci_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: str, selection: str
+) -> None:
+    root = _project(tmp_path, CLEAN + "#[test] #[ignore] fn extra() { panic!(); }\n")
+    workflow = root / ".github/workflows/ci.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        "name: Test\non: push\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  test:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n"
+        f"      - run: cargo test {args}\n"
+    )
+    model = build_repo_model(root)
+    assert model.ci_files and len(model.test_suites) == 1
+    calls = _fake_cargo(monkeypatch, "clean")
+    record = flakiness.run(model, lanes.LaneContext(root, tmp_path / "evidence"))
+    if selection:
+        assert record["status"] == "not_run" and not calls
+        assert selection in record["not_run_reason"]
+    else:
+        assert record["status"] == "passed" and calls

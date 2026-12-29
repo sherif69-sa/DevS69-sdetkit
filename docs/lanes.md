@@ -163,9 +163,14 @@ cargo test
 SDETKIT_RUST_SHUFFLE_TOOLCHAIN=nightly-2026-12-15 python -m sdetkit attack --lane flakiness
 ```
 
-The lane keeps the project's supported CI flags and puts its build output in the
-evidence directory. Cargo runs offline with the lockfile fixed. The project's own
-tests can still use the network or write files. Each test binary runs serially,
+The lane uses the project's supported Rust lint flags. If the detected CI selects
+a different suite with an option such as `--all-features`, `--workspace` or
+`--include-ignored`, the lane reports `NOT_RUN`. It only verifies the default
+`cargo test` selection.
+
+The lane puts its build output in the evidence directory. Cargo runs offline
+with the lockfile fixed. The project's own tests can still use the network
+or write files. Each test binary runs serially,
 first in its usual order and then with each seed. Replay the full command in the
 finding so earlier tests can recreate any state the failing test needs.
 

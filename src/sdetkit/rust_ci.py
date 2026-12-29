@@ -196,6 +196,7 @@ class CargoRun:
     folder: str  # where it runs, from the repository root; "" when not known here
     source: str  # the CI file
     cfgs: tuple[str, ...] = ()  # the `--cfg` words of the variable that the whole workflow sets
+    test_selection: str = ""  # a CI option that can change the default set of tests
 
     def strictness(self) -> tuple[bool, int]:
         """What makes one run of the CI stricter than another: whether it denies warnings, then
@@ -489,6 +490,39 @@ def _manifest_folder(args: Sequence[str], folder: str) -> str:
     return folder
 
 
+def _test_selection(own: Sequence[str], after: Sequence[str]) -> str:
+    """Name a CI selection that a shuffle of plain cargo test cannot verify."""
+
+    for word in own:
+        option = word.partition("=")[0]
+        if option.startswith(("-F", "-p")):
+            return option[:2]
+        if option in {
+            "--all-features",
+            "--features",
+            "--no-default-features",
+            "--package",
+            "--workspace",
+            "--all",
+            "--exclude",
+            "--target",
+            "--all-targets",
+            "--lib",
+            "--doc",
+            "--bin",
+            "--bins",
+            "--example",
+            "--examples",
+            "--test",
+            "--tests",
+            "--bench",
+            "--benches",
+            "--run-ignored",
+        }:
+            return option
+    return next((arg for arg in after if arg in {"--include-ignored", "--ignored"}), "")
+
+
 def _cargo_run(
     words: Sequence[str],
     env: Mapping[str, str],
@@ -537,6 +571,7 @@ def _cargo_run(
         folder=_manifest_folder(own, folder),
         source=source,
         cfgs=cfgs,
+        test_selection=_test_selection(own, after) if subcommand == "test" else "",
     )
 
 

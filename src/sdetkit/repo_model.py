@@ -145,6 +145,7 @@ class TestSuite:
     env: tuple[tuple[str, str], ...] = ()
     env_from: str = ""
     toolchains: tuple[str, ...] = ()
+    rust_test_selection: str = ""
 
     @property
     def step_id(self) -> str:
@@ -603,7 +604,13 @@ def _with_ci_rustflags(
         if suite.ecosystem != "rust" or not mine:
             out.append(suite)
             continue
-        suite = replace(suite, toolchains=merged_toolchains(run.toolchains for run in mine))
+        suite = replace(
+            suite,
+            toolchains=merged_toolchains(run.toolchains for run in mine),
+            rust_test_selection=next(
+                (run.test_selection for run in mine if run.test_selection), ""
+            ),
+        )
         flagged = [run for run in mine if run.rustflags]
         if flagged:
             run = max(flagged, key=CargoRun.strictness)

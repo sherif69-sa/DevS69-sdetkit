@@ -298,6 +298,11 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             suites = model.test_suites
             if len(suites) != 1 or suites[0].commands != ("cargo test",):
                 rust_why = "Rust order checks need a single cargo test suite"
+            elif suites[0].rust_test_selection:
+                rust_why = (
+                    f"The CI uses {suites[0].rust_test_selection}. Shuffling plain cargo test "
+                    "cannot verify that selection"
+                )
             else:
                 run_tests, rust_why = shuffled.cargo_runner(ctx.root, suites[0], ctx.evidence_dir)
                 if run_tests:
