@@ -23,6 +23,9 @@ from typing import Any
 
 JsonObject = dict[str, Any]
 
+# The fast checks try the first of the flakiness lane's reproducible orders.
+FIRST_SHUFFLE_SEED = 2026
+
 _TEST_FUNC = re.compile(
     r"^func\s+(Test(?:[A-Z0-9_]\w*)?)\s*\(\s*\w+\s+\*\s*testing\.T\s*\)\s*\{", re.M
 )
@@ -251,6 +254,12 @@ def go_test_fingerprints(source: str) -> dict[str, str]:
 # --- running the tests ------------------------------------------------------------------
 
 
+def shuffle_args(seed: int | None) -> list[str]:
+    """A fresh run of the full suite. Filtering a test out changes the seeded order."""
+
+    return ["-count=1", *([f"-shuffle={seed}"] if seed is not None else []), "./..."]
+
+
 def _module_path(workspace: Path) -> str:
     try:
         text = (workspace / "go.mod").read_text(encoding="utf-8")
@@ -300,6 +309,24 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
         if directory not in with_failing_test:
             outcomes[f"::{directory}"] = "failed"
     return outcomes
+
+
+def go_test_text(text: str) -> str:
+    """The text of a 'go test -json' run for the ordinary failure readers.
+
+    Packages can print concurrently. Keep each one's output together, including compiler
+    diagnostics. Before a test binary starts, Go also writes plain setup errors.
+    """
+
+    printed: dict[str, list[str]] = {}
+    for line in text.splitlines(keepends=True):
+        event = _event(line)
+        if event.get("Action") in {"output", "build-output"}:
+            package = str(event.get("Package") or event.get("ImportPath") or "")
+            printed.setdefault(package, []).append(str(event.get("Output", "")))
+        elif not event.get("Action"):
+            printed.setdefault("", []).append(line)
+    return "\n".join("".join(lines) for lines in printed.values())
 
 
 # The lines go test writes around a test's own output.

@@ -152,7 +152,7 @@ git diff tests/field_corpus/
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | `NOT_RUN` | no |
-| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | default profile only |
+| [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `NOT_RUN` | default profile only |
 
 `attack` gives the hand-checked verdict on 3 of 8 entries, and `attack --profile release` on 0 of 8.
 
@@ -172,9 +172,7 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 - **commander**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Node 22 cannot shuffle the tests, and the shallow clone prevents a full history check.
 - **semver**, `attack` reads `NOT_RUN`, hand-checked `SHIP`. The corpus uses stable Rust. Shuffling `cargo test` requires the nightly toolchain.
 - **semver**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Stable Rust cannot shuffle the tests, and the shallow clone prevents a full history check.
-- **uuid**, `gate fast` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `gate fast` runs `go test` in its declared order only, where the order-dependent `TestClockSeq` passes; only `attack`'s flakiness lane reorders the tests.
-- **uuid**, `doctor` reads `SHIP`, hand-checked `REVIEW`. A false SHIP: `doctor` runs `go test` in its declared order only, as `gate fast` does.
-- **uuid**, `attack --profile release` reads `NOT_RUN`, hand-checked `REVIEW`. Flakiness finds the order-dependent Go test. The release profile also requires full Git history, so the shallow clone takes the overall verdict from REVIEW to NOT_RUN.
+- **uuid**, `attack --profile release` reads `NOT_RUN`, hand-checked `REVIEW`. Project checks and flakiness both find the order-dependent Go test. The release check also needs full Git history, which this shallow clone lacks.
 
 The hand-checked verdicts and their evidence:
 

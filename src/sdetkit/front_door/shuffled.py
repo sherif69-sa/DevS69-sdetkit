@@ -32,9 +32,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import go_tests
+
 JsonObject = dict[str, Any]
 # Fixed, so a finding is reproducible; six shuffles make an order that breaks a pair likely.
-SEEDS = (2026, 31, 4242, 777, 90001, 13)
+SEEDS = (go_tests.FIRST_SHUFFLE_SEED, 31, 4242, 777, 90001, 13)
 RUN_TIMEOUT = 600
 Runner = Callable[..., JsonObject]
 
@@ -99,7 +101,7 @@ def shuffle_args(runner: str, seed: int | None) -> list[str]:
     """The arguments that run `runner`'s tests in the order `seed` draws (None: as collected)."""
 
     if runner == "go":
-        return ["-count=1", *([f"-shuffle={seed}"] if seed is not None else []), "./..."]
+        return go_tests.shuffle_args(seed)
     if seed is None:
         return []
     if runner == "vitest":
@@ -173,11 +175,10 @@ def run_shuffled(
 
     if run_tests is None:
         if runner == "go":
-            from ..go_tests import run_go_tests
 
             def run_tests(**kwargs: Any) -> JsonObject:
                 kwargs.pop("runner_name")
-                return run_go_tests(**kwargs)
+                return go_tests.run_go_tests(**kwargs)
         elif runner in JS_COMMANDS:
             from ..js_tests import run_js_tests
 

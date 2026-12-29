@@ -37,7 +37,7 @@ def applies(model: RepoModel) -> bool:
 
 
 # Where a test runner's report of what failed starts (pytest's sections).
-_FAILURE_MARKERS = ("= FAILURES =", "= ERRORS =")
+_FAILURE_MARKERS = ("= FAILURES =", "= ERRORS =", "--- FAIL:")
 
 
 def _evidence(step: Mapping[str, Any]) -> str:
@@ -80,23 +80,25 @@ def _verdict(report: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _review_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """A major finding for each step gate fast passed with a review: clippy that fails here only
-    on lints the CI denies on another toolchain, and passes without them."""
+    """A major finding for each step under review, with the command that surfaced it."""
 
     findings = []
     for step in report.get("steps") or []:
         if not isinstance(step, Mapping) or step.get("ok") is not True or not step.get("review"):
             continue
         step_id = str(step.get("id") or "step")
-        command = _command(step)
+        command = str(step.get("review_verify") or _command(step))
         findings.append(
             lanes.build_finding(
                 severity="major",
                 location={"command": command or step_id},
                 message=f"{step_id}: {step['review']}",
-                evidence=_evidence(step),
-                fix="Run the verify command on the toolchain the CI runs it on; fix what it "
-                "reports there, or allow the lint in the code.",
+                evidence=str(step.get("review_evidence") or _evidence(step))[:_EVIDENCE_CHARS],
+                fix=str(
+                    step.get("review_fix")
+                    or "Run the verify command on the toolchain the CI runs it on; fix what it "
+                    "reports there, or allow the lint in the code."
+                ),
                 verify=command,
                 rule_id=f"gate_fast.{step_id}",
             )

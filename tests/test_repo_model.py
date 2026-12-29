@@ -143,7 +143,10 @@ def _gate_fast(
 
     def fake_run(cmd: list[str], cwd: Path) -> dict[str, Any]:
         calls.append(cmd)
-        return {"cmd": cmd, "rc": rc, "ok": rc == 0, "stdout": "", "stderr": ""}
+        stdout = (
+            '{"Action":"pass","Package":"example.com/x","Test":"TestX"}' if "-json" in cmd else ""
+        )
+        return {"cmd": cmd, "rc": rc, "ok": rc == 0, "stdout": stdout, "stderr": ""}
 
     monkeypatch.setattr(gate, "_run", fake_run)
     monkeypatch.setattr(
@@ -159,7 +162,10 @@ def test_gate_runs_a_go_repository_s_own_tests_not_pytest(
     code, payload, calls = _gate_fast(monkeypatch, capsys, _go_repo(tmp_path))
 
     assert code == 0
-    assert calls == [["go", "test", "./..."]]
+    assert calls == [
+        ["go", "test", "-json", "-count=1", "./..."],
+        ["go", "test", "-json", "-count=1", "-shuffle=2026", "./..."],
+    ]
     skipped = {item["id"]: item["reason"] for item in payload["skipped_steps"]}
     assert skipped["pytest"] == "no Python detected (repository languages: go)"
     assert payload["repo"] == {
@@ -173,11 +179,12 @@ def test_gate_runs_a_go_repository_s_own_tests_not_pytest(
 def test_a_failing_suite_blocks_and_names_its_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, payload, _ = _gate_fast(monkeypatch, capsys, _go_repo(tmp_path), rc=1)
+    code, payload, calls = _gate_fast(monkeypatch, capsys, _go_repo(tmp_path), rc=1)
 
     assert code == 2
+    assert calls == [["go", "test", "-json", "-count=1", "./..."]]
     assert payload["failed_steps"] == ["tests:go"]
-    assert payload["next_action"]["next_command"] == "go test ./..."
+    assert payload["next_action"]["next_command"] == "go test -json -count=1 ./..."
     assert payload["verdict"]["decision"] == "NO_SHIP"
 
 

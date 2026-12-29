@@ -549,6 +549,8 @@ def reduce_gate_fast(
         step = _mapping(raw_step)
         if step.get("environment_problem"):
             status = "not_run"
+        elif step.get("ok") and step.get("review"):
+            status = "review"
         else:
             status = "passed" if step.get("ok") else "failed"
         item = {"id": str(step.get("id", "")), "status": status}

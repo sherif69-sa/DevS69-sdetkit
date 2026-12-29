@@ -276,6 +276,12 @@ def _gate_payload() -> dict[str, Any]:
     }
 
 
+def test_a_gate_step_needing_review_is_never_counted_as_a_pass() -> None:
+    step = {"id": "tests:go", "ok": True, "rc": 1, "review": "failed only in another order"}
+    record = fc.reduce_gate_fast({"steps": [step]}, 0, _plain)
+    assert record["steps"] == [{"id": "tests:go", "status": "review"}]
+
+
 def test_gate_fast_reduces_to_decision_steps_and_skips() -> None:
     normalize = fc.normalizer({"repo": ["/work/repo"]})
 

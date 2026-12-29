@@ -23,9 +23,10 @@ import json
 import re
 import shlex
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
+from . import go_tests
 from ._toml import loads as _toml_loads
 from .findings import Comparison, Finding, relative_path, source_line
 from .repo_model import TestSuite
@@ -83,7 +84,7 @@ _CARGO_RESULT = re.compile(r"^test result: \w+\. (?P<passed>\d+) passed; (?P<fai
 # --- go test ------------------------------------------------------------------------------------
 
 _GO_FAIL = re.compile(r"^(?P<indent> *)--- FAIL: (?P<name>\S+) \([\d.]+s\)$")
-_GO_MESSAGE = re.compile(r"^ +(?P<file>[\w.-]+\.go):(?P<line>\d+): ?(?P<message>.*)$")
+_GO_MESSAGE = re.compile(r"^ *(?P<file>[\w.-]+\.go):(?P<line>\d+): ?(?P<message>.*)$")
 _GO_PACKAGE_FAIL = re.compile(
     r"^FAIL\s+(?P<package>\S+)(?:\s+[\d.]+s|\s+\[build failed\]|\s+\[setup failed\])"
 )
@@ -441,7 +442,13 @@ def _first_line_matching(output: str, pattern: re.Pattern[str]) -> str:
 
 
 def read_suite_output(
-    output: str, *, suite: TestSuite, root: Path, exit_code: int | None, command: Sequence[str]
+    output: str,
+    *,
+    suite: TestSuite,
+    root: Path,
+    exit_code: int | None,
+    command: Sequence[str],
+    reported_failure: bool = False,
 ) -> SuiteResult:
     """The findings in a failed suite's output (a run that passed has none), and the counts it
     printed. A failed run with nothing readable is one finding quoting its end."""
@@ -463,7 +470,7 @@ def read_suite_output(
         summary = cargo.summary
     elif suite.ecosystem == "go":
         found += _read_go(output, suite, root, wd)
-    if exit_code == 0:
+    if exit_code == 0 and not reported_failure:
         return SuiteResult(summary=summary)
     if not found:
         return SuiteResult(
@@ -484,7 +491,11 @@ def _unreadable(
         tool=command[0] if command else suite.ecosystem,
         kind="test",
         severity="high",
-        message=f"{shown} failed with exit code {exit_code}",
+        message=(
+            f"{shown} reported a failure despite exit code 0"
+            if exit_code == 0
+            else f"{shown} failed with exit code {exit_code}"
+        ),
         output=tail,
         fix=f"read the end of the output above and fix what `{shown}` reports",
         verify=tuple(_verify_suite(suite, command)),
@@ -1091,6 +1102,118 @@ def _read_rustc(lines: Sequence[str], suite: TestSuite, root: Path, wd: Path) ->
 
 
 # --- go test -------------------------------------------------------------------------------------
+
+
+_NO_SHUFFLE = re.compile(r"(?:flag provided but not defined|unknown flag): -(?:test\.)?shuffle\b")
+
+
+@dataclass
+class GoOrder:
+    """Read two fresh runs of one Go suite. Only compare with a successful first run.
+
+    Go's regular output has no list of the tests that passed: a package can still say 'ok'
+    after a shuffle left out one of them. The JSON events include the package and test name.
+    """
+
+    suite: TestSuite
+    root: Path
+    rerun: str
+    usual: dict[str, str] | None = None
+    problem: SetupProblem | None = None
+    failed: bool = False
+    findings: list[Finding] = field(default_factory=list)
+
+    @classmethod
+    def for_suite(cls, suite: TestSuite, root: Path, rerun: str) -> GoOrder | None:
+        # Never replace a project's own selection of tests or flags.
+        if suite.ecosystem != "go" or suite.commands != ("go test ./...",):
+            return None
+        return cls(suite, root, rerun)
+
+    def commands(self) -> list[list[str]]:
+        return [
+            ["go", "test", "-json", *go_tests.shuffle_args(seed)]
+            for seed in (None, go_tests.FIRST_SHUFFLE_SEED)
+        ]
+
+    def read(self, stdout: str, stderr: str, exit_code: int | None) -> str:
+        """Keep the ordinary diagnostics and return their text, never the full event stream."""
+
+        wd = workdir(self.root, self.suite)
+        module = _go_module(wd)
+        text = go_tests.go_test_text(stdout)
+        outcomes = go_tests.read_go_json(stdout, module)
+        failed = sorted(key for key, status in outcomes.items() if status == "failed")
+        ran = "passed" in outcomes.values()
+        self.failed = bool(failed)
+        if self.usual is None:
+            if not failed and exit_code == 0:
+                if ran:
+                    self.usual = outcomes
+                else:
+                    self._no_tests("usual", outcomes)
+            return text
+
+        output = f"{text}\n{stderr}"
+        if exit_code and all(key.startswith("::") for key in failed) and _NO_SHUFFLE.search(output):
+            # An older test binary can reject the flag and exit with a package failure.
+            self.problem = SetupProblem(
+                "go test does not support -shuffle", f"install Go 1.17 or newer, then: {self.rerun}"
+            )
+        elif any(key.startswith("::") for key in failed):
+            # A package failed outside a test (e.g. a compiler error). This still blocks.
+            return text
+        elif failed:
+            reasons = go_tests.read_go_failures(stdout, module)
+            for key in failed:
+                self._review(key, "failed", reasons.get(key, ""))
+        elif exit_code:
+            self.problem = suite_environment_problem(
+                output, self.suite, exit_code, self.root, rerun=self.rerun
+            ) or SetupProblem(
+                f"the shuffled Go suite exited {exit_code} without reporting a failing test",
+                self.rerun,
+            )
+        elif not ran:
+            self._no_tests("shuffled", outcomes)
+        else:
+            self._compare(self.usual, outcomes)
+            self._compare(outcomes, self.usual, usual=True)
+        return text
+
+    def _compare(self, ran: dict[str, str], other: dict[str, str], *, usual: bool = False) -> None:
+        """Compare complete test IDs. Another subtest passing cannot cover a missing one."""
+
+        for key, status in sorted(ran.items()):
+            if status == "passed" and other.get(key) != "passed":
+                self._review(key, "was skipped" if key in other else "was missing", usual=usual)
+
+    def _no_tests(self, order: str, outcomes: dict[str, str]) -> None:
+        reason = "skipped every test" if outcomes else "reported no test results"
+        self.problem = SetupProblem(f"the {order} Go suite {reason}", self.rerun)
+
+    def _review(self, key: str, status: str, evidence: str = "", *, usual: bool = False) -> None:
+        directory, _, name = key.partition("::")
+        failure = _GoFailure(name, 0, evidence.splitlines())
+        item = _go_finding(
+            failure, directory, self.suite, self.root, workdir(self.root, self.suite)
+        )
+        seed = go_tests.FIRST_SHUFFLE_SEED
+        message = (
+            f"{name} passed with shuffle seed {seed} and {status} in the usual order"
+            if usual
+            else f"The suite passed in its usual order. {name} {status} with shuffle seed {seed}"
+        )
+        # Filtering to just this test would omit the tests that may have left state behind.
+        self.findings.append(
+            replace(
+                item,
+                severity="medium",
+                message=f"{message}: {item.message}" if evidence else message,
+                fix="Check for shared state and restore it after each test",
+                verify=tuple(_verify_suite(self.suite, self.commands()[0 if usual else 1])),
+            )
+        )
 
 
 @dataclass
