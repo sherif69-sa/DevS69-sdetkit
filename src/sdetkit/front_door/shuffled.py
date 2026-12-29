@@ -199,7 +199,8 @@ def cargo_runner(root: Path, suite: TestSuite, evidence: Path) -> tuple[Runner |
     env = {
         **suite.environment,
         "RUSTUP_AUTO_INSTALL": "0",
-        "CARGO_TARGET_DIR": str(evidence / "target"),
+        "CARGO_TARGET_DIR": str(evidence.resolve() / "target"),
+        "CARGO_TERM_COLOR": "never",
     }
     # Do not let a caller shuffle the baseline or override the project's CI flags.
     unset = ["RUST_TEST_SHUFFLE", "RUST_TEST_SHUFFLE_SEED"]
@@ -253,11 +254,18 @@ def cargo_order_problem(result: ShuffledRuns) -> str:
                 by_target.setdefault(name.partition("::")[0], []).append(name)
         return by_target
 
-    original = ordered(result.runs[0])
+    baseline = result.runs[0]
+    original = ordered(baseline)
     unchanged = {target for target, names in original.items() if len(names) >= 2}
     if not unchanged:
         return "No Rust test target ran two tests that could change order."
     for run in result.finished[1:]:
+        # Tests that never run, including completely empty targets, are still part
+        # of the suite. A change in that inventory is not a verified permutation.
+        if set(run.get("cargo_targets", ())) != set(baseline.get("cargo_targets", ())):
+            return "Cargo did not report the same targets in every order."
+        if run["outcomes"].keys() != baseline["outcomes"].keys():
+            return "Cargo did not report the same test list in every order."
         for target, names in ordered(run).items():
             collected = original.get(target, [])
             if names != collected and set(names) == set(collected):

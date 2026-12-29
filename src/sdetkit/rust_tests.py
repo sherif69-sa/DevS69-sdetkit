@@ -352,7 +352,9 @@ def run_cargo_tests(
             if "--shuffle-seed" in test_args
             else None
         )
-        problem = _order_problem(stderr, stdout, seed, outcomes)
+        targets = _cargo_targets(stderr)
+        result["cargo_targets"] = targets
+        problem = _order_problem(targets, stdout, seed, outcomes)
         if problem:
             outcomes = {}
     write_junit(outcomes, junit_path)
@@ -374,22 +376,48 @@ def run_cargo_tests(
     return result
 
 
-def _order_problem(stderr: str, stdout: str, seed: str | None, outcomes: Mapping[str, str]) -> str:
+def _cargo_targets(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if _RUNNING.match(line) or _DOC_TESTS.match(line)]
+
+
+def _libtest_blocks(stdout: str) -> list[tuple[re.Match[str], str]]:
+    """Keep a failed test's captured output in its block, even if it prints a test header."""
+
+    headers = []
+    captured = False
+    for marker in re.finditer(r"^(?:running .*|failures:|test result: .*)$", stdout, re.M):
+        line = marker[0]
+        if line == "failures:":
+            captured = True
+        elif line.startswith("test result: "):
+            captured = False
+        elif not captured and (header := _LIBTEST.match(stdout, marker.start())):
+            headers.append(header)
+    ends = [h.start() for h in headers[1:]] + [len(stdout)]
+    return [
+        (header, stdout[header.start() : end]) for header, end in zip(headers, ends, strict=False)
+    ]
+
+
+def _order_problem(
+    targets: list[str], stdout: str, seed: str | None, outcomes: Mapping[str, str]
+) -> str:
     """libtest must confirm the requested order on every target, even a later binary."""
 
-    targets = [s for s in stderr.splitlines() if _RUNNING.match(s) or _DOC_TESTS.match(s)]
-    headers = list(_LIBTEST.finditer(stdout))
-    if len(targets) != len(headers) or not headers:
+    blocks = _libtest_blocks(stdout)
+    if len(targets) != len(blocks) or not blocks:
         return "cargo did not report a libtest header for every target"
     counts = Counter(name.partition("::")[0] for name in outcomes)
-    for target, header in zip(targets, headers, strict=True):
+    for target, (header, block) in zip(targets, blocks, strict=True):
         if header[2] != seed:
             return f"{target.strip()} did not confirm " + (
                 f"shuffle seed {seed}" if seed else "the original order"
             )
         running = _RUNNING.match(target)
         name = running["target"] if running else target.strip()
-        if counts.pop(name, 0) != int(header[1]):
+        lines = block.partition("\nfailures:")[0].splitlines()
+        reported = sum(bool(_RESULT.match(line)) for line in lines)
+        if reported != int(header[1]) or counts.pop(name, 0) != reported:
             return f"cargo did not report each test result for {name} exactly once"
     if counts:
         return "cargo reported results outside a known target"
@@ -400,12 +428,8 @@ def merge_streams(stderr: str, stdout: str) -> str:
     """One text with each `Running <target>` line (stderr) before that target's block of test
     lines (stdout): cargo writes them to different streams, in the same order."""
 
-    targets = [
-        line for line in stderr.splitlines() if _RUNNING.match(line) or _DOC_TESTS.match(line)
-    ]
+    targets = _cargo_targets(stderr)
     if not targets and any(_RUNNING.match(line) for line in stdout.splitlines()):
         return stdout
-    starts = [match.start() for match in _LIBTEST.finditer(stdout)]
-    starts.append(len(stdout))
-    blocks = [stdout[starts[i] : starts[i + 1]] for i in range(len(starts) - 1)]
+    blocks = (block for _, block in _libtest_blocks(stdout))
     return "\n".join(f"{header}\n{block}" for header, block in zip(targets, blocks, strict=False))

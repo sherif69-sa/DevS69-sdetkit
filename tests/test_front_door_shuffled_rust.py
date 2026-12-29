@@ -25,7 +25,7 @@ CLEAN = """#[test] fn first() {}
 LEAK = """#![cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 static SEEN: AtomicBool = AtomicBool::new(false);
-#[test] fn first() { println!("Running cleanup"); assert!(!SEEN.load(Ordering::Relaxed)); }
+#[test] fn first() { println!("Running cleanup"); println!("running 1 test"); assert!(!SEEN.load(Ordering::Relaxed)); }
 #[test] fn last() { SEEN.store(true, Ordering::Relaxed); }
 """
 DOCS = """//! ```
@@ -209,6 +209,24 @@ def _fake_cargo(monkeypatch: pytest.MonkeyPatch, mode: str) -> list[list[str]]:
                     status = "FAILED"
                 output += f"test {name} ... {status}\n"
             output += "test result: ok.\n"
+        if mode == "duplicate" and seed:
+            output = output.replace("test last ... ok", "test last ... FAILED\ntest last ... ok", 1)
+        if mode == "nested output":
+            exit_code = 101 if seed else 0
+            if seed:
+                output = output.replace(
+                    "test first ... ok\ntest result: ok.",
+                    "test first ... FAILED\nfailures:\n---- first stdout ----\nrunning 1 test\n"
+                    "test first ... ok\nfailures:\n    first\n\ntest result: FAILED.",
+                    1,
+                )
+            return subprocess.CompletedProcess(args, exit_code, output, targets)
+        if mode in ("lost ignored target", "lost empty target") and seed != "31":
+            targets += "Running tests/more.rs (more)\n"
+            if mode == "lost empty target":
+                output += f"running 0 tests{label}\ntest result: ok.\n"
+            else:
+                output += f"running 1 test{label}\ntest slow ... ignored\ntest result: ok.\n"
         if mode.startswith("doc "):
             targets += "   Doc-tests tiny\n"
             output += f"running 1 test{label}\n"
@@ -243,6 +261,9 @@ def _fake_cargo(monkeypatch: pytest.MonkeyPatch, mode: str) -> list[list[str]]:
         ("one skipped", "review"),
         ("single nonzero", "review"),
         ("unread", "not_run"),
+        ("duplicate", "not_run"),
+        ("lost ignored target", "not_run"),
+        ("lost empty target", "not_run"),
         ("always fails", "failed"),
         ("missing test", "review"),
         ("all skipped", "not_run"),
@@ -280,6 +301,31 @@ def test_pinned_toolchain_and_reliable_order_evidence(
             command = Path(step["stdout"]).read_text().splitlines()[0]
             assert "RUST_TEST_SHUFFLE_SEED" in command
             assert "RUSTFLAGS=-Dwarnings" in command
+
+
+def test_a_test_printing_a_nested_header_cannot_hide_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_cargo(monkeypatch, "nested output")
+    record = _record(_project(tmp_path, CLEAN))
+    assert record["status"] == "review"
+    assert record["findings"][0]["rule_id"] == "flakiness.flaky_test"
+
+
+def test_relative_evidence_is_outside_the_crate_in_both_execution_and_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _fake_cargo(monkeypatch, "clean")
+    root = _project(tmp_path, CLEAN)
+    suite = Suite("rust", ".", ("cargo test",), env=(("RUSTFLAGS", "-Dwarnings"),))
+    evidence = Path("proof")
+    runner, why = shuffled.cargo_runner(root, suite, evidence)
+    assert runner, why
+    result = shuffled.run_shuffled("cargo", root, evidence / "runs", run_tests=runner)
+    for run in result.runs:
+        assert f"CARGO_TARGET_DIR={tmp_path.resolve() / 'proof/target'}" in run["command"]
+        assert "CARGO_TERM_COLOR=never" in run["command"]
 
 
 def test_an_active_stable_cannot_be_a_shuffle_pass(
