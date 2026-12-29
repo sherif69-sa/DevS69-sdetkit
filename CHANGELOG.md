@@ -93,6 +93,8 @@ Prepared for release. Publication is pending.
 
 ### Fixed
 
+- **A previous flakiness result can no longer produce a false `SHIP`.** Each pytest hunt reads its own report. When a run writes no report or the results do not confirm every planned pass, the lane reports `NOT_RUN`. Concurrent runs keep their verdicts separate.
+
 - **The field corpus checks release history at each pinned commit.** Projects can request all ancestors without picking up other branches or version tags. Commander runs on Node 26.15.1 so its test runner can shuffle. Requests installs Ruff 0.16.4, the version used by its pre-commit hooks.
 
 - **Go test order in `gate fast` and `doctor`.** Both commands now repeat a passing default Go suite with shuffle seed 2026. On the pinned google/uuid commit, the second order exposes a panic in `TestClockSeq`. Both verdicts change from `SHIP` to `REVIEW` and include a full-suite replay.
