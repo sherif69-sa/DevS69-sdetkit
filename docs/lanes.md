@@ -59,8 +59,10 @@ type checkers and test suites the project configures (see
   CMake suites.
 - **Status:** gate fast's verdict. `SHIP` is `passed`, `NO_SHIP` is `failed`, `REVIEW` is
   `review`, and `NOT_RUN`, or no report, is `not_run`.
-- **Severities:** every finding is a blocker: one per failed step.
-- **Rule ids:** `gate_fast.<step id>`, one per failed step: `gate_fast.doctor`,
+- A failed step produces a blocker. A step that needs review produces a major finding.
+  For example, if a Go test fails only with shuffle seed 2026, `gate_fast.tests:go`
+  includes the evidence and the command that reruns that order.
+- **Rule ids:** `gate_fast.<step id>` for each failure or review, including `gate_fast.doctor`,
   `gate_fast.ci_templates` (when the project turns that step on), `gate_fast.secrets`,
   `gate_fast.ruff`, `gate_fast.ruff_format`, `gate_fast.mypy`, `gate_fast.pytest`, and, for a
   workspace's own checks and suites, `gate_fast.<kind>:<language>` with `:<folder>` added for a

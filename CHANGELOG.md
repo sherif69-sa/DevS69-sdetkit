@@ -102,6 +102,8 @@
 
 ### Fixed
 
+- **Go test order in `gate fast` and `doctor`.** Both commands now repeat a passing default Go suite with shuffle seed 2026. On the pinned google/uuid commit, the second order exposes a panic in `TestClockSeq`. Both verdicts change from `SHIP` to `REVIEW` and include a full-suite replay.
+
 - **The field corpus now builds attrs at its real version.** It verifies the pinned version tag, fetches the commit’s history and makes the project’s own mypy executable available to its tests. Both attack profiles report REVIEW for the generated methods and test fixtures that previously blocked attrs. The standalone scanner still counts those findings, and calls without the supporting evidence still block.
 
 - **The field corpus keeps its Python environment out of the project diff.** On Python 3.12, HTTPX’s test integrity check treated installed packages as proposed code changes. The runner now creates a Git ignore file inside its own fresh `.venv` and stops if the project already owns that path. Other untracked files remain visible.

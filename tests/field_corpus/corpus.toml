@@ -113,6 +113,4 @@ ecosystem = "go"
 install = []
 hand_checked = "REVIEW"
 hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them."
-gate_fast_gap = "a false SHIP: `gate fast` runs `go test` in its declared order only, where the order-dependent `TestClockSeq` passes; only `attack`'s flakiness lane reorders the tests."
-doctor_gap = "a false SHIP: `doctor` runs `go test` in its declared order only, as `gate fast` does."
-attack_release_gap = "Flakiness finds the order-dependent Go test. The release profile also requires full Git history, so the shallow clone takes the overall verdict from REVIEW to NOT_RUN."
+attack_release_gap = "Project checks and flakiness both find the order-dependent Go test. The release check also needs full Git history, which this shallow clone lacks."

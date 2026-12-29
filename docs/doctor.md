@@ -114,7 +114,10 @@ folder, stopping at the first that fails. It then reads what the runner printed:
    verify: cargo test tests::total_with_discount -- --exact
 ```
 
-- The verify command runs the one failing test from the repository root: `node --test <file>`,
+- When a Go test fails only after shuffling, replay the entire suite with
+  `go test -json -count=1 -shuffle=2026 ./...`. Running one test in isolation can
+  hide state left by a previous test. See [the two Go runs](cli.md#what-gate-fast-runs-in-your-repository).
+- For ordinary failures the verify command runs the one failing test from the repository root: `node --test <file>`,
   `cargo test <name> -- --exact`, `go test -run '^TestName$/^subtest$' ./<package>`. A suite in a
   subfolder names its folder (`npm --prefix web test`, `go -C api ...`,
   `cargo ... --manifest-path crates/core/Cargo.toml`, `mvn -f svc/pom.xml`, `gradle -p svc`,

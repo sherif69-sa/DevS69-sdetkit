@@ -28,8 +28,14 @@ This is the primary product path for first-time adoption and release-confidence 
 | `mypy` | mypy is configured (`[tool.mypy]`, `mypy.ini`, or `setup.cfg [mypy]`) | `mypy` with your configured `files`; else the files and arguments of your pre-commit mypy hook (mirrors-mypy's, or a local hook whose `entry` runs mypy, such as `uv run mypy typer`); else each `mypy ...` command in `tox.ini`; else `mypy src` |
 | `pytest` | the repository has Python and tests are detected (`tests/`, `test/`, or pytest config) | `pytest -q` |
 | `lint:`, `format:`, `types:javascript_typescript[:<dir>]` | a JavaScript/TypeScript workspace's `package.json` has a lint, format-check or type-check script | the workspace's own script, run with its package manager: `npm run lint`, `pnpm run check:format`, `yarn run typecheck` (see below) |
-| `tests:<ecosystem>[:<dir>]` | the repository model found a non-Python test suite | the workspace's own chain, for example `go test ./...`, `npm test`, `cargo test`, `mvn test`, `dotnet test`, or `cmake --preset` → `cmake --build` → `ctest` |
+| `tests:<ecosystem>[:<dir>]` | the repository model found a non-Python test suite | the workspace's own chain, for example `npm test`, `cargo test`, `mvn test`, `dotnet test`, or `cmake --preset` → `cmake --build` → `ctest` |
 | `ci_templates` | opted in | SDETKit CI template validation |
+
+For the default Go suite, `gate fast` and `doctor` run `go test -json -count=1 ./...`.
+After a pass they repeat the full suite with `-shuffle=2026`. A test that fails only in
+the shuffled run or runs in just one order needs `REVIEW`. An ordinary failure still
+blocks. If the shuffle cannot run or all tests skip, expect `NOT_RUN`. A passing
+result covers these two orders. The [flakiness lane](lanes.md#flakiness) tries six seeds.
 
 When the targets come from pre-commit or tox, the step records it in `targets_from`. Skipped steps are listed under `skipped_steps` with a reason. Selecting a step with `--only <step>` forces it to run; `--only tests`, `--skip tests` and `--no-tests` select the non-Python suites, and `lint`, `format` and `types` the check scripts (`--skip types`, `--only lint,format`). A suite or check whose tool is not installed is skipped, the verdict is then `NOT_RUN`, not `SHIP`, and the gate exits 2, as for a Python tool that is not installed: green steps do not prove a release when the repository's own tests and checks never ran. `--skip tests` leaves the non-Python suites out on a machine that cannot run them.
 
