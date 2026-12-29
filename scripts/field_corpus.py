@@ -5,7 +5,7 @@ Each entry of tests/field_corpus/corpus.toml names a repository, a pinned commit
 project installs its development environment, and the verdict a careful engineer gives that
 commit (``hand_checked``). For each entry this script:
 
-1. fetches that one commit into a work directory (no history);
+1. fetches that commit, including its history only when a version tag is pinned;
 2. installs the project the way it documents (a ``.venv`` of its own for Python, ``npm ci``
    for Node, nothing for Rust and Go);
 3. runs ``sdetkit gate fast --format json --stable-json``, ``sdetkit doctor --format json``,
@@ -104,6 +104,14 @@ class CorpusError(Exception):
 
 
 @dataclass(frozen=True)
+class VersionTag:
+    """Only this tag may determine the installed version, even if upstream adds tags."""
+
+    name: str
+    object: str
+
+
+@dataclass(frozen=True)
 class Entry:
     name: str
     url: str
@@ -117,6 +125,7 @@ class Entry:
     """One line: the project's own CI result at the commit, and what was verified."""
     gaps: Mapping[str, str] = field(default_factory=dict)
     """By verdict block: why sdetkit's decision is not the hand-checked one today."""
+    version_tag: VersionTag | None = None
 
 
 @dataclass(frozen=True)
@@ -170,12 +179,34 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
             if not _one_line(raw[key]):
                 raise CorpusError(f"{where}: {key} must be one line of text")
             gaps[block] = str(raw[key])
-    known = {"name", "url", "commit", "ecosystem", "install", "env"}
+    version_tag = None
+    if "version_tag" in raw:
+        tag = raw["version_tag"]
+        if (
+            not isinstance(tag, dict)
+            or set(tag) != {"name", "object"}
+            or not isinstance(tag["name"], str)
+            or not re.fullmatch(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*", tag["name"])
+            or not isinstance(tag["object"], str)
+            or not COMMIT_RE.fullmatch(tag["object"])
+        ):
+            raise CorpusError(f"{where}: version_tag needs a simple tag name and full object SHA")
+        version_tag = VersionTag(tag["name"], tag["object"])
+    known = {"name", "url", "commit", "ecosystem", "install", "env", "version_tag"}
     unknown = sorted(set(raw) - known - {"hand_checked", "hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
     return Entry(
-        name, url, commit, ecosystem, tuple(install), dict(env), hand_checked, str(why), gaps
+        name,
+        url,
+        commit,
+        ecosystem,
+        tuple(install),
+        dict(env),
+        hand_checked,
+        str(why),
+        gaps,
+        version_tag,
     )
 
 
@@ -285,7 +316,7 @@ def _remove_tree(path: Path) -> None:
 
 
 def fetch(entry: Entry, dest: Path, env: Mapping[str, str]) -> None:
-    """The pinned commit alone, checked out in dest."""
+    """Check out the pin, with the ancestry needed for a declared version tag."""
 
     if dest.exists():
         _remove_tree(dest)
@@ -293,7 +324,15 @@ def fetch(entry: Entry, dest: Path, env: Mapping[str, str]) -> None:
     git = ["git", "-c", "init.defaultBranch=main", "-c", "advice.detachedHead=false", "-C"]
     git += [str(dest)]
     _check(run_command([*git, "init", "-q"], cwd=dest, env=env, timeout=60), "git init")
-    fetch_argv = [*git, "fetch", "-q", "--depth", "1", "--no-tags", entry.url, entry.commit]
+    tag = entry.version_tag
+    fetch_argv = [*git, "fetch", "-q", "--no-tags"]
+    if tag is None:
+        fetch_argv.extend(["--depth", "1"])
+    fetch_argv.extend([entry.url, entry.commit])
+    if tag is not None:
+        # Git describe needs the path back to the tag. Never import later tags or branches.
+        ref = f"refs/tags/{tag.name}"
+        fetch_argv.append(f"{ref}:{ref}")
     for attempt in range(1, FETCH_ATTEMPTS + 1):
         result = run_command(fetch_argv, cwd=dest, env=env, timeout=600)
         if result.exit_code == 0 or attempt == FETCH_ATTEMPTS:
@@ -303,7 +342,16 @@ def fetch(entry: Entry, dest: Path, env: Mapping[str, str]) -> None:
         print(f"[{entry.name}] git fetch failed (exit {result.exit_code}), retrying", flush=True)
         time.sleep(10 * attempt)
     _check(result, "git fetch")
-    checkout = [*git, "checkout", "-q", "--detach", "FETCH_HEAD"]
+    if tag is not None:
+        actual = run_command([*git, "rev-parse", "--verify", ref], cwd=dest, env=env, timeout=60)
+        _check(actual, "git rev-parse tag")
+        if actual.stdout.strip() != tag.object:
+            raise CorpusError(f"{entry.name}: unexpected tag object for {tag.name}")
+        ancestry = run_command(
+            [*git, "merge-base", "--is-ancestor", ref, entry.commit], cwd=dest, env=env, timeout=60
+        )
+        _check(ancestry, f"{entry.name}: {tag.name} must be an ancestor of the pin")
+    checkout = [*git, "checkout", "-q", "--detach", entry.commit]
     _check(run_command(checkout, cwd=dest, env=env, timeout=600), "git checkout")
     head = run_command([*git, "rev-parse", "HEAD"], cwd=dest, env=env, timeout=60)
     if head.stdout.strip() != entry.commit:
@@ -733,6 +781,12 @@ def run_entry(
         write_text(log_dir / f"{entry.name}.install.log", "".join(install_log))
     if frozen:
         write_text(frozen_file, frozen)
+
+    if entry.ecosystem == "python":
+        # A project's tests can invoke console scripts (e.g. pytest-mypy-plugins runs
+        # mypy by name). Keep sdetkit on its own interpreter and give tests their tools.
+        scripts = venv_python(clone / ".venv").parent.absolute()
+        env["PATH"] = os.pathsep.join([str(scripts), env.get("PATH", os.defpath)])
 
     exit_codes: dict[str, int | None] = {}
     seconds: dict[str, float] = {}

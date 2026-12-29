@@ -1,41 +1,31 @@
 {
   "attack": {
-    "decision": "NO_SHIP",
-    "exit_code": 2,
+    "decision": "REVIEW",
+    "exit_code": 1,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment: uv sync --group mypy; pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
-        "status": "not_run"
+        "status": "passed"
       },
       {
-        "findings": [
-          {
-            "rule_id": "flakiness.always_fails",
-            "severity": "blocker"
-          }
-        ],
+        "findings": [],
         "lane": "flakiness",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [
           {
             "rule_id": "security.SEC_DANGEROUS_EVAL",
-            "severity": "blocker"
+            "severity": "major"
           },
           {
             "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
+            "severity": "major"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "status": "review"
       },
       {
         "findings": [],
@@ -65,42 +55,32 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "NO_SHIP",
-    "exit_code": 2,
+    "decision": "REVIEW",
+    "exit_code": 1,
     "lanes": [
       {
         "findings": [],
         "lane": "project_checks",
-        "not_run_reason": "sdetkit gate fast read NOT_RUN: mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment: uv sync --group mypy; pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
-        "status": "not_run"
+        "status": "passed"
       },
       {
-        "findings": [
-          {
-            "rule_id": "flakiness.always_fails",
-            "severity": "blocker"
-          }
-        ],
+        "findings": [],
         "lane": "flakiness",
-        "status": "failed"
+        "status": "passed"
       },
       {
         "findings": [
           {
             "rule_id": "security.SEC_DANGEROUS_EVAL",
-            "severity": "blocker"
+            "severity": "major"
           },
           {
             "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
-            "severity": "blocker"
-          },
-          {
-            "rule_id": "security.history_not_read",
-            "severity": "minor"
+            "severity": "major"
           }
         ],
         "lane": "code_security",
-        "status": "failed"
+        "status": "review"
       },
       {
         "findings": [],
@@ -131,14 +111,11 @@
   },
   "commit": "cfc9a33b8f8624b8d02075b18a1984fa2f367377",
   "doctor": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
+    "decision": "SHIP",
+    "exit_code": 0,
     "failed_checks": [],
     "findings": [],
-    "not_run_reasons": [
-      "mypy did not run: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment: uv sync --group mypy",
-      "pytest did not run: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project"
-    ],
+    "not_run_reasons": [],
     "tool_runs": [
       {
         "applies": true,
@@ -154,16 +131,17 @@
       },
       {
         "applies": true,
-        "cmd": "python -m mypy typing_tests --python-executable=<repo>/.venv/bin/python -O json",
-        "reason": "mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment: uv sync --group mypy",
-        "status": "not_run",
+        "cmd": [
+          ".venv/bin/python -m mypy typing_tests -O json",
+          ".venv/bin/python -m mypy src/attrs/__init__.pyi src/attr/__init__.pyi src/attr/_typing_compat.pyi src/attr/_version_info.pyi src/attr/converters.pyi src/attr/exceptions.pyi src/attr/filters.pyi src/attr/setters.pyi src/attr/validators.pyi -O json"
+        ],
+        "status": "passed",
         "tool": "mypy"
       },
       {
         "applies": true,
         "cmd": ".venv/bin/python -m pytest -q",
-        "reason": "the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project",
-        "status": "not_run",
+        "status": "passed",
         "tool": "pytest"
       },
       {
@@ -175,16 +153,10 @@
     ]
   },
   "gate_fast": {
-    "decision": "NOT_RUN",
-    "exit_code": 2,
-    "failed_steps": [
-      "mypy",
-      "pytest"
-    ],
-    "not_run_reasons": [
-      "mypy did not run against this repository: mypy is not installed in the project's environment (<repo>/.venv/bin/python) or in SDETKit's own interpreter (<sdetkit-python>), which ran it instead; install mypy in the project's environment: uv sync --group mypy",
-      "pytest did not run against this repository: the project's version comes from its git tags and this shallow clone has no tags, so it was installed as 0.1.dev1, and the tests failed on that version ('dev1' in their output); fetch the tags and reinstall the project"
-    ],
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
     "skipped_steps": [
       {
         "id": "ci_templates",
@@ -213,14 +185,14 @@
         "status": "passed"
       },
       {
-        "cmd": "python -m mypy typing_tests python",
+        "cmd": "python -m mypy src/attrs/__init__.pyi src/attr/__init__.pyi src/attr/_typing_compat.pyi src/attr/_version_info.pyi src/attr/converters.pyi src/attr/exceptions.pyi src/attr/filters.pyi src/attr/setters.pyi src/attr/validators.pyi",
         "id": "mypy",
-        "status": "not_run"
+        "status": "passed"
       },
       {
         "cmd": "python -m pytest -q",
         "id": "pytest",
-        "status": "not_run"
+        "status": "passed"
       }
     ]
   },

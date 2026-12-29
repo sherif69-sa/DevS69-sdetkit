@@ -345,6 +345,7 @@ module = [
   "sdetkit.flake_hunter.replay",
   "sdetkit.gates.latest_run",
   "sdetkit.gates.project_env",
+  "sdetkit.gates.python_review",
   "sdetkit.gates.repo_commands",
   "sdetkit.human_decision",
   "sdetkit.local_http",

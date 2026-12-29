@@ -31,10 +31,19 @@ check.
 
 ## What a record holds
 
-For each repository the runner fetches the pinned commit alone (no history) and installs the
-project the way it documents its development setup: a `.venv` of its own and its dev
-dependency groups or requirements for Python, `npm ci` for Node, nothing for Rust and Go. Then
-it runs, in the clone and in this order:
+The runner checks out the pinned commit of each project. By default it fetches that commit
+alone. Projects that derive their version from Git can pin a `version_tag` in the corpus file.
+For these entries the runner fetches the commit's history and only the named tag. It checks
+the tag's object ID and verifies that the tagged commit is an ancestor of the pin before
+installing. For attrs, the tag `26.1.0` is 106 commits behind the pin, so the build installs
+`26.1.1.dev106`. A tagless checkout installed `0.1.dev1` and broke three packaging tests.
+
+Python projects get their own `.venv` and the development groups or requirements listed in
+the corpus file. The runner puts that environment's scripts first on the child processes'
+`PATH` so tests can find commands such as `mypy`. SDETKit still uses its own interpreter.
+Node projects use `npm ci`. Rust and Go need no separate install step.
+
+The runner then runs these commands in order inside the clone.
 
 ```bash
 sdetkit gate fast --format json --stable-json
@@ -137,7 +146,7 @@ git diff tests/field_corpus/
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
-| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NO_SHIP` | `NO_SHIP` | no |
+| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
 | [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `NOT_RUN` | no |
 | [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | no |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NOT_RUN` | default profile only |
@@ -150,10 +159,8 @@ git diff tests/field_corpus/
 Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
 
 - **click**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. Click's usual pytest selection now passes. The corpus fetches a single commit, so the release check cannot read the full Git history.
-- **attrs**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8).
-- **attrs**, `doctor` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs.
-- **attrs**, `attack` reads `NO_SHIP`, hand-checked `SHIP`. A false NO_SHIP. Three tests fail because the tagless clone installs as 0.1.dev1. Flakiness counts those failures even though project checks identify the environment problem. Code security also blocks attrs' code generation and its tests of dynamic code and deserialization.
-- **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. The same false NO_SHIP as `attack`. The failed tests and security blockers determine the verdict even though the clone also lacks full history.
+- **attrs**, `attack` reads `REVIEW`, hand-checked `SHIP`. The project checks and all five test orders pass. Code security asks for review of one generated-code call and eight test calls involving imports and serialized data.
+- **attrs**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The complete history is available. The same nine calls need review even though the packaging tests and type checks now pass.
 - **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. The runner’s environment is now ignored, but HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
 - **httpx**, `attack --profile release` reads `NOT_RUN`, hand-checked `SHIP`. The shallow clone prevents a full history check. Test integrity passes, and the file created by the tests still triggers a dirty-tree finding.
 - **requests**, `gate fast` reads `NOT_RUN`, hand-checked `SHIP`. NOT_RUN with a true reason: ruff is configured but not in `requirements-dev.txt` (requests lints with pre-commit), so it cannot run in the environment the corpus installs.
@@ -172,7 +179,7 @@ Each verdict that is not the hand-checked one is a known gap, declared in `corpu
 The hand-checked verdicts and their evidence:
 
 - **click**: `SHIP`. Its CI is green at this commit: tests on CPython 3.11 to 3.15t, PyPy, macOS and Windows, typing, and the random-order and stress jobs; ruff, mypy and pytest pass in the corpus.
-- **attrs**: `SHIP`. Its CI is green at this commit: tests and mypy on 3.10 to 3.15, PyPy, linters, type checkers and docs. The 3 tests that fail in the corpus fail only because a clone without tags installs attrs as 0.1.dev1, and the `eval`, `exec` and `pickle.loads` that code security flags are attrs' code generation and its tests.
+- **attrs**: `SHIP`. The pinned commit passed upstream CI on Python 3.10 to 3.15 and PyPy, including type checks, linters and docs. The dynamic calls build methods and exercise imports and serialization in tests.
 - **httpx**: `SHIP`. Its CI is green at this commit: tests on Python 3.10 to 3.14. ruff, mypy and pytest pass in the corpus, and no line code security flags holds a credential (password variables, docs examples, test passwords).
 - **requests**: `SHIP`. Its CI is green at this commit apart from the urllib3 1.x job, whose one error is in a test certificate setup (ValueError: general_names must be a non-empty list), not in requests. No line code security flags holds a credential: each assigns a password variable.
 - **typer**: `SHIP`. Its CI is green at this commit: test-latest-python, CodeQL, deploy-docs and smokeshow. Its pytest suite passes in the corpus, and no line code security flags holds a credential (a fake docs token, password parameter names).

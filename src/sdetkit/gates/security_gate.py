@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..lockfiles import pinned_python_packages
-from . import credential_values
+from . import credential_values, python_review
 
 SEVERITY_RANK = {"info": 1, "warn": 2, "error": 3}
 # Findings have three levels, so `critical` fails on the highest one, as `high` does.
@@ -113,6 +113,8 @@ class Finding:
     fingerprint: str = ""
     # Listed, not counted (False): no exit code, budget or policy count reads the finding.
     counted: bool = True
+    # A reason for manual review in attack. The standalone scan still counts the error.
+    review_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -1703,7 +1705,12 @@ def scan_repo(
             if tree is not None:
                 visitor = _RuleVisitor(rel, lines)
                 visitor.visit(tree)
-                file_findings.extend(visitor.findings)
+                review = {}
+                if any(f.rule_id in python_review.REASONS for f in visitor.findings):
+                    review = python_review.contexts(tree, tests=tests(rel))
+                for item in visitor.findings:
+                    context = review.get((item.line, item.column))
+                    file_findings.append(replace(item, review_reason=context) if context else item)
         if file_path.suffix in JS_CODE_SUFFIXES and not secrets_only:
             file_findings.extend(_scan_js_code(rel, text))
         if file_path.suffix in SHELL_CODE_SUFFIXES and not secrets_only:
@@ -1888,6 +1895,13 @@ def run_security_scan(
     return findings, sbom
 
 
+def _finding_payload(finding: Finding) -> dict[str, Any]:
+    data = asdict(finding)
+    if not finding.review_reason:
+        del data["review_reason"]
+    return data
+
+
 def _to_json_payload(
     findings: list[Finding],
     *,
@@ -1901,10 +1915,10 @@ def _to_json_payload(
     payload = {
         "version": 1,
         "counts": counts,
-        "findings": [asdict(x) for x in findings],
-        "new_findings": [asdict(x) for x in findings]
+        "findings": [_finding_payload(x) for x in findings],
+        "new_findings": [_finding_payload(x) for x in findings]
         if new_only is None
-        else [asdict(x) for x in new_only],
+        else [_finding_payload(x) for x in new_only],
     }
     if sbom is not None:
         payload["sbom"] = sbom

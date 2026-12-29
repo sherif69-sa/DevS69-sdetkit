@@ -6,7 +6,8 @@
 # Each entry:
 #   name       the expected file's name, and the matrix job's (lowercase, unique)
 #   url        the repository to fetch
-#   commit     the full commit SHA to fetch (one commit, no history)
+#   commit     the full commit SHA to fetch (shallow by default)
+#   version_tag  optional tag name and object SHA for builds that need the commit history
 #   ecosystem  python, node, rust or go
 #   install    the commands that install the project's development environment, the way the
 #              project documents it, run in the clone. A Python project gets a virtual
@@ -40,14 +41,13 @@ attack_release_gap = "Click's usual pytest selection now passes. The corpus fetc
 name = "attrs"
 url = "https://github.com/python-attrs/attrs"
 commit = "cfc9a33b8f8624b8d02075b18a1984fa2f367377"
+version_tag = { name = "26.1.0", object = "61c0e096b70c00059cd7d29e8df07051d73f7b69" }
 ecosystem = "python"
-install = ["{python} -m pip install -e . --group dev --group tests --group lint"]
+install = ["{python} -m pip install -e . --group dev --group tests --group lint --group mypy"]
 hand_checked = "SHIP"
-hand_checked_why = "Its CI is green at this commit: tests and mypy on 3.10 to 3.15, PyPy, linters, type checkers and docs. The 3 tests that fail in the corpus fail only because a clone without tags installs attrs as 0.1.dev1, and the `eval`, `exec` and `pickle.loads` that code security flags are attrs' code generation and its tests."
-gate_fast_gap = "NOT_RUN with true reasons the corpus causes: the clone has no tags, so attrs installs as 0.1.dev1 and 3 tests in `tests/test_packaging.py` fail on that version, and mypy is in the `mypy` dependency group, which the corpus does not install (Q8)."
-doctor_gap = "NOT_RUN with the same true reasons as `gate fast`: the tagless clone (0.1.dev1) and mypy outside the groups the corpus installs."
-attack_gap = "a false NO_SHIP. Three tests fail because the tagless clone installs as 0.1.dev1. Flakiness counts those failures even though project checks identify the environment problem. Code security also blocks attrs' code generation and its tests of dynamic code and deserialization."
-attack_release_gap = "the same false NO_SHIP as `attack`. The failed tests and security blockers determine the verdict even though the clone also lacks full history."
+hand_checked_why = "The pinned commit passed upstream CI on Python 3.10 to 3.15 and PyPy, including type checks, linters and docs. The dynamic calls build methods and exercise imports and serialization in tests."
+attack_gap = "the project checks and all five test orders pass. Code security asks for review of one generated-code call and eight test calls involving imports and serialized data."
+attack_release_gap = "the complete history is available. The same nine calls need review even though the packaging tests and type checks now pass."
 
 [[repository]]
 name = "httpx"
