@@ -192,10 +192,16 @@ The project's code, as `sdetkit security scan` reads it.
   table of known vulnerabilities; with `--online`, it asks OSV about every pinned dependency
   (Python, npm, Go, Rust, Maven).
 - **Status:** `failed` with a blocker, `review` with a major finding, `passed` otherwise.
-- **Severities:** an error-level scan finding is a blocker and a warning major. Info-level
+- **Severities:** errors normally block the verdict. Warnings are major findings. Info-level
   findings, and four warning rules that point at code smells (`SEC_EMPTY_EXCEPT`,
   `SEC_POTENTIAL_UNSAFE_WRITE`, `SEC_POTENTIAL_PATH_TRAVERSAL`, `SEC_HIGH_ENTROPY_STRING`), are
   one minor finding per rule, with a count.
+- **Python code generation and test data.** The scanner still counts dynamic execution and
+  deserialization errors. The lane asks for manual review when it can trace a specific call
+  to a local method generator, an import test over fixed module names, a test's own serialized
+  object or a byte fixture. Each such call keeps its rule ID, location and reason as a major
+  finding. It prevents SHIP. A call without that evidence remains a blocker, even in the
+  same test or on the same line. The standalone `security scan --fail-on high` still fails.
 - **Rule ids:** `security.<scan rule>`. Error level: `SEC_DANGEROUS_EVAL`,
   `SEC_SUBPROCESS_SHELL_TRUE`, `SEC_OS_SYSTEM`, `SEC_INSECURE_DESERIALIZATION`,
   `SEC_YAML_UNSAFE_LOAD`, `SEC_UNCONTROLLED_PATH_EXPRESSION`, `SEC_SECRET_PATTERN`,

@@ -8,7 +8,8 @@ write to an absolute path, a path join with an input-like name and a high-entrop
 scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, an error).
 A finding the scan lists and does not count (`counted: false`: a test fixture key, a made-up
 credential in a test or docs file, a .py file that does not parse) is minor the same way,
-whatever its level. By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
+whatever its level. Python code generation and data fixtures with specific review evidence
+remain counted scan errors, but require manual review here. By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 
 The scan also reads the git history, and says what it read. A history it could not read in
 full (a shallow clone, a git that fails, no git) is one minor finding, with what makes it
@@ -24,6 +25,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .. import lanes
+from ..gates import python_review
 from ..repo_model import RepoModel
 from . import common
 
@@ -90,12 +92,20 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
             minor.setdefault(str(item.get("rule_id") or "info"), []).append(item)
             continue
         location = _location(item)
+        evidence = f"{location['file']}:{location['line']}: {item.get('message')}"
+        if (
+            item.get("severity") == "error"
+            and location["file"].endswith(".py")
+            and item.get("review_reason") in python_review.REASONS.get(str(item.get("rule_id")), ())
+        ):
+            severity = "major"
+            evidence += f" {item['review_reason']}"
         findings.append(
             lanes.build_finding(
                 severity=severity,
                 location=location,
                 message=str(item.get("message") or item.get("rule_id")),
-                evidence=f"{location['file']}:{location['line']}: {item.get('message')}",
+                evidence=evidence,
                 fix=_fix(item),
                 verify=VERIFY,
                 rule_id=f"security.{item.get('rule_id')}",

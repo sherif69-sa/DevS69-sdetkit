@@ -20,6 +20,7 @@ import pytest
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.front_door import code_security
+from sdetkit.gates.security_gate import scan_repo
 from sdetkit.repo_model import build_repo_model
 
 AWS_KEY = "".join(("AKIA", "Q7XK2MPL", "4ZRW9TBN"))
@@ -203,3 +204,221 @@ def test_a_warn_rule_that_is_not_a_code_smell_stays_major(tmp_path: Path) -> Non
     assert finding["rule_id"] == "security.SEC_WEAK_HASH"
     assert finding["severity"] == "major"
     assert record["status"] == lane.LANE_REVIEW
+
+
+_GENERATOR = """
+def _source(name):
+    lines = ["def method():", "    return 1"]
+    return "\\n".join(lines), {}
+
+def _build(source, scope, target=None):
+    code = compile(source, "<generated>", "exec")
+    eval(code, scope, target)
+
+def add_method(cls):
+    source, namespace = _source(cls.__name__)
+    _build(source, namespace)
+    cls.method = namespace["method"]
+"""
+
+_FIXTURES = """
+import example
+import pickle
+import pytest
+
+@pytest.fixture(name="mod", params=(example,))
+def module(request):
+    return request.param
+
+@pytest.mark.parametrize("extra", [pytest.param("", id="root"), ".api"])
+def test_exports(mod, extra):
+    exec(f"from {mod.__name__}{extra} import *")
+
+class TestVersions:
+    OLD = b"fixture"
+
+    @pytest.mark.parametrize(("blob", "version"), [(OLD, 1), (b"next", 2)])
+    def test_compat(self, blob, version):
+        assert pickle.loads(blob).version == version
+
+def test_roundtrip(obj):
+    saved = pickle.dumps(obj)
+    with replacement():
+        assert pickle.loads(saved) == obj
+
+class Example:
+    pass
+
+def test_legacy():
+    obj = Example()
+    legacy = b"old" + obj.__module__.encode() + b"record"
+    assert pickle.loads(legacy) == obj
+"""
+
+
+def test_generated_methods_and_local_test_data_need_review(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"src/build.py": _GENERATOR, "tests/test_api.py": _FIXTURES})
+    errors = [f for f in scan_repo(root) if f.severity == "error"]
+    assert len(errors) == 5 and all(f.counted for f in errors)
+    record = _run(root, tmp_path)
+    assert lane.validate_lane(record, project_root=root) == []
+    assert record["status"] == lane.LANE_REVIEW
+    findings = [f for f in record["findings"] if f["severity"] == "major"]
+    assert len(findings) == 5
+    assert {(f["location"]["file"], f["location"]["line"]) for f in findings} == {
+        (f.path, f.line) for f in errors
+    }
+    assert all("review" in f["evidence"].lower() for f in findings)
+
+
+def test_unknown_data_still_blocks_even_beside_a_fixture(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {
+            "src/build.py": _GENERATOR + "\n_build(external(), {})\n",
+            "src/other.py": "def load(blob):\n    return pickle.loads(blob)\n",
+            "tests/test_values.py": """
+def test_mixed(obj, other):
+    local = pickle.dumps(obj)
+    assert pickle.loads(local) == obj
+    pickle.loads(other)
+    exec(other)
+    saved = pickle.dumps(obj)
+    saved = other
+    pickle.loads(saved)
+
+@pytest.mark.parametrize("data", [b"known", other])
+def test_external(data):
+    pickle.loads(data)
+""",
+        },
+    )
+    assert sum(bool(f.review_reason) for f in scan_repo(root)) == 1
+    record = _run(root, tmp_path)
+    assert record["status"] == lane.FAILED
+    assert [f["location"]["line"] for f in record["findings"] if f["severity"] == "major"] == [4]
+    assert {
+        (f["location"]["file"], f["location"]["line"])
+        for f in record["findings"]
+        if f["severity"] == "blocker"
+    } == {
+        ("src/build.py", 8),
+        ("src/other.py", 2),
+        ("tests/test_values.py", 5),
+        ("tests/test_values.py", 6),
+        ("tests/test_values.py", 9),
+        ("tests/test_values.py", 13),
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _GENERATOR.replace(
+            "_build(source, namespace)", "source = other\n    _build(source, namespace)"
+        ),
+        _GENERATOR.replace('lines = ["def method():", "    return 1"]', "lines = other"),
+        _GENERATOR.replace('lines = ["def method():", "    return 1"]', "lines = [name]"),
+        _GENERATOR + "\nrun = _build\n",
+        _GENERATOR.replace("    code = compile", "    source = other\n    code = compile"),
+        """
+def test_nested(obj):
+    data = pickle.dumps(obj)
+    def load(data):
+        return pickle.loads(data)
+""",
+        """
+def test_unknown(obj):
+    data = obj.__module__.encode()
+    return pickle.loads(data)
+""",
+        _FIXTURES.split("class TestVersions")[0].replace("mod, extra", "extra"),
+        _FIXTURES.split("class TestVersions")[0].replace("    exec", "    extra = other\n    exec"),
+    ],
+)
+def test_unproven_context_remains_an_error(tmp_path: Path, source: str) -> None:
+    root = _project(tmp_path / "p", {"tests/test_example.py": source})
+    [error] = [f for f in scan_repo(root) if f.severity == "error"]
+    assert error.counted and not error.review_reason
+
+
+def test_review_requires_an_error_and_a_specific_python_reason() -> None:
+    item = {
+        "path": "checks.py",
+        "line": 2,
+        "rule_id": "SEC_DANGEROUS_EVAL",
+        "severity": "error",
+        "review_reason": "Review the generated code and its namespace.",
+    }
+    for change in (
+        {"path": "checks.js"},
+        {"severity": "critical"},
+        {"review_reason": True},
+        {"review_reason": " "},
+        {"rule_id": "SEC_SECRET_PATTERN"},
+    ):
+        [finding] = code_security._findings([{**item, **change}])
+        assert finding["severity"] == "blocker"
+
+
+def test_review_does_not_change_the_standalone_scan_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from sdetkit import cli
+
+    root = _project(tmp_path / "p", {"src/generate.py": _GENERATOR})
+    rc = cli.main(
+        ["security", "scan", "--root", str(root), "--format", "json", "--fail-on", "high"]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert report["counts"]["error"] == 1
+    [finding] = report["findings"]
+    assert finding["severity"] == "error" and finding["counted"] is True
+    assert finding["review_reason"]
+
+
+def test_local_and_unknown_on_the_same_line_are_judged_individually(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {
+            "tests/test_two.py": """
+def test_both(original, other):
+    saved = pickle.dumps(original)
+    assert pickle.loads(saved) == pickle.loads(other)
+"""
+        },
+    )
+    record = _run(root, tmp_path)
+    assert record["status"] == lane.FAILED
+    assert [
+        f["severity"]
+        for f in record["findings"]
+        if f["rule_id"] == "security.SEC_INSECURE_DESERIALIZATION"
+    ] == ["major", "blocker"]
+
+
+@pytest.mark.parametrize("use_generated", [True, False])
+def test_compiler_forwarding_needs_generated_lines_at_every_caller(
+    tmp_path: Path, use_generated: bool
+) -> None:
+    source = (
+        _GENERATOR
+        + """
+def _forward(script, namespace):
+    _build(script, namespace)
+
+def more_methods(namespace, other):
+    lines = ["def method():", "    return 2"]
+    _forward("\\n".join(lines), namespace)
+"""
+    )
+    if not use_generated:
+        source = source.replace('"\\n".join(lines), namespace', "other, namespace")
+    root = _project(tmp_path / "p", {"module.py": source})
+    [error] = [f for f in scan_repo(root) if f.severity == "error"]
+    assert bool(error.review_reason) is use_generated
+    result = _run(root, tmp_path)
+    assert result["status"] == (lane.LANE_REVIEW if use_generated else lane.FAILED)
