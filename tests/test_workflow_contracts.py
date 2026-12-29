@@ -126,3 +126,11 @@ def test_live_required_context_drift_is_rejected(tmp_path: Path) -> None:
         live_required_contexts=["CI / Different check"],
     )
     assert any(item["code"] == "required_context_drift" for item in report["violations"])
+
+
+def test_repository_requires_exact_action_version_comments() -> None:
+    topology = json.loads(
+        Path("docs/contracts/workflow-topology.v1.json").read_text(encoding="utf-8")
+    )
+    assert topology["budgets"]["maximum_metadata_drift_workflow_count"] == 0
+    assert topology["budgets"]["maximum_metadata_drift_occurrence_count"] == 0
