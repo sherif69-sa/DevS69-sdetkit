@@ -154,24 +154,17 @@ git diff tests/field_corpus/
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
-| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
-| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | `REVIEW` | no |
+| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 
-`attack` gives the hand-checked verdict on 5 of 8 entries, and `attack --profile release` on 5 of 8.
+`attack` gives the hand-checked verdict on 8 of 8 entries, and `attack --profile release` on 8 of 8.
 
-Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
-
-- **attrs**, `attack` reads `REVIEW`, hand-checked `SHIP`. The project checks and all five test orders pass. Code security asks for review of one generated-code call and eight test calls involving imports and serialized data.
-- **attrs**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The complete history is available. The same nine calls need review even though the packaging tests and type checks now pass.
-- **httpx**, `attack` reads `REVIEW`, hand-checked `SHIP`. HTTPX’s tests leave an untracked file named `test`. Repository health flags the dirty tree, and code security reports `SEC_WEAK_HASH` for review.
-- **httpx**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The history check and test integrity pass. The weak hash and the file left by the tests still need review.
-- **requests**, `attack` reads `REVIEW`, hand-checked `SHIP`. Ruff, formatting and the project tests pass. The missing timeout and weak hash findings still need review.
-- **requests**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. The full history is available. The same timeout and weak hash findings need review.
+Every verdict is the hand-checked one: no gap is declared.
 
 The hand-checked verdicts and their evidence:
 

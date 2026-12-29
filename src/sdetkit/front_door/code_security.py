@@ -1,15 +1,12 @@
 """The `code_security` lane: the project's code, as `sdetkit security scan` reads it.
 
-It adds no checks of its own (plan 2.2): it runs the scan and reads its findings. An error is a
-blocker, a warning major, and info-level findings (debug prints and the like) are one minor
-finding per rule, with a count, so hundreds of them do not bury the rest. Four warning rules are
-code smells, not risks a change ships, and are minor the same way (Q5): an empty `except`, a
-write to an absolute path, a path join with an input-like name and a high-entropy literal (the
-scan's guess at a credential; a known credential shape is `SEC_SECRET_PATTERN`, an error).
-A finding the scan lists and does not count (`counted: false`: a test fixture key, a made-up
-credential in a test or docs file, a .py file that does not parse) is minor the same way,
-whatever its level. Python code generation and data fixtures with specific review evidence
-remain counted scan errors, but require manual review here. By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
+The lane reads the scan's findings. An error normally blocks and a warning needs review.
+Call-specific Python evidence can explain a warning or make a generated method or test
+fixture minor. Partial evidence for those errors still requires review. Each contextual
+finding keeps its location and explanation. The original scan counts and thresholds stand.
+
+Info, listed-only findings and four code smells are grouped into one minor finding per rule.
+By plan 3.3 a blocker fails the lane and a major finding makes it `review`.
 
 The scan also reads the git history, and says what it read. A history it could not read in
 full (a shallow clone, a git that fails, no git) is one minor finding, with what makes it
@@ -25,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .. import lanes
-from ..gates import python_review
+from ..gates import python_http, python_review
 from ..repo_model import RepoModel
 from . import common
 
@@ -46,6 +43,7 @@ _SMELLS = frozenset(
         "SEC_HIGH_ENTROPY_STRING",
     }
 )
+_MINOR_CONTEXT = {**python_http.MINOR, **python_review.MINOR}
 _SECRET_FIX = "Remove the credential from the file, rotate it, and load it from a secret store."
 # The scan's account of the git history: read in full, or no repository to read. Anything else,
 # a missing account included, is a history the lane did not read.
@@ -93,7 +91,12 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
             continue
         location = _location(item)
         evidence = f"{location['file']}:{location['line']}: {item.get('message')}"
-        if (
+        key = str(item.get("rule_id")), str(item.get("severity"))
+        reason = item.get("review_reason")
+        if location["file"].endswith(".py") and reason in _MINOR_CONTEXT.get(key, ()):
+            severity = "minor"
+            evidence += f" {reason}"
+        elif (
             item.get("severity") == "error"
             and location["file"].endswith(".py")
             and item.get("review_reason") in python_review.REASONS.get(str(item.get("rule_id")), ())
