@@ -75,7 +75,7 @@ jobs:
 
       - name: Checkout PR head (fallback)
         if: steps.checkout_merge.outcome != 'success' && github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1
