@@ -93,6 +93,8 @@ Prepared for release. Publication is pending.
 
 ### Fixed
 
+- **Test order counts for projects configured outside pyproject.toml.** A root pytest configuration such as `pytest.ini` now triggers the flakiness check. An order-dependent failure that previously went untested can change `SHIP` to `REVIEW`.
+
 - **A cached report can no longer decide a new run.** Each lane that reads a JSON report from an sdetkit command uses the report from its own invocation. Project checks report `NOT_RUN` when the gate writes no report or exits unsuccessfully despite reporting `SHIP`. Flakiness requires every planned run to confirm a pass.
 
 - **The field corpus checks release history at each pinned commit.** Projects can request all ancestors without picking up other branches or version tags. Commander runs on Node 26.15.1 so its test runner can shuffle. Requests installs Ruff 0.16.4, the version used by its pre-commit hooks.

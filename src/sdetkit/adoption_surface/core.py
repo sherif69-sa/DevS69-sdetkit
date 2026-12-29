@@ -284,6 +284,19 @@ def _quality_proof_command(root: Path) -> str:
     )
 
 
+def _pytest_config_evidence(root: Path) -> list[str]:
+    # pytest accepts its dedicated files even when empty. Shared INI files must
+    # actually configure pytest, not just mention it in metadata or a comment.
+    names = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml")
+    evidence = [name for name in names if _file(root, name)]
+    for name, section in (("setup.cfg", "[tool:pytest]"), ("tox.ini", "[pytest]")):
+        if _file(root, name) and any(
+            line.strip() == section for line in _read_text(root, name).splitlines()
+        ):
+            evidence.append(name)
+    return evidence
+
+
 def _tox_config_evidence(root: Path) -> list[str]:
     evidence = ["tox.ini"] if _file(root, "tox.ini") else []
     if any(
@@ -571,6 +584,8 @@ def discover_adoption_surface(repo_root: str | Path = ".") -> dict[str, Any]:
     ]
     python_evidence.extend(requirements)
     python_evidence.extend(tox_evidence)
+    pytest_evidence = _pytest_config_evidence(root)
+    python_evidence.extend(pytest_evidence)
     if _dir(root, "src"):
         python_evidence.append("src/")
     if python_evidence:
@@ -588,7 +603,7 @@ def discover_adoption_surface(repo_root: str | Path = ".") -> dict[str, Any]:
         for path in ["pyproject.toml", *requirements]
         if (root / path).is_file()
     ).lower()
-    if python_evidence and "pytest" in python_text:
+    if pytest_evidence or (python_evidence and "pytest" in python_text):
         _add_named(
             test_runners, "pytest", confidence="high", commands=["python -m pytest -q -o addopts="]
         )
