@@ -69,7 +69,7 @@ telegram = [
   "python-telegram-bot>=22.7,<23"
 ]
 whatsapp = [
-  "twilio>=9.10.9,<10"
+  "twilio>=9.14.1,<10"
 ]
 
 # Everything CI installs besides the extras above, so uv.lock pins and hashes it too.
