@@ -234,12 +234,21 @@ The project's code, as `sdetkit security scan` reads it.
   findings, and four warning rules that point at code smells (`SEC_EMPTY_EXCEPT`,
   `SEC_POTENTIAL_UNSAFE_WRITE`, `SEC_POTENTIAL_PATH_TRAVERSAL`, `SEC_HIGH_ENTROPY_STRING`), are
   one minor finding per rule, with a count.
-- **Python code generation and test data.** The scanner still counts dynamic execution and
-  deserialization errors. The lane asks for manual review when it can trace a specific call
-  to a local method generator, an import test over fixed module names, a test's own serialized
-  object or a byte fixture. Each such call keeps its rule ID, location and reason as a major
-  finding. It prevents SHIP. A call without that evidence remains a blocker, even in the
-  same test or on the same line. The standalone `security scan --fail-on high` still fails.
+- **Python method generation and test data.** The lane keeps the rule, location and reason
+  for each call. Paired method builders must supply the source and namespace through every
+  visible call to the private compiler. Test imports must resolve to project modules. A
+  local round trip needs a matching dump and load. For archived test records the lane reads
+  the instructions without loading the objects and checks the type against the project.
+  With this evidence the finding is minor. Partial evidence still needs review. Unknown
+  input still blocks, even on the same line. The standalone scan keeps its error counts
+  and still fails with `--fail-on high`.
+- **HTTP calls.** In a Python test module the lane distinguishes status lookups and requests
+  exercised by assertions, expected exceptions, warning checks, response checks or fixture
+  URLs. These timeout warnings are minor. Production calls without timeouts still need
+  review. For HTTP Digest, a compatibility branch with an explicit algorithm choice and a
+  modern alternative, or a client nonce formatted from fresh random input, can explain a
+  hash warning. The warning stays visible. A hash name or `usedforsecurity=False` alone
+  cannot lower its severity.
 - **Rule ids:** `security.<scan rule>`. Error level: `SEC_DANGEROUS_EVAL`,
   `SEC_SUBPROCESS_SHELL_TRUE`, `SEC_OS_SYSTEM`, `SEC_INSECURE_DESERIALIZATION`,
   `SEC_YAML_UNSAFE_LOAD`, `SEC_UNCONTROLLED_PATH_EXPRESSION`, `SEC_SECRET_PATTERN`,
@@ -314,6 +323,12 @@ The repository's health, as doctor's checkup reads it.
   `security_files` (SECURITY.md and the like) at minor, and `ci_workflows` at major when the
   project has no CI at all and at minor when its CI runs no linter or security scanner doctor
   knows.
+- **An empty test log.** The lane records a minor `doctor.clean_tree` finding if the only
+  change is an untracked regular file at the repository root containing exactly Python’s
+  empty TLS log header, and a tracked pytest test sets `SSLKEYLOGFILE` to that name.
+  Any log data, other change or missing proof keeps the normal severity. The file stays
+  in place. Use pytest’s `tmp_path` for the log and review any existing file before
+  committing. Standalone doctor still reports a dirty tree.
 - **Rule ids:** `doctor.<check id>`. The checks this command runs are `pyproject`,
   `stdlib_shadowing`, `clean_tree`, `deps`, `ci_workflows`, `security_files` and
   `release_meta`.

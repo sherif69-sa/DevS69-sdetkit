@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "REVIEW",
-    "exit_code": 1,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -17,15 +17,15 @@
         "findings": [
           {
             "rule_id": "security.SEC_DANGEROUS_EVAL",
-            "severity": "major"
+            "severity": "minor"
           },
           {
             "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
-            "severity": "major"
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "review"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -55,8 +55,8 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "REVIEW",
-    "exit_code": 1,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -72,15 +72,15 @@
         "findings": [
           {
             "rule_id": "security.SEC_DANGEROUS_EVAL",
-            "severity": "major"
+            "severity": "minor"
           },
           {
             "rule_id": "security.SEC_INSECURE_DESERIALIZATION",
-            "severity": "major"
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "review"
+        "status": "passed"
       },
       {
         "findings": [],

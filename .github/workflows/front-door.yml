@@ -142,6 +142,8 @@ jobs:
             src/sdetkit/gates/credential_values.py
             src/sdetkit/gates/gate_config.py
             src/sdetkit/gates/project_env.py
+            src/sdetkit/gates/python_http.py
+            src/sdetkit/gates/python_records.py
             src/sdetkit/gates/python_review.py
             src/sdetkit/gates/repo_commands.py
             src/sdetkit/gates/security_gate.py

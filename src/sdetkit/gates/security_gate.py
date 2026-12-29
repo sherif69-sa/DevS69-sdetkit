@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..lockfiles import pinned_python_packages
-from . import credential_values, python_review
+from . import credential_values, python_http, python_review
 
 SEVERITY_RANK = {"info": 1, "warn": 2, "error": 3}
 # Findings have three levels, so `critical` fails on the highest one, as `high` does.
@@ -113,7 +113,7 @@ class Finding:
     fingerprint: str = ""
     # Listed, not counted (False): no exit code, budget or policy count reads the finding.
     counted: bool = True
-    # A reason for manual review in attack. The standalone scan still counts the error.
+    # Evidence for attack. The standalone scan still counts the original finding.
     review_reason: str = ""
 
 
@@ -1707,7 +1707,12 @@ def scan_repo(
                 visitor.visit(tree)
                 review = {}
                 if any(f.rule_id in python_review.REASONS for f in visitor.findings):
-                    review = python_review.contexts(tree, tests=tests(rel))
+                    review = python_review.contexts(tree, tests=tests(rel), root=root, rel=rel)
+                if any((f.rule_id, f.severity) in python_http.MINOR for f in visitor.findings):
+                    test_module = tests(rel) and (
+                        file_path.name.startswith("test_") or file_path.name.endswith("_test.py")
+                    )
+                    review.update(python_http.contexts(tree, tests=test_module))
                 for item in visitor.findings:
                     context = review.get((item.line, item.column))
                     file_findings.append(replace(item, review_reason=context) if context else item)

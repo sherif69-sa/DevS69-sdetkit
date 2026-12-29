@@ -422,3 +422,332 @@ def more_methods(namespace, other):
     assert bool(error.review_reason) is use_generated
     result = _run(root, tmp_path)
     assert result["status"] == (lane.LANE_REVIEW if use_generated else lane.FAILED)
+
+
+_TEST_IO = """
+import requests
+
+def test_response(server):
+    assert requests.get(server).ok
+    assert requests.codes.get("ok") == 200
+"""
+
+_DIGEST = """
+import hashlib
+import os
+
+class Client:
+    def build(self, challenge):
+        algorithm = challenge.get("algorithm")
+        nonce = challenge["nonce"]
+        if algorithm == "MD5" or algorithm == "MD5-SESS":
+            def legacy(data):
+                return hashlib.md5(data, usedforsecurity=False).hexdigest()
+            chosen = legacy
+        elif algorithm == "SHA":
+            def old(data):
+                return hashlib.sha1(data, usedforsecurity=False).hexdigest()
+            chosen = old
+        elif algorithm == "SHA-256":
+            def modern(data):
+                return hashlib.sha256(data).hexdigest()
+            chosen = modern
+        else:
+            return None
+        material = nonce.encode()
+        material += os.urandom(8)
+        cnonce = hashlib.sha1(material).hexdigest()[:16]
+        return f'Digest nonce="{nonce}", cnonce="{cnonce}", response="{chosen(nonce)}"'
+"""
+
+_CLIENT_NONCE = """
+import hashlib
+import os
+
+class Client:
+    def header(self, nonce):
+        cnonce = self._get_nonce(nonce)
+        return "Digest " + cnonce.decode()
+    def _get_nonce(self, nonce):
+        data = nonce
+        data += os.urandom(8)
+        return hashlib.sha1(data).hexdigest()[:16].encode()
+"""
+
+
+def test_test_requests_and_digest_protocol_have_call_specific_evidence(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {
+            "tests/test_status.py": _TEST_IO,
+            "src/client.py": _DIGEST,
+            "src/other.py": _CLIENT_NONCE,
+        },
+    )
+    warnings = [f for f in scan_repo(root) if f.severity == "warn"]
+    assert len(warnings) == 6 and all(f.counted for f in warnings)
+    result = _run(root, tmp_path)
+    assert result["status"] == lane.PASSED
+    assert len(result["findings"]) == len(warnings)
+    assert all(f["severity"] == "minor" for f in result["findings"])
+    for warning in warnings:
+        assert warning.review_reason
+        assert any(
+            f["location"] == {"file": warning.path, "line": warning.line}
+            and warning.review_reason in f["evidence"]
+            for f in result["findings"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ("src/client.py", _TEST_IO),
+        ("tests/test_client.py", _TEST_IO.replace("test_response", "request_helper")),
+        (
+            "tests/test_client.py",
+            _TEST_IO.replace(
+                "server).ok", "server).ok\n    def nested():\n        return requests.get(server)"
+            ),
+        ),
+        ("src/client.py", _DIGEST.replace("usedforsecurity=False", "usedforsecurity=True")),
+        ("src/client.py", _DIGEST.replace("SHA-256", "other")),
+        ("src/client.py", _DIGEST.replace("Digest ", "Cache ")),
+        ("src/client.py", _DIGEST.replace("cnonce = hashlib", "fingerprint = hashlib")),
+        (
+            "src/client.py",
+            _DIGEST.replace("chosen = legacy", "chosen = legacy\n            cache = legacy"),
+        ),
+        ("src/client.py", _CLIENT_NONCE.replace("os.urandom(8)", "other")),
+        (
+            "src/client.py",
+            _CLIENT_NONCE.replace(
+                "data += os.urandom(8)", "data += os.urandom(8)\n        data = other"
+            ),
+        ),
+        ("src/client.py", _CLIENT_NONCE.replace("[:16]", "")),
+        ("src/client.py", _CLIENT_NONCE.replace("cnonce =", "signature =")),
+        (
+            "src/client.py",
+            _CLIENT_NONCE + "\n    def extra(self, data):\n        return self._get_nonce(data)\n",
+        ),
+    ],
+)
+def test_general_network_and_hash_warnings_stay_major(
+    tmp_path: Path, path: str, source: str
+) -> None:
+    root = _project(tmp_path / "p", {path: source})
+    result = _run(root, tmp_path)
+    assert result["status"] == lane.LANE_REVIEW
+    assert any(f["severity"] == "major" for f in result["findings"])
+
+
+def test_same_line_does_not_share_digest_evidence(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {"client.py": _DIGEST.replace("[:16]", "[:16]; other = hashlib.sha1(material)")},
+    )
+    findings = _run(root, tmp_path)["findings"]
+    assert [f["severity"] for f in findings].count("minor") == 3
+    assert [f["severity"] for f in findings].count("major") == 1
+
+
+def test_strong_context_requires_matching_rule_and_level() -> None:
+    item = {
+        "path": "client.py",
+        "line": 3,
+        "rule_id": "SEC_WEAK_HASH",
+        "severity": "warn",
+        "review_reason": "HTTP Digest client nonce with fresh random input.",
+    }
+    for change in (
+        {"rule_id": "SEC_NETWORK_TIMEOUT"},
+        {"severity": "error"},
+        {"path": "client.js"},
+        {"review_reason": "noncritical"},
+        {"review_reason": True},
+    ):
+        [finding] = code_security._findings([{**item, **change}])
+        assert finding["severity"] in ("major", "blocker")
+
+
+_LOCAL_TESTS = """
+import pickle
+
+class Point:
+    pass
+
+def test_roundtrip():
+    point = Point(1, 2)
+    data = pickle.dumps(point)
+    result = pickle.loads(data)
+    assert result == point
+
+class TestHelper:
+    def _copy(self, obj):
+        data = pickle.dumps(obj)
+        return pickle.loads(data)
+"""
+
+
+def test_owned_imports_and_local_round_trips_are_still_counted(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        {
+            "src/example/__init__.py": "",
+            "src/example/api.py": "",
+            "tests/test_exports.py": _FIXTURES.split("class TestVersions")[0],
+            "tests/test_data.py": _LOCAL_TESTS,
+        },
+    )
+    errors = [f for f in scan_repo(root) if f.severity == "error"]
+    assert len(errors) == 3 and all(f.counted for f in errors)
+    result = _run(root, tmp_path)
+    assert result["status"] == lane.PASSED
+    assert len(result["findings"]) == 3
+    assert all(f["severity"] == "minor" for f in result["findings"])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _LOCAL_TESTS.replace("Point(1, 2)", "other()"),
+        _LOCAL_TESTS.replace("Point(1, 2)", "Point(external)"),
+        _LOCAL_TESTS.replace(
+            "return pickle.loads(data)", "check(data)\n        return pickle.loads(data)"
+        ),
+        _FIXTURES.split("class TestVersions")[0].replace(".api", ".absent"),
+        _FIXTURES.split("class TestVersions")[0].replace(
+            "import example", "import example\nexample = external"
+        ),
+    ],
+)
+def test_partial_fixture_evidence_is_never_minor(tmp_path: Path, source: str) -> None:
+    root = _project(
+        tmp_path / "p",
+        {"example/__init__.py": "", "example/api.py": "", "tests/test_api.py": source},
+    )
+    assert _run(root, tmp_path)["status"] in (lane.LANE_REVIEW, lane.FAILED)
+
+
+def _record(module: str, name: str) -> bytes:
+    # A minimal protocol 4 object record with no external data.
+    body = (
+        b"\x8c"
+        + bytes([len(module)])
+        + module.encode()
+        + b"\x94\x8c"
+        + bytes([len(name)])
+        + name.encode()
+        + b"\x94\x93\x94)\x81\x94K\x01\x85\x94b."
+    )
+    return b"\x80\x04\x95" + len(body).to_bytes(8, "little") + body
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        None,
+        b"short",
+        _record("external", "Point"),
+        _record("sample", "Other"),
+        _record("sample", "Point") + b"more",
+    ],
+)
+def test_archived_data_requires_only_the_compared_project_type(
+    tmp_path: Path, other: bytes | None
+) -> None:
+    first = _record("sample", "Point")
+    root = _project(
+        tmp_path / "p",
+        {
+            "src/sample.py": "class Point: pass\n",
+            "tests/test_types.py": f"""
+import pickle
+import pytest
+from sample import Point
+
+class TestVersions:
+    OLD = {first!r}
+    OTHER = {first if other is None else other!r}
+
+    @pytest.mark.parametrize(("record", "x"), [(OLD, 1), (OTHER, 2)])
+    def test_old(self, record, x):
+        assert Point(x) == pickle.loads(record)
+""",
+        },
+    )
+    result = _run(root, tmp_path)
+    assert result["status"] == (lane.PASSED if other is None else lane.LANE_REVIEW)
+
+
+@pytest.mark.parametrize("name", ["Point", "Other"])
+def test_interpolated_module_needs_the_same_local_type(tmp_path: Path, name: str) -> None:
+    prefix, suffix = _record("test_types", name).split(b"test_types")
+    root = _project(
+        tmp_path / "p",
+        {
+            "tests/test_types.py": f"""
+import pickle
+class Point:
+    pass
+
+def test_old():
+    obj = Point(1)
+    raw = {prefix!r} + obj.__module__.encode() + {suffix!r}
+    restored = pickle.loads(raw)
+    assert obj == restored
+"""
+        },
+    )
+    result = _run(root, tmp_path)
+    assert result["status"] == (lane.PASSED if name == "Point" else lane.LANE_REVIEW)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (_TEST_IO.replace("assert requests.get(server).ok", "requests.get(other)"), 1),
+        (_DIGEST.replace('elif algorithm == "SHA-256"', 'if algorithm == "SHA-256"'), 2),
+        (_DIGEST.replace("chosen(nonce)", "other(nonce)"), 2),
+        (
+            _CLIENT_NONCE.replace(
+                'return "Digest " + cnonce.decode()',
+                'audit(cnonce)\n        return "Digest " + nonce.decode()',
+            ),
+            1,
+        ),
+    ],
+)
+def test_unrelated_statements_are_not_supporting_evidence(
+    tmp_path: Path, source: str, expected: int
+) -> None:
+    root = _project(tmp_path / "p", {"tests/test_protocol.py": source})
+    result = _run(root, tmp_path)
+    assert sum(f["severity"] == "major" for f in result["findings"]) == expected
+
+
+def test_archived_record_must_end_at_the_stop_instruction() -> None:
+    from sdetkit.gates import python_records
+
+    record = _record("sample", "Point") + b"tail"
+    record = record[:3] + (len(record) - 11).to_bytes(8, "little") + record[11:]
+    assert not python_records.object_record(record, "sample", "Point")
+
+
+def test_minor_context_still_fails_the_standalone_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from sdetkit import cli
+
+    root = _project(tmp_path / "p", {"tests/test_data.py": _LOCAL_TESTS})
+    rc = cli.main(
+        ["security", "scan", "--root", str(root), "--format", "json", "--fail-on", "high"]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert report["counts"]["error"] == 2
+    assert all(f["counted"] and f["severity"] == "error" for f in report["findings"])
+    assert _run(root, tmp_path)["status"] == lane.PASSED

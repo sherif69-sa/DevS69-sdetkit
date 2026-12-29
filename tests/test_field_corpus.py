@@ -1339,3 +1339,27 @@ def test_the_corpus_names_the_toolchains_the_workflow_sets_up() -> None:
         ("Rust", "RUST_VERSION"),
     ):
         assert f"{label} {env[key]}" in header, key
+
+
+@pytest.mark.parametrize(
+    ("name", "rules"),
+    [
+        ("attrs", {"security.SEC_DANGEROUS_EVAL", "security.SEC_INSECURE_DESERIALIZATION"}),
+        ("httpx", {"security.SEC_WEAK_HASH", "doctor.clean_tree"}),
+        ("requests", {"security.SEC_NETWORK_TIMEOUT", "security.SEC_WEAK_HASH"}),
+    ],
+)
+def test_reviewed_calls_remain_visible_in_both_profiles(name: str, rules: set[str]) -> None:
+    entry = next(item for item in fc.load_corpus(CORPUS) if item.name == name)
+    record = json.loads(fc.expected_path(CORPUS, name).read_text(encoding="utf-8"))
+    for label in ("attack", "attack_release"):
+        report = record[label]
+        assert report["decision"] == entry.hand_checked == "SHIP"
+        assert report["exit_code"] == 0
+        assert all(lane["status"] == "passed" for lane in report["lanes"])
+        assert rules <= {
+            f["rule_id"]
+            for lane in report["lanes"]
+            for f in lane["findings"]
+            if f["severity"] == "minor"
+        }

@@ -1,7 +1,7 @@
 {
   "attack": {
-    "decision": "REVIEW",
-    "exit_code": 1,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -25,7 +25,7 @@
           },
           {
             "rule_id": "security.SEC_NETWORK_TIMEOUT",
-            "severity": "major"
+            "severity": "minor"
           },
           {
             "rule_id": "security.SEC_TEST_FIXTURE_KEY",
@@ -33,11 +33,11 @@
           },
           {
             "rule_id": "security.SEC_WEAK_HASH",
-            "severity": "major"
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "review"
+        "status": "passed"
       },
       {
         "findings": [],
@@ -63,8 +63,8 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "REVIEW",
-    "exit_code": 1,
+    "decision": "SHIP",
+    "exit_code": 0,
     "lanes": [
       {
         "findings": [],
@@ -88,7 +88,7 @@
           },
           {
             "rule_id": "security.SEC_NETWORK_TIMEOUT",
-            "severity": "major"
+            "severity": "minor"
           },
           {
             "rule_id": "security.SEC_TEST_FIXTURE_KEY",
@@ -96,11 +96,11 @@
           },
           {
             "rule_id": "security.SEC_WEAK_HASH",
-            "severity": "major"
+            "severity": "minor"
           }
         ],
         "lane": "code_security",
-        "status": "review"
+        "status": "passed"
       },
       {
         "findings": [],
