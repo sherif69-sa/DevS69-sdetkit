@@ -1,41 +1,55 @@
 # DevS69 SDETKit
 
-**From noisy CI evidence to a reviewable decision, a diagnosis, and the exact next command.**
+**SDETKit checks your project before you ship. One verdict shows the evidence, what to fix, and what went untested.**
 
-DevS69 SDETKit is a release-confidence CLI for deterministic ship/no-ship decisions with machine-readable evidence. It runs your repository's own checks in its own environment, reduces a failure to the first one that matters, and tells you what to run next. It never applies, merges or dismisses anything for you.
+## Get started
+
+Use Python 3.11 or newer in an isolated environment. Choose the source version for [`attack`](attack.md) or the published release for the gate commands.
+
+### Run `attack` from source
+
+Install from `main` and run this in a project you trust.
+
+```bash
+python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit.git@main"
+python -m sdetkit attack
+```
+
+The report groups findings by severity, shows how to verify each fix and explains which checks could not run. Use `--lane repo_health` to check just the repository's health. See [all the lanes](lanes.md).
+
+`attack` prints the report to standard output and keeps lane evidence, including pytest replay files, in your user cache. Choose a report file with `--out` or an evidence directory outside the project with `--evidence-dir`. Project tools can write files and the install lane can contact package registries even without `--online`.
+
+### Use the published release
+
+The 2.0.0 release-confidence CLI provides deterministic ship/no-ship decisions with machine-readable evidence. Install the [verified PyPI release](release-verification.md) in a separate environment with your project's test dependencies.
 
 **Primary outcome:** know if a change is ready to ship.
 
 Canonical first path: `python -m sdetkit gate fast` -> `python -m sdetkit gate release` -> `python -m sdetkit doctor`.
 
-!!! success "SDETKit 2.0 is Live"
-    SDETKit 2.0 introduces the **native Model Context Protocol (MCP) server for AI coding agents**, **automated safe remediation (`auto-fix`)**, and **in-flight assertion mutation verification**. Published on [PyPI](https://pypi.org/p/sdetkit) and verified with GitHub build provenance.
+```bash
+python -m pip install sdetkit==2.0.0
+python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
+python -m sdetkit gate release --format json --out build/release-preflight.json
+python -m sdetkit doctor --format json --out build/doctor.json
+```
 
-## Get started
+[Start in 5 minutes](start-here-5-minutes.md) walks through these reports. [Installation](install.md) covers pipx and project setup.
 
-Use Python 3.11 or newer. The PyPI examples below install the published 2.0.0 release; the GitHub source tab follows development on `main`. See the [release verification log](release-verification.md) for the exact released source and distributions.
+## One verdict per run
 
-=== "PyPI (Recommended)"
+`attack --format json` records the result in `decision`. The gate commands use `verdict.decision`. In 2.0.0, `doctor` writes a health report without a verdict. The source version adds `verdict.decision` to that report.
 
-    ```bash
-    python -m pip install sdetkit==2.0.0
-    ```
-
-=== "Isolated with pipx"
-
-    ```bash
-    pipx install sdetkit==2.0.0
-    ```
-
-=== "From GitHub Source"
-
-    ```bash
-    pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit.git"
-    ```
+| Verdict | Meaning | What to do |
+| --- | --- | --- |
+| `SHIP` | Every applicable check in scope ran and passed. | Check whether the scope covers your release. |
+| `REVIEW` | A finding needs human judgment. | Read the evidence before you proceed. |
+| `NOT_RUN` | A required check could not run, or no checks applied. | Check the reason and any setup instructions, then rerun. |
+| `NO_SHIP` | A check failed. | Fix the blocker and run the verification command. |
 
 ## AI Coding Agents (MCP)
 
-SDETKit serves a zero-dependency [Model Context Protocol (MCP)](mcp.md) stdio server. An agent starts with these tools:
+On `main`, SDETKit offers a [Model Context Protocol (MCP)](mcp.md) server over standard input and output. An agent can start with these tools.
 
 - `attack`: runs every check that applies to the project and returns one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the problems it found and what it could not test.
 - `gate_fast`: runs the repository's own lint, format, types and tests.
@@ -49,45 +63,9 @@ Add it to Claude Code with one command:
 claude mcp add sdetkit -- python -m sdetkit mcp
 ```
 
-Then, in your repository:
-
-```bash
-python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
-python -m sdetkit gate release --format json --out build/release-preflight.json
-python -m sdetkit doctor --format json --out build/doctor.json
-```
-
-Each command writes one JSON artifact that people, bots and CI read the same way. [Start in 5 minutes](start-here-5-minutes.md) walks through the first run.
-
-## One verdict per run
-
-Every run ends in one of four decisions, recorded in the artifact's `verdict.decision`:
-
-| Verdict | Meaning | What to do |
-| --- | --- | --- |
-| `SHIP` | Every check ran against this repository and passed. | Continue to `gate release`, or ship. |
-| `REVIEW` | Nothing blocks, but a person should look first (findings that do not block, or a proven fix waiting for approval). | Read the findings, then decide. |
-| `NOT_RUN` | The checks could not run against this repository, for example because the project is not installed in the environment that ran them. Nothing was proven either way. | Run the setup command in `next_action.next_command`, then run the gate again. |
-| `NO_SHIP` | A check failed. | Start from `next_action`: the first failure, its file, and the command to reproduce it. |
-
-A failing run names its first failure instead of the loudest wrapper error, and the command to reproduce it:
-
-```text
-SDETKit gate fast: NO_SHIP
-A check failed.
-python: ... (.venv)
-[OK] doctor (...) rc=0
-[OK] ruff (...) rc=0
-[FAIL] pytest (...) rc=1
-first failure (test): FAILED tests/test_release_contract.py::test_wheel_smoke
-next: python -m pytest -q tests/test_release_contract.py -o addopts=
-```
-
-The same fields are in the JSON report's `next_action` card: `classification`, `first_failure`, `affected_file` and `next_command`.
-
 ## From a failing gate to a reviewed fix
 
-After a failing `gate fast`, one command diagnoses the failure, proves the narrowest mechanical fix in a throwaway copy of the repository, and writes a decision card. A person approves or rejects it; nothing is applied for you.
+After a failing `gate fast`, `diagnose run --prove` tests a candidate fix in a throwaway copy. It writes a decision card for a person to review. Approval records the decision. You choose when to apply the patch.
 
 ```bash
 python -m sdetkit diagnose run --prove
@@ -113,32 +91,25 @@ See [verify a change](verify-change.md).
 
 ## Safe automated remediation
 
-Fix format drift and fixable linting errors automatically with deterministic safety and proof verification:
+The experimental `auto-fix` command previews mechanical changes by default. Review the diff before you ask it to edit your working tree.
 
 ```bash
-# Preview what would be fixed without modifying files
-python -m sdetkit auto-fix --dry-run
-
-# Apply verified fixes and verify proofs automatically
-python -m sdetkit auto-fix --apply
+python -m sdetkit auto-fix --dry-run --diff
 ```
 
-Logic errors (assertions, syntax errors, zero division) are safely blocked from automated modification and marked as requiring developer review.
+To apply a fix, run `python -m sdetkit auto-fix --apply`. Other commands that can edit files include `security fix --apply`, `gate fast --fix` and `doctor --treat`.
 
 ## Assertion mutation testing
 
-Prove that your test suite actually catches bugs rather than just executing lines of code:
+The experimental `verify mutation` command changes code in small ways and checks whether tests catch each change. Review surviving changes for missing assertions.
 
 ```bash
-# Mutate changed code and verify assertion density
 python -m sdetkit verify mutation --max-mutants 20
 ```
 
-Surviving mutants return the exact file, line number, mutated diff, and prescriptive hints on which test assertion to add.
-
 ## Proven on real projects
 
-`gate fast` has been run on seven well-known open-source projects at pinned commits: pallets/itsdangerous, markupsafe and click, python-attrs/attrs, pytest-dev/pluggy, python-poetry/poetry-core and psf/requests. Every fresh clone reads `NOT_RUN` with the setup command it needs; after setup, five read `SHIP` and two read `NO_SHIP` for real failing tests. The [external repository proof](external-repo-proof.md) records every result and how to reproduce it.
+The [field corpus](field-corpus.md) compares results on pinned commits with a human review and explains differences. The [planted-defect report](planted-defect-proof.md) lists what each language's checks catch and what they miss.
 
 ## Where to go next
 

@@ -7,7 +7,7 @@ name = "sdetkit"
 version = "2.0.0"
 requires-python = ">=3.11"
 readme = "README.md"
-description = "Operator-grade release confidence and test intelligence platform: deterministic gates, evidence, integration assurance, and failure forensics."
+description = "SDETKit checks your project before you ship. One verdict shows the evidence, what to fix, and what went untested."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 keywords = ["sdet", "testing", "qa", "automation", "cli", "devtools", "quality-gates"]

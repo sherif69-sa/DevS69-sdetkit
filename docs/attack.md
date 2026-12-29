@@ -22,10 +22,9 @@ python -m sdetkit attack --lane code_security --lane dependencies
 python -m sdetkit attack --skip-lane test_strength --skip-lane flakiness
 ```
 
-The lanes' evidence goes to your user cache, not into the project (see [Evidence](#evidence)).
-Two things can still write into the project: the project's own tools, which write where they
-always do (pytest's `.pytest_cache`, for example), and flake-hunter, which writes a replay file
-to `.sdetkit/capsules/` in the project when a pytest run fails.
+By default, `attack` keeps [lane evidence](#evidence) in your user cache. Project tools
+can still write files in the checkout, such as pytest's `.pytest_cache`. Use `--out` to
+choose where to save the report.
 
 ## The lanes, in order
 
@@ -169,9 +168,14 @@ project's resolved path, so two checkouts with the same name keep apart. `<cache
 - otherwise `%LOCALAPPDATA%\sdetkit\Cache` on Windows, `~/Library/Caches/sdetkit` on macOS, and
   `$XDG_CACHE_HOME/sdetkit` (by default `~/.cache/sdetkit`) elsewhere.
 
-`--evidence-dir PATH` puts the lane folders under `PATH` instead. It must be outside the
-project: a lane whose evidence folder is inside the project reads not tested, "the lane's record
-broke the contract: evidence_dir is inside the project tree", and the files it wrote stay there.
+For a failing pytest run, look in `lanes/flakiness/capsules/` under the project's cache
+folder. The lane's `flake-hunter.json` records the [replay capsule](flake-hunter.md#replay-capsules)
+path in `replay_capsule` when it saves a file.
+
+With `--evidence-dir PATH`, each lane keeps its evidence under `PATH`. For example, pytest
+replay files go in `PATH/flakiness/capsules/`. Choose a directory outside the project.
+An evidence folder inside the project leaves the lane marked as untested. Any files the lane
+already wrote stay in place.
 
 Give `PATH` as an absolute path when `--root` names another folder. `attack` reads a relative
 `PATH` from the folder it runs in, but the sdetkit commands the lanes run start in the project's
