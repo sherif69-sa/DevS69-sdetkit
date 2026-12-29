@@ -1221,11 +1221,12 @@ def run_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
+    junit_error: str | None = None
     try:
         report = read_report(junit_path, pytest=True)
     except ReportError as exc:
         report = None
-        evidence_error = str(exc)
+        junit_error = str(exc)
     outcomes = report.outcomes if report else {}
     counts = {
         key: sum(1 for value in outcomes.values() if value == key)
@@ -1242,7 +1243,7 @@ def run_tests(
         "outcomes": outcomes,
         "failures": report.failures if report else {},
         "execution_errors": sorted(report.errors) if report else [],
-        **({"junit_error": evidence_error} if report is None and exit_code != 5 else {}),
+        **({"junit_error": junit_error} if junit_error is not None and exit_code != 5 else {}),
         "output_tail": output.strip()[-OUTPUT_TAIL_CHARS:],
     }
 

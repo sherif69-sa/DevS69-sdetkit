@@ -525,3 +525,36 @@ def test_copied_passing_report_cannot_verify_an_independent_retry(tmp_path: Path
     report = json.loads(result.stdout)
     assert (result.returncode, report["status"]) == (1, "REVIEW")
     assert "repeated shard digest" in report["reasons"][0]
+
+
+@pytest.mark.parametrize("kind", ["valid", "missing", "invalid", "empty_selection"])
+def test_pytest_report_diagnostic_belongs_to_the_current_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    path = _file(tmp_path, "run.xml", _suite(PASS))
+
+    def execute(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        assert not path.exists()
+        if kind == "valid":
+            path.write_text(_suite(PASS), encoding="utf-8")
+        elif kind == "invalid":
+            path.write_text("<testsuite>", encoding="utf-8")
+        return subprocess.CompletedProcess([], 5 if kind == "empty_selection" else 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", execute)
+    result = verifier.run_tests(
+        workspace=tmp_path,
+        python=sys.executable,
+        junit_path=path,
+        test_args=[],
+        timeout_seconds=10,
+    )
+    status, reasons = _decision(result)
+    if kind in {"missing", "invalid"}:
+        assert result["junit_error"] and status == "NOT_RUN"
+        assert "unusable test report" in reasons[0]
+    else:
+        assert "junit_error" not in result
+        assert status == ("VERIFIED" if kind == "valid" else "NOT_RUN")
+        if kind == "empty_selection":
+            assert "pytest collected no tests" in reasons[0]
