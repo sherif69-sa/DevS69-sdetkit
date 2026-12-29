@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from importlib import metadata
 from pathlib import Path
@@ -47,7 +48,7 @@ def not_run(
 def run_report(
     ctx: lanes.LaneContext, args: Sequence[str], *, name: str
 ) -> tuple[dict[str, Any] | None, list[str], Mapping[str, Any] | None]:
-    """Run `python -m sdetkit <args> --format json --out <evidence>/<name>.json` in the project.
+    """Run a command with its own JSON output, then publish it at <evidence>/<name>.json.
 
     Returns the tool run (None when no interpreter is found), the command, and the report it
     wrote (None when it wrote none, or nothing readable).
@@ -56,13 +57,27 @@ def run_report(
     python = lanes.find_tool(sys.executable)
     if python is None:
         return None, [], None
-    report_path = ctx.evidence_dir / f"{name}.json"
-    command = [python, "-m", "sdetkit", *args, "--format", "json", "--out", str(report_path)]
-    tool_run = lanes.run_tool(
-        command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name=name, interpreter=python
-    )
-    try:
-        loaded = json.loads(Path(report_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return tool_run, command, None
-    return tool_run, command, loaded if isinstance(loaded, Mapping) else None
+    return run_json_command(ctx, [python, "-m", "sdetkit", *args], name=name)
+
+
+def run_json_command(
+    ctx: lanes.LaneContext, argv: Sequence[str], *, name: str
+) -> tuple[dict[str, Any], list[str], Mapping[str, Any] | None]:
+    """Run an sdetkit command with --format json and a private --out path."""
+
+    # A previous or concurrent invocation can write to the same evidence directory.
+    # Only this invocation can supply the report that decides its lane.
+    with tempfile.TemporaryDirectory(dir=ctx.evidence_dir, prefix=f"{name}-") as directory:
+        out = Path(directory) / f"{name}.json"
+        command = [*argv, "--format", "json", "--out", str(out)]
+        tool_run = lanes.run_tool(
+            command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name=name, interpreter=argv[0]
+        )
+        try:
+            loaded = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return tool_run, command, None
+        if not isinstance(loaded, Mapping):
+            return tool_run, command, None
+        out.replace(ctx.evidence_dir / out.name)
+        return tool_run, command, loaded

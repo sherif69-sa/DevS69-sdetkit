@@ -93,6 +93,8 @@ Prepared for release. Publication is pending.
 
 ### Fixed
 
+- **A cached report can no longer decide a new run.** Each lane that reads a JSON report from an sdetkit command uses the report from its own invocation. Project checks report `NOT_RUN` when the gate writes no report or exits unsuccessfully despite reporting `SHIP`. Flakiness requires every planned run to confirm a pass.
+
 - **The field corpus checks release history at each pinned commit.** Projects can request all ancestors without picking up other branches or version tags. Commander runs on Node 26.15.1 so its test runner can shuffle. Requests installs Ruff 0.16.4, the version used by its pre-commit hooks.
 
 - **Go test order in `gate fast` and `doctor`.** Both commands now repeat a passing default Go suite with shuffle seed 2026. On the pinned google/uuid commit, the second order exposes a panic in `TestClockSeq`. Both verdicts change from `SHIP` to `REVIEW` and include a full-suite replay.

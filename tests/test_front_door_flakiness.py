@@ -136,25 +136,50 @@ def test_a_suite_that_does_not_finish_as_collected_is_not_tested_with_a_command_
     assert [run["run"] for run in report["runs"]] == [1]
 
 
+def _tool_result(command: Sequence[str], kwargs: Mapping[str, Any], rc: int) -> dict[str, Any]:
+    return {
+        "command": list(command),
+        "cwd": str(kwargs["cwd"]),
+        "rc": rc,
+        "duration": 1.0,
+        "stdout": "",
+        "stderr": "",
+        "interpreter": kwargs.get("interpreter"),
+    }
+
+
 def _hunt_report(
-    monkeypatch: pytest.MonkeyPatch, verdict: str, runs: Sequence[Mapping[str, Any]], planned: int
+    monkeypatch: pytest.MonkeyPatch,
+    verdict: str,
+    runs: Sequence[Mapping[str, Any]],
+    planned: int,
+    *,
+    rc: int = 0,
 ) -> None:
     """flake-hunter's run is replaced by one that writes this report."""
 
     def run_tool(command: Sequence[str], **kwargs: Any) -> dict[str, Any]:
         out = Path(command[list(command).index("--out") + 1])
-        report = {"verdict": verdict, "runs": list(runs), "runs_planned": planned,
-                  "runs_completed": sum(not run.get("timed_out") for run in runs),
-                  "reasons": [verdict]}  # fmt: skip
+        report = {
+            "verdict": verdict,
+            "ok": verdict == "deterministic",
+            "runs": list(runs),
+            "runs_planned": planned,
+            "runs_completed": sum(not run.get("timed_out") for run in runs),
+            "reasons": [verdict],
+        }
         out.write_text(json.dumps(report), encoding="utf-8")
-        return {"command": list(command), "cwd": str(kwargs["cwd"]), "rc": 0, "duration": 1.0,
-                "stdout": "", "stderr": "", "interpreter": kwargs.get("interpreter")}  # fmt: skip
+        return _tool_result(command, kwargs, rc)
 
     monkeypatch.setattr(lane, "run_tool", run_tool)
 
 
 def _run(number: int, order: str | None, **extra: Any) -> dict[str, Any]:
     return {"run": number, "order": order, "duration": 1.5, "passed": True, **extra}
+
+
+def _passing_runs() -> list[dict[str, Any]]:
+    return [_run(1, None), _run(2, "reversed"), *(_run(n, f"shuffled:{n}") for n in (3, 4, 5))]
 
 
 def test_a_report_that_calls_a_hang_deterministic_still_reads_review(
@@ -186,7 +211,7 @@ def test_a_hunt_that_ran_fewer_runs_than_planned_is_not_tested(
 def test_a_hunt_whose_every_planned_run_passed_passes(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runs = [_run(1, None), _run(2, "reversed"), *(_run(n, f"shuffled:{n}") for n in (3, 4, 5))]
+    runs = _passing_runs()
     _hunt_report(monkeypatch, "deterministic", runs, 5)
 
     record = _record(project)
@@ -319,3 +344,68 @@ def test_a_project_without_tests_does_not_apply(
     (root / "README.md").write_text("# docs\n", encoding="utf-8")
 
     assert lane.run_lanes(root).not_applicable == ["flakiness"]
+
+
+@pytest.mark.parametrize("profile", ["default", "release"])
+@pytest.mark.parametrize("rc", [0, 2])
+def test_second_hunt_without_a_report_never_reuses_a_pass(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    rc: int,
+) -> None:
+    runs = _passing_runs()
+    _hunt_report(monkeypatch, "deterministic", runs, 5)
+    first = attack.build_report(project, only=["flakiness"], profile=profile)
+    assert first["decision"] == "SHIP"
+
+    def no_report(command: Sequence[str], **kwargs: Any) -> dict[str, Any]:
+        return _tool_result(command, kwargs, rc)
+
+    monkeypatch.setattr(lane, "run_tool", no_report)
+    second = attack.build_report(project, only=["flakiness"], profile=profile)
+    [record] = second["lanes"]
+    assert (second["decision"], record["status"]) == ("NOT_RUN", "not_run")
+    assert "wrote no report" in record["not_run_reason"]
+    assert record["tool_runs"][0]["rc"] == rc
+
+
+@pytest.mark.parametrize("problem", ["failed_run", "duplicate_run", "tool_error", "short_plan"])
+def test_a_deterministic_label_is_not_enough_to_pass(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+) -> None:
+    runs = _passing_runs()
+    if problem == "failed_run":
+        runs[1]["passed"] = False
+    if problem == "duplicate_run":
+        runs[3] = runs[2]
+    if problem == "short_plan":
+        runs.pop()
+    _hunt_report(
+        monkeypatch, "deterministic", runs, len(runs), rc=1 if problem == "tool_error" else 0
+    )
+
+    record = _record(project)
+    assert record["status"] == "not_run"
+    assert record["setup_command"].startswith("python -m sdetkit flake-hunter")
+
+
+def test_parallel_hunt_cannot_supply_the_current_report(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs = _passing_runs()
+    _hunt_report(monkeypatch, "deterministic", runs, 5)
+    other = lane.run_tool
+
+    def interrupted(command: Sequence[str], **kwargs: Any) -> dict[str, Any]:
+        # Another process finishes a good run in the same evidence directory.
+        with monkeypatch.context() as nested:
+            nested.setattr(lane, "run_tool", other)
+            assert _record(project)["status"] == "passed"
+        return _tool_result(command, kwargs, 0)
+
+    monkeypatch.setattr(lane, "run_tool", interrupted)
+    assert _record(project)["status"] == "not_run"

@@ -19,7 +19,6 @@ instead (shuffled.py), each run one tool run of the lane.
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -325,21 +324,14 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     python = lanes.find_tool(sys.executable)
     if python is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
-    out = ctx.evidence_dir / "flake-hunter.json"
-    # A failing run's replay capsule stays with the lane's evidence, out of the project.
-    command = [python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root),
-               "--runs", str(RUNS), "--timeout", str(RUN_TIMEOUT),
-               "--max-seconds", str(MAX_SECONDS), "--format", "json",
-               "--out", str(out), "--capsule-dir", str(ctx.evidence_dir / "capsules")]  # fmt: skip
-    tool_run = lanes.run_tool(
-        command, cwd=ctx.root, evidence_dir=ctx.evidence_dir, name="flake-hunter",
-        interpreter=python,
-    )  # fmt: skip
-    try:
-        report = json.loads(Path(out).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        report = None
-    if not isinstance(report, Mapping):
+    # Replay capsules must outlive the private report directory.
+    command = [
+        python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root), "--runs", str(RUNS),
+        "--timeout", str(RUN_TIMEOUT), "--max-seconds", str(MAX_SECONDS),
+        "--capsule-dir", str(ctx.evidence_dir / "capsules"),
+    ]  # fmt: skip
+    tool_run, _, report = common.run_json_command(ctx, command, name="flake-hunter")
+    if report is None:
         return common.not_run(
             LANE_ID,
             ctx,
@@ -416,6 +408,26 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             ctx,
             engine,
             f"flake-hunter ran {len(runs)} of its {planned} runs: {reason}",
+            setup=check,
+            runs=[tool_run],
+        )
+    # A deterministic label cannot turn an unsuccessful or incomplete run into a pass.
+    if not findings and (
+        tool_run["rc"] != 0
+        or report.get("ok") is not True
+        or report.get("runs_planned") != RUNS
+        or report.get("runs_completed") != RUNS
+        or len(runs) != RUNS
+        or any(
+            run.get("run") != number or run.get("passed") is not True or run.get("failed_tests")
+            for number, run in enumerate(runs, start=1)
+        )
+    ):
+        return common.not_run(
+            LANE_ID,
+            ctx,
+            engine,
+            f"flake-hunter did not confirm all {RUNS} runs passed (exit code {tool_run['rc']}).",
             setup=check,
             runs=[tool_run],
         )
