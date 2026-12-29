@@ -8,6 +8,11 @@ import yaml
 def test_fast_ci_workflow_runs_premerge_changed_files_gate_for_pull_requests() -> None:
     workflow = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["fast-ci"]["steps"]
+    (checkout,) = [s for s in steps if s.get("uses", "").startswith("actions/checkout@")]
+    # The default PR checkout is a merge commit. Its first parent is the exact
+    # diff base, even after main moves on while CI is queued.
+    depth = checkout.get("with", {}).get("fetch-depth", 1)
+    assert depth == 0 or depth >= 2
     premerge_steps = [
         step
         for step in steps

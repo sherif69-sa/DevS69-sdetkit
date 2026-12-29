@@ -34,6 +34,7 @@ See [Real repo adoption proof](real-repo-adoption.md) for local replay equivalen
 
 Grounded in current workflow uploads:
 - CI fast lane diagnostics: `ci-gate-diagnostics-py3.11` / `ci-gate-diagnostics-py3.12`
+- The full default suites on Python 3.11 and 3.13 upload `pytest.xml` in `full-pytest-py3.11` and `full-pytest-py3.13`. Check these JUnit reports for interpreter-specific failures and skips. The Python 3.12 job measures coverage.
 - Release diagnostics: `release-diagnostics`
 
 Use those lanes after canonical adoption evidence is understood.
