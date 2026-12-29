@@ -1,0 +1,10 @@
+{
+  "max_argument_bytes": 100000,
+  "max_peak_bytes": 100000,
+  "max_duration": 10,
+  "min_parallel": 2,
+  "checkpoint": 3,
+  "state_after": {
+    "locked": false
+  }
+}

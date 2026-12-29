@@ -1,0 +1,10 @@
+{
+  "mutants": [
+    {
+      "id": "drop-discount",
+      "tests": [
+        "cart::discount"
+      ]
+    }
+  ]
+}

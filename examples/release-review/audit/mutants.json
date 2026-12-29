@@ -1,0 +1,9 @@
+{
+  "runs": [
+    {
+      "id": "drop-discount",
+      "xml": "defective.xml",
+      "exit": 1
+    }
+  ]
+}

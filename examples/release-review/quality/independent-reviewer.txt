@@ -1,0 +1,1 @@
+The original session shows 81.00 in the preview after retry while the stored receipt shows 90.00. The display violates the requirement. Add a preview assertion.

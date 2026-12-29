@@ -1,0 +1,1 @@
+With a fresh session the stored receipt was 90.00 after retry. Reproduce the preview in the original session.

@@ -31,7 +31,6 @@ import sys
 import tempfile
 import time
 import tomllib
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -100,6 +99,7 @@ from sdetkit.js_tests import (
     package_test_config,
     run_js_tests,
 )
+from sdetkit.junit import ReportError, read_report
 from sdetkit.network_boundary import (
     PROOF_EXECUTION_ALLOWED,
     assess_network_boundary,
@@ -1108,42 +1108,19 @@ def _import_path(workspace: Path) -> str:
 
 
 def read_junit(path: Path) -> dict[str, str]:
-    """{test id: passed | failed | skipped} from a JUnit XML file."""
-
+    """Pytest outcomes from one complete JUnit report."""
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        return read_report(path, pytest=True).outcomes
+    except ReportError:
         return {}
-    outcomes: dict[str, str] = {}
-    for case in root.iter("testcase"):
-        test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
-        tags = {child.tag for child in case}
-        if tags & {"failure", "error"}:
-            outcomes[test_id] = "failed"
-        elif "skipped" in tags:
-            outcomes[test_id] = "skipped"
-        else:
-            outcomes[test_id] = "passed"
-    return outcomes
 
 
 def read_junit_failures(path: Path) -> dict[str, str]:
-    """{test id: the failure's text} for the failed tests in a JUnit XML file."""
-
+    """Failure details for a readable, unambiguous report."""
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        return read_report(path, pytest=True).failures
+    except ReportError:
         return {}
-    failures: dict[str, str] = {}
-    for case in root.iter("testcase"):
-        for tag in ("failure", "error"):
-            element = case.find(tag)
-            if element is not None:
-                why = (element.text or element.get("message") or "").strip()
-                if why:
-                    failures[f"{case.get('classname', '')}::{case.get('name', '')}"] = why
-                break
-    return failures
 
 
 # Stack frames of the test runners and of node itself: they say nothing about the change.
@@ -1244,7 +1221,12 @@ def run_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
-    outcomes = read_junit(junit_path)
+    try:
+        report = read_report(junit_path, pytest=True)
+    except ReportError as exc:
+        report = None
+        evidence_error = str(exc)
+    outcomes = report.outcomes if report else {}
     counts = {
         key: sum(1 for value in outcomes.values() if value == key)
         for key in ("passed", "failed", "skipped")
@@ -1258,7 +1240,8 @@ def run_tests(
         "runner_missing": "No module named pytest" in output,
         "counts": counts,
         "outcomes": outcomes,
-        "failures": read_junit_failures(junit_path),
+        "failures": report.failures if report else {},
+        **({"junit_error": evidence_error} if report is None and exit_code != 5 else {}),
         "output_tail": output.strip()[-OUTPUT_TAIL_CHARS:],
     }
 
@@ -1672,7 +1655,7 @@ def compare_runs(base: Mapping[str, Any] | None, head: Mapping[str, Any]) -> Jso
         ),
         "fixed": sorted(t for t, o in after.items() if o == "passed" and before.get(t) == "failed"),
         "now_skipped": sorted(
-            t for t, o in after.items() if o == "skipped" and before.get(t) == "passed"
+            t for t, o in after.items() if o == "skipped" and before.get(t) in {"passed", "failed"}
         ),
         "missing": sorted(t for t in before if t not in after),
     }
@@ -1976,6 +1959,8 @@ def decide(
             "the tests would import the changed code from outside the clone: "
             + ", ".join(not_imported)
         ]
+    if head_run.get("junit_error"):
+        return NOT_RUN, [f"unusable test report on the change: {head_run['junit_error']}"]
     if not head_run["outcomes"]:
         # The runner's last line names the reason: a usage error, an import error, an early exit;
         # a warning printed after it does not.
@@ -1999,17 +1984,41 @@ def decide(
         return FAILED, [
             f"{len(broken)} test(s) fail on the change: " + ", ".join(sorted(broken)[:5])
         ]
-    if head_run["exit_code"] not in {0, 1}:
+    if head_run["exit_code"] not in {0, 1} or (
+        head_run["exit_code"] == 1 and "failed" not in head_run["outcomes"].values()
+    ):
         return FAILED, [f"{runner} exited with code {head_run['exit_code']} on the change"]
+    if base_run is not None:
+        if base_run.get("junit_error"):
+            return NOT_RUN, [f"unusable baseline report: {base_run['junit_error']}"]
+        if (
+            not base_run["outcomes"]
+            and base_run.get("exit_code") == 0
+            and base_run.get("mode") != "targeted"
+        ):
+            return NOT_RUN, [f"{runner} reported no baseline test results"]
+        if (
+            base_run.get("timed_out")
+            or base_run.get("runner_missing")
+            or base_run.get("pytest_missing")
+        ):
+            return NOT_RUN, ["the baseline test run did not finish"]
+        if (
+            base_run.get("exit_code") not in (None, 0, 5)
+            and "failed" not in base_run["outcomes"].values()
+        ):
+            return NOT_RUN, [
+                f"{runner} exited with code {base_run['exit_code']} on the baseline without a failed test"
+            ]
     for finding in findings:
         if finding["blocking"]:
             reasons.append(f"{finding['code']}: {finding['message']}")
     if comparison["now_skipped"]:
-        reasons.append(
-            f"{len(comparison['now_skipped'])} test(s) passed before and are skipped now"
-        )
+        reasons.append(f"{len(comparison['now_skipped'])} test(s) ran before and are skipped now")
     if comparison["missing"]:
         reasons.append(f"{len(comparison['missing'])} test(s) ran before and did not run now")
+    if not reasons and set(head_run["outcomes"].values()) == {"skipped"}:
+        return NOT_RUN, ["every test on the change was skipped"]
     if comparison["still_failing"]:
         missing = missing_modules(head_run.get("failures") or {}, comparison["still_failing"])
         reasons.append(
@@ -2019,7 +2028,14 @@ def decide(
     return (
         (REVIEW, reasons)
         if reasons
-        else (VERIFIED, ["every test passed and the tests were not weakened"])
+        else (
+            VERIFIED,
+            [
+                "every executed test passed, some tests were skipped and no weakening was detected"
+                if "skipped" in head_run["outcomes"].values()
+                else "every test passed and the tests were not weakened"
+            ],
+        )
     )
 
 
@@ -2204,7 +2220,7 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
         "regressions": "Passed before, fail now",
         "new_failures": "New tests that fail",
         "fixed": "Failed before, pass now",
-        "now_skipped": "Passed before, skipped now",
+        "now_skipped": "Ran before, skipped now",
         "missing": "Ran before, did not run now",
         "still_failing": "Failed before, still fail",
     }
@@ -3282,6 +3298,11 @@ def _verify_project(
             "base": base_run,
             "base_mode": base_mode,
             "head": head_run,
+            "junit_sha256": {
+                side: evidence[f"tests-{side}.xml"]
+                for side in ("base", "head")
+                if f"tests-{side}.xml" in evidence
+            },
             "comparison": comparison,
             "proof": proof,
             "original": original,

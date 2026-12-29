@@ -205,6 +205,15 @@ module = "sdetkit.js_tests"
 ignore_errors = false
 
 [[tool.mypy.overrides]]
+module = [
+    "sdetkit.assertion_review", "sdetkit.audit_observations", "sdetkit.audit_replay",
+    "sdetkit.coverage_review", "sdetkit.engineering_audit", "sdetkit.junit",
+    "sdetkit.junit_comparison", "sdetkit.release_checks", "sdetkit.release_summary",
+    "sdetkit.review_quality", "sdetkit.runner_integrity", "sdetkit.snapshot_review",
+]
+ignore_errors = false
+
+[[tool.mypy.overrides]]
 module = "sdetkit.utils.filelock"
 ignore_errors = false
 
@@ -405,4 +414,4 @@ whatsapp = "sdetkit.notify_plugins:whatsapp_adapter"
 
 [project.entry-points."sdetkit.ops_tasks"]
 [tool.setuptools.package-data]
-sdetkit = ["public_command_surface.json", "data/*.json"]
+sdetkit = ["public_command_surface.json", "data/*.json", "data/release_review.html"]

@@ -980,6 +980,96 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="report_cmd", required=True)
 
+    from . import release_checks
+
+    release_checks.configure(
+        sub.add_parser(
+            "checks",
+            help="List release checks or validate the evidence in a review record.",
+            description="List the engineering checks, print a JSON template, or verify a review against a revision and local file digests. This does not run the checks or approve a release.",
+        )
+    )
+
+    integrity = sub.add_parser(
+        "integrity", help="Check runner outcomes against known passing, failing and cancelled jobs."
+    )
+    integrity.add_argument("--plan", required=True, metavar="FILE")
+    integrity.add_argument("--revision", required=True, help="Expected full commit ID")
+    integrity.add_argument("--format", choices=["text", "md", "json"], default="text")
+
+    audit = sub.add_parser(
+        "audit",
+        help="Compare engineering evidence with a recorded plan and revision.",
+    )
+    audit.add_argument("--manifest", required=True, metavar="FILE")
+    audit.add_argument("--revision", required=True, help="Expected full commit ID")
+    mode = audit.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--preflight", action="store_true", help="Check planned inputs before test execution."
+    )
+    audit.add_argument(
+        "--expect-plan",
+        metavar="SHA256",
+        help="Require the preflight plan fingerprint when recording.",
+    )
+    mode.add_argument(
+        "--record",
+        action="store_true",
+        help="Print a fingerprinted JSON draft. Run the audit separately to evaluate it.",
+    )
+    audit.add_argument("--format", choices=["text", "md", "json"], default="text")
+
+    quality = sub.add_parser(
+        "quality",
+        help="Check test coverage with known-good and defective controls and review disputed findings.",
+    )
+    quality.add_argument("--plan", required=True, metavar="FILE")
+    quality.add_argument("--revision", required=True, help="Expected full commit ID")
+    quality.add_argument("--format", choices=["text", "md", "json"], default="text")
+
+    review = sub.add_parser(
+        "release",
+        help="Summarize project, change, JUnit and review evidence.",
+        description="Inspect the project, change, JUnit and test quality evidence in a review record. No project commands run.",
+    )
+    review.add_argument("--review", required=True, metavar="FILE")
+    review.add_argument(
+        "--integrity",
+        metavar="FILE",
+        help="Require runner controls from this candidate and compare the recorded inputs.",
+    )
+    review.add_argument(
+        "--audit",
+        metavar="FILE",
+        help="Require this recorded engineering audit and match its primary XML files.",
+    )
+    review.add_argument("--revision", required=True, help="Expected full commit ID")
+    review.add_argument("--format", choices=["text", "md", "json"], default="text")
+
+    jp = sub.add_parser(
+        "junit",
+        help="Compare saved JUnit reports without running project code.",
+        description="Compare test IDs across CI runs. Each run may contain multiple disjoint shards. "
+        "Exit 0 for VERIFIED, 1 for REVIEW and 2 for FAILED or NOT_RUN.",
+    )
+    jp.add_argument(
+        "--base",
+        required=True,
+        nargs="+",
+        action="extend",
+        metavar="XML",
+        help="Baseline report or shards. Repeated groups are combined.",
+    )
+    jp.add_argument(
+        "--head",
+        required=True,
+        nargs="+",
+        action="append",
+        metavar="XML",
+        help="Candidate report or shards. Repeat --head for another run of the same revision.",
+    )
+    jp.add_argument("--format", choices=["text", "json", "md"], default="text")
+
     ip = sub.add_parser("ingest", help="Ingest a run record into deterministic history index.")
     ip.add_argument("run_json")
     ip.add_argument("--history-dir", default=".sdetkit/audit-history")
@@ -1015,6 +1105,43 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
 
     try:
+        if ns.report_cmd == "integrity":
+            from .runner_integrity import run as run_integrity
+
+            return run_integrity(ns.plan, ns.revision, ns.format)
+
+        if ns.report_cmd == "audit":
+            from .engineering_audit import run as run_audit
+
+            return run_audit(
+                ns.manifest, ns.revision, ns.record, ns.format, ns.preflight, ns.expect_plan
+            )
+
+        if ns.report_cmd == "quality":
+            from .review_quality import run_quality
+
+            return run_quality(ns.plan, ns.revision, ns.format)
+
+        if ns.report_cmd == "release":
+            from .release_summary import run_summary
+
+            return run_summary(ns.review, ns.revision, ns.format, ns.audit, ns.integrity)
+
+        if ns.report_cmd == "checks":
+            return release_checks.run(ns)
+
+        if ns.report_cmd == "junit":
+            from .change_verifier import EXIT_CODES
+            from .junit_comparison import compare_reports, render
+
+            payload = compare_reports(ns.base, ns.head)
+            sys.stdout.write(
+                canonical_json_dumps(payload)
+                if ns.format == "json"
+                else render(payload, markdown=ns.format == "md")
+            )
+            return EXIT_CODES[payload["status"]]
+
         if ns.report_cmd == "ingest":
             src = safe_path(Path.cwd(), ns.run_json, allow_absolute=True)
             history_dir = safe_path(Path.cwd(), ns.history_dir, allow_absolute=True)

@@ -1,0 +1,75 @@
+{
+  "schema_version": "sdetkit.runner_plan.v1",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "inputs": {
+    "runner": {
+      "path": "runner-info.txt",
+      "sha256": "73dd31743c8cab954b00c4bb1ca3f6e8e4e4416dbc95e297aa56c6bf3dbf1395"
+    },
+    "tests": {
+      "path": "base/tests/test_cart.py",
+      "sha256": "9d69a28f515a11b771c090af8557730c5ab866a4a2695f324e8f7d25141da57b"
+    },
+    "selection": {
+      "path": "selection.txt",
+      "sha256": "2a88e633d8a643b6ef912c0b5c038ddb65b10cb663ff012a414dd364bc856f15"
+    }
+  },
+  "control_tests": [
+    "cart::discount",
+    "cart::rounding"
+  ],
+  "candidate_tests": [
+    "cart::discount",
+    "cart::rounding"
+  ],
+  "expected_failures": [
+    "cart::discount"
+  ],
+  "runs": {
+    "candidate": {
+      "id": "demo-candidate",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "inputs_sha256": "a8d6696d348e81507c2b2f325b38349fd83c156ba656b0373e86805b8d88f10c",
+      "xml": "head.xml",
+      "sha256": "b60b0df6611736f08e6e2846603fffd2b5f56839c08c0745a1e417fe08606e59",
+      "exit": 0,
+      "wrapper_exit": 0,
+      "job": "passed",
+      "timed_out": false
+    },
+    "positive": {
+      "id": "demo-positive",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "inputs_sha256": "a8d6696d348e81507c2b2f325b38349fd83c156ba656b0373e86805b8d88f10c",
+      "xml": "positive.xml",
+      "sha256": "4925905596ffdb26c5fa63198f83d7998dd7301760fa0027097b42fed7b89ecb",
+      "exit": 0,
+      "wrapper_exit": 0,
+      "job": "passed",
+      "timed_out": false
+    },
+    "negative": {
+      "id": "demo-negative",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "inputs_sha256": "a8d6696d348e81507c2b2f325b38349fd83c156ba656b0373e86805b8d88f10c",
+      "xml": "defective.xml",
+      "sha256": "5e5e774eab5b586183d4750ba3a22b7a829369eb3518625d53b28b4cfaa4d6e6",
+      "exit": 1,
+      "wrapper_exit": 1,
+      "job": "failed",
+      "timed_out": false
+    },
+    "interrupted": {
+      "id": "demo-interrupted",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "inputs_sha256": "a8d6696d348e81507c2b2f325b38349fd83c156ba656b0373e86805b8d88f10c",
+      "xml": null,
+      "sha256": null,
+      "exit": 130,
+      "wrapper_exit": 130,
+      "job": "cancelled",
+      "timed_out": false
+    }
+  }
+}

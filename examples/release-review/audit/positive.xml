@@ -1,0 +1,1 @@
+<testsuite name="positive"><testcase classname="cart" name="discount"></testcase><testcase classname="cart" name="rounding"></testcase></testsuite>

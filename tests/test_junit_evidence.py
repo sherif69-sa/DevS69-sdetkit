@@ -1,0 +1,356 @@
+"""A successful process and a complete test report must agree."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from sdetkit import change_verifier as verifier
+from sdetkit import changed_mutation, doctor_tools
+from tests._cli_inprocess import run_cli
+
+
+def _run(**changes: object) -> dict:
+    return {
+        "runner": "pytest",
+        "pytest_missing": False,
+        "timed_out": False,
+        "exit_code": 0,
+        "outcomes": {"cart::price": "passed"},
+        "output_tail": "",
+        **changes,
+    }
+
+
+def _decision(head: dict, base: dict | None = None) -> tuple[str, list[str]]:
+    return verifier.decide(
+        head_run=head,
+        base_run=base,
+        comparison=verifier.compare_runs(base, head),
+        findings=[],
+        not_imported=[],
+    )
+
+
+@pytest.mark.parametrize("runner", ["pytest", "node", "go", "maven", "cargo"])
+def test_skipping_every_test_cannot_verify_a_change(runner: str) -> None:
+    skipped = _run(runner=runner, outcomes={"cart::price": "skipped"})
+    assert _decision(skipped, skipped)[0] == "NOT_RUN"
+    assert _decision(skipped, _run())[0] == "REVIEW"
+    assert _decision(skipped)[0] == "NOT_RUN"
+
+
+def test_runner_failure_without_a_failed_case_is_not_green() -> None:
+    status, reasons = _decision(_run(exit_code=1))
+    assert status == "FAILED"
+    assert "exit" in reasons[0] and "1" in reasons[0]
+
+
+def test_unavailable_baseline_cannot_verify_a_change() -> None:
+    assert _decision(_run(), _run(timed_out=True, outcomes={}))[0] == "NOT_RUN"
+    assert _decision(_run(), _run(exit_code=1))[0] == "NOT_RUN"
+    assert (
+        _decision(_run(), _run(mode="targeted", outcomes={"cart::price": "collected"}))[0]
+        == "VERIFIED"
+    )
+
+
+def test_skipping_a_failing_test_is_not_recovery() -> None:
+    base = _run(outcomes={"x": "passed", "y": "failed"}, exit_code=1)
+    head = _run(outcomes={"x": "passed", "y": "skipped"})
+    assert _decision(head, base)[0] == "REVIEW"
+    assert not verifier.compare_runs(base, head)["fixed"]
+
+
+def test_a_skipped_mutation_run_proves_nothing() -> None:
+    assert changed_mutation.outcome(_run(outcomes={"t": "skipped"}))[0] == "not_built"
+    assert changed_mutation.outcome(_run(exit_code=1))[0] == "not_built"
+    assert changed_mutation.outcome(_run())[0] == "survived"
+
+
+def test_a_real_pytest_run_with_no_executed_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(doctor_tools.NO_TOOLS_ENV, raising=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname="shop"\nversion="0"\n')
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_cart.py").write_text(
+        "import pytest\n@pytest.mark.skip(reason='offline')\ndef test_cart(): pass\n"
+    )
+    run = verifier.run_tests(
+        workspace=tmp_path,
+        python=sys.executable,
+        junit_path=tmp_path / "run.xml",
+        test_args=[],
+        timeout_seconds=60,
+    )
+    assert run["counts"] == {"skipped": 1, "failed": 0, "passed": 0}
+    result = run_cli("doctor", "--no-workspace", "--format", "json", cwd=tmp_path)
+    payload = json.loads(result.stdout)
+    [check] = [row for row in payload["tool_runs"] if row["tool"] == "pytest"]
+    assert check["status"] == "not_run", check
+    assert payload["verdict"]["decision"] == "NOT_RUN"
+    assert _decision(run)[0] == "NOT_RUN"
+
+
+def _file(tmp_path: Path, name: str, body: str) -> Path:
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+PASS = '<testcase classname="cart" name="price"/>'
+FAIL = '<testcase classname="cart" name="price"><failure>wrong price</failure></testcase>'
+SKIP = '<testcase classname="cart" name="price"><skipped/></testcase>'
+
+
+def _suite(cases: str) -> str:
+    return f"<testsuite>{cases}</testsuite>"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _suite(FAIL + PASS),
+        _suite(PASS + FAIL),
+        _suite(PASS + PASS),
+        '<testsuite tests="2">' + PASS + "</testsuite>",
+        '<testsuite failures="1">' + PASS + "</testsuite>",
+        '<testsuites><testsuite errors="1">' + PASS + "</testsuite></testsuites>",
+        '<testsuite skipped="one">' + PASS + "</testsuite>",
+        "<unknown>" + PASS + "</unknown>",
+        _suite("<testcase/>"),
+        _suite('<testcase name="x"><skipped/><error/></testcase>'),
+        _suite('<testcase name="x" status="notrun"/>'),
+        "<!DOCTYPE testsuite>" + _suite(PASS),
+        "<testsuite>",
+        "<testsuite/>",
+    ],
+)
+def test_invalid_evidence_never_overwrites_a_failure(tmp_path: Path, body: str) -> None:
+    bad = _file(tmp_path, "bad.xml", body)
+    assert verifier.read_junit(bad) == {}
+    good = _file(tmp_path, "good.xml", _suite(PASS))
+    result = run_cli(
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        str(good),
+        "--head",
+        str(bad),
+        "--format",
+        "json",
+    )
+    assert result.returncode == 2
+    report = json.loads(result.stdout)
+    assert report["status"] == "NOT_RUN"
+    assert "bad.xml" in report["reasons"][0]
+
+
+def test_namespaced_errors_are_failures(tmp_path: Path) -> None:
+    bad = _file(
+        tmp_path,
+        "fail.xml",
+        '<testsuites xmlns="urn:test"><testsuite tests="1" errors="1">'
+        '<testcase name="price" classname="cart"><error message="timeout"/></testcase>'
+        "</testsuite></testsuites>",
+    )
+    assert verifier.read_junit(bad) == {"cart::price": "failed"}
+    assert verifier.read_junit_failures(bad) == {"cart::price": "timeout"}
+
+
+def test_compare_saved_runs_including_a_retry_and_two_shards(tmp_path: Path) -> None:
+    common = _file(tmp_path, "core.xml", _suite('<testcase name="core"/>'))
+    base = _file(tmp_path, "base.xml", _suite(PASS))
+    failed = _file(tmp_path, "failed.xml", _suite(FAIL))
+    args = (
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        str(base),
+        str(common),
+        "--head",
+        str(failed),
+        str(common),
+        "--head",
+        str(base),
+        str(common),
+    )
+    result = run_cli(*args, "--format", "json")
+    assert result.returncode == 2
+    assert result.stdout == run_cli(*args, "--format", "json").stdout
+    report = json.loads(result.stdout)
+    assert report["status"] == "FAILED"
+    assert report["base"]["files"][0]["sha256"] == hashlib.sha256(base.read_bytes()).hexdigest()
+    first, retry = report["runs"]
+    assert first["comparison"]["regressions"] == ["cart::price"]
+    assert retry["status"] == "VERIFIED"
+    assert report["inconsistent"] == ["cart::price"]
+    assert "wrong price" not in result.stdout
+    assert "cart::price" in run_cli(*args).stdout
+    assert "FAILED" in run_cli(*args, "--format", "md").stdout
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "code", "status", "key"),
+    [
+        (FAIL, PASS, 0, "VERIFIED", "fixed"),
+        (PASS + '<testcase name="more"/>', PASS, 1, "REVIEW", "missing"),
+        (PASS, SKIP, 2, "NOT_RUN", "now_skipped"),
+        (PASS, PASS + '<testcase name="extra"><skipped/></testcase>', 1, "REVIEW", "added_skips"),
+        (FAIL.replace("failure", "error"), FAIL, 1, "REVIEW", "error_to_failure"),
+        (PASS, FAIL.replace("failure", "error"), 2, "FAILED", "errors"),
+        (PASS, PASS + '<testcase name="extra"><failure/></testcase>', 2, "FAILED", "new_failures"),
+    ],
+)
+def test_outcome_transitions(
+    tmp_path: Path, before: str, after: str, code: int, status: str, key: str
+) -> None:
+    base = _file(tmp_path, "first.xml", _suite(before))
+    head = _file(tmp_path, "last.xml", _suite(after))
+    result = run_cli(
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        str(base),
+        "--head",
+        str(head),
+        "--format",
+        "json",
+    )
+    report = json.loads(result.stdout)
+    assert (result.returncode, report["status"]) == (code, status)
+    assert report["runs"][0]["comparison"][key]
+    if key != "fixed":
+        assert not report["runs"][0]["comparison"]["fixed"]
+
+
+def test_duplicate_shards_and_unreadable_baselines(tmp_path: Path) -> None:
+    path = str(_file(tmp_path, "first.xml", _suite(PASS)))
+    for base, shards in [(path, [path, path]), (str(tmp_path / "missing.xml"), [path])]:
+        result = run_cli(
+            "experimental", "report", "junit", "--base", base, "--head", *shards, "--format", "json"
+        )
+        assert result.returncode == 2 and json.loads(result.stdout)["status"] == "NOT_RUN"
+
+
+def test_real_pytest_teardown_error_keeps_both_causes(tmp_path: Path) -> None:
+    _file(
+        tmp_path,
+        "test_price.py",
+        "import pytest\n@pytest.fixture\ndef cart():\n    yield 1\n    raise RuntimeError('close failed')\n\ndef test_price(cart):\n    assert cart == 2\n",
+    )
+    run = verifier.run_tests(
+        workspace=tmp_path,
+        python=sys.executable,
+        junit_path=tmp_path / "result.xml",
+        test_args=[],
+        timeout_seconds=60,
+    )
+    assert run["outcomes"] == {"test_price::test_price": "failed"}, run
+    message = run["failures"]["test_price::test_price"]
+    assert "assert 1 == 2" in message and "close failed" in message
+
+
+def test_node_urls_and_go_compiler_output_are_bound_to_the_right_test(tmp_path: Path) -> None:
+    from sdetkit import go_tests, js_tests
+
+    uri = (tmp_path / "sub dir/a.test.js").as_uri()
+    events = [
+        json.dumps({"file": uri, "names": ["a"], "outcome": result})
+        for result in ("failed", "passed")
+    ]
+    report = _file(tmp_path, "node.jsonl", "\n".join(events))
+    assert js_tests.read_node_results(report, tmp_path) == {"sub dir/a.test.js::a": "failed"}
+    output = "\n".join(json.dumps({"Action": "fail", "Package": "m/" + p}) for p in ("a", "b"))
+    problems = go_tests.read_go_failures(
+        output, "m", stderr="# m/a [m/a.test]\na.go: bad\n# m/b\nb.go: broken\n"
+    )
+    assert problems == {"::a": "a.go: bad", "::b": "b.go: broken"}
+
+
+def test_unreadable_full_baseline_requires_a_rerun() -> None:
+    for runner in ("vitest", "jest", "pytest"):
+        candidate = _run(runner=runner)
+        assert _decision(candidate, _run(runner=runner, outcomes={}))[0] == "NOT_RUN"
+
+
+def test_reusing_a_shard_does_not_invent_a_second_failure(tmp_path: Path) -> None:
+    base = _file(tmp_path, "first.xml", _suite(PASS))
+    failed = _file(tmp_path, "failed.xml", _suite(FAIL))
+    copy = _file(tmp_path, "copy.xml", _suite(FAIL))
+    other = _file(tmp_path, "other.xml", _suite(FAIL.replace("wrong price", "second run")))
+
+    def compare(last: Path) -> dict:
+        result = run_cli(
+            "experimental",
+            "report",
+            "junit",
+            "--base",
+            str(base),
+            "--head",
+            str(failed),
+            "--head",
+            str(last),
+            "--format",
+            "json",
+        )
+        assert result.returncode == 2
+        return json.loads(result.stdout)
+
+    assert not compare(copy)["repeated_failures"]
+    assert compare(other)["repeated_failures"] == ["cart::price"]
+
+
+def test_vitest_report_with_incomplete_results_cannot_verify_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from sdetkit import js_tests
+
+    def incomplete(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        _file(tmp_path, "base.runner.xml", '<testsuite tests="2">' + PASS + "</testsuite>")
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(js_tests, "runner_argv", lambda *args: ["vitest"])
+    monkeypatch.setattr(js_tests.subprocess, "run", incomplete)
+    result = js_tests.run_js_tests(
+        "vitest",
+        workspace=tmp_path,
+        junit_path=tmp_path / "base.xml",
+        test_args=[],
+        timeout_seconds=20,
+        environment={},
+        output_tail_chars=500,
+    )
+    assert "inconsistent tests count" in result["junit_error"]
+    assert _decision(_run(runner="vitest"), result)[0] == "NOT_RUN"
+
+
+def test_repeated_baseline_option_cannot_drop_a_shard(tmp_path: Path) -> None:
+    _file(tmp_path, "present.xml", _suite(PASS))
+    run = run_cli(
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        "missing.xml",
+        "--base",
+        "present.xml",
+        "--head",
+        "present.xml",
+        "--format",
+        "json",
+        cwd=tmp_path,
+    )
+    assert run.returncode == 2
+    assert json.loads(run.stdout)["status"] == "NOT_RUN"
+    assert "missing.xml" in run.stdout

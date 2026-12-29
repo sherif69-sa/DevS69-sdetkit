@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Release review · SDETKit</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#14243c;--muted:#51637a;--line:#d8e0ea;--bg:#f2f5f8;--teal:#006b71;--mint:#deefee;--navy:#122236;--mono:ui-monospace,Consolas,monospace;--radius:13px}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,3vw,34px);line-height:1.18;letter-spacing:-.032em}h2{font-size:17px;letter-spacing:-.014em}
+button,input,textarea,select{font:inherit;color:inherit;border:1px solid #bfccdb;border-radius:8px;background:white;padding:9px 12px;max-width:100%;min-width:0}
+button{font-weight:600;cursor:pointer;transition:background .12s;color:var(--ink);white-space:nowrap}
+button:hover{background:var(--bg)}select,input[type=checkbox]{cursor:pointer}
+:focus-visible{outline:3px solid #12a8b7;outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--teal);color:white;border-color:var(--teal)}
+button.primary:hover{background:#004d54}
+header{background:var(--navy);color:white}
+.inside{width:min(1420px,100%);padding:0 clamp(15px,3vw,46px);margin:auto}
+.row,.between,.brand,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+header .inside{min-height:75px;padding-block:13px}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.035em;gap:12px}
+.brand span{font-size:16px;font-weight:400;color:#d0dbe7;border-left:1px solid #516178;padding-left:15px;letter-spacing:0}
+header button{font-size:14px;border-color:#5e7185;background:transparent;color:white}
+header button:hover{background:#22384e}
+header .save{background:#7ae5de;color:#10313a;border-color:#7ae5de}
+header .save:hover{background:#abf1ec}
+.meta{background:white;border-bottom:1px solid var(--line)}
+.meta .inside{padding-block:14px}
+.meta label{font-weight:600}
+.revision{flex:1}.revision input{font:13px var(--mono);padding:10px;flex:1;min-width:min(210px,100%);max-width:560px}.revision input[readonly]{color:var(--teal);background:#edf7f6}
+.revision button,.compact{font-size:13px;padding:8px 11px}
+.muted,small{color:var(--muted)}small{font-size:13px}
+.mono,code{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.shell{display:grid;grid-template-columns:minmax(272px,315px) minmax(0,1fr);gap:25px;align-items:start;padding-block:26px}
+.card{background:white;border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 4px #0c203004}
+aside{position:sticky;top:14px;max-height:calc(100vh - 28px);display:flex;flex-direction:column;overflow:hidden}
+.overview{padding:20px 18px 17px;border-bottom:1px solid var(--line)}
+.tag{font:700 11px/1.5 var(--mono);letter-spacing:.095em;text-transform:uppercase;color:var(--teal)}
+.big{font-weight:670;letter-spacing:-.04em;font-size:29px;line-height:1.25}
+.bar{width:100%;height:8px;border:0;appearance:none;display:block;margin:12px 0;background:#e3eaf1;border-radius:5px;overflow:hidden;color:#008990}
+.bar::-webkit-progress-bar{background:#e3eaf1}.bar::-webkit-progress-value{background:#008990}.bar::-moz-progress-bar{background:#008990}
+.tally{display:flex;justify-content:space-between;gap:7px;color:var(--muted);font-size:13px}
+.tally strong{display:block;font-size:20px;font-weight:600;color:var(--ink)}
+.tally div:nth-child(1) strong{color:#006954}.tally div:nth-child(2) strong{color:#975302}.tally div:nth-child(3) strong{color:#ae3434}
+.filter{padding:14px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr) auto}
+.filter input,.filter select{font-size:13px;width:100%;padding:9px 7px}
+nav{overflow:auto;min-height:130px;padding:0 9px 10px}
+nav button{width:100%;font-size:14px;font-weight:500;line-height:1.4;white-space:normal;border:0;padding:11px 10px;display:grid;grid-template-columns:23px 1fr auto;align-items:start;text-align:left;gap:6px;margin-bottom:3px}
+nav button[aria-current=true]{background:var(--mint);color:#005960;font-weight:650}
+nav .num,nav .count{font:12px/1.7 var(--mono);color:var(--muted)}
+.count{text-align:right}
+nav .pass,.pass{color:#036e58}nav .review,.review{color:#955407}nav .fail,.fail{color:#aa3232}
+main{min-width:0;display:grid;gap:16px}
+.section{padding:clamp(18px,2vw,27px)}
+.intro{padding-bottom:20px;border-bottom:1px solid var(--line)}
+.intro h1{margin:10px 0}.intro p{font-size:16px;max-width:76ch}
+.chip{display:inline-block;font-size:12px;font-weight:650;background:#edf1f5;padding:4px 10px;border-radius:20px}
+.chip.pass{background:#e1f4ed}.chip.fail{background:#ffeded}.chip.review{background:#fff0d9}
+.step{display:flex;align-items:flex-start;gap:13px;cursor:pointer;padding:14px 0;border-bottom:1px solid #e8edf3}
+.step:last-child{border:none;padding-bottom:0}
+.step input{margin:3px 0 0;width:18px;height:18px;flex:none;accent-color:var(--teal)}
+.step:has(:checked){color:var(--teal)}
+.hint{padding:15px 18px;background:#edf7f6;border-left:3px solid #228f8f;border-radius:5px;overflow-wrap:anywhere}
+.hint strong{display:block;color:#075f60;margin-bottom:3px}
+.procedure{display:grid;gap:14px;font-size:14px}
+.cmd{background:#162a40;color:#dcf2f4;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;gap:15px;border-radius:8px}
+.cmd code{white-space:pre-wrap;user-select:all}
+.cmd button{border-color:#637991;background:#263e57;color:white;font-size:12px;padding:5px 9px}
+.form{display:grid;gap:14px}
+.form label,.form legend{font-weight:600}
+textarea{resize:vertical;width:100%;min-height:97px;display:block;margin-top:6px}
+.file{padding:13px 14px;border:1px dashed #aebed0;border-radius:8px;background:#f8fafc;display:grid;gap:7px}
+.file .mono{word-break:break-all}
+.status{display:flex;align-items:center;gap:13px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+.status select{font-weight:600;min-width:136px}
+.foot{font-size:13px;color:var(--muted);padding:5px 0 18px}
+.foot code{display:block;margin-top:8px}
+#notice{padding:11px 16px;border-radius:8px;border:1px solid #a6d7d4;background:#e3f6f3;color:#09595f;margin-top:16px;overflow-wrap:anywhere}
+#notice.error{background:#fff1e9;color:#802d18;border-color:#efc2ae}
+[hidden]{display:none!important}
+@media(max-width:860px){
+.shell{grid-template-columns:1fr;gap:15px;padding-block:15px}aside{position:static;max-height:none}nav{max-height:190px}
+.overview{padding:14px 17px}.filter{padding:9px 14px}.big{font-size:23px}.tally strong{display:inline;margin-right:5px;font-size:16px}.bar{margin:8px 0}
+.brand{font-size:18px}.meta .inside{display:block}.meta .inside>small{display:block;margin-top:8px}.revision label{width:100%}
+}
+@media(max-width:475px){.brand span{font-size:15px}.actions{width:100%}.actions button{flex:1}.tally{font-size:12px}.tally strong{display:block}.cmd{align-items:flex-start}.step{font-size:14px}.revision input{min-width:150px}}
+</style>
+</head>
+<body>
+<header><div class="inside between">
+<div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="8" fill="#038b99"/><rect x="9" y="8" width="16" height="18" rx="3" fill="none" stroke="white" stroke-width="3"/><circle cx="17" cy="17" r="3" fill="#91fff0"/></svg>SDETKit <span>Release review</span></div>
+<div class="actions"><button id="load">Import review</button><input type="file" id="import" accept=".json,application/json" hidden><button class="save" id="save">Export JSON ↓</button></div>
+</div></header>
+<div class="meta"><div class="inside between">
+<div class="row revision"><label for="revision">Commit</label><input id="revision" autocomplete="off" spellcheck="false" placeholder="Full commit ID from git rev-parse HEAD" maxlength="64"><button id="lock">Set revision</button></div>
+<small id="catalogInfo" class="mono"></small>
+</div></div>
+<div class="inside"><div id="notice" role="status" hidden></div></div>
+<div class="inside shell">
+<aside class="card">
+<div class="overview">
+<div class="between"><span class="tag">Steps checked</span><span id="progressText" class="big"></span></div>
+<progress id="progress" class="bar" aria-label="Completed steps"></progress>
+<div id="tally" class="tally"></div>
+</div>
+<div class="filter"><input id="search" type="search" aria-label="Search groups and steps" placeholder="Find a check"><select id="filter" aria-label="Filter by outcome"><option value="">All groups</option><option value="not_run">Not run</option><option value="review">Review</option><option value="fail">Failed</option><option value="pass">Passed</option></select></div>
+<nav id="nav" aria-label="Review groups"></nav>
+</aside>
+<main>
+<div class="card">
+<section class="section intro"><div class="between"><span class="tag" id="position"></span><span id="badge" class="chip"></span></div>
+<h1 id="title" tabindex="-1"></h1><p class="muted" id="purpose"></p></section>
+<section class="section"><div class="between"><h2>Review steps</h2><small id="stepCount"></small></div><div id="steps"></div></section>
+</div>
+<section class="card section procedure">
+<h2>How to verify</h2>
+<div id="commands" class="procedure"></div>
+<div class="hint"><strong>Evidence to keep</strong><span id="expected"></span></div>
+<p><strong>If a check fails</strong> &nbsp;<span id="fix"></span></p>
+</section>
+<section class="card section form">
+<h2>Record your findings</h2>
+<div><label for="note">Observations</label><textarea id="note" placeholder="What did you run, what did you expect, and what happened? Record exceptions and follow-up work."></textarea></div>
+<div class="file"><div class="between"><button id="attach" class="compact">Select evidence file</button><input id="evidence" type="file" hidden><button id="remove" class="compact" hidden>Remove</button></div>
+<span class="mono" id="fileName"></span><span class="mono muted" id="digest"></span>
+<small>No uploads. Your browser computes SHA-256 locally. Keep each evidence file beside the exported review JSON, which records its name and digest.</small></div>
+<div class="status"><label for="status">Outcome</label><select id="status"><option value="not_run">Not run</option><option value="review">Review</option><option value="fail">Failed</option><option value="pass" id="pass">Passed</option></select></div>
+<small id="needs" aria-live="polite"></small>
+</section>
+<div class="between"><button id="prev">← Previous</button><button id="next" class="primary">Next group →</button></div>
+<div class="foot">Work stays in this tab until you export it. Import an exported review to resume. The checklist records human observations. It runs no commands and grants no release approval. Validate saved evidence from the review folder.
+<code>python -m sdetkit experimental report checks --review review.json --revision &lt;commit&gt; --format json</code>
+Combine the review with the three JSON reports and a test quality plan using
+<code>python -m sdetkit experimental report release --review review.json --revision &lt;commit&gt; --format md</code></div>
+</main></div>
+<script>
+"use strict";
+const catalog=__CATALOG_JSON__;
+const catalogHash="__CATALOG_HASH__";
+const groups=catalog.groups, schema="sdetkit.release_review.v1";
+const labels={pass:"Passed",fail:"Failed",review:"Review",not_run:"Not run"};
+const validCommit=value=>typeof value==="string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+const validHash=value=>typeof value==="string" && /^[0-9a-f]{64}$/.test(value);
+const validPath=name=>typeof name==="string" && !/[\\:*?"<>|\x00-\x1f\x7f]/.test(name) && name.split("/").every(s=>s.length<=255 && /[^. ]/.test(s));
+const blank=()=>groups.map(g=>({id:g.id,steps:g.checks.length,status:"not_run",completed:[],note:"",evidence:"",sha256:""}));
+function missing(g,r){
+  const reasons=[];
+  if(r.completed.length!==g.checks.length) reasons.push("finish all steps");
+  if(!r.note.trim()) reasons.push("add an observation");
+  if(!validPath(r.evidence)||!validHash(r.sha256)) reasons.push("select a nonempty evidence file");
+  return reasons;
+}
+function parseReview(text){
+  const data=JSON.parse(text);
+  // JSON.parse only retains the last duplicate. Track decoded object keys
+  // separately so the form and CLI agree even when a key contains escapes.
+  const scopes=[];
+  const tokens=/("(?:[^"\\]|\\.)*")\s*(:?)|([{}])|(-?\d[\d.eE+-]*)/g;
+  for(const [,string,colon,brace,number] of text.matchAll(tokens)){
+    if(brace==="{")scopes.push(new Set());
+    if(brace==="}")scopes.pop();
+    if(number&&/[.eE]/.test(number))throw Error("Use integer step numbers.");
+    if(colon){
+      const key=JSON.parse(string),fields=scopes[scopes.length-1];
+      if(fields.has(key))throw Error("Duplicate JSON field.");
+      fields.add(key);
+    }
+  }
+  return data;
+}
+function validate(data){
+  if(!data||data.schema_version!==schema||data.catalog_sha256!==catalogHash) throw Error("Choose a review from the same catalog version.");
+  if(!validCommit(data.revision)) throw Error("Expected a full lowercase commit ID.");
+  if(!Array.isArray(data.checks)||data.checks.length!==groups.length) throw Error("The review must contain each group once.");
+  const records=new Map(data.checks.map(r=>[r?.id,r])),references=new Map();
+  return groups.map(g=>{
+    const row=records.get(g.id);
+    if(!row||typeof row.status!=="string"||!Object.hasOwn(labels,row.status)||typeof row.note!=="string"||typeof row.evidence!=="string"||typeof row.sha256!=="string") throw Error("Invalid review fields for "+g.id);
+    if((row.evidence||row.sha256)&&(!validPath(row.evidence)||!validHash(row.sha256))) throw Error("Invalid evidence reference for "+g.id);
+    if(row.evidence){
+      if(references.has(row.evidence)&&references.get(row.evidence)!==row.sha256)
+        throw Error("A file name refers to different evidence. Give each file a distinct name.");
+      references.set(row.evidence,row.sha256);
+    }
+    const indexes=row.completed;
+    if(!Array.isArray(indexes)||new Set(indexes).size!==indexes.length||!indexes.every(i=>Number.isInteger(i)&&i>=0&&i<g.checks.length)) throw Error("Invalid steps for "+g.id);
+    if(row.status==="pass"&&missing(g,row).length) throw Error("Incomplete pass for "+g.id);
+    if(Object.hasOwn(row,"steps")&&row.steps!==g.checks.length)throw Error("Incorrect step count for "+g.id);
+    return {id:g.id,steps:g.checks.length,status:row.status,note:row.note,evidence:row.evidence,sha256:row.sha256,completed:[...indexes].sort((a,b)=>a-b)};
+  });
+}
+const $=id=>document.getElementById(id);
+function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node}
+let records=blank(), selected=0, revision="", dirty=false, hashing=false;
+const total=groups.reduce((n,g)=>n+g.checks.length,0);
+function message(value,error=false){
+  $("notice").hidden=!value;$("notice").className=error?"error":"";$("notice").textContent=value;
+  if(value) $("notice").scrollIntoView({block:"nearest"});
+}
+function nav(){
+  const query=$("search").value.trim().toLowerCase(),filter=$("filter").value;
+  const list=$("nav");list.replaceChildren();
+  groups.forEach((g,i)=>{
+    const r=records[i];
+    if(filter&&filter!==r.status)return;
+    if(query&&![g.id,g.title,g.purpose,g.evidence,g.fix,...g.commands,...g.checks].join(" ").toLowerCase().includes(query))return;
+    const b=el("button","");
+    b.append(el("span",String(i+1).padStart(2,"0"),"num"),el("span",g.title),el("span",r.status==="not_run"?r.completed.length+"/"+g.checks.length:labels[r.status],"count "+r.status));
+    if(i===selected)b.setAttribute("aria-current","true");
+    b.onclick=()=>show(i,true);
+    list.append(b);
+  });
+  if(!list.childElementCount)list.append(el("p","No checks match these filters.","muted"));
+}
+function refresh(){
+  const g=groups[selected],r=records[selected],needs=missing(g,r);
+  if(!revision)needs.unshift("set the commit ID");
+  if(needs.length&&r.status==="pass")r.status="review";
+  $("pass").disabled=!!needs.length||hashing;
+  $("status").value=r.status;
+  $("needs").textContent=needs.length?"To record a pass, "+needs.join(", ")+".":"All required fields are present. Choose the outcome based on your observations.";
+  $("stepCount").textContent=r.completed.length+" of "+g.checks.length;
+  $("badge").textContent=labels[r.status];$("badge").className="chip "+r.status;
+  $("fileName").textContent=r.evidence;$("digest").textContent=r.sha256;
+  $("remove").hidden=!r.evidence;$("remove").disabled=hashing;$("attach").disabled=hashing;
+  $("save").disabled=hashing;$("load").disabled=hashing;$("lock").disabled=hashing;
+  $("attach").textContent=hashing?"Calculating digest…":r.evidence?"Replace evidence":"Select evidence file";
+  const n=records.reduce((sum,row)=>sum+row.completed.length,0);
+  $("progressText").textContent=n+" / "+total;$("progress").max=total;$("progress").value=n;
+  $("tally").replaceChildren(...Object.entries(labels).map(([key,name])=>{
+    const div=el("div",name);div.prepend(el("strong",records.filter(r=>r.status===key).length));return div;
+  }));
+  nav();
+}
+function show(i,move=false){
+  selected=i;
+  const g=groups[i],r=records[i];
+  $("position").textContent="Group "+String(i+1).padStart(2,"0")+" / "+groups.length;
+  $("title").textContent=g.title;$("purpose").textContent=g.purpose;
+  const source={regression:"verify change --base <base> --head <commit> --base-run full --format json",reports:"experimental report junit using the verifier's base and head XML",qualification:"attack --profile release"}[g.id];
+  $("expected").textContent=g.evidence+(source?" For the combined summary, attach the JSON from "+source+".":"");$("fix").textContent=g.fix;
+  if(g.id==="decision")$("expected").textContent+=" Attach the input quality plan JSON used by experimental report quality. Keep the XML controls and review files beside it.";
+  $("steps").replaceChildren(...g.checks.map((text,index)=>{
+    const label=el("label","","step"),input=el("input","");input.type="checkbox";input.checked=r.completed.includes(index);
+    input.onchange=()=>{
+      if(input.checked)r.completed.push(index);else r.completed=r.completed.filter(n=>n!==index);
+      r.completed.sort((a,b)=>a-b);dirty=true;refresh();
+    };
+    label.append(input,el("span",text));return label;
+  }));
+  $("commands").hidden=!g.commands.length;
+  $("commands").replaceChildren(...g.commands.map(command=>{
+    const block=el("div","","cmd"),copy=el("button","Copy");
+    copy.onclick=async()=>{try{await navigator.clipboard.writeText(command);copy.textContent="Copied";setTimeout(()=>copy.textContent="Copy",1500)}catch{copy.textContent="Select text"}};
+    block.append(el("code",command),copy);return block;
+  }));
+  $("note").value=r.note;$("prev").disabled=i===0;$("next").disabled=i===groups.length-1;
+  $("revision").readOnly=!!revision;if(revision)$("revision").value=revision;
+  $("lock").textContent=revision?"New review":"Set revision";
+  refresh();
+  if(move){
+    $("title").focus({preventScroll:true});
+    $("title").closest("section").scrollIntoView({block:"start"});
+    const active=$("nav").querySelector("[aria-current=true]");
+    if(active)$("nav").scrollTop=active.offsetTop-$("nav").offsetTop-30;
+  }
+}
+function setRevision(){
+  const value=$("revision").value.trim();
+  if(!validCommit(value)){message("Enter the 40 or 64 lowercase hexadecimal characters from git rev-parse HEAD.",true);$("revision").focus();return false}
+  revision=value;dirty=true;message("");show(selected);return true;
+}
+$("lock").onclick=()=>{
+  if(!revision){setRevision();return}
+  if(!confirm("Start a new review? Export first to keep this review. All current entries will be cleared."))return;
+  revision="";$("revision").value="";records=blank();dirty=false;$("search").value="";$("filter").value="";message("");show(0);
+};
+$("revision").onkeydown=e=>{if(e.key==="Enter"&&!revision)setRevision()};
+$("search").oninput=nav;$("filter").onchange=nav;
+$("prev").onclick=()=>show(selected-1,true);$("next").onclick=()=>show(selected+1,true);
+$("note").oninput=()=>{
+  const r=records[selected];
+  if(r.status==="pass"&&r.note!==$("note").value)r.status="review";
+  r.note=$("note").value;dirty=true;refresh();
+};
+$("status").onchange=()=>{records[selected].status=$("status").value;dirty=true;refresh()};
+$("attach").onclick=()=>$("evidence").click();
+$("remove").onclick=()=>{Object.assign(records[selected],{evidence:"",sha256:""});dirty=true;refresh()};
+$("evidence").onchange=async e=>{
+  const file=e.target.files[0],r=records[selected];e.target.value="";if(!file)return;
+  hashing=true;refresh();
+  try{
+    if(!file.size||!validPath(file.name))throw Error("Choose a nonempty file with a portable file name.");
+    if(!globalThis.crypto?.subtle)throw Error("Open this file in a browser with Web Crypto enabled.");
+    const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()));
+    const hash=Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
+    if(records.some(other=>other!==r&&other.evidence===file.name&&other.sha256!==hash))
+      throw Error("A different file already uses this name. Rename the file and select it again.");
+    if(r.status==="pass"&&(r.sha256!==hash||r.evidence!==file.name))r.status="review";
+    r.sha256=hash;r.evidence=file.name;dirty=true;message("");
+  }catch(err){
+    if(r.status==="pass"){r.status="review";dirty=true}
+    message(err.message+(r.evidence?" The previous evidence is still attached.":""),true);
+  }finally{hashing=false;refresh()}
+};
+$("load").onclick=()=>$("import").click();
+$("import").onchange=async e=>{
+  const file=e.target.files[0];e.target.value="";if(!file)return;
+  try{
+    const data=parseReview(await file.text()),parsed=validate(data);
+    if(hashing)throw Error("Wait for the evidence digest to finish before importing.");
+    if(dirty&&!confirm("Replace your unsaved changes with the imported review?"))return;
+    records=parsed;revision=data.revision;dirty=false;$("filter").value="";$("search").value="";show(0);
+    message("Review loaded. The CLI can recheck each digest against the files on disk.");
+  }catch(err){message("Cannot import this review. "+err.message,true)}
+};
+$("save").onclick=()=>{
+  if(!revision&&!setRevision())return;
+  const data={schema_version:schema,revision,catalog_sha256:catalogHash,checks:records};
+  try{
+    validate(data);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+"\n"],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="review.json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    message("Download requested. Confirm the file was saved, keep it with the evidence files and verify the digests with the CLI.");
+  }catch(err){message(err.message,true)}
+};
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+$("catalogInfo").textContent="Catalog "+catalogHash.slice(0,12);$("catalogInfo").title=catalogHash;
+show(0);
+</script>
+</body>
+</html>

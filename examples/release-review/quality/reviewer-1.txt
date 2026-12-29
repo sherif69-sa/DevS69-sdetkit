@@ -1,0 +1,1 @@
+The checkout preview displays 81.00 after a network retry. Confirm the final receipt before closing this case.

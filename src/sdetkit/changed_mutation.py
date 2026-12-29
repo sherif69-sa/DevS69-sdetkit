@@ -510,7 +510,11 @@ def outcome(run: Mapping[str, Any], ignore: Collection[str] = ()) -> tuple[str, 
         return "killed", tests[0]
     # `::package` / `::module` stand for code that did not build (or a module that did not
     # load): no test ran against the mutant.
-    if failed or not any(test not in ignore for test in outcomes):
+    if failed or not any(
+        test not in ignore and result == "passed" for test, result in outcomes.items()
+    ):
+        return "not_built", ""
+    if run.get("exit_code") and "failed" not in outcomes.values():
         return "not_built", ""
     return "survived", ""
 
@@ -614,7 +618,12 @@ def mutate_changed_lines(
 
     outcomes: Mapping[str, str] = head_run.get("outcomes") or {}
     failed = {test for test, result in outcomes.items() if result == "failed"}
-    if head_run.get("timed_out") or not outcomes or failed - set(known_failures):
+    if (
+        head_run.get("timed_out")
+        or "passed" not in outcomes.values()
+        or (head_run.get("exit_code") and not failed)
+        or failed - set(known_failures)
+    ):
         # A mutant is killed when a test that passed fails: that needs every other test passing.
         return not_mutated(
             "not every test passes on the change", minimum=minimum, max_mutants=max_mutants

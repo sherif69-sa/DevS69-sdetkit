@@ -1,0 +1,311 @@
+{
+  "requirements": [
+    {
+      "id": "price",
+      "axes": {
+        "channel": [
+          "web",
+          "app"
+        ],
+        "amount": [
+          100,
+          99,
+          101,
+          150,
+          0
+        ]
+      },
+      "expected": [
+        {
+          "when": {
+            "channel": "web",
+            "amount": 100
+          },
+          "output": {
+            "active": true,
+            "amount": 90
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "web",
+            "amount": 99
+          },
+          "output": {
+            "active": false,
+            "amount": 99
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "web",
+            "amount": 101
+          },
+          "output": {
+            "active": true,
+            "amount": 91
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "web",
+            "amount": 150
+          },
+          "output": {
+            "active": true,
+            "amount": 135
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "web",
+            "amount": 0
+          },
+          "output": {
+            "active": false,
+            "amount": 0
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "app",
+            "amount": 100
+          },
+          "output": {
+            "active": true,
+            "amount": 90
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "app",
+            "amount": 99
+          },
+          "output": {
+            "active": false,
+            "amount": 99
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "app",
+            "amount": 101
+          },
+          "output": {
+            "active": true,
+            "amount": 91
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "app",
+            "amount": 150
+          },
+          "output": {
+            "active": true,
+            "amount": 135
+          },
+          "test": "cart::rounding"
+        },
+        {
+          "when": {
+            "channel": "app",
+            "amount": 0
+          },
+          "output": {
+            "active": false,
+            "amount": 0
+          },
+          "test": "cart::rounding"
+        }
+      ]
+    },
+    {
+      "id": "receipt",
+      "axes": {
+        "locale": [
+          "en",
+          "fr"
+        ],
+        "quantity": [
+          1,
+          2
+        ],
+        "tax": [
+          "included",
+          "separate"
+        ]
+      },
+      "expected": [
+        {
+          "when": {
+            "locale": "en",
+            "quantity": 1,
+            "tax": "included"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 1
+              }
+            ],
+            "label": "total",
+            "tax_line": false,
+            "amount": 135
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "en",
+            "quantity": 1,
+            "tax": "separate"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 1
+              }
+            ],
+            "label": "total",
+            "tax_line": true,
+            "amount": 135
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "en",
+            "quantity": 2,
+            "tax": "included"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 2
+              }
+            ],
+            "label": "total",
+            "tax_line": false,
+            "amount": 270
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "en",
+            "quantity": 2,
+            "tax": "separate"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 2
+              }
+            ],
+            "label": "total",
+            "tax_line": true,
+            "amount": 270
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "fr",
+            "quantity": 1,
+            "tax": "included"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 1
+              }
+            ],
+            "label": "montant",
+            "tax_line": false,
+            "amount": 135
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "fr",
+            "quantity": 1,
+            "tax": "separate"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 1
+              }
+            ],
+            "label": "montant",
+            "tax_line": true,
+            "amount": 135
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "fr",
+            "quantity": 2,
+            "tax": "included"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 2
+              }
+            ],
+            "label": "montant",
+            "tax_line": false,
+            "amount": 270
+          },
+          "test": "cart::discount"
+        },
+        {
+          "when": {
+            "locale": "fr",
+            "quantity": 2,
+            "tax": "separate"
+          },
+          "output": {
+            "currency": "EUR",
+            "items": [
+              {
+                "unit": 135,
+                "quantity": 2
+              }
+            ],
+            "label": "montant",
+            "tax_line": true,
+            "amount": 270
+          },
+          "test": "cart::discount"
+        }
+      ]
+    }
+  ]
+}

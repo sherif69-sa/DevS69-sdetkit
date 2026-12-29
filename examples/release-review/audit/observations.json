@@ -1,0 +1,274 @@
+{
+  "rows": [
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "web",
+        "amount": 100
+      },
+      "output": {
+        "active": true,
+        "amount": 90
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "web",
+        "amount": 99
+      },
+      "output": {
+        "active": false,
+        "amount": 99
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "web",
+        "amount": 101
+      },
+      "output": {
+        "active": true,
+        "amount": 91
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "web",
+        "amount": 150
+      },
+      "output": {
+        "active": true,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "web",
+        "amount": 0
+      },
+      "output": {
+        "active": false,
+        "amount": 0
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "app",
+        "amount": 100
+      },
+      "output": {
+        "active": true,
+        "amount": 90
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "app",
+        "amount": 99
+      },
+      "output": {
+        "active": false,
+        "amount": 99
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "app",
+        "amount": 101
+      },
+      "output": {
+        "active": true,
+        "amount": 91
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "app",
+        "amount": 150
+      },
+      "output": {
+        "active": true,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "price",
+      "when": {
+        "channel": "app",
+        "amount": 0
+      },
+      "output": {
+        "active": false,
+        "amount": 0
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "en",
+        "quantity": 1,
+        "tax": "included"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 1
+          }
+        ],
+        "label": "total",
+        "tax_line": false,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "en",
+        "quantity": 1,
+        "tax": "separate"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 1
+          }
+        ],
+        "label": "total",
+        "tax_line": true,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "en",
+        "quantity": 2,
+        "tax": "included"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 2
+          }
+        ],
+        "label": "total",
+        "tax_line": false,
+        "amount": 270
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "en",
+        "quantity": 2,
+        "tax": "separate"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 2
+          }
+        ],
+        "label": "total",
+        "tax_line": true,
+        "amount": 270
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "fr",
+        "quantity": 1,
+        "tax": "included"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 1
+          }
+        ],
+        "label": "montant",
+        "tax_line": false,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "fr",
+        "quantity": 1,
+        "tax": "separate"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 1
+          }
+        ],
+        "label": "montant",
+        "tax_line": true,
+        "amount": 135
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "fr",
+        "quantity": 2,
+        "tax": "included"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 2
+          }
+        ],
+        "label": "montant",
+        "tax_line": false,
+        "amount": 270
+      }
+    },
+    {
+      "requirement": "receipt",
+      "when": {
+        "locale": "fr",
+        "quantity": 2,
+        "tax": "separate"
+      },
+      "output": {
+        "currency": "EUR",
+        "items": [
+          {
+            "unit": 135,
+            "quantity": 2
+          }
+        ],
+        "label": "montant",
+        "tax_line": true,
+        "amount": 270
+      }
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+<testsuite name="false-positive" tests="2">
+  <testcase classname="cart" name="discount"><failure message="The test expected a private helper call"/></testcase>
+  <testcase classname="cart" name="rounding"/>
+</testsuite>

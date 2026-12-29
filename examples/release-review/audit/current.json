@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "id": "F1",
+      "status": "fixed",
+      "evidence": "test-proof.txt",
+      "test": "cart::rounding"
+    }
+  ]
+}

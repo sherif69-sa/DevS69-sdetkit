@@ -152,6 +152,7 @@ jobs:
             src/sdetkit/isolated_proof_runner.py
             src/sdetkit/java_tests.py
             src/sdetkit/js_tests.py
+            src/sdetkit/junit.py
             src/sdetkit/lanes.py
             src/sdetkit/lockfiles.py
             src/sdetkit/network_boundary.py

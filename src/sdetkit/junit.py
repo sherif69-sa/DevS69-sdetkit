@@ -1,0 +1,143 @@
+"""Read a JUnit report once, preserving test identity and checking suite totals."""
+
+from __future__ import annotations
+
+import hashlib
+import xml.etree.ElementTree as ET
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class ReportError(ValueError):
+    """A report whose results cannot be used as evidence."""
+
+
+class _JUnitBuilder(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ReportError("document type declarations are unsupported")
+
+
+@dataclass
+class Report:
+    sha256: str
+    cases: list[ET.Element] = field(default_factory=list)
+    outcomes: dict[str, str] = field(default_factory=dict)
+    failures: dict[str, str] = field(default_factory=dict)
+    errors: set[str] = field(default_factory=set)
+
+
+def _execution_error(problem: ET.Element) -> bool:
+    # Pytest often supplies just a message. Do not classify an assertion
+    # that merely mentions an exception as an infrastructure failure.
+    kind = problem.get("type", "").strip()
+    labels = [kind]
+    if kind.rsplit(".", 1)[-1].lower() in {"", "exception", "failure", "error"}:
+        labels.append(problem.get("message") or problem.text or "")
+    for label in labels:
+        name = label.strip().partition(":")[0]
+        if not all(part.isidentifier() for part in name.split(".")):
+            continue
+        if name.rsplit(".", 1)[-1] in {"TimeoutError", "ModuleNotFoundError", "ImportError"}:
+            return True
+    return False
+
+
+def _case(case: ET.Element, report: Report, *, pytest: bool) -> Counter[str]:
+    name = case.get("name", "")
+    if not name.strip():
+        raise ReportError("testcase without a name")
+    # Pytest collection errors have an empty classname, even in xunit1 with a file.
+    owner = case.get("classname", "") or ("" if pytest else case.get("file", ""))
+    key = f"{owner}::{name}"
+    problems = [child for child in case if child.tag in ("failure", "error")]
+    tags = {child.tag for child in case}
+    if "skipped" in tags and problems:
+        raise ReportError(f"both skipped and failed: {key}")
+    if tags - {"failure", "error", "skipped", "system-out", "system-err", "properties"}:
+        raise ReportError(f"unsupported testcase result: {key}")
+    outcome = "failed" if problems else "skipped" if "skipped" in tags else "passed"
+    if outcome == "passed" and (
+        case.get("status", "").lower() not in {"", "run", "passed", "success"}
+        or case.get("result", "").lower() not in {"", "completed", "passed", "success"}
+    ):
+        raise ReportError(f"unrecognised pass status: {key}")
+
+    counts = Counter(tests=1)
+    if key in report.outcomes:
+        # Pytest can emit two elements for one test whose assertion and teardown
+        # both failed. Depending on the pytest version the total counts the
+        # logical test once or the two separate result elements.
+        teardown = any(
+            item.tag == "error" and item.get("message", "").startswith("failed on teardown")
+            for item in problems
+        )
+        if not (teardown and report.outcomes[key] == "failed" and key not in report.errors):
+            raise ReportError(f"duplicate test ID: {key}")
+        counts["teardowns"] = 1
+    report.cases.append(case)
+    report.outcomes[key] = outcome
+    for field_name, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+        counts[field_name] = int(tag in tags)
+    # Some producers label runner failures as <failure>. Keep the failed
+    # outcome but do not count those records as a detected control defect.
+    if "error" in tags or any(_execution_error(item) for item in problems):
+        report.errors.add(key)
+    for problem in problems:
+        detail = (problem.text or problem.get("message") or "").strip()
+        if detail:
+            report.failures[key] = "\n".join(filter(None, [report.failures.get(key), detail]))
+    return counts
+
+
+def _suite(suite: ET.Element, report: Report, *, pytest: bool, depth: int = 0) -> Counter[str]:
+    if depth > 64:
+        raise ReportError("suite nesting exceeds 64 levels")
+    counts: Counter[str] = Counter()
+    for child in suite:
+        if child.tag == "testcase":
+            counts.update(_case(child, report, pytest=pytest))
+        elif child.tag in {"testsuites", "testsuite"}:
+            counts.update(_suite(child, report, pytest=pytest, depth=depth + 1))
+        elif child.tag not in {"properties", "system-out", "system-err"}:
+            raise ReportError(f"unsupported suite element: {child.tag}")
+    for key in ("tests", "failures", "errors", "skipped"):
+        value = suite.get(key)
+        if value is not None and (
+            not value.isascii()
+            or not value.isdecimal()
+            or len(value) > 18
+            or (
+                int(value) != counts[key]
+                and not (key == "tests" and int(value) == counts[key] - counts["teardowns"])
+            )
+        ):
+            raise ReportError(f"inconsistent {key} count: declared {value!r}, found {counts[key]}")
+    return counts
+
+
+def read_report(path: Path, *, pytest: bool = False) -> Report:
+    try:
+        data = path.read_bytes()
+        root = ET.fromstring(data, parser=ET.XMLParser(target=_JUnitBuilder()))
+    except OSError as exc:
+        raise ReportError(exc.strerror or "cannot read report") from exc
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        raise ReportError(f"invalid XML: {exc}") from exc
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    for element in root.iter():
+        if element.tag in {"testsuite", "testsuites", "testcase"}:
+            continue
+        if any(
+            child.tag in {"testsuite", "testsuites", "testcase", "error", "failure", "skipped"}
+            for child in element
+        ):
+            raise ReportError("misplaced test result inside metadata")
+    if root.tag not in {"testsuites", "testsuite"}:
+        raise ReportError("expected a testsuite or testsuites root")
+    report = Report(hashlib.sha256(data).hexdigest())
+    _suite(root, report, pytest=pytest)
+    if not report.outcomes:
+        raise ReportError("no test cases in report")
+    return report

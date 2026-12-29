@@ -1,0 +1,9 @@
+diff --git a/cart.py b/cart.py
+--- a/cart.py
++++ b/cart.py
+@@ -1,4 +1,4 @@
+ def total(amount):
+-    if amount > 100:
++    if amount >= 100:
+         return round(amount * 0.9)
+     return amount
