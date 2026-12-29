@@ -19,6 +19,7 @@ instead (shuffled.py), each run one tool run of the lane.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -320,15 +321,16 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             else:
                 reasons.append(f"{kind} suites are not reordered yet")
         return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")
+    python = lanes.find_tool(sys.executable)
+    if python is None:
+        return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
     # Replay capsules must outlive the private report directory.
-    args = [
-        "flake-hunter", "--repo-root", str(ctx.root), "--runs", str(RUNS),
+    command = [
+        python, "-m", "sdetkit", "flake-hunter", "--repo-root", str(ctx.root), "--runs", str(RUNS),
         "--timeout", str(RUN_TIMEOUT), "--max-seconds", str(MAX_SECONDS),
         "--capsule-dir", str(ctx.evidence_dir / "capsules"),
     ]  # fmt: skip
-    tool_run, _, report = common.run_report(ctx, args, name="flake-hunter")
-    if tool_run is None:
-        return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run flake-hunter.")
+    tool_run, _, report = common.run_json_command(ctx, command, name="flake-hunter")
     if report is None:
         return common.not_run(
             LANE_ID,
