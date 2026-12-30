@@ -60,8 +60,8 @@ Click and Go CI ran on temporary merge commits with the same source trees as the
 pinned revisions. The XML files are from separate Linux runs. For Click and Execa,
 machine-specific paths, times, hostnames and the Node stack dump were removed.
 The archived and original reports have the same test identities and outcomes.
-The Go and Rust reports retain the adapter output. Their XML alone cannot explain
-the native failure. Inspect the original runner diagnostics before accepting a new
+Go and Rust reports add one final newline to the original adapter output. The XML
+alone cannot explain the native failure. Inspect the original runner diagnostics before accepting a new
 pair or changing a classification.
 
 ## Reproduce or extend a pair

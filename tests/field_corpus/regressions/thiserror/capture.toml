@@ -9,7 +9,7 @@ tree = "46bbf87cd8a1495799e510f4e0106f44629785a4"
 job = "https://github.com/dtolnay/thiserror/actions/runs/51241312776/job/158278277207"
 exit_code = 101
 original_sha256 = "074ce3caad764dcb7d02c5f4a7add17625a6d7ec269da50cea233486197ccfda"
-report_sha256 = "074ce3caad764dcb7d02c5f4a7add17625a6d7ec269da50cea233486197ccfda"
+report_sha256 = "c3adf45e9c2c955352c63cfc5ccdf263e0b26fe8bc66dbccff3f375082c0cdde"
 
 [child]
 commit = "3072ea815143c2bde058dd585ad72c4079ac558f"
@@ -17,5 +17,5 @@ tree = "64bdbcd763c4a9218823bb378ce28a03b735559a"
 job = "https://github.com/dtolnay/thiserror/actions/runs/51241665341/job/158279414353"
 exit_code = 0
 original_sha256 = "b6036d26cc82f09b7eb9f85c09be58c541758579b60301d4739d1e88ae29d6f6"
-report_sha256 = "b6036d26cc82f09b7eb9f85c09be58c541758579b60301d4739d1e88ae29d6f6"
+report_sha256 = "e167e6464534f9b29187b3353717157dcac8c3d68a095984da683342a893d054"
 parent = "d42946f6a7af9cdec65302921f6f5741eb591cfe"

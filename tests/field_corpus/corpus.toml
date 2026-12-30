@@ -145,7 +145,7 @@ parent = "98a359b5aa20609356a77383396764fffffe07de"
 child = "e768452a9c47a7af97c425b723ecf2ecfb43dca5"
 failures = [".::TestDecoder_CustomUnmarshaler", ".::TestDecoder_CustomUnmarshaler/inline_struct_receives_source_document"]
 controls = []
-capture_sha256 = "1465888ccc2b27aaa0941472dab82e9ca11bc71a15fd7603d9f92ce5acbc64ac"
+capture_sha256 = "6f9d546504d9279f57c6c43bfdb2eec2227b61d4e71465deabad97db67933da4"
 
 [[regression_pair]]
 name = "thiserror"
@@ -156,4 +156,4 @@ parent = "d42946f6a7af9cdec65302921f6f5741eb591cfe"
 child = "3072ea815143c2bde058dd585ad72c4079ac558f"
 failures = ["tests/compiletest.rs::ui"]
 controls = []
-capture_sha256 = "9cc9530b65ddd3668a116032ed9c09b72ade60f5b42901c74801b09aeba91431"
+capture_sha256 = "d17f68efc142d577fb4ce761a463e44772029cfad4aef248691b1651ad852d58"
