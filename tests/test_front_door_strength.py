@@ -131,3 +131,29 @@ def test_a_clean_tree_does_not_apply(project: Path) -> None:
 
     assert verdict["not_applicable"] == ["test_strength"]
     assert verdict["lanes"] == []
+
+
+@pytest.mark.parametrize(("gap", "survivor"), [("not_started", False), ("unfinished", True)])
+def test_an_exhausted_budget_cannot_pass_test_strength(
+    project: Path, monkeypatch: pytest.MonkeyPatch, gap: str, survivor: bool
+) -> None:
+    _discount(project, "    assert discount(100, 0) == 100\n")
+    from sdetkit.changed_mutation import Mutant, summarize
+
+    mutant = Mutant("m.py", 1, "comparison", "x < 1", "x <= 1")
+    results = [(mutant, "survived", ""), (mutant, "unfinished", "")] if survivor else []
+    mutation = summarize(results, lines=1, not_started=int(gap == "not_started"), max_seconds=900)
+    original = lane.run_tool
+
+    def truncated(command: list[str], **kwargs: Any) -> dict[str, Any]:
+        payload = json.dumps({"status": "REVIEW", "mutation": mutation})
+        return original([command[0], "-c", f"print({payload!r}); raise SystemExit(1)"], **kwargs)
+
+    monkeypatch.setattr(lane, "run_tool", truncated)
+    rc, verdict, md = _attack(project)
+    assert (rc, verdict["decision"]) == (2, "NOT_RUN")
+    assert verdict["lanes"][0]["status"] == "not_run"
+    assert bool(verdict["surviving_mutants"]) is survivor
+    assert "limit" in verdict["not_tested"][0]["reason"]
+    assert "--mutate" in verdict["not_tested"][0]["setup_command"]
+    assert "The tests failed on every mutant" not in md

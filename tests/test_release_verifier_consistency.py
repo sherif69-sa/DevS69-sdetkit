@@ -139,3 +139,44 @@ def test_report_with_matching_optional_metadata_and_nonblocking_note(tmp_path: P
     reports["qualification"]["lanes"][0]["tool_runs"][0]["interpreter"] = None
     code, result = _summary(tmp_path, reports)
     assert (code, result["status"]) == (0, "READY_FOR_REVIEW")
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ({"not_started": 1}, "INCOMPLETE"),
+        ({"unfinished": 1}, "INCOMPLETE"),
+        ({"timed_out": 1}, "INCOMPLETE"),
+        ({"not_built": 1}, "INCOMPLETE"),
+        ({"ran": False}, "INCOMPLETE"),
+        ({"score": None}, "INCOMPLETE"),
+        ({"score": True}, "INCOMPLETE"),
+        ({"score": 101}, "INCOMPLETE"),
+        ({"killed": 79, "survived": 21, "score": 79}, "REVIEW"),
+        ({"minimum": 66.7, "killed": 2, "survived": 1, "score": 66.7}, "REVIEW"),
+        ({"killed": 0, "survived": 0, "score": 100}, "INCOMPLETE"),
+        ({"killed": 0, "survived": 1, "score": 100}, "INCOMPLETE"),
+        ({"killed": True}, "INCOMPLETE"),
+        ({"killed": -1}, "INCOMPLETE"),
+        ({"mutants": [{"outcome": "survived"}]}, "INCOMPLETE"),
+        ({"minimum": 0, "not_started": 2}, "INCOMPLETE"),
+        ({"killed": 4, "survived": 1, "score": 80}, "READY_FOR_REVIEW"),
+    ],
+)
+def test_release_rechecks_the_verifier_mutation_threshold(
+    tmp_path: Path, change: dict, status: str
+) -> None:
+    reports = _reports(tmp_path)
+    reports["regression"]["mutation"] = {
+        "minimum": 80,
+        "ran": True,
+        "score": 100,
+        "killed": 1,
+        "survived": 0,
+        "not_started": 0,
+        "unfinished": 0,
+        "timed_out": 0,
+        "not_built": 0,
+        **change,
+    }
+    assert _summary(tmp_path, reports)[1]["components"]["regression"] == status

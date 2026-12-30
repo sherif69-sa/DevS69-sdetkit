@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1860,6 +1861,51 @@ def coverage_findings(coverage: Mapping[str, Any]) -> list[JsonObject]:
     return findings
 
 
+def mutation_threshold(mutation: Mapping[str, Any]) -> tuple[bool, str]:
+    """Return whether the minimum was missed and what prevents verifying the score."""
+    minimum = mutation.get("minimum")
+    if (
+        isinstance(minimum, bool)
+        or not isinstance(minimum, (int, float))
+        or not 0 <= minimum <= 100
+    ):
+        return False, "the mutation minimum is invalid"
+    if mutation.get("not_started") or mutation.get("unfinished"):
+        return False, "the time budget expired before all selected mutants finished"
+    if not minimum:
+        return False, ""
+    if mutation.get("ran") is not True:
+        return False, str(mutation.get("reason") or "mutation testing did not run")
+
+    counts: dict[str, int] = {}
+    for key in ("killed", "survived", "timed_out", "not_built", "unfinished", "not_started"):
+        count = mutation.get(key)
+        if type(count) is not int or count < 0:
+            return False, "mutation counts are incomplete or invalid"
+        if key != "not_started":
+            counts[key] = count
+    if "mutants" in mutation:
+        records = mutation["mutants"]
+        if not isinstance(records, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("outcome"), str)
+            for item in records
+        ):
+            return False, "the mutant list is invalid"
+        if Counter(item["outcome"] for item in records) != Counter(counts):
+            return False, "mutant outcomes disagree with the counts"
+
+    caught = counts["killed"] + counts["timed_out"]
+    judged = caught + counts["survived"]
+    score = mutation.get("score")
+    if not judged or type(score) not in (int, float) or score != round(100 * caught / judged, 1):
+        return False, "no consistent mutation score was recorded"
+    # The displayed score is rounded to one decimal place. Compare the actual ratio.
+    below = 100 * caught / judged < minimum
+    if counts["not_built"] or counts["timed_out"]:
+        return below, "some selected mutants could not build or timed out"
+    return below, ""
+
+
 def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
     """Changed lines no test checks: a note, or a blocking finding below the minimum score."""
 
@@ -1867,8 +1913,7 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
         return []
     findings: list[JsonObject] = []
     minimum = float(mutation.get("minimum") or 0)
-    score = mutation.get("score")
-    below = score is not None and score < minimum
+    below, gap = mutation_threshold(mutation)
     if survivor_items(mutation):
         findings.append(
             _finding(
@@ -1876,7 +1921,7 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
                 "The tests still pass with these changed lines altered, so no test checks what "
                 "they do."
                 + (
-                    f" The tests catch {score:g}% of the mutants; the minimum is {minimum:g}%."
+                    f" The score before rounding is below the threshold (the minimum is {minimum:g}%)."
                     if below
                     else ""
                 ),
@@ -1884,12 +1929,13 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
                 items=survivor_items(mutation),
             )
         )
-    if minimum and not mutation.get("ran"):
+    if gap and not below:
+        target = f"The {minimum:g}% minimum" if minimum else "The mutation run"
         findings.append(
             _finding(
                 "changed_lines_not_mutated",
-                "A minimum mutation score is set, but the mutants could not run: "
-                f"{mutation.get('reason')}.",
+                f"{target} is unverified because {gap}. "
+                "Check the time limit and build logs, then rerun verify change.",
                 blocking=True,
             )
         )

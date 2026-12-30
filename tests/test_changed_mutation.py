@@ -1286,3 +1286,41 @@ def test_mutants_run_past_a_test_module_that_never_imports(tmp_path: Path) -> No
     assert mutation["killed"] >= 1 and mutation["survived"] == 0, mutation["mutants"]
     assert {item["test"] for item in mutation["mutants"]} == {"tests.test_grade::test_boundary"}
     assert not _git(repo, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("gap", ["not_started", "unfinished", "not_built", "timed_out", "no_score"])
+def test_a_minimum_score_requires_complete_mutation_evidence(gap: str) -> None:
+    mutant = Mutant("m.py", 1, "comparison", "x < 1", "x <= 1")
+    results = [] if gap == "no_score" else [(mutant, "killed", "t::a")]
+    if gap in {"unfinished", "not_built", "timed_out"}:
+        results.append((mutant, gap, ""))
+    run = changed_mutation.summarize(
+        results, lines=1, minimum=80, not_started=int(gap == "not_started"), max_seconds=1
+    )
+    findings = change_verifier.mutation_findings(run)
+    assert [(f["code"], f["blocking"]) for f in findings] == [("changed_lines_not_mutated", True)]
+    assert "80%" in findings[0]["message"]
+    assert "rerun" in findings[0]["message"].lower()
+
+
+def test_complete_mutation_score_at_the_minimum_is_accepted() -> None:
+    mutant = Mutant("m.py", 1, "comparison", "x < 1", "x <= 1")
+    run = changed_mutation.summarize([(mutant, "killed", "t::a")], lines=1, minimum=100)
+    assert change_verifier.mutation_findings(run) == []
+
+
+def test_rounded_mutation_display_cannot_meet_a_higher_minimum() -> None:
+    mutant = Mutant("m.py", 1, "comparison", "x < 1", "x <= 1")
+    run = changed_mutation.summarize(
+        [(mutant, "killed", "t::a"), (mutant, "killed", "t::b"), (mutant, "survived", "")],
+        lines=1,
+        minimum=66.7,
+    )
+    assert run["score"] == 66.7
+    assert change_verifier.mutation_findings(run)[0]["blocking"] is True
+    assert change_verifier.mutation_findings({**run, "minimum": 66.6})[0]["blocking"] is False
+
+
+def test_a_requested_mutation_run_with_no_time_for_any_attempt_is_incomplete() -> None:
+    run = changed_mutation.summarize([], lines=1, max_seconds=0.001, not_started=2)
+    assert change_verifier.mutation_findings(run)[0]["blocking"] is True

@@ -10,7 +10,7 @@ from typing import Any
 
 from . import lanes, verdict
 from .change_verifier import SCHEMA_VERSION as CHANGE_SCHEMA
-from .change_verifier import compare_runs
+from .change_verifier import compare_runs, mutation_threshold
 from .front_door.attack import RELEASE_LANES
 from .junit import Report, failure_exit_code
 from .junit_comparison import compare_outcomes
@@ -229,6 +229,15 @@ def _change(data: dict[str, Any], revision: str) -> str:
         return "BLOCKED"
     if expected_diff["missing"] or expected_diff["still_failing"]:
         state = _worst(state, "REVIEW")
+    # A saved verifier report may predate enforcement of incomplete mutation runs.
+    mutation = data.get("mutation")
+    if mutation is not None:
+        _require(isinstance(mutation, dict), "invalid mutation record")
+        below, gap = mutation_threshold(mutation)
+        if gap:
+            state = _worst(state, "INCOMPLETE")
+        elif below:
+            state = _worst(state, "REVIEW")
     if "comparison" in tests:
         comparison = tests["comparison"]
         if not isinstance(comparison, dict) or any(
