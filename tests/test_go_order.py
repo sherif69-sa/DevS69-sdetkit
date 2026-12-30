@@ -45,6 +45,7 @@ def _reports(
     normal: str = PASS,
     normal_rc: int = 0,
     probe: bool = True,
+    stderr: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     folder = root / directory
     folder.mkdir(exist_ok=True)
@@ -61,11 +62,17 @@ def _reports(
         assert cwd == folder
         calls.append(cmd)
         code, text = (rc, output) if cmd == PROBE else (normal_rc, normal)
-        return {"cmd": cmd, "rc": code, "ok": code == 0, "stdout": text, "stderr": ""}
+        return {
+            "cmd": cmd,
+            "rc": code,
+            "ok": code == 0,
+            "stdout": text,
+            "stderr": stderr if code else "",
+        }
 
     def tool(cmd: list[str], cwd: Path, timeout: int | None) -> doctor_tools._Result:
         result = run(cmd, cwd)
-        return doctor_tools._Result(result["rc"], result["stdout"], "", 4)
+        return doctor_tools._Result(result["rc"], result["stdout"], result["stderr"], 4)
 
     monkeypatch.setattr(gate, "_run", run)
     monkeypatch.setattr(doctor_tools, "_run", tool)
@@ -299,3 +306,132 @@ def test_a_go_shuffle_has_to_run_and_a_broken_build_still_blocks(
 def test_an_explicit_go_command_is_never_treated_as_a_second_run(tmp_path: Path) -> None:
     suite = Suite("go", ".", (" ".join(PROBE),))
     assert suite_readers.GoOrder.for_suite(suite, tmp_path, "retry") is None
+
+
+def _uncached_module(name: str, line: int) -> str:
+    # Go 1.25 emits build diagnostics before the package reports a setup failure.
+    def build(action: str, message: str = "") -> str:
+        return json.dumps({"Action": action, "ImportPath": name, "Output": message}) + "\n"
+
+    return (
+        build("build-output", "# example.com/clock\n")
+        + build("build-output", f"clock.go:{line}:8: module lookup disabled by GOPROXY=off\n")
+        + build("build-fail")
+    )
+
+
+GO_SETUP_FAILED = (
+    _event("start")
+    + _event("output", Output="FAIL\texample.com/clock [setup failed]\n")
+    + _event("fail", FailedBuild="example.org/uncached")
+)
+GO_OFFLINE = _uncached_module("example.org/uncached", 8) + GO_SETUP_FAILED
+GO_DOWNLOAD = "go: downloading example.org/uncached v1.2.3\n"
+
+
+@pytest.mark.parametrize("shuffled", [False, True])
+@pytest.mark.parametrize("multiple", [False, True])
+def test_go_disabled_module_lookup_needs_setup_in_the_affected_module(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shuffled: bool,
+    multiple: bool,
+) -> None:
+    offline = _uncached_module("example.org/uncached", 8)
+    if multiple:
+        offline += _uncached_module("example.org/other", 9)
+    offline += GO_SETUP_FAILED
+    fast, diagnosis = _reports(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        offline,
+        1,
+        directory="service",
+        normal=PASS if shuffled else offline,
+        normal_rc=0 if shuffled else 1,
+        probe=shuffled,
+        stderr=GO_DOWNLOAD if multiple else "",
+    )
+
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NOT_RUN"
+    assert fast["failed_steps"] == ["tests:go:service"]
+    assert fast["next_action"]["classification"] == "environment"
+    assert "GOPROXY=off" in fast["steps"][0]["environment_problem"]
+    assert (
+        fast["steps"][0]["next_command"]
+        == "Restore the Go module cache for service from a trusted source, then: python -m sdetkit gate fast"
+    )
+    assert diagnosis["findings"] == []
+    [run] = [r for r in diagnosis["tool_runs"] if r["tool"] == "tests:go:service"]
+    assert run["status"] == "not_run" and run["exit_code"] == 1
+    assert (
+        run["next_command"]
+        == "Restore the Go module cache for service from a trusted source, then: python -m sdetkit doctor"
+    )
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        _event("fail", Test="TestSequence") + GO_OFFLINE,
+        _event("run", Test="TestInterrupted") + GO_OFFLINE,
+        _event("fail") + GO_OFFLINE,
+        GO_OFFLINE.replace(' "FailedBuild": "example.org/uncached"', ' "FailedBuild": "other"'),
+        GO_OFFLINE.replace('"build-output"', '"output"'),
+        GO_OFFLINE.replace('"build-fail"', '"unknown"'),
+        GO_OFFLINE.replace('"Action": "start"', '"Action": "start", "Test": "TestStarted"'),
+        GO_OFFLINE.replace('"Action": "fail"', '"Action": "fail", "Output": "panic: EOF"'),
+        GO_OFFLINE.replace('"Action": "build-fail"', '"Action": "build-fail", "Test": "TestFail"'),
+        GO_OFFLINE.replace('"FailedBuild": "example.org/uncached"', '"FailedBuild": null'),
+        PANIC + GO_OFFLINE,
+        _event("build-output", Output="# example.com/clock\n./clock.go:5:1: undefined: a\n")
+        + GO_OFFLINE,
+        GO_OFFLINE.replace("[setup failed]", "[build failed]"),
+        GO_OFFLINE.replace(
+            "module lookup disabled by GOPROXY=off", "missing go.sum entry for module"
+        ),
+        GO_OFFLINE.replace("example.com/clock [setup failed]", "unrelated [setup failed]"),
+        GO_OFFLINE + _event("fail", Package="example.com/clock/other"),
+    ],
+)
+def test_go_module_lookup_error_does_not_excuse_other_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    output: str,
+) -> None:
+    fast, diagnosis = _reports(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "",
+        0,
+        normal=output,
+        normal_rc=1,
+        probe=False,
+    )
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NO_SHIP"
+    assert "environment_problem" not in fast["steps"][0]
+    assert diagnosis["findings"]
+
+
+@pytest.mark.parametrize("extra", ["", "dial tcp: i/o timeout\n"])
+def test_go_module_lookup_error_does_not_hide_stderr(
+    extra: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fast, diagnosis = _reports(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "",
+        0,
+        normal=GO_OFFLINE,
+        normal_rc=1,
+        probe=False,
+        stderr=GO_DOWNLOAD + "clock.go:32:8: undefined: missing\n" + extra,
+    )
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NO_SHIP"
+    assert "environment_problem" not in fast["steps"][0]
+    assert diagnosis["findings"]
