@@ -464,10 +464,25 @@ def _attack_lane(lane: str, status: str, **more: Any) -> dict[str, Any]:
         "status": status,
         "not_run_reason": None,
         "setup_command": None,
-        "tool_runs": [{"command": ["/work/repo/.venv/bin/python"], "duration": 12.345, "rc": 0}],
+        "tool_runs": [
+            {
+                "command": ["/work/repo/.venv/bin/python"],
+                "cwd": "/work/repo",
+                "interpreter": "python",
+                "duration": 12.345,
+                "rc": 0,
+                "stdout": "stdout.log",
+                "stderr": "stderr.log",
+            }
+        ],
         "findings": [],
         "evidence_dir": f"/home/me/.cache/sdetkit/projects/repo-0a1b2c/lanes/{lane}",
-        "engine": {"name": "sdetkit", "version": "2.0.0", "installed": True},
+        "engine": {
+            "name": "sdetkit",
+            "version": "2.0.0",
+            "installed": True,
+            "install_command": "pip install sdetkit",
+        },
         **more,
     }
 
@@ -625,24 +640,361 @@ def test_diff_is_empty_when_the_record_matches() -> None:
 # --- the command line, from raw reports -------------------------------------------------------
 
 
-def _corpus_with_raw(tmp_path: Path) -> tuple[Path, Path]:
+def _corpus_with_raw(
+    tmp_path: Path, *, frozen: str = "pip==25.1\n", held: str | None = None
+) -> tuple[Path, Path]:
     corpus = tmp_path / "corpus" / "corpus.toml"
     corpus.parent.mkdir()
     corpus.write_text("[[repository]]\n" + _GOOD + 'ecosystem = "python"\n', encoding="utf-8")
-    raw = tmp_path / "out" / "raw"
-    raw.mkdir(parents=True)
-    (raw / "x.gate-fast.json").write_text(json.dumps(_gate_payload()), encoding="utf-8")
-    (raw / "x.doctor.json").write_text(json.dumps(_doctor_payload()), encoding="utf-8")
-    (raw / "x.attack.json").write_text(json.dumps(_attack_payload()), encoding="utf-8")
-    (raw / "x.attack-release.json").write_text(
-        json.dumps(_attack_payload("release")), encoding="utf-8"
-    )
-    run = {
-        "exit_codes": {"gate-fast": 2, "doctor": 2, "attack": 2, "attack-release": 2},
-        "paths": {"repo": ["/work/repo"]},
+    [entry] = fc.load_corpus(corpus)
+    out = tmp_path / "out"
+    constraints = None
+    if held is not None:
+        constraints = fc.constraints_path(corpus, "x")
+        constraints.parent.mkdir()
+        constraints.write_text(held)
+    reports = [_gate_payload(), _doctor_payload(), _attack_payload(), _attack_payload("release")]
+
+    def command(argv: list[str], **kwargs: Any) -> Any:
+        Path(argv[-1]).write_text(json.dumps(reports.pop(0)), encoding="utf-8")
+        return fc.CommandResult(2, "", "", 1.0)
+
+    # Exercise the real writer so replay tests include its provenance and file digests.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
+        patch.setattr(fc, "install", lambda *args, **kwargs: frozen)
+        patch.setattr(fc, "venv_python", lambda venv: venv / "bin" / "python")
+        patch.setattr(fc, "run_command", command)
+        patch.setattr(fc, "machine_versions", lambda env: {})
+        patch.setattr(fc, "machine_paths", lambda *args: {"repo": ["/work/repo"]})
+        fc.run_entry(
+            entry,
+            workdir=tmp_path / "work",
+            out_dir=out,
+            sdetkit_python="py",
+            python="py",
+            constraints=constraints,
+        )
+    # Exercise replay without optional timing information.
+    manifest = out / "raw" / "x.run.json"
+    run = json.loads(manifest.read_bytes())
+    del run["seconds"]
+    manifest.write_text(json.dumps(run), encoding="utf-8")
+    return corpus, out
+
+
+@pytest.mark.parametrize("change", ["commit", "url", "install", "env", "ecosystem", "full_history"])
+def test_replay_rejects_a_different_source_or_installation(tmp_path: Path, change: str) -> None:
+    corpus, out = _corpus_with_raw(tmp_path)
+    [entry] = fc.load_corpus(corpus)
+    values = {
+        "commit": "b" * 40,
+        "url": "https://example.invalid/other",
+        "install": ("other",),
+        "env": {"PYTEST_ADDOPTS": "-k small"},
+        "ecosystem": "node",
+        "full_history": True,
     }
-    (raw / "x.run.json").write_text(json.dumps(run), encoding="utf-8")
-    return corpus, tmp_path / "out"
+    with pytest.raises(fc.CorpusError, match="source"):
+        fc.reduce_entry(replace(entry, **{change: values[change]}), out)
+
+
+@pytest.mark.parametrize("fault", ["pin", "legacy", "tamper", "missing", "constraints", "manifest"])
+def test_bad_evidence_cannot_replace_reviewed_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path, frozen="example==1.0\n", held="reviewed\n")
+    expected = fc.expected_path(corpus, "x")
+    held = fc.constraints_path(corpus, "x")
+    expected.parent.mkdir(parents=True)
+    expected.write_bytes(b"reviewed\n")
+    raw = out / "raw"
+    if fault == "pin":
+        corpus.write_text(corpus.read_text().replace("a" * 40, "b" * 40))
+    elif fault == "legacy":
+        run = json.loads((raw / "x.run.json").read_text())
+        (raw / "x.run.json").write_text(json.dumps({"exit_codes": run["exit_codes"]}))
+    elif fault == "tamper":
+        (raw / "x.attack-release.json").write_bytes((raw / "x.attack.json").read_bytes())
+    elif fault == "missing":
+        (raw / "x.doctor.json").unlink()
+    elif fault == "constraints":
+        (out / "constraints" / "x.txt").write_text("example==2.0\n")
+    else:
+        (raw / "x.run.json").write_text("[]")
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw", "--update"]
+    assert fc.main(args) == 2
+    error = capsys.readouterr().err.lower()
+    assert "rerun" in error
+    if fault == "tamper":
+        assert "attack-release report" in error
+    if fault == "missing":
+        assert "doctor report" in error
+    assert expected.read_bytes() == held.read_bytes() == b"reviewed\n"
+    assert not (out / "records" / "x.json").exists()
+
+
+def test_move_raw_artifacts_and_revise_human_notes_without_invalidating_run(tmp_path: Path) -> None:
+    corpus, out = _corpus_with_raw(tmp_path)
+    [entry] = fc.load_corpus(corpus)
+    record = fc.reduce_entry(entry, out)
+    moved = out.rename(tmp_path / "downloaded")
+    assert fc.reduce_entry(replace(entry, hand_checked_why="verified again"), moved) == record
+    run = json.loads((moved / "raw" / "x.run.json").read_bytes())
+    assert run["source"]["commit"] == entry.commit
+    for label, _ in fc.SDETKIT_RUNS:
+        data = (moved / "raw" / f"x.{label}.json").read_bytes()
+        assert run["report_sha256"][label] == hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("current", ["different==3.0\n", None])
+def test_replay_cannot_overwrite_changed_or_removed_install_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current: str | None
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path, frozen="package==1.0\n", held="package>=1\n")
+    lock = fc.constraints_path(corpus, "x")
+    if current is None:
+        lock.unlink()
+    else:
+        lock.write_text(current)
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw", "--update"]
+    assert fc.main(args) == 2
+    assert (lock.read_text() if lock.exists() else None) == current
+    assert not fc.expected_path(corpus, "x").exists()
+
+
+@pytest.mark.parametrize("extra", [[], ["--unpinned"]])
+def test_an_unpinned_replay_cannot_replace_newer_constraints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path, frozen="package==1.0\n")
+    lock = fc.constraints_path(corpus, "x")
+    lock.parent.mkdir()
+    lock.write_text("package==2.0\n")
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--update", *extra]
+    assert fc.main([*args, "--from-raw"]) == 2
+    assert lock.read_text() == "package==2.0\n"
+    assert not fc.expected_path(corpus, "x").exists()
+
+
+@pytest.mark.parametrize("unpinned", [False, True])
+def test_live_output_cannot_replace_reviewed_constraints(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    unpinned: bool,
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, _ = _corpus_with_raw(tmp_path, held="keep==1\n")
+    attempts = []
+
+    def stop(*args: Any) -> None:
+        attempts.append("fetch")
+        raise fc.CorpusError("fixture fetch failure")
+
+    monkeypatch.setattr(fc, "fetch", stop)
+    args = [
+        "--corpus",
+        str(corpus),
+        "--out-dir",
+        str(corpus.parent),
+        "--workdir",
+        str(tmp_path / "clones"),
+    ]
+    assert fc.main([*args, *(["--unpinned"] if unpinned else [])]) == 2
+    assert fc.constraints_path(corpus, "x").read_text() == "keep==1\n"
+    assert not attempts
+    assert "--out-dir" in capsys.readouterr().err
+
+
+def test_a_linked_output_must_not_overwrite_the_reference_before_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path)
+    reference = fc.expected_path(corpus, "x")
+    reference.parent.mkdir()
+    reference.write_bytes(b"reviewed\n")
+    (out / "records").mkdir()
+    (out / "records" / "x.json").hardlink_to(reference)
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw"]
+    assert fc.main(args) == 2
+    assert reference.read_bytes() == b"reviewed\n"
+    assert "--out-dir" in capsys.readouterr().err
+
+
+def test_a_fresh_intentional_dependency_refresh_still_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path, frozen="package==2.0\n")
+    lock = fc.constraints_path(corpus, "x")
+    lock.parent.mkdir()
+    lock.write_text("package==1.0\n")
+
+    def fresh_run(entry: fc.Entry, **kwargs: Any) -> None:
+        assert kwargs["constraints"] is None
+
+    monkeypatch.setattr(fc, "run_entry", fresh_run)
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--update", "--unpinned"]
+    assert fc.main([*args, "--workdir", str(tmp_path / "scratch")]) == 0
+    assert lock.read_text() == "package==2.0\n"
+    assert fc.main([*args, "--from-raw"]) == 0
+
+
+def test_a_python_receipt_needs_the_installed_versions(tmp_path: Path) -> None:
+    corpus, out = _corpus_with_raw(tmp_path, frozen="")
+    [entry] = fc.load_corpus(corpus)
+    with pytest.raises(fc.CorpusError, match="constraints"):
+        fc.reduce_entry(entry, out)
+
+
+def test_replaying_a_pinned_install_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path, frozen="package==1.0\n", held="package>=1\n")
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw", "--update"]
+    assert fc.main(args) == 0
+    assert fc.constraints_path(corpus, "x").read_text() == "package==1.0\n"
+    assert fc.main(args) == 0
+
+
+@pytest.mark.parametrize(
+    "report",
+    [{}, {"decision": "SHIP", "profile": "release"}, {"decision": "NO_SHIP", "profile": "default"}],
+)
+def test_an_invalid_result_cannot_be_promoted_even_if_its_digest_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: dict[str, str]
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path)
+    raw = out / "raw"
+    data = json.dumps(report).encode()
+    (raw / "x.attack-release.json").write_bytes(data)
+    manifest = raw / "x.run.json"
+    run = json.loads(manifest.read_bytes())
+    run["report_sha256"]["attack-release"] = hashlib.sha256(data).hexdigest()
+    manifest.write_text(json.dumps(run))
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw", "--update"]
+    assert fc.main(args) == 2
+    assert not fc.expected_path(corpus, "x").exists()
+
+
+@pytest.mark.parametrize("key,value", [("rc", None), ("command", []), ("rc", False)])
+def test_ship_needs_a_completed_tool_command(key: str, value: object) -> None:
+    lane = _attack_lane("install", "passed")
+    lane["tool_runs"][0][key] = value
+    assert not fc._supports_ship("attack", {"lanes": [lane]})
+
+
+@pytest.mark.parametrize(
+    "label,details,valid",
+    [
+        ("attack", {"lanes": []}, False),
+        ("attack-release", {"lanes": [{"lane": "project_checks", "status": "failed"}]}, False),
+        ("attack", {"lanes": [{"lane": "install", "status": "not_run"}]}, False),
+        ("attack", {"lanes": [_attack_lane("install", "passed")]}, True),
+        ("attack", {"lanes": [_attack_lane("install", "passed", tool_runs=[])]}, False),
+        ("attack-release", {"lanes": [_attack_lane("install", "passed", tool_runs=[{}])]}, False),
+        (
+            "attack",
+            {
+                "lanes": [
+                    _attack_lane(
+                        "install",
+                        "passed",
+                        not_run_reason="missing runtime",
+                        setup_command="install",
+                    )
+                ]
+            },
+            False,
+        ),
+        ("attack", {"lanes": [_attack_lane("install", "passed")], "skipped": ["flakiness"]}, False),
+        (
+            "attack",
+            {"lanes": [_attack_lane("install", "passed"), _attack_lane("install", "passed")]},
+            False,
+        ),
+        (
+            "gate-fast",
+            {"profile": "release", "steps": [{"id": "pytest", "ok": True, "rc": 0}]},
+            False,
+        ),
+        (
+            "gate-fast",
+            {"gate_profile": "relaxed", "steps": [{"id": "pytest", "ok": True, "rc": 0}]},
+            False,
+        ),
+        ("gate-fast", {"profile": None, "steps": [{"id": "pytest", "ok": True, "rc": 0}]}, False),
+        ("gate-fast", {"steps": [{"id": "pytest", "ok": True, "rc": False}]}, False),
+        ("gate-fast", {"steps": []}, False),
+        ("gate-fast", {"steps": [{"id": "pytest", "ok": True, "rc": 1}]}, False),
+        ("gate-fast", {"steps": [{"id": "pytest", "ok": True, "rc": 0}]}, True),
+        ("doctor", {"tool_runs": [{"tool": "pytest", "status": "failed"}]}, False),
+        (
+            "doctor",
+            {"tool_runs": [{"tool": "pytest", "status": "not_run", "applies": False}]},
+            False,
+        ),
+        (
+            "doctor",
+            {
+                "tool_runs": [
+                    {"tool": "pytest", "status": "passed"},
+                    {"tool": "go", "applies": False, "status": "not_run"},
+                ]
+            },
+            True,
+        ),
+    ],
+)
+def test_a_successful_exit_and_matching_digest_need_passing_checks_for_ship(
+    tmp_path: Path, label: str, details: dict[str, Any], valid: bool
+) -> None:
+    corpus, out = _corpus_with_raw(tmp_path)
+    [entry] = fc.load_corpus(corpus)
+    raw = out / "raw"
+    report: dict[str, Any] = {"decision": "SHIP"}
+    if label.startswith("attack"):
+        report["profile"] = "release" if label == "attack-release" else "default"
+    else:
+        report = {"ok": True, "verdict": report}
+        if label == "gate-fast":
+            report.update(profile="fast", gate_profile="strict")
+    data = json.dumps({**report, **details}).encode()
+    (raw / f"x.{label}.json").write_bytes(data)
+    manifest = raw / "x.run.json"
+    run = json.loads(manifest.read_bytes())
+    run["exit_codes"][label] = 0
+    run["report_sha256"][label] = hashlib.sha256(data).hexdigest()
+    manifest.write_text(json.dumps(run))
+    if valid:
+        assert fc.reduce_entry(entry, out)[label.replace("-", "_")]["decision"] == "SHIP"
+    else:
+        with pytest.raises(fc.CorpusError, match="SHIP"):
+            fc.reduce_entry(entry, out)
+
+
+def test_an_older_download_cannot_pass_or_overwrite_its_original_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    corpus, out = _corpus_with_raw(tmp_path)
+    args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw"]
+    assert fc.main([*args, "--update"]) == 0
+    prior = (out / "records" / "x.json").read_bytes()
+    manifest = out / "raw" / "x.run.json"
+    run = json.loads(manifest.read_bytes())
+    manifest.write_text(json.dumps({"exit_codes": run["exit_codes"], "paths": run["paths"]}))
+    assert fc.main(args) == 1
+    assert "unverified" in (out / "summary.md").read_text().lower()
+    assert (out / "records" / "x.json").read_bytes() == prior
+    assert "--update" not in capsys.readouterr().err
 
 
 def test_update_then_compare_from_raw_reports(
@@ -684,10 +1036,8 @@ def test_update_then_compare_from_raw_reports(
 def test_update_records_the_installed_versions_beside_the_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    corpus, out = _corpus_with_raw(tmp_path)
     frozen = fc.CONSTRAINTS_HEADER + "certifi==2026.1.1\nidna==3.11\n"
-    (out / "constraints").mkdir()
-    (out / "constraints" / "x.txt").write_text(frozen, encoding="utf-8")
+    corpus, out = _corpus_with_raw(tmp_path, frozen=frozen)
     monkeypatch.setattr(fc, "ROOT", tmp_path)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     args = ["--corpus", str(corpus), "--out-dir", str(out), "--from-raw"]
@@ -870,7 +1220,8 @@ def test_run_entry_keeps_every_report_its_exit_code_and_its_seconds(
         calls.append(list(argv))
         out = Path(argv[argv.index("--out") + 1])
         profile = "release" if "release" in argv else "default"
-        out.write_text(json.dumps({"decision": "REVIEW", "profile": profile}), encoding="utf-8")
+        report = {"decision": "REVIEW", "profile": profile, "verdict": {"decision": "REVIEW"}}
+        out.write_text(json.dumps(report), encoding="utf-8")
         return fc.CommandResult(codes[argv[3]], "", "", 7.4)
 
     monkeypatch.setattr(fc, "fetch", lambda entry, dest, env: dest.mkdir(parents=True))
@@ -925,9 +1276,13 @@ def test_a_command_past_its_budget_is_a_timeout_in_the_record(
         lane = {"lane": "flakiness", "status": "not_run", "not_run_reason": "node is v22.0.0"}
         report = {
             "decision": "NOT_RUN",
-            "profile": "release",
+            "profile": "fast" if argv[3] == "gate" else "release",
+            "gate_profile": "strict",
             "lanes": [lane],
             "verdict": {"decision": "SHIP"},
+            "ok": True,
+            "steps": [{"id": "doctor", "ok": True, "rc": 0}],
+            "tool_runs": [{"tool": "go", "status": "passed"}],
         }
         Path(argv[argv.index("--out") + 1]).write_text(json.dumps(report), encoding="utf-8")
         return fc.CommandResult(0, "", "", 1.0)
