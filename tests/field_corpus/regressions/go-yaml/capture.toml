@@ -1,0 +1,21 @@
+repository = "https://github.com/goccy/go-yaml"
+ecosystem = "go"
+repair = "production"
+runtime = "Go 1.25.14, linux/amd64"
+
+[parent]
+commit = "98a359b5aa20609356a77383396764fffffe07de"
+tree = "0dded860657b4c4a10d54b3be0473aea3f3a269a"
+job = "https://github.com/goccy/go-yaml/actions/runs/52152233325/job/161265588132"
+exit_code = 1
+original_sha256 = "514759057cc62560273043c272a19c1ff050ada36e8e3913d077626a8cdb76a2"
+report_sha256 = "0cc01611bc7d2bd456e3ee4e5dc187fa43d917c534f5ec2db82fcd13ab1cab3c"
+
+[child]
+commit = "e768452a9c47a7af97c425b723ecf2ecfb43dca5"
+tree = "309bfaabaaecd58a04524ed44549bb15c91d813c"
+job = "https://github.com/goccy/go-yaml/actions/runs/52157055511/job/161281052746"
+exit_code = 0
+original_sha256 = "c7dfd826b0f50f3ce7d4fd2fdcb8c98153ea80a548ec8ce08eb5231d66782380"
+report_sha256 = "e5f234f94f8dd82a79ff4baa766bb900bf1afa77a42647467eb1daf6ed544093"
+parent = "98a359b5aa20609356a77383396764fffffe07de"

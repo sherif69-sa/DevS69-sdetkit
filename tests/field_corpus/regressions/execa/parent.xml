@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites>
+  <testcase name="stdin can share a ReadableStream with stdio[*]" classname="test">
+    <failure type="testCodeFailure" message="Command failed with ECONNRESET: stdin-fd.js 0&#10;read ECONNRESET&#10;&#10;foobar" />
+  </testcase>
+  <testcase name="stdio[*] can share a ReadableStream with another stdio[*]" classname="test">
+    <failure type="testCodeFailure" message="Command failed with ECONNRESET: stdin-fd.js 3&#10;read ECONNRESET&#10;&#10;foobar" />
+  </testcase>
+</testsuites>
