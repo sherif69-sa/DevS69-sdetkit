@@ -554,6 +554,7 @@ class _Runner:
             if rerun is not None:
                 # A loading error stopped every test: run the rest, so a failure is not hidden.
                 args = rerun
+                junit.unlink(missing_ok=True)
                 result = self.run_command(command(args), test_env)
             shown = _display([*python, "-m", "pytest", *args], self.root)
             unrunnable = _unrunnable(
@@ -568,6 +569,18 @@ class _Runner:
         )
         if result.exit_code == 5:
             unchecked = _not_run("pytest", "pytest collected no tests", shown)
+            unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
+            self.add(unchecked)
+            return
+        if result.exit_code == 0 and (
+            not report or not (report.counts["passed"] or report.counts["failed"])
+        ):
+            why = (
+                "pytest skipped every test"
+                if report
+                else "pytest did not produce a complete, readable JUnit report"
+            )
+            unchecked = _not_run("pytest", why, shown)
             unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
             self.add(unchecked)
             return

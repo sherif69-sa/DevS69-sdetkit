@@ -31,7 +31,7 @@ import sys
 import tempfile
 import time
 import tomllib
-import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -100,6 +100,7 @@ from sdetkit.js_tests import (
     package_test_config,
     run_js_tests,
 )
+from sdetkit.junit import ReportError, failure_exit_code, read_report
 from sdetkit.network_boundary import (
     PROOF_EXECUTION_ALLOWED,
     assess_network_boundary,
@@ -1108,42 +1109,19 @@ def _import_path(workspace: Path) -> str:
 
 
 def read_junit(path: Path) -> dict[str, str]:
-    """{test id: passed | failed | skipped} from a JUnit XML file."""
-
+    """Pytest outcomes from one complete JUnit report."""
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        return read_report(path, pytest=True).outcomes
+    except ReportError:
         return {}
-    outcomes: dict[str, str] = {}
-    for case in root.iter("testcase"):
-        test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
-        tags = {child.tag for child in case}
-        if tags & {"failure", "error"}:
-            outcomes[test_id] = "failed"
-        elif "skipped" in tags:
-            outcomes[test_id] = "skipped"
-        else:
-            outcomes[test_id] = "passed"
-    return outcomes
 
 
 def read_junit_failures(path: Path) -> dict[str, str]:
-    """{test id: the failure's text} for the failed tests in a JUnit XML file."""
-
+    """Failure details for a readable, unambiguous report."""
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        return read_report(path, pytest=True).failures
+    except ReportError:
         return {}
-    failures: dict[str, str] = {}
-    for case in root.iter("testcase"):
-        for tag in ("failure", "error"):
-            element = case.find(tag)
-            if element is not None:
-                why = (element.text or element.get("message") or "").strip()
-                if why:
-                    failures[f"{case.get('classname', '')}::{case.get('name', '')}"] = why
-                break
-    return failures
 
 
 # Stack frames of the test runners and of node itself: they say nothing about the change.
@@ -1244,7 +1222,13 @@ def run_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
-    outcomes = read_junit(junit_path)
+    junit_error: str | None = None
+    try:
+        report = read_report(junit_path, pytest=True)
+    except ReportError as exc:
+        report = None
+        junit_error = str(exc)
+    outcomes = report.outcomes if report else {}
     counts = {
         key: sum(1 for value in outcomes.values() if value == key)
         for key in ("passed", "failed", "skipped")
@@ -1258,7 +1242,9 @@ def run_tests(
         "runner_missing": "No module named pytest" in output,
         "counts": counts,
         "outcomes": outcomes,
-        "failures": read_junit_failures(junit_path),
+        "failures": report.failures if report else {},
+        "execution_errors": sorted(report.errors) if report else [],
+        **({"junit_error": junit_error} if junit_error is not None and exit_code != 5 else {}),
         "output_tail": output.strip()[-OUTPUT_TAIL_CHARS:],
     }
 
@@ -1511,8 +1497,8 @@ def collect_ids(
     test_args: Sequence[str],
     timeout_seconds: int,
     isolate: Isolate | None = None,
-) -> tuple[list[str], str]:
-    """The node ids pytest collects in the workspace, and its output (for errors)."""
+) -> tuple[list[str], str, int]:
+    """The collected node IDs, pytest's diagnostic output and its collection exit code."""
 
     environment = _execution_environment()
     environment["PYTHONPATH"] = _import_path(workspace)
@@ -1528,7 +1514,7 @@ def collect_ids(
         shell=False,
     )
     ids = [line.strip() for line in completed.stdout.splitlines() if "::" in line]
-    return ids, f"{completed.stdout}\n{completed.stderr}"
+    return ids, f"{completed.stdout}\n{completed.stderr}", completed.returncode
 
 
 # pytest's short summary line for a module it could not collect (a test's has "::").
@@ -1559,7 +1545,7 @@ def targeted_base_run(
     base, its outcome there was not needed.
     """
 
-    collected, output = collect_ids(
+    collected, output, collection_code = collect_ids(
         workspace=workspace,
         python=python,
         test_args=test_args,
@@ -1594,7 +1580,7 @@ def targeted_base_run(
         run = {
             "runner": "pytest",
             "command": " ".join(["python", "-m", "pytest", "--collect-only", "-q", *test_args]),
-            "exit_code": 0,
+            "exit_code": collection_code,
             "timed_out": False,
             "pytest_missing": "No module named pytest" in output,
             "runner_missing": "No module named pytest" in output,
@@ -1613,7 +1599,14 @@ def targeted_base_run(
         **unimportable,
         **run["outcomes"],
     }
-    return {**run, "mode": "targeted", "collected": len(collected), "rerun": len(targets)}
+    return {
+        **run,
+        "mode": "targeted",
+        "collection_exit_code": collection_code,
+        "collection_errors": sorted(unimportable),
+        "collected": len(collected),
+        "rerun": len(targets),
+    }
 
 
 def _imports_the_clone(workspace: Path, python: str, change: Mapping[str, Any]) -> list[str]:
@@ -1672,7 +1665,7 @@ def compare_runs(base: Mapping[str, Any] | None, head: Mapping[str, Any]) -> Jso
         ),
         "fixed": sorted(t for t, o in after.items() if o == "passed" and before.get(t) == "failed"),
         "now_skipped": sorted(
-            t for t, o in after.items() if o == "skipped" and before.get(t) == "passed"
+            t for t, o in after.items() if o == "skipped" and before.get(t) in {"passed", "failed"}
         ),
         "missing": sorted(t for t in before if t not in after),
     }
@@ -1816,6 +1809,8 @@ def proving_tests(proof_run: Mapping[str, Any], head_run: Mapping[str, Any]) -> 
     broken_modules = {test.split("::", 1)[1] for test, o in before.items() if test.startswith("::")}
 
     def failed_before(test: str) -> bool:
+        if test in proof_run.get("execution_errors", ()):
+            return False
         module = test.split("::", 1)[0]
         if before.get(test) == "failed":
             return True
@@ -1866,6 +1861,51 @@ def coverage_findings(coverage: Mapping[str, Any]) -> list[JsonObject]:
     return findings
 
 
+def mutation_threshold(mutation: Mapping[str, Any]) -> tuple[bool, str]:
+    """Return whether the minimum was missed and what prevents verifying the score."""
+    minimum = mutation.get("minimum")
+    if (
+        isinstance(minimum, bool)
+        or not isinstance(minimum, (int, float))
+        or not 0 <= minimum <= 100
+    ):
+        return False, "the mutation minimum is invalid"
+    if mutation.get("not_started") or mutation.get("unfinished"):
+        return False, "the time budget expired before all selected mutants finished"
+    if not minimum:
+        return False, ""
+    if mutation.get("ran") is not True:
+        return False, str(mutation.get("reason") or "mutation testing did not run")
+
+    counts: dict[str, int] = {}
+    for key in ("killed", "survived", "timed_out", "not_built", "unfinished", "not_started"):
+        count = mutation.get(key)
+        if type(count) is not int or count < 0:
+            return False, "mutation counts are incomplete or invalid"
+        if key != "not_started":
+            counts[key] = count
+    if "mutants" in mutation:
+        records = mutation["mutants"]
+        if not isinstance(records, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("outcome"), str)
+            for item in records
+        ):
+            return False, "the mutant list is invalid"
+        if Counter(item["outcome"] for item in records) != Counter(counts):
+            return False, "mutant outcomes disagree with the counts"
+
+    caught = counts["killed"] + counts["timed_out"]
+    judged = caught + counts["survived"]
+    score = mutation.get("score")
+    if not judged or type(score) not in (int, float) or score != round(100 * caught / judged, 1):
+        return False, "no consistent mutation score was recorded"
+    # The displayed score is rounded to one decimal place. Compare the actual ratio.
+    below = 100 * caught / judged < minimum
+    if counts["not_built"] or counts["timed_out"]:
+        return below, "some selected mutants could not build or timed out"
+    return below, ""
+
+
 def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
     """Changed lines no test checks: a note, or a blocking finding below the minimum score."""
 
@@ -1873,8 +1913,7 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
         return []
     findings: list[JsonObject] = []
     minimum = float(mutation.get("minimum") or 0)
-    score = mutation.get("score")
-    below = score is not None and score < minimum
+    below, gap = mutation_threshold(mutation)
     if survivor_items(mutation):
         findings.append(
             _finding(
@@ -1882,7 +1921,7 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
                 "The tests still pass with these changed lines altered, so no test checks what "
                 "they do."
                 + (
-                    f" The tests catch {score:g}% of the mutants; the minimum is {minimum:g}%."
+                    f" The score before rounding is below the threshold (the minimum is {minimum:g}%)."
                     if below
                     else ""
                 ),
@@ -1890,12 +1929,13 @@ def mutation_findings(mutation: Mapping[str, Any] | None) -> list[JsonObject]:
                 items=survivor_items(mutation),
             )
         )
-    if minimum and not mutation.get("ran"):
+    if gap and not below:
+        target = f"The {minimum:g}% minimum" if minimum else "The mutation run"
         findings.append(
             _finding(
                 "changed_lines_not_mutated",
-                "A minimum mutation score is set, but the mutants could not run: "
-                f"{mutation.get('reason')}.",
+                f"{target} is unverified because {gap}. "
+                "Check the time limit and build logs, then rerun verify change.",
                 blocking=True,
             )
         )
@@ -1976,6 +2016,8 @@ def decide(
             "the tests would import the changed code from outside the clone: "
             + ", ".join(not_imported)
         ]
+    if head_run.get("junit_error"):
+        return NOT_RUN, [f"unusable test report on the change: {head_run['junit_error']}"]
     if not head_run["outcomes"]:
         # The runner's last line names the reason: a usage error, an import error, an early exit;
         # a warning printed after it does not.
@@ -1999,17 +2041,49 @@ def decide(
         return FAILED, [
             f"{len(broken)} test(s) fail on the change: " + ", ".join(sorted(broken)[:5])
         ]
-    if head_run["exit_code"] not in {0, 1}:
+    if head_run["exit_code"] not in {0, 1} or (
+        head_run["exit_code"] == 1 and "failed" not in head_run["outcomes"].values()
+    ):
         return FAILED, [f"{runner} exited with code {head_run['exit_code']} on the change"]
+    if base_run is not None:
+        if base_run.get("junit_error"):
+            return NOT_RUN, [f"unusable baseline report: {base_run['junit_error']}"]
+        if (
+            base_run.get("timed_out")
+            or base_run.get("runner_missing")
+            or base_run.get("pytest_missing")
+        ):
+            return NOT_RUN, ["the baseline test run did not finish"]
+        # Pytest exits 2 for both interrupted collection and module import errors.
+        # A reported module error remains comparable to the same error on the change.
+        collection_code = base_run.get("collection_exit_code", 0)
+        unimportable = set(base_run.get("collection_errors", ()))
+        if collection_code and not (collection_code == 2 and unimportable):
+            return NOT_RUN, [f"baseline collection exited with code {collection_code}"]
+        if not base_run["outcomes"]:
+            return NOT_RUN, [f"{runner} reported no baseline test results"]
+        if base_run.get("execution_errors") and not comparison["still_failing"]:
+            return NOT_RUN, ["resolve baseline execution errors before claiming a recovery"]
+        code = base_run.get("exit_code")
+        if base_run.get("rerun") == 0:
+            expected = collection_code
+        else:
+            failed = any(
+                outcome == "failed" and test not in unimportable
+                for test, outcome in base_run["outcomes"].items()
+            )
+            expected = failure_exit_code(base_run) if failed else 0
+        if type(code) is not int or code != expected:
+            return NOT_RUN, [f"{runner} baseline exit code {code} disagrees with the test results"]
     for finding in findings:
         if finding["blocking"]:
             reasons.append(f"{finding['code']}: {finding['message']}")
     if comparison["now_skipped"]:
-        reasons.append(
-            f"{len(comparison['now_skipped'])} test(s) passed before and are skipped now"
-        )
+        reasons.append(f"{len(comparison['now_skipped'])} test(s) ran before and are skipped now")
     if comparison["missing"]:
         reasons.append(f"{len(comparison['missing'])} test(s) ran before and did not run now")
+    if not reasons and set(head_run["outcomes"].values()) == {"skipped"}:
+        return NOT_RUN, ["every test on the change was skipped"]
     if comparison["still_failing"]:
         missing = missing_modules(head_run.get("failures") or {}, comparison["still_failing"])
         reasons.append(
@@ -2019,7 +2093,14 @@ def decide(
     return (
         (REVIEW, reasons)
         if reasons
-        else (VERIFIED, ["every test passed and the tests were not weakened"])
+        else (
+            VERIFIED,
+            [
+                "every executed test passed, some tests were skipped and no weakening was detected"
+                if "skipped" in head_run["outcomes"].values()
+                else "every test passed and the tests were not weakened"
+            ],
+        )
     )
 
 
@@ -2204,7 +2285,7 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
         "regressions": "Passed before, fail now",
         "new_failures": "New tests that fail",
         "fixed": "Failed before, pass now",
-        "now_skipped": "Passed before, skipped now",
+        "now_skipped": "Ran before, skipped now",
         "missing": "Ran before, did not run now",
         "still_failing": "Failed before, still fail",
     }
@@ -2974,7 +3055,8 @@ def _verify_project(
             # that did not import before it either (with -x, one stops the run before any test).
             leave_out: list[str] = []
             if known_failures:
-                collected, output = collect_ids(
+                # This lookup only proposes exclusions. The mutation run supplies its own exit.
+                collected, output, _ = collect_ids(
                     workspace=workspace,
                     python=interpreter,
                     test_args=test_args,
@@ -3282,6 +3364,11 @@ def _verify_project(
             "base": base_run,
             "base_mode": base_mode,
             "head": head_run,
+            "junit_sha256": {
+                side: evidence[f"tests-{side}.xml"]
+                for side in ("base", "head")
+                if f"tests-{side}.xml" in evidence
+            },
             "comparison": comparison,
             "proof": proof,
             "original": original,

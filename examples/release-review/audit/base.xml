@@ -1,0 +1,1 @@
+<testsuite><testcase classname="cart" name="discount"></testcase><testcase classname="cart" name="rounding"><failure message="price differs"/></testcase></testsuite>

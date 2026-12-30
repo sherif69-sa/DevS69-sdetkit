@@ -28,6 +28,7 @@ from typing import Any
 from sdetkit.go_tests import mask as go_mask
 from sdetkit.java_tests import mask as java_mask
 from sdetkit.js_tests import mask as js_mask
+from sdetkit.junit import failure_exit_code
 from sdetkit.rust_tests import mask as rust_mask
 
 JsonObject = dict[str, Any]
@@ -505,12 +506,22 @@ def outcome(run: Mapping[str, Any], ignore: Collection[str] = ()) -> tuple[str, 
     failed = sorted(
         test for test, result in outcomes.items() if result == "failed" and test not in ignore
     )
+    if run.get("junit_error") or run.get("execution_errors"):
+        return "not_built", ""
+    if failed and "exit_code" in run:
+        expected = failure_exit_code(run)
+        if type(run["exit_code"]) is not int or run["exit_code"] != expected:
+            return "not_built", ""
     tests = [test for test in failed if not test.startswith("::")]
     if tests:
         return "killed", tests[0]
     # `::package` / `::module` stand for code that did not build (or a module that did not
     # load): no test ran against the mutant.
-    if failed or not any(test not in ignore for test in outcomes):
+    if failed or not any(
+        test not in ignore and result == "passed" for test, result in outcomes.items()
+    ):
+        return "not_built", ""
+    if run.get("exit_code") and "failed" not in outcomes.values():
         return "not_built", ""
     return "survived", ""
 
@@ -614,7 +625,12 @@ def mutate_changed_lines(
 
     outcomes: Mapping[str, str] = head_run.get("outcomes") or {}
     failed = {test for test, result in outcomes.items() if result == "failed"}
-    if head_run.get("timed_out") or not outcomes or failed - set(known_failures):
+    if (
+        head_run.get("timed_out")
+        or "passed" not in outcomes.values()
+        or (head_run.get("exit_code") and not failed)
+        or failed - set(known_failures)
+    ):
         # A mutant is killed when a test that passed fails: that needs every other test passing.
         return not_mutated(
             "not every test passes on the change", minimum=minimum, max_mutants=max_mutants

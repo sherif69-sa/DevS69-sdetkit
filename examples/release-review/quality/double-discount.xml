@@ -1,0 +1,4 @@
+<testsuite name="double-discount" tests="2">
+  <testcase classname="cart" name="discount"><failure message="Expected 90.00, received 81.00"/></testcase>
+  <testcase classname="cart" name="rounding"/>
+</testsuite>

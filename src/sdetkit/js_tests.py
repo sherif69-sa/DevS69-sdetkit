@@ -17,10 +17,14 @@ import os
 import re
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from .junit import ReportError, read_report
+from .junit import write_junit as write_junit
 
 JsonObject = dict[str, Any]
 
@@ -388,6 +392,10 @@ export default async function* reporter(source) {
 def _relative(workspace: Path, file: str) -> str:
     if not file:
         return ""
+    if file.startswith("file://"):
+        url = urlsplit(file)
+        if url.netloc in {"", "localhost"}:
+            file = url2pathname(url.path)
     path = Path(file)
     if path.is_absolute():
         try:
@@ -427,13 +435,10 @@ def _node_records(path: Path, workspace: Path) -> list[Record]:
     return records
 
 
-def _vitest_records(path: Path) -> list[Record]:
-    try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
-        return []
+def _vitest_records(path: Path, errors: set[str] | None = None) -> list[Record]:
+    report = read_report(path)
     records: list[Record] = []
-    for case in root.iter("testcase"):
+    for case in report.cases:
         file, name = case.get("classname", ""), case.get("name", "")
         failure = case.find("failure")
         if failure is None:
@@ -441,7 +446,11 @@ def _vitest_records(path: Path) -> list[Record]:
         tags = {child.tag for child in case}
         outcome = "failed" if failure is not None else "skipped" if "skipped" in tags else "passed"
         why = "" if failure is None else (failure.text or failure.get("message") or "").strip()
-        records.append((f"::{file}" if name == file else f"{file}::{name}", outcome, why))
+        key = f"::{file}" if name == file else f"{file}::{name}"
+        owner = file or case.get("file", "")
+        if errors is not None and f"{owner}::{name}" in report.errors:
+            errors.add(key)
+        records.append((key, outcome, why))
     return records
 
 
@@ -471,7 +480,13 @@ def _jest_records(path: Path, workspace: Path) -> list[Record]:
 
 
 def _outcomes(records: Sequence[Record]) -> dict[str, str]:
-    return {test: outcome for test, outcome, _ in records}
+    # Two tests can have the same display name. A later pass cannot erase a failure.
+    outcomes: dict[str, str] = {}
+    priority = {"passed": 0, "skipped": 1, "failed": 2}
+    for test, outcome, _ in records:
+        if priority.get(outcome, 2) >= priority.get(outcomes.get(test, ""), -1):
+            outcomes[test] = outcome if outcome in priority else "failed"
+    return outcomes
 
 
 def _failures(records: Sequence[Record]) -> dict[str, str]:
@@ -483,25 +498,14 @@ def read_node_results(path: Path, workspace: Path) -> dict[str, str]:
 
 
 def read_vitest_junit(path: Path) -> dict[str, str]:
-    return _outcomes(_vitest_records(path))
+    try:
+        return _outcomes(_vitest_records(path))
+    except ReportError:
+        return {}
 
 
 def read_jest_json(path: Path, workspace: Path) -> dict[str, str]:
     return _outcomes(_jest_records(path, workspace))
-
-
-def write_junit(outcomes: Mapping[str, str], path: Path) -> None:
-    """The outcomes as a JUnit file, so every runner leaves the same kind of evidence."""
-
-    suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
-    for test_id, outcome in sorted(outcomes.items()):
-        file, _, name = test_id.partition("::")
-        case = ET.SubElement(suite, "testcase", classname=file, name=name)
-        if outcome == "failed":
-            ET.SubElement(case, "failure")
-        elif outcome == "skipped":
-            ET.SubElement(case, "skipped")
-    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def coverage_unavailable(runner: str, workspace: Path) -> str:
@@ -682,14 +686,20 @@ def run_js_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
+    errors: set[str] = set()
     if runner == "vitest":
-        records = _vitest_records(report)
+        try:
+            records = _vitest_records(report, errors)
+        except ReportError as exc:
+            records = []
+            result["junit_error"] = str(exc)
     elif runner == "jest":
         records = _jest_records(report, workspace)
     else:
         records = _node_records(report, workspace)
     outcomes = _outcomes(records)
-    write_junit(outcomes, junit_path)
+    write_junit(outcomes, junit_path, errors=errors)
+    result["execution_errors"] = sorted(errors)
     result["outcomes"] = outcomes
     result["failures"] = _failures(records)
     result["counts"] = {

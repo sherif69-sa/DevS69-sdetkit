@@ -16,10 +16,11 @@ import json
 import re
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from .junit import write_junit as write_junit
 
 JsonObject = dict[str, Any]
 
@@ -333,7 +334,7 @@ def go_test_text(text: str) -> str:
 _FRAME = re.compile(r"^\s*(?:=== (?:RUN|PAUSE|CONT|NAME)|--- (?:FAIL|PASS|SKIP)):?\s")
 
 
-def read_go_failures(text: str, module: str) -> dict[str, str]:
+def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, str]:
     """{test id: what it printed} for the failed tests, and the compiler's errors for a package
     that did not build, from `go test -json` output."""
 
@@ -355,25 +356,22 @@ def read_go_failures(text: str, module: str) -> dict[str, str]:
             printed.setdefault(key, []).append(str(event.get("Output", "")))
         elif action == "fail":
             failed[key] = str(event.get("FailedBuild") or "")
+    # Before Go emitted build-output events, compiler errors went to stderr,
+    # grouped under "# import/path [import/path.test]". Keep packages separate.
+    diagnostics: dict[str, list[str]] = {}
+    package = ""
+    for line in stderr.splitlines(keepends=True):
+        if line.startswith("# "):
+            package = _dir_of(line.split()[1], module) if line[2:].strip() else ""
+        elif package:
+            diagnostics.setdefault(f"::{package}", []).append(line)
     failures: dict[str, str] = {}
     for key, failed_build in failed.items():
-        lines = build.get(failed_build, []) if failed_build else printed.get(key, [])
+        lines = build.get(failed_build, []) or diagnostics.get(key) or printed.get(key, [])
         why = "".join(line for line in lines if not _FRAME.match(line)).strip()
         if why:
             failures[key] = why
     return failures
-
-
-def write_junit(outcomes: Mapping[str, str], path: Path) -> None:
-    suite = ET.Element("testsuite", name="sdetkit", tests=str(len(outcomes)))
-    for test_id, outcome in sorted(outcomes.items()):
-        directory, _, name = test_id.partition("::")
-        case = ET.SubElement(suite, "testcase", classname=directory, name=name)
-        if outcome == "failed":
-            ET.SubElement(case, "failure")
-        elif outcome == "skipped":
-            ET.SubElement(case, "skipped")
-    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def run_go_tests(
@@ -442,7 +440,7 @@ def run_go_tests(
     result["outcomes"] = outcomes
     result["failures"] = {
         test: why
-        for test, why in read_go_failures(stdout, _module_path(workspace)).items()
+        for test, why in read_go_failures(stdout, _module_path(workspace), stderr=stderr).items()
         if outcomes.get(test) == "failed"
     }
     result["counts"] = {

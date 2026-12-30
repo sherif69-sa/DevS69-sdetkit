@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .failure_context import called_functions, comparison
 from .findings import Comparison, Finding, enclosing_function, relative_path, source_line
+from .junit import ReportError, read_report
 
 # How many of a failure's own lines a finding keeps.
 _MAX_OUTPUT_LINES = 20
@@ -130,11 +131,11 @@ def read_junit(path: Path, root: Path, *, python: Sequence[str]) -> JunitResult 
     """The failed tests in a pytest JUnit XML report; None when there is no readable report."""
 
     try:
-        tree = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        report = read_report(path, pytest=True)
+    except ReportError:
         return None
     result = JunitResult(counts={"passed": 0, "failed": 0, "skipped": 0})
-    for case in tree.iter("testcase"):
+    for case in report.cases:
         problem = next(
             (case.find(tag) for tag in ("failure", "error") if case.find(tag) is not None), None
         )

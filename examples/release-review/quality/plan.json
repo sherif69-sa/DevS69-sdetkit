@@ -1,0 +1,26 @@
+{
+  "schema_version": "sdetkit.quality_plan.v1",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate": {
+    "path": "candidate.xml",
+    "sha256": "efea1c701adec3524141acc2b8a52fdcf3d1293ca8f5fa68d844e4a760ebe0ac"
+  },
+  "requirements": [
+    {
+      "id": "CART-1",
+      "behavior": "Apply a ten percent discount exactly once on an eligible order of 100.00.",
+      "tests": [
+        "cart::discount"
+      ],
+      "valid": {
+        "path": "alternative.xml",
+        "sha256": "3bb6c6e70209a1943bd250eda0937dccbf16b7b8a87895938ed327cdb873bfbc"
+      },
+      "defective": {
+        "path": "double-discount.xml",
+        "sha256": "fb159a853131340e0c6ae3f0dfc43c220aa46c54c8e4d7771c61d0406eea2fb0"
+      }
+    }
+  ],
+  "findings": []
+}

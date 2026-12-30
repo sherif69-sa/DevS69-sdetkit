@@ -5,7 +5,7 @@ the mutation report. The change is the uncommitted one when the tree has one, ot
 commits since HEAD left the default branch (a pull request's checkout). Each changed line that
 the tests still pass with altered is one major finding (`test_strength.surviving_mutant`), so
 the lane reads `review`, and `sdetkit attack` lists them under "bugs your tests would not
-catch". When the mutants cannot run (the tests fail on the change, or verify change stops),
+catch". When a time limit cuts the run short or the mutants cannot run,
 the lane is `not_run` with the reason. With no change there is nothing to mutate: the lane does
 not apply.
 """
@@ -25,6 +25,7 @@ from . import common
 
 LANE_ID = "test_strength"
 RULE = f"{LANE_ID}.surviving_mutant"
+TIME_LIMIT = f"{LANE_ID}.time_limit"
 # A mutant runs the tests once; past this many seconds no further mutant starts.
 MAX_MUTATION_SECONDS = 900
 _DEFAULT_BRANCHES = ("origin/HEAD", "origin/main", "origin/master")
@@ -119,12 +120,12 @@ def _findings(mutation: Mapping[str, Any], verify: str) -> list[dict[str, Any]]:
             lanes.build_finding(
                 severity="minor",
                 location={"command": verify},
-                message=f"{left} mutant(s) did not run within the {MAX_MUTATION_SECONDS} s limit",
+                message=f"{left} mutant(s) did not finish within the {MAX_MUTATION_SECONDS} s limit",
                 evidence=f"selected {mutation.get('selected')}, run {mutation.get('killed')} "
                 f"killed and {mutation.get('survived')} survived",
                 fix="Run the verify command with a longer --max-mutation-seconds.",
                 verify=verify,
-                rule_id=f"{LANE_ID}.time_limit",
+                rule_id=TIME_LIMIT,
             )
         )
     return findings
@@ -177,9 +178,13 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         )
     findings = _findings(mutation, verify)
     status = lanes.LANE_REVIEW if any(f["rule_id"] == RULE for f in findings) else lanes.PASSED
+    # Keep confirmed survivors visible even when the remaining mutants could not finish.
+    limit = next((f["message"] for f in findings if f["rule_id"] == TIME_LIMIT), None)
     return lanes.build_lane(
         lane=LANE_ID,
-        status=status,
+        status=lanes.LANE_NOT_RUN if limit else status,
+        not_run_reason=limit,
+        setup_command=verify if limit else None,
         engine=engine,
         evidence_dir=ctx.evidence_dir,
         tool_runs=[tool_run],

@@ -454,3 +454,25 @@ def test_network_deny_changes_nothing_where_namespaces_already_work(
 
     assert proc.returncode == 0, proc.stderr
     assert not log.exists() and proc.stdout == ""
+
+
+def test_required_mutation_score_cannot_pass_after_the_budget_expires(
+    tmp_path: Path, runner: Runner
+) -> None:
+    repo = _repo(tmp_path / "repo", TEST)
+    source = repo / "src" / "calc" / "__init__.py"
+    source.write_text("def add(a, b):\n    return a + b if a >= 0 else 0\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "clamp")
+    outputs = runner.verify(
+        repo,
+        **{
+            "inputs.min-mutation-score": "80",
+            "inputs.max-mutants": "2",
+            "inputs.max-mutation-seconds": "0.000000001",
+        },
+    )
+    report = json.loads(Path(outputs["report"]).read_text(encoding="utf-8"))
+    assert report["mutation"]["not_started"] == 2
+    assert report["mutation"]["score"] is None
+    assert (outputs["status"], outputs["verdict"]) == ("REVIEW", "REVIEW")
+    assert "changed_lines_not_mutated" in report["reasons"][0]

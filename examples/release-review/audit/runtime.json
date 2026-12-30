@@ -1,0 +1,28 @@
+{
+  "workers": [
+    {
+      "id": "w1",
+      "start": 1,
+      "finish": 4,
+      "argument_bytes": 12,
+      "peak_bytes": 900,
+      "remaining": 0,
+      "state_after": {
+        "locked": false
+      },
+      "workspace": "isolated1"
+    },
+    {
+      "id": "w2",
+      "start": 2,
+      "finish": 5,
+      "argument_bytes": 12,
+      "peak_bytes": 900,
+      "remaining": 0,
+      "state_after": {
+        "locked": false
+      },
+      "workspace": "isolated2"
+    }
+  ]
+}

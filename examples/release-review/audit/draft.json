@@ -1,0 +1,55 @@
+{
+  "schema_version": "sdetkit.audit_plan.v1",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "checks": {
+    "assertions": [
+      "base/tests/test_cart.py"
+    ],
+    "snapshot": {
+      "base": "base",
+      "snapshot": "copy",
+      "required": [
+        "tests"
+      ]
+    },
+    "branches": {
+      "diff": "change.diff",
+      "coverage": "coverage.json"
+    },
+    "replay": {
+      "baseline": {
+        "xml": "base.xml",
+        "exit": 1
+      },
+      "attempts": [
+        {
+          "id": "primary",
+          "role": "candidate",
+          "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "xml": "head.xml",
+          "exit": 0,
+          "patch": "change.diff",
+          "environment": "runner-info.txt",
+          "tests": "base/tests/test_cart.py",
+          "selection": "selection.txt"
+        }
+      ]
+    },
+    "scenarios": {
+      "contract": "requirements.json",
+      "observations": "observations.json"
+    },
+    "history": {
+      "previous": "previous.json",
+      "current": "current.json"
+    },
+    "runtime": {
+      "policy": "limits.json",
+      "observations": "runtime.json"
+    },
+    "mutations": {
+      "plan": "planned.json",
+      "observations": "mutants.json"
+    }
+  }
+}

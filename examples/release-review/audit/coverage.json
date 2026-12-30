@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "branch_coverage": true
+  },
+  "files": {
+    "cart.py": {
+      "executed_lines": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "missing_lines": [],
+      "executed_branches": [
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ],
+      "missing_branches": []
+    }
+  }
+}
