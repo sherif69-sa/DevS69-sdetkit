@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites>
+  <testcase name="stdin can share a ReadableStream with stdio[*]" classname="test" />
+  <testcase name="stdio[*] can share a ReadableStream with another stdio[*]" classname="test" />
+</testsuites>

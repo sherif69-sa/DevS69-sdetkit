@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="0" skipped="0" tests="4">
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[option-lowercase]" />
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[option-uppercase]" />
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[command-lowercase]" />
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[command-uppercase]" />
+  </testsuite>
+</testsuites>
