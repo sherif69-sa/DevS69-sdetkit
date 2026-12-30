@@ -1,0 +1,21 @@
+repository = "https://github.com/sindresorhus/execa"
+ecosystem = "node"
+repair = "test_fixture"
+runtime = "Node 26.15.1"
+
+[parent]
+commit = "1cee524b9cbd726becb17c665a4e2e0ff0129623"
+tree = "2e8dd15d496b50daf7c37a1dac4f3ea389793a2b"
+job = "https://github.com/sindresorhus/execa/actions/runs/37473444309/job/112302604362"
+exit_code = 1
+original_sha256 = "d0e88fe020687206ece9e640f472143295943efc4b14edb287aea1e0958d7aba"
+report_sha256 = "7303fce5dbff265d9c1b1379d3d069b05c0b22b47d7dac372e0bdd5f60510549"
+
+[child]
+commit = "a9b97f05f4c6898db2284c4465e2f082d6d91eb5"
+tree = "fd78ded71c391df091b1a35d518e81566263f26f"
+job = "https://github.com/sindresorhus/execa/actions/runs/37488644576/job/112355217850"
+exit_code = 0
+original_sha256 = "0ebf9c2c779f67fe91df2506da003be90fc2f81739e4a08eb990a6c74dfbb013"
+report_sha256 = "c8a56b670c144e2930cd951b50c746f56dbd91d329b0bbd51b74fc0d52a2d8eb"
+parent = "1cee524b9cbd726becb17c665a4e2e0ff0129623"

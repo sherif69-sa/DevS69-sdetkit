@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="2" skipped="0" tests="4">
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[option-lowercase]" />
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[option-uppercase]">
+      <failure message="assert &quot;Did you mean '--ripe'?&quot; in &quot;Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '--RIPPE'.\n&quot;&#10; +  where &quot;Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '--RIPPE'.\n&quot; = &lt;Result SystemExit(2)&gt;.output">tests/test_normalization.py:89: in test_suggestion_with_normalize_func
+    assert expect in result.output
+E   assert "Did you mean '--ripe'?" in "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '--RIPPE'.\n"
+E    +  where "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '--RIPPE'.\n" = &lt;Result SystemExit(2)&gt;.output</failure>
+    </testcase>
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[command-lowercase]" />
+    <testcase classname="tests.test_normalization" name="test_suggestion_with_normalize_func[command-uppercase]">
+      <failure message="assert &quot;Did you mean 'peel'?&quot; in &quot;Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such command 'PEEEL'.\n&quot;&#10; +  where &quot;Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such command 'PEEEL'.\n&quot; = &lt;Result SystemExit(2)&gt;.output">tests/test_normalization.py:89: in test_suggestion_with_normalize_func
+    assert expect in result.output
+E   assert "Did you mean 'peel'?" in "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such command 'PEEEL'.\n"
+E    +  where "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such command 'PEEEL'.\n" = &lt;Result SystemExit(2)&gt;.output</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

@@ -110,3 +110,50 @@ ecosystem = "go"
 install = []
 hand_checked = "REVIEW"
 hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them."
+
+# Public regression pairs are offline controls. Only [[repository]] entries run weekly.
+# See regressions/README.md for the scope and provenance of these selected tests.
+
+[[regression_pair]]
+name = "click"
+url = "https://github.com/pallets/click"
+ecosystem = "python"
+repair = "production"
+parent = "dac8347471fd5f5fc70ed9c55f19119b3c0c9eae"
+child = "ba1c4cf8847007ef37401e4c03f7d2dd4c88762c"
+failures = ["tests.test_normalization::test_suggestion_with_normalize_func[command-uppercase]", "tests.test_normalization::test_suggestion_with_normalize_func[option-uppercase]"]
+controls = ["tests.test_normalization::test_suggestion_with_normalize_func[command-lowercase]", "tests.test_normalization::test_suggestion_with_normalize_func[option-lowercase]"]
+capture_sha256 = "aaed0c24f60c947fd93cef76d778b023107c6d26b869c63aff8006b6867b0743"
+
+[[regression_pair]]
+name = "execa"
+url = "https://github.com/sindresorhus/execa"
+ecosystem = "node"
+repair = "test_fixture"
+parent = "1cee524b9cbd726becb17c665a4e2e0ff0129623"
+child = "a9b97f05f4c6898db2284c4465e2f082d6d91eb5"
+failures = ["test::stdin can share a ReadableStream with stdio[*]", "test::stdio[*] can share a ReadableStream with another stdio[*]"]
+controls = []
+capture_sha256 = "e9872594a065b66dff7b66c837fc564dd7d6943d3da0d3696af0f6ecfe1f2bfb"
+
+[[regression_pair]]
+name = "go-yaml"
+url = "https://github.com/goccy/go-yaml"
+ecosystem = "go"
+repair = "production"
+parent = "98a359b5aa20609356a77383396764fffffe07de"
+child = "e768452a9c47a7af97c425b723ecf2ecfb43dca5"
+failures = [".::TestDecoder_CustomUnmarshaler", ".::TestDecoder_CustomUnmarshaler/inline_struct_receives_source_document"]
+controls = []
+capture_sha256 = "1465888ccc2b27aaa0941472dab82e9ca11bc71a15fd7603d9f92ce5acbc64ac"
+
+[[regression_pair]]
+name = "thiserror"
+url = "https://github.com/dtolnay/thiserror"
+ecosystem = "rust"
+repair = "test_fixture"
+parent = "d42946f6a7af9cdec65302921f6f5741eb591cfe"
+child = "3072ea815143c2bde058dd585ad72c4079ac558f"
+failures = ["tests/compiletest.rs::ui"]
+controls = []
+capture_sha256 = "9cc9530b65ddd3668a116032ed9c09b72ade60f5b42901c74801b09aeba91431"

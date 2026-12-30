@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="sdetkit" tests="2"><testcase classname="." name="TestDecoder_CustomUnmarshaler" /><testcase classname="." name="TestDecoder_CustomUnmarshaler/inline_struct_receives_source_document" /></testsuite>

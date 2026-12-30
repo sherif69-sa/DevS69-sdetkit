@@ -1,0 +1,21 @@
+repository = "https://github.com/pallets/click"
+ecosystem = "python"
+repair = "production"
+runtime = "Python 3.12.14, pytest 9.2.0"
+
+[parent]
+commit = "dac8347471fd5f5fc70ed9c55f19119b3c0c9eae"
+tree = "c38a775e0cb98ea5a7ad54de12103cf0ddd88da8"
+job = "https://github.com/pallets/click/actions/runs/46977496399/job/143808994700"
+exit_code = 1
+original_sha256 = "51ee40eb44ad24370d019550cbddd28cd0d013b43d648d9cda3da6250e4ef030"
+report_sha256 = "f8a254f59f0696a9c78008c3ac4b763ae152be0f515a66c11bf6adb97dc2db40"
+
+[child]
+commit = "ba1c4cf8847007ef37401e4c03f7d2dd4c88762c"
+tree = "781404ab1c2f2ce4a403ce0b11a7ef61736a0c37"
+job = "https://github.com/pallets/click/actions/runs/46978977531/job/143814359289"
+exit_code = 0
+original_sha256 = "bf2b48cb2ae8bf50234d3b1a1923ab1b18016eacbdf6e42518c352c42ac2258d"
+report_sha256 = "47e74536428d0f7ad2ace6bf6d95d139374f9ad080a75ffdf2d85f6a7cff7df4"
+parent = "dac8347471fd5f5fc70ed9c55f19119b3c0c9eae"
