@@ -26,7 +26,8 @@ A Python project installs with tests/field_corpus/constraints/<name>.txt as PIP_
 dependencies does not change the record; ``--unpinned --update`` moves them forward on purpose.
 
 Exit codes: 0 when every record matches, 1 when a record differs from its expected file (or
-has none), 2 when a record could not be made (usage error, fetch or install failure).
+has none) or legacy evidence lacks its source, 2 when a record could not be made or an
+update cannot be verified. Rerun without ``--from-raw`` to replace legacy evidence.
 ``--update`` writes the records as the expected files, and each Python entry's installed
 versions as its constraints file, instead of comparing them.
 """
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -55,6 +57,7 @@ from typing import Any
 
 # v2: the record holds the front door too (`attack` and `attack_release`).
 SCHEMA_VERSION = "sdetkit.field_corpus.record.v2"
+RUN_SCHEMA = "sdetkit.field_corpus.run.v1"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "tests" / "field_corpus" / "corpus.toml"
 DEFAULT_PAGE = ROOT / "docs" / "field-corpus.md"
@@ -731,6 +734,38 @@ def _read_report(path: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _source(entry: Entry) -> dict[str, str]:
+    # Changing the human assessment should never require new test execution. Changing
+    # the checkout or installation should. Keep environment values out of the receipt.
+    tag = entry.version_tag
+    setup = {
+        "ecosystem": entry.ecosystem,
+        "full_history": entry.full_history,
+        "version_tag": [tag.name, tag.object] if tag else None,
+        "install": entry.install,
+        "env": entry.env,
+    }
+    return {
+        "name": entry.name,
+        "repository": entry.url,
+        "commit": entry.commit,
+        "setup_sha256": hashlib.sha256(render(setup).encode()).hexdigest(),
+    }
+
+
+def _digest(data: bytes | None) -> str | None:
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise CorpusError(f"cannot read {path.name}: {exc}. Rerun without --from-raw.") from exc
+
+
 # In this order: the front door runs on the clone as gate fast and doctor left it.
 SDETKIT_RUNS = (
     ("gate-fast", ("gate", "fast", "--format", "json", "--stable-json")),
@@ -777,6 +812,7 @@ def run_entry(
 
     print(f"[{entry.name}] fetching {entry.url} at {entry.commit}", flush=True)
     fetch(entry, clone, env)
+    input_hash = _digest(_read_bytes(constraints)) if constraints else None
     install_log: list[str] = []
     held = " at the versions of its constraints file" if constraints else ""
     print(f"[{entry.name}] installing ({entry.ecosystem}){held}", flush=True)
@@ -793,6 +829,7 @@ def run_entry(
         scripts = venv_python(clone / ".venv").parent.absolute()
         env["PATH"] = os.pathsep.join([str(scripts), env.get("PATH", os.defpath)])
 
+    report_hashes: dict[str, str | None] = {}
     exit_codes: dict[str, int | None] = {}
     seconds: dict[str, float] = {}
     timeouts: dict[str, int] = {}
@@ -813,14 +850,21 @@ def run_entry(
             # Whatever a stopped run left is not its report: the record says TIMEOUT, and the
             # commands after it still run.
             raw_path.unlink(missing_ok=True)
+            report_hashes[label] = None
             timeouts[label] = round(budget)
             print(f"[{entry.name}]   timed out: stopped at {budget:.0f}s", flush=True)
             continue
         if not raw_path.is_file() and result.stdout.strip():
             write_text(raw_path, result.stdout)
+        report_hashes[label] = _digest(_read_bytes(raw_path))
         print(f"[{entry.name}]   exit {result.exit_code} in {result.seconds:.0f}s", flush=True)
 
     run = {
+        "schema_version": RUN_SCHEMA,
+        "source": _source(entry),
+        "report_sha256": report_hashes,
+        "input_constraints_sha256": input_hash,
+        "constraints_sha256": _digest(frozen.encode() if frozen else None),
         "exit_codes": exit_codes,
         "seconds": seconds,
         "timeouts": timeouts,
@@ -831,16 +875,124 @@ def run_entry(
 
 
 def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
-    """The record of one entry, from the raw reports its run left in out_dir/raw."""
+    """Reduce only the reports captured for this exact entry."""
+    return _replay(entry, out_dir)[0]
 
+
+def _supports_ship(label: str, report: Mapping[str, Any]) -> bool:
+    """A successful process and intact bytes alone do not establish a passing run."""
+    if label == "gate-fast":
+        steps = _sequence(report.get("steps"))
+        return (
+            bool(steps)
+            and report.get("profile") == "fast"
+            and report.get("gate_profile") == "strict"
+            and report.get("ok") is True
+            and not report.get("failed_steps")
+            and all(
+                isinstance(step, dict)
+                and step.get("id")
+                and step.get("ok") is True
+                and type(step.get("rc")) is int
+                and step.get("rc") == 0
+                and not (step.get("review") or step.get("environment_problem"))
+                for step in steps
+            )
+        )
+    if label == "doctor":
+        tools = [_mapping(tool) for tool in _sequence(report.get("tool_runs"))]
+        applicable = [tool for tool in tools if tool.get("applies") is not False]
+        return (
+            bool(applicable)
+            and report.get("ok") is True
+            and not report.get("failed_checks")
+            and all(tool.get("tool") and tool.get("status") == "passed" for tool in applicable)
+        )
+    # Listing the matrix happens before the wheel is installed. Use its lane
+    # contract only when checking attack reports, before reduction drops tool runs.
+    try:
+        from sdetkit.lanes import validate_lane
+    except ImportError as exc:
+        raise CorpusError("Install the SDETKit wheel to validate attack evidence.") from exc
+
+    lanes = _sequence(report.get("lanes"))
+    if not lanes or report.get("not_tested") or report.get("skipped"):
+        return False
+    seen: set[str] = set()
+    for lane in lanes:
+        if not isinstance(lane, dict) or lane.get("status") != "passed":
+            return False
+        name = lane.get("lane")
+        if not isinstance(name, str) or name in seen or lane.get("not_run_reason"):
+            return False
+        if validate_lane(lane):
+            return False
+        # A tool can legitimately return nonzero, for example when exercising
+        # an error path. A timeout or missing command cannot count as a run.
+        for run in lane["tool_runs"]:
+            if (
+                type(run["rc"]) is not int
+                or not isinstance(run["command"], list)
+                or not run["command"]
+            ):
+                return False
+        seen.add(name)
+    return True
+
+
+def _replay(
+    entry: Entry, out_dir: Path, *, held: Path | None = None
+) -> tuple[dict[str, Any], str | None]:
+    # Verify the bytes we actually parse or promote. A receipt detects stale or mixed
+    # files, but its producer must still be trusted independently.
     raw_dir = out_dir / "raw"
     run_file = raw_dir / f"{entry.name}.run.json"
+
+    def invalid(reason: str) -> CorpusError:
+        return CorpusError(f"{entry.name}: {reason}. Rerun without --from-raw.")
+
     try:
         run = json.loads(run_file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise CorpusError(f"no run to reduce ({run_file}): {exc}") from exc
-    exit_codes = _mapping(run.get("exit_codes"))
-    timeouts = _mapping(run.get("timeouts"))
+        raise invalid(f"no run to reduce ({run_file}): {exc}") from exc
+    if not isinstance(run, dict):
+        raise invalid("invalid run manifest")
+    legacy = "schema_version" not in run and "source" not in run
+    hashes = run.get("report_sha256")
+    exit_codes = run.get("exit_codes")
+    timeouts = run.get("timeouts", {})
+    labels = {key for key, _ in SDETKIT_RUNS}
+    if not isinstance(exit_codes, dict) or not isinstance(timeouts, dict):
+        raise invalid("missing or invalid command results")
+    frozen = None
+    if not legacy:
+        if run.get("schema_version") != RUN_SCHEMA or run.get("source") != _source(entry):
+            raise invalid("run source differs from the selected repository, commit or setup")
+        if (
+            not isinstance(hashes, dict)
+            or set(hashes) != labels
+            or set(exit_codes) != labels
+            or not set(timeouts) <= labels
+        ):
+            raise invalid("incomplete command inventory")
+        data = _read_bytes(out_dir / "constraints" / f"{entry.name}.txt")
+        if "constraints_sha256" not in run or run["constraints_sha256"] != _digest(data):
+            raise invalid("missing or changed dependency constraints")
+        if "input_constraints_sha256" not in run:
+            raise invalid("missing installation metadata")
+        if entry.ecosystem == "python" and not data:
+            raise invalid("missing installed Python constraints")
+        if held is not None:
+            # A first run may have no input. It cannot replace newly added pins.
+            # An already applied update has the recorded output as its new input.
+            current = _digest(_read_bytes(held))
+            if current not in (run["input_constraints_sha256"], run["constraints_sha256"]):
+                raise invalid("installation constraints changed since the run")
+        if data is not None:
+            try:
+                frozen = data.decode("utf-8")
+            except UnicodeError as exc:
+                raise invalid("invalid dependency constraints") from exc
 
     def strings(key: str) -> dict[str, list[str]]:
         return {
@@ -857,17 +1009,45 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     }
     blocks: dict[str, dict[str, Any]] = {}
     for label, _args in SDETKIT_RUNS:
+        data = _read_bytes(raw_dir / f"{entry.name}.{label}.json")
+        if not legacy and hashes[label] != _digest(data):
+            raise invalid(f"missing or changed {label} report")
         if label in timeouts:
+            if data is not None or exit_codes.get(label) is not None:
+                raise invalid(f"contradictory {label} timeout")
             # The command's own budget: when it was stopped (raw/<name>.run.json) depends on how
             # long the commands before it took.
             budget = SDETKIT_BUDGETS[label]
             blocks[label] = {"exit_code": None, "decision": TIMEOUT, "budget_seconds": budget}
             continue
-        report = _read_report(raw_dir / f"{entry.name}.{label}.json")
-        blocks[label] = reducers[label](report, exit_codes.get(label), normalize)
-    return make_record(
+        if not legacy and (not data or type(exit_codes[label]) is not int):
+            raise invalid(f"missing {label} report or exit code")
+        try:
+            report = json.loads(data) if data else None
+        except ValueError as exc:
+            raise invalid(f"invalid {label} report") from exc
+        if data and not isinstance(report, dict):
+            raise invalid(f"invalid {label} report")
+        block = reducers[label](report, exit_codes.get(label), normalize)
+        if not legacy:
+            if block["decision"] not in DECISIONS:
+                raise invalid(f"no valid decision for {label}")
+            if block["decision"] == "SHIP" and exit_codes[label] != 0:
+                raise invalid(f"{label} reports SHIP with exit {exit_codes[label]}")
+            if block["decision"] == "SHIP" and not _supports_ship(label, report):
+                raise invalid(f"{label} reports SHIP without passing checks")
+            if label in ("attack", "attack-release"):
+                profile = "release" if label == "attack-release" else "default"
+                if block["profile"] != profile:
+                    raise invalid(f"expected the {profile} profile for {label}")
+        blocks[label] = block
+    record = make_record(
         entry, blocks["gate-fast"], blocks["doctor"], blocks["attack"], blocks["attack-release"]
     )
+    if legacy:
+        # Older artifacts can still explain what ran. They cannot attest a source revision.
+        record["commit"] = record["repository"] = None
+    return record, frozen
 
 
 # --- the hand-checked verdicts and the page ---------------------------------------------------
@@ -1081,7 +1261,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-raw",
         action="store_true",
         help="Make the records from the raw reports an earlier run left in --out-dir (such as "
-        "a workflow run's artifact), without fetching, installing or running anything.",
+        "a workflow run's artifact). Only reports bound to this checkout and setup can "
+        "match or update expectations. Older artifacts are diagnostic only.",
     )
     parser.add_argument(
         "--list-json",
@@ -1101,6 +1282,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="The page whose verdict table --write-page rewrites (default: docs/field-corpus.md).",
     )
     return parser
+
+
+def _overlaps_reference(corpus: Path, out_dir: Path, entry: Entry) -> bool:
+    # A live run clears its previous freeze before installing. Replay writes the
+    # reduced record before comparison. Neither output may alias a reviewed input.
+    for output, reference in (
+        (out_dir / "constraints" / f"{entry.name}.txt", constraints_path(corpus, entry.name)),
+        (out_dir / "records" / f"{entry.name}.json", expected_path(corpus, entry.name)),
+    ):
+        if output.resolve() == reference.resolve() or (
+            output.exists() and reference.exists() and output.samefile(reference)
+        ):
+            return True
+    return False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1136,11 +1331,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         # A clone inside this checkout would be part of sdetkit's own lint and test runs.
         print("field_corpus: --workdir must be outside this repository", file=sys.stderr)
         return 2
+    if any(_overlaps_reference(args.corpus, out_dir, entry) for entry in selected):
+        print(
+            "field_corpus: --out-dir must keep records and constraints separate from the reviewed files",
+            file=sys.stderr,
+        )
+        return 2
     (out_dir / "records").mkdir(parents=True, exist_ok=True)
     if not args.from_raw:
         workdir.mkdir(parents=True, exist_ok=True)
 
-    differs, failed = [], []
+    differs, failed, unverified = [], [], []
     rows = []
     for entry in selected:
         held = constraints_path(args.corpus, entry.name)
@@ -1154,7 +1355,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                     python=args.python,
                     constraints=held if held.is_file() and not args.unpinned else None,
                 )
-            record = reduce_entry(entry, out_dir)
+            # Only a live, deliberately unpinned install may refresh unrelated pins.
+            refresh = args.unpinned and not args.from_raw
+            record, frozen = _replay(entry, out_dir, held=None if refresh else held)
+            if record["commit"] is None:
+                message = "Unverified legacy evidence. Rerun without --from-raw."
+                if args.update:
+                    raise CorpusError(message)
+                print(f"[{entry.name}] {message}", file=sys.stderr)
+                diagnostic = out_dir / "records" / f"{entry.name}.json"
+                if not diagnostic.exists():
+                    write_text(diagnostic, render(record))
+                unverified.append(entry.name)
+                rows.append(_summary_row(entry, None, "unverified"))
+                continue
         except CorpusError as exc:
             print(f"[{entry.name}] could not make a record: {exc}", file=sys.stderr)
             failed.append(entry.name)
@@ -1171,9 +1385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expected_file.parent.mkdir(parents=True, exist_ok=True)
                 write_text(expected_file, actual)
                 print(f"[{entry.name}] wrote {expected_file}")
-            frozen_file = out_dir / "constraints" / f"{entry.name}.txt"
-            if entry.ecosystem == "python" and frozen_file.is_file():
-                frozen = frozen_file.read_text(encoding="utf-8")
+            if entry.ecosystem == "python" and frozen is not None:
                 if not held.is_file() or held.read_text(encoding="utf-8") != frozen:
                     held.parent.mkdir(parents=True, exist_ok=True)
                     write_text(held, frozen)
@@ -1219,7 +1431,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    return 0
+    return 1 if unverified else 0
 
 
 if __name__ == "__main__":
