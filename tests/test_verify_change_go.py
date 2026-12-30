@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from sdetkit import change_verifier, go_tests
+from sdetkit import change_verifier, changed_mutation, go_tests
+from sdetkit.junit import read_report
 
 needs_go = pytest.mark.skipif(
     shutil.which("git") is None or shutil.which("go") is None, reason="needs git and go"
@@ -103,6 +105,142 @@ def test_go_test_json_reads_to_package_ids() -> None:
         ".::TestRoot": "skipped",
         "::broken": "failed",
     }
+
+
+@pytest.mark.parametrize(
+    ("attempts", "expected"),
+    [
+        (("fail", "pass"), "failed"),
+        (("fail", "skip"), "failed"),
+        (("skip", "pass"), "skipped"),
+        (("pass", "skip"), "skipped"),
+        (("pass", "fail"), "failed"),
+        (("pass", "pass"), "passed"),
+        (("skip", "fail", "pass"), "failed"),
+    ],
+)
+def test_go_repetitions_keep_failures_and_skips(attempts: tuple[str, ...], expected: str) -> None:
+    events = [
+        {"Action": action, "Package": "m/cart", "Test": "TestAdd/zero"} for action in attempts
+    ]
+    events.append({"Action": "pass", "Package": "m/other", "Test": "TestAdd/zero"})
+    if "fail" in attempts:
+        events.append({"Action": "fail", "Package": "m/cart"})
+
+    assert go_tests.read_go_json("\n".join(map(json.dumps, events)), "m") == {
+        "cart::TestAdd/zero": expected,
+        "other::TestAdd/zero": "passed",
+    }
+
+
+@pytest.mark.parametrize("attempts", ["fail pass", "skip pass", "run pass run", "run run pass"])
+def test_go_retry_cannot_claim_a_fix(attempts: str) -> None:
+    stream = "\n".join(
+        json.dumps({"Action": action, "Package": "m", "Test": "TestRepeat"})
+        for action in attempts.split()
+    )
+    before = {"outcomes": {".::TestRepeat": "failed"}}
+    after = {"outcomes": go_tests.read_go_json(stream, "m")}
+    assert change_verifier.compare_runs(before, after)["fixed"] == []
+    assert change_verifier.proving_tests(before, after)["proving"] == []
+
+
+def test_go_failures_only_include_output_from_failing_attempts() -> None:
+    stream = []
+    for attempt, action in enumerate(("pass", "fail", "skip", "fail", "pass")):
+        event = {"Package": "m", "Test": "TestRepeat"}
+        stream.append({**event, "Action": "output", "Output": f"attempt {attempt}\n"})
+        stream.append({**event, "Action": action})
+    assert go_tests.read_go_failures("\n".join(map(json.dumps, stream)), "m") == {
+        ".::TestRepeat": "attempt 1\nattempt 3"
+    }
+
+
+@pytest.mark.parametrize("end", ["success", "package_failure", "test_failure"])
+def test_interrupted_go_retry_is_not_an_assertion_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    events = [
+        {"Action": action, "Test": "TestRetry", "Package": "m"} for action in ["run", "pass", "run"]
+    ]
+    if end == "test_failure":
+        events.append({"Action": "fail", "Package": "m", "Test": "TestOther"})
+    if end != "success":
+        events.append({"Action": "fail", "Package": "m"})
+    output = "\n".join(map(json.dumps, events))
+    monkeypatch.setattr(go_tests.shutil, "which", lambda *a, **kw: "go")
+    monkeypatch.setattr(
+        go_tests.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess([], int(end != "success"), output, ""),
+    )
+    (tmp_path / "go.mod").write_text("module m\n", encoding="utf-8")
+    path = tmp_path / "report.xml"
+    run = go_tests.run_go_tests(
+        workspace=tmp_path,
+        junit_path=path,
+        test_args=[],
+        timeout_seconds=1,
+        environment={},
+        output_tail_chars=1000,
+    )
+    healthy = {"outcomes": {".::TestRetry": "passed", ".::TestSibling": "passed"}}
+    assert ".::TestRetry" not in run["outcomes"]
+    assert change_verifier.compare_runs(run, healthy)["fixed"] == []
+    assert change_verifier.proving_tests(run, healthy)["proving"] == []
+    assert run["unfinished_tests"] == [".::TestRetry"]
+    report = read_report(path)
+    assert report.outcomes == run["outcomes"]
+    assert report.errors == {"::."}
+    assert run["execution_errors"] == ["::."]
+    assert changed_mutation.outcome(run) == ("not_built", "")
+    if end == "success":
+        assert ".::TestRetry" in run["junit_error"]
+    if end == "test_failure":
+        assert run["outcomes"][".::TestOther"] == "failed"
+        assert "junit_error" not in run
+    else:
+        assert run["counts"] == {"passed": 0, "failed": 1, "skipped": 0}
+
+
+@needs_go
+def test_go_count_keeps_the_first_failure_in_junit(tmp_path: Path) -> None:
+    (tmp_path / "go.mod").write_text("module example.com/repeat\n\ngo 1.21\n", encoding="utf-8")
+    (tmp_path / "repeat_test.go").write_text(
+        """\
+package repeat
+
+import "testing"
+
+var calls int
+
+func TestRepeat(t *testing.T) {
+    calls++
+    if calls == 1 {
+        t.Fatal("first attempt failed")
+    }
+    t.Log("second attempt passed")
+}
+""",
+        encoding="utf-8",
+    )
+    report = tmp_path / "result.xml"
+    result = go_tests.run_go_tests(
+        workspace=tmp_path,
+        junit_path=report,
+        test_args=["-count=2", "."],
+        timeout_seconds=120,
+        environment=dict(os.environ),
+        output_tail_chars=4000,
+    )
+
+    assert result["exit_code"] == 1
+    assert "second attempt passed" in result["output_tail"]
+    assert result["counts"] == {"passed": 0, "failed": 1, "skipped": 0}
+    assert result["attempt_counts"] == {".::TestRepeat": {"failed": 1, "passed": 1}}
+    assert result["outcomes"] == read_report(report).outcomes == {".::TestRepeat": "failed"}
+    assert "first attempt failed" in result["failures"][".::TestRepeat"]
+    assert "second attempt passed" not in result["failures"][".::TestRepeat"]
 
 
 def test_go_test_json_keeps_what_a_failing_test_printed() -> None:

@@ -1806,7 +1806,14 @@ def proving_tests(proof_run: Mapping[str, Any], head_run: Mapping[str, Any]) -> 
 
     before: Mapping[str, str] = proof_run["outcomes"]
     after: Mapping[str, str] = head_run["outcomes"]
-    broken_modules = {test.split("::", 1)[1] for test, o in before.items() if test.startswith("::")}
+    # An interrupted Go package also uses ::name. Unlike a missing Python
+    # import it cannot prove that any test in the package detected a change.
+    interrupted = proof_run.get("execution_errors", ()) if proof_run.get("runner") == "go" else ()
+    broken_modules = {
+        test.split("::", 1)[1]
+        for test in before
+        if test.startswith("::") and test not in interrupted
+    }
 
     def failed_before(test: str) -> bool:
         if test in proof_run.get("execution_errors", ()):

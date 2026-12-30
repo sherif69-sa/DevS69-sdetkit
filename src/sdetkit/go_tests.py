@@ -279,9 +279,20 @@ def _dir_of(package: str, module: str) -> str:
 
 
 def read_go_json(text: str, module: str) -> dict[str, str]:
-    """{test id: passed | failed | skipped} from `go test -json` output."""
+    """One outcome per Go test ID, preserving failures across repetitions."""
+
+    return _go_results(text, module)[0]
+
+
+def _go_results(
+    text: str, module: str
+) -> tuple[dict[str, str], dict[str, dict[str, int]], set[str]]:
+    """Logical outcomes, completed attempts for repeated IDs and unfinished tests."""
 
     outcomes: dict[str, str] = {}
+    attempt_counts: dict[str, dict[str, int]] = {}
+    running: set[str] = set()
+    unfinished: set[str] = set()
     # The packages with a failing test: that test says why the package failed.
     with_failing_test: set[str] = set()
     failed_packages: list[str] = []
@@ -295,12 +306,25 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
         action = event.get("Action")
         directory = _dir_of(str(event["Package"]), module)
         test = event.get("Test")
-        if test and action in {"pass", "fail", "skip"}:
+        key = f"{directory}::{test}"
+        if test and action == "run":
+            if key in running:
+                unfinished.add(key)
+            running.add(key)
+        elif test and action in {"pass", "fail", "skip"}:
+            running.discard(key)
             if action == "fail":
                 with_failing_test.add(directory)
-            outcomes[f"{directory}::{test}"] = {"pass": "passed", "fail": "failed"}.get(
-                str(action), "skipped"
-            )
+            outcome = {"pass": "passed", "fail": "failed", "skip": "skipped"}[action]
+            previous = outcomes.get(key)
+            if previous is not None:
+                # -count and -cpu reuse the same ID. A passing attempt cannot clear
+                # an earlier failure or make an unexecuted attempt count as passed.
+                counts = attempt_counts.setdefault(key, {previous: 1})
+                counts[outcome] = counts.get(outcome, 0) + 1
+                if previous == "failed" or outcome == "passed":
+                    continue
+            outcomes[key] = outcome
         elif not test and action == "fail":
             failed_packages.append(directory)
     # A package that failed with no failing test did not build, or failed outside its tests:
@@ -309,7 +333,14 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
     for directory in failed_packages:
         if directory not in with_failing_test:
             outcomes[f"::{directory}"] = "failed"
-    return outcomes
+    unfinished.update(running)
+    for key in unfinished:
+        if outcomes.get(key) == "passed":
+            del outcomes[key]
+        # A stopped attempt is a package execution error, never an assertion
+        # failure. Reuse the package ID when Go also reported a package failure.
+        outcomes[f"::{key.split('::', 1)[0]}"] = "failed"
+    return outcomes, attempt_counts, unfinished
 
 
 def go_test_text(text: str) -> str:
@@ -339,6 +370,7 @@ def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, s
     that did not build, from `go test -json` output."""
 
     printed: dict[str, list[str]] = {}
+    failed_output: dict[str, list[str]] = {}
     build: dict[str, list[str]] = {}
     failed: dict[str, str] = {}
     for line in text.splitlines():
@@ -356,6 +388,9 @@ def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, s
             printed.setdefault(key, []).append(str(event.get("Output", "")))
         elif action == "fail":
             failed[key] = str(event.get("FailedBuild") or "")
+            failed_output.setdefault(key, []).extend(printed.pop(key, []))
+        elif action in {"run", "pass", "skip"}:
+            printed.pop(key, None)
     # Before Go emitted build-output events, compiler errors went to stderr,
     # grouped under "# import/path [import/path.test]". Keep packages separate.
     diagnostics: dict[str, list[str]] = {}
@@ -367,7 +402,7 @@ def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, s
             diagnostics.setdefault(f"::{package}", []).append(line)
     failures: dict[str, str] = {}
     for key, failed_build in failed.items():
-        lines = build.get(failed_build, []) or diagnostics.get(key) or printed.get(key, [])
+        lines = build.get(failed_build, []) or diagnostics.get(key) or failed_output[key]
         why = "".join(line for line in lines if not _FRAME.match(line)).strip()
         if why:
             failures[key] = why
@@ -430,8 +465,17 @@ def run_go_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
-    outcomes = read_go_json(stdout, _module_path(workspace))
-    write_junit(outcomes, junit_path)
+    module = _module_path(workspace)
+    outcomes, attempt_counts, unfinished = _go_results(stdout, module)
+    if attempt_counts:
+        result["attempt_counts"] = attempt_counts
+    errors = {f"::{key.split('::', 1)[0]}" for key in unfinished}
+    if unfinished:
+        result["unfinished_tests"] = sorted(unfinished)
+        result["execution_errors"] = sorted(errors)
+        if result["exit_code"] == 0:
+            result["junit_error"] = "unfinished Go test attempts: " + ", ".join(sorted(unfinished))
+    write_junit(outcomes, junit_path, errors=errors)
     output = "\n".join(
         str(event.get("Output", ""))
         for event in map(_event, stdout.splitlines())
@@ -440,7 +484,7 @@ def run_go_tests(
     result["outcomes"] = outcomes
     result["failures"] = {
         test: why
-        for test, why in read_go_failures(stdout, _module_path(workspace), stderr=stderr).items()
+        for test, why in read_go_failures(stdout, module, stderr=stderr).items()
         if outcomes.get(test) == "failed"
     }
     result["counts"] = {
