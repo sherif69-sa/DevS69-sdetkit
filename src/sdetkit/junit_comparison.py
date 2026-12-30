@@ -21,8 +21,9 @@ _ACTIONS = {
 }
 
 
-def _load(paths: Sequence[str]) -> dict[str, Any]:
+def _load(paths: Sequence[str], owners: dict[str, str]) -> dict[str, Any]:
     files = []
+    issues = []
     failed_sources: dict[str, str] = {}
     cases: dict[str, str] = {}
     for arg in paths:
@@ -34,16 +35,24 @@ def _load(paths: Sequence[str]) -> dict[str, Any]:
             duplicate = cases.keys() & report.outcomes.keys()
             if duplicate:
                 raise ReportError(f"duplicate test ID across shards: {min(duplicate)}")
+            for key, owner in report.ambiguous_owners.items():
+                if key in owners and owners[key] != owner:
+                    raise ReportError(f"ambiguous test ID across reports: {key}")
+            owners.update(report.ambiguous_owners)
         except (OSError, ReportError, SecurityError, RuntimeError) as exc:
-            raise ReportError(f"{Path(arg).name}: {exc}") from exc
+            issues.append(f"{Path(arg).name}: {exc}")
+            continue
         files.append({"name": path.name, "sha256": report.sha256, "tests": len(report.outcomes)})
         cases.update({k: "error" if k in report.errors else v for k, v in report.outcomes.items()})
         for test, status in report.outcomes.items():
             if status == "failed" and test not in report.errors:
                 failed_sources[test] = report.sha256
+    if not files:
+        raise ReportError("; ".join(issues) or "no reports supplied")
     counts = Counter(cases.values())
     return {
         "files": files,
+        **({"reason": "; ".join(issues)} if issues else {}),
         "counts": {k: counts[k] for k in ("passed", "failed", "error", "skipped")},
         "cases": cases,
         "failed_sources": failed_sources,
@@ -54,12 +63,15 @@ def _outcomes(cases: dict[str, str]) -> dict[str, dict[str, str]]:
     return {"outcomes": {k: "failed" if v == "error" else v for k, v in cases.items()}}
 
 
-def _compare(before: dict[str, str], after: dict[str, str]) -> dict[str, Any]:
+def compare_outcomes(before: dict[str, str], after: dict[str, str]) -> dict[str, Any]:
     change = compare_runs(_outcomes(before), _outcomes(after))
     change["added"] = sorted(after.keys() - before.keys())
     change["skipped"] = sorted(k for k, v in after.items() if v == "skipped")
     change["added_skips"] = [k for k in change["added"] if after[k] == "skipped"]
     change["errors"] = sorted(k for k, v in after.items() if v == "error")
+    baseline_skipped = sorted(k for k, v in before.items() if v == "skipped")
+    if baseline_skipped:
+        change["baseline_skipped"] = baseline_skipped
     baseline_errors = {k for k, v in before.items() if v == "error"}
     if baseline_errors:
         change["baseline_errors"] = sorted(baseline_errors)
@@ -79,13 +91,14 @@ def _status(before: dict[str, str], after: dict[str, str], change: dict[str, Any
         return REVIEW
     if change.get("baseline_errors"):
         return NOT_RUN if set(before.values()) <= {"error", "skipped"} else REVIEW
-    return VERIFIED
+    return REVIEW if change.get("baseline_skipped") else VERIFIED
 
 
 def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict[str, Any]:
     """Each group is a run, each path in a group is a disjoint shard."""
+    owners: dict[str, str] = {}
     try:
-        baseline = _load(base)
+        baseline = _load(base, owners)
     except ReportError as exc:
         return {
             "schema_version": _SCHEMA,
@@ -101,10 +114,10 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
     observations: list[dict[str, str]] = []
     seen_shards: set[str] = set()
     reused = False
-    reasons = []
+    reasons = [f"base: {baseline['reason']}"] if "reason" in baseline else []
     for index, paths in enumerate(heads, 1):
         try:
-            run = _load(paths)
+            run = _load(paths, owners)
         except ReportError as exc:
             reasons.append(f"run {index}: {exc}")
             runs.append({"run": index, "status": NOT_RUN, "reason": str(exc)})
@@ -118,9 +131,22 @@ def compare_reports(base: Sequence[str], heads: Sequence[Sequence[str]]) -> dict
         for test, digest in run.pop("failed_sources").items():
             failures.setdefault(test, set()).add(digest)
         observations.append(after)
-        comparison = _compare(before, after)
+        comparison = compare_outcomes(before, after)
+        # Missing shards can conceal cases or earlier failures. Retain positive
+        # evidence of a regression but do not infer additions, losses or fixes.
+        if "reason" in baseline:
+            comparison["added"] = []
+            comparison["added_skips"] = []
+            comparison["new_failures"] = [t for t in comparison["new_failures"] if t in before]
+        if "reason" in run:
+            reasons.append(f"run {index}: {run['reason']}")
+            comparison["missing"] = []
         status = _status(before, after, comparison)
-        if status == NOT_RUN:
+        if "reason" in baseline or "reason" in run:
+            comparison["fixed"] = []
+            if status != FAILED:
+                status = NOT_RUN
+        elif status == NOT_RUN:
             reasons.append(f"run {index}: no completed tests in the baseline or candidate")
         if comparison.get("baseline_errors"):
             reasons.append(f"run {index}: resolve baseline execution errors before claiming fixes")

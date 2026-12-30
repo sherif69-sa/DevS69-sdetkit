@@ -10,8 +10,10 @@ from typing import Any
 
 from . import lanes, verdict
 from .change_verifier import SCHEMA_VERSION as CHANGE_SCHEMA
+from .change_verifier import compare_runs
 from .front_door.attack import RELEASE_LANES
 from .junit import Report, failure_exit_code
+from .junit_comparison import compare_outcomes
 from .release_checks import _unique, read_review
 from .review_quality import evaluate_with_candidate
 from .security import SecurityError, safe_path
@@ -69,18 +71,40 @@ def _decision(data: dict[str, Any], source: str) -> str:
     return _DECISION[data["decision"]]
 
 
+def _tool_evidence(run: dict[str, Any]) -> bool:
+    """validate_lane checks field presence. A release also needs a recorded invocation."""
+    command = run["command"]
+    duration = run["duration"]
+    return (
+        isinstance(command, list)
+        and bool(command)
+        and all(isinstance(arg, str) for arg in command)
+        and bool(command[0].strip())
+        and type(duration) in (int, float)
+        and 0 <= duration < float("inf")
+        and all(isinstance(run[k], str) and run[k].strip() for k in ("cwd", "stdout", "stderr"))
+    )
+
+
 def _project(data: dict[str, Any]) -> str:
+    records = data.get("lanes", [])
+    # A failed lane is independently actionable even if the aggregate is missing.
+    if (
+        data.get("schema_version") == verdict.SCHEMA_VERSION
+        and data.get("source") == "attack"
+        and isinstance(records, list)
+        and any(isinstance(row, dict) and row.get("status") == "failed" for row in records)
+    ):
+        return "BLOCKED"
     state = _decision(data, "attack")
-    _require(data["profile"] == "release", "use the full release profile")
     if state == "BLOCKED":
         return state
-    records, excluded = data["lanes"], data["not_applicable"]
+    _require(data["profile"] == "release", "use the full release profile")
+    excluded = data["not_applicable"]
     _require(
         isinstance(records, list) and bool(records) and isinstance(excluded, list),
         "missing release checks",
     )
-    if any(isinstance(row, dict) and row.get("status") == "failed" for row in records):
-        return "BLOCKED"
     seen = list(excluded)
     if data["skipped"] != [] or data["not_tested"] != []:
         state = _worst(state, "INCOMPLETE")
@@ -91,7 +115,11 @@ def _project(data: dict[str, Any]) -> str:
         )
         seen.append(record["lane"])
         state = _worst(state, _LANE[record["status"]])
+        if record["engine"]["installed"] is not True:
+            state = _worst(state, "INCOMPLETE")
         for run in record["tool_runs"]:
+            if not _tool_evidence(run):
+                state = _worst(state, "INCOMPLETE")
             if run.get("timed_out", False) is not False or run.get("skipped", False) is not False:
                 state = _worst(state, "INCOMPLETE")
             code = run.get("rc")
@@ -106,17 +134,42 @@ def _project(data: dict[str, Any]) -> str:
     return state
 
 
+def _change_failure(data: dict[str, Any]) -> bool:
+    """Retain the verifier's explicit failures even when sibling evidence is incomplete."""
+    if data.get("status") == "FAILED":
+        return True
+    findings = data.get("findings")
+    if isinstance(findings, list) and any(
+        isinstance(item, dict) and item.get("code") == "credential_added" for item in findings
+    ):
+        return True
+    tests = data.get("tests")
+    comparison = tests.get("comparison") if isinstance(tests, dict) else None
+    return isinstance(comparison, dict) and any(
+        isinstance(comparison.get(key), list) and comparison[key]
+        for key in ("regressions", "new_failures")
+    )
+
+
 def _change(data: dict[str, Any], revision: str) -> str:
     _require(data["schema_version"] == CHANGE_SCHEMA, "expected verify change JSON")
     info = data["change"]
     _require(
         info["head_source"] == "commit" and info["head_sha"] == revision, "candidate commit differs"
     )
-    state = _worst(_STATUS[data["status"]], _decision(data["verdict"], "verify change"))
-    # A lost test suite can itself be the regression. Keep that failure even
-    # if no XML was produced and the separate alignment check is incomplete.
+    if _change_failure(data):
+        return "BLOCKED"
+    state = _decision(data["verdict"], "verify change")
     if state == "BLOCKED":
         return state
+    state = _worst(state, _STATUS[data["status"]])
+    findings = data.get("findings", [])
+    _require(isinstance(findings, list), "invalid verifier findings")
+    for finding in findings:
+        if not isinstance(finding, dict) or type(finding.get("blocking")) is not bool:
+            state = _worst(state, "INCOMPLETE")
+        elif finding["blocking"]:
+            state = _worst(state, "REVIEW")
     base = info.get("base_sha")
     _require(
         isinstance(base, str)
@@ -135,6 +188,14 @@ def _change(data: dict[str, Any], revision: str) -> str:
             and set(cases.values()) <= {"passed", "failed", "skipped"},
             "missing or invalid test outcomes",
         )
+        if "counts" in run:
+            counts = run["counts"]
+            expected_counts = {
+                key: sum(value == key for value in cases.values())
+                for key in ("passed", "failed", "skipped")
+            }
+            if counts != expected_counts or any(type(n) is not int for n in counts.values()):
+                state = _worst(state, "INCOMPLETE")
         flags = ("timed_out", "runner_missing", "pytest_missing")
         if any(run.get(key, False) is not False for key in flags) or run.get("junit_error"):
             state = _worst(state, "INCOMPLETE")
@@ -163,13 +224,17 @@ def _change(data: dict[str, Any], revision: str) -> str:
             state = _worst(state, "INCOMPLETE")
         if side == "head" and "skipped" in cases.values():
             state = _worst(state, "REVIEW")
-    before = tests["base"]["outcomes"]
-    after = tests["head"]["outcomes"]
-    if before.keys() - after.keys():
+    expected_diff = compare_runs(tests["base"], tests["head"])
+    if expected_diff["regressions"] or expected_diff["new_failures"]:
+        return "BLOCKED"
+    if expected_diff["missing"] or expected_diff["still_failing"]:
         state = _worst(state, "REVIEW")
-    for name, result in after.items():
-        if result == "failed":
-            state = _worst(state, "REVIEW" if before.get(name) == "failed" else "BLOCKED")
+    if "comparison" in tests:
+        comparison = tests["comparison"]
+        if not isinstance(comparison, dict) or any(
+            comparison[key] != values for key, values in expected_diff.items() if key in comparison
+        ):
+            state = _worst(state, "INCOMPLETE")
     return state
 
 
@@ -192,9 +257,9 @@ def _check_counts(run: dict[str, Any]) -> str:
     _require(len({item["sha256"] for item in files}) == len(files), "duplicate report shard")
     total = sum(counts.values())
     _require(total == sum(x["tests"] for x in files), "case counts differ")
-    if total == counts["skipped"] + counts["error"]:
+    if run.get("reason") or total == counts["skipped"] + counts["error"]:
         return "INCOMPLETE"
-    return "REVIEW" if counts["error"] else _READY
+    return "REVIEW" if counts["error"] or counts["skipped"] else _READY
 
 
 def _comparison(data: dict[str, Any]) -> str:
@@ -237,31 +302,29 @@ def _comparison(data: dict[str, Any]) -> str:
                 state = _worst(
                     state, "BLOCKED" if key in ("regressions", "new_failures") else "REVIEW"
                 )
-        if run["counts"]["passed"] != sum(run["counts"].values()):
+        if diff.get("baseline_skipped") or run["counts"]["passed"] != sum(run["counts"].values()):
             state = _worst(state, "REVIEW")
     return state
 
 
-def _candidate_outcomes(candidate: Report, runner: str) -> dict[str, str]:
-    if runner != "pytest":
-        return candidate.outcomes
-    # Pytest collection errors have no class. The verifier ignores xunit1's
-    # optional file attribute, while the general JUnit reader uses it as a fallback.
-    outcomes: dict[str, str] = {}
+def _pytest_aliases(candidate: Report) -> dict[str, str]:
+    # Pytest ignores xunit1's optional file attribute when classname is empty.
+    # Use the same translation for verifier outcomes and the primary comparison.
+    aliases = {}
     for case in candidate.cases:
-        owner = case.get("classname", "")
-        name = case.attrib["name"]
-        original = f"{owner or case.get('file', '')}::{name}"
-        outcomes[f"{owner}::{name}"] = candidate.outcomes[original]
-    _require(len(outcomes) == len(candidate.outcomes), "ambiguous pytest IDs")
-    return outcomes
+        if not case.get("classname") and case.get("file"):
+            name = case.attrib["name"]
+            aliases[f"{case.attrib['file']}::{name}"] = f"::{name}"
+    return aliases
 
 
 def _same_run(
     change: dict[str, Any], comparison: dict[str, Any], candidate: Report | None = None
 ) -> None:
     # The verifier records one file per side. Later retries never replace the first run.
-    for side, run in (("base", comparison["base"]), ("head", comparison["runs"][0])):
+    primary = comparison["runs"][0]
+    aliases: dict[str, str] = {}
+    for side, run in (("base", comparison["base"]), ("head", primary)):
         hashes = change["tests"]["junit_sha256"]
         _require(
             [x["sha256"] for x in run["files"]] == [hashes[side]],
@@ -271,8 +334,13 @@ def _same_run(
         cases = recorded["outcomes"]
         _require(isinstance(cases, dict), "invalid verifier outcomes")
         if side == "head" and candidate is not None:
+            if recorded.get("runner") == "pytest":
+                aliases = _pytest_aliases(candidate)
+            original = candidate.outcomes
+            if aliases:
+                original = {aliases.get(k, k): v for k, v in original.items()}
             _require(
-                cases == _candidate_outcomes(candidate, recorded.get("runner", "")),
+                len(original) == len(candidate.outcomes) and cases == original,
                 "candidate IDs or results differ from the verifier",
             )
         outcomes = list(cases.values())
@@ -283,6 +351,20 @@ def _same_run(
             and outcomes.count("failed") == counts["failed"] + counts["error"],
             "test outcomes differ between reports",
         )
+
+    # Counts cannot identify which test recovered. Recompute the first comparison
+    # from the verifier outcomes. Execution errors already prevent readiness and
+    # are folded into failures by the verifier, unlike the JUnit report.
+    if not comparison["base"]["counts"]["error"] and not primary["counts"]["error"]:
+        tests = change["tests"]
+        expected = compare_outcomes(tests["base"]["outcomes"], tests["head"]["outcomes"])
+        observed = primary["comparison"]
+        _require(isinstance(observed, dict), "invalid primary comparison")
+        for field, ids in expected.items():
+            actual = observed.get(field)
+            if aliases and isinstance(actual, list):
+                actual = sorted(aliases.get(key, key) for key in actual)
+            _require(actual == ids, "case changes differ from the verifier")
 
 
 def summarize(
@@ -358,7 +440,7 @@ def summarize(
             except (LookupError, TypeError, ValueError):
                 components["alignment"] = "INCOMPLETE"
                 reasons.append(
-                    "Use the same verifier XML files for the first JUnit comparison and check test IDs, outcomes and counts."
+                    "Use the same verifier XML files for the first JUnit comparison and check test IDs, outcomes, counts and case changes."
                 )
             else:
                 components["alignment"] = _READY

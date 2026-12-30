@@ -275,3 +275,26 @@ def test_invalid_review_cannot_hide_a_rejected_valid_control(tmp_path: Path) -> 
     assert (code, result["status"]) == (2, "BLOCKED")
     assert result["requirements"][0]["rejected_valid"] == ["cart::test"]
     assert result["findings"][0]["status"] == "INCOMPLETE"
+
+
+@pytest.mark.parametrize("section", ["findings", "requirements"])
+@pytest.mark.parametrize("invalid", [None, {}, {"id": "r1"}, {"id": "not an ID"}])
+def test_bad_entry_cannot_erase_an_observed_failure(
+    tmp_path: Path, section: str, invalid: object
+) -> None:
+    plan = _plan(tmp_path)
+    plan["candidate"] = _xml(tmp_path, "failed.xml", "<failure/>")
+    plan[section].append(invalid)
+    code, result = _run(tmp_path, plan)
+    assert (code, result["status"]) == (2, "BLOCKED")
+    assert result["requirements"][0]["candidate_failures"] == ["cart::test"]
+    assert any("identifier" in reason for reason in result["reasons"])
+
+
+def test_invalid_identifier_never_passes_even_when_controls_are_green(tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    plan["findings"] = [{}]
+    code, result = _run(tmp_path, plan)
+    assert (code, result["status"]) == (2, "INCOMPLETE")
+    assert result["requirements"][0]["status"] == "VERIFIED"
+    assert "findings[0]" in result["reasons"][0]

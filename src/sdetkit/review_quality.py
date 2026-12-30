@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -206,9 +207,19 @@ def evaluate_with_candidate(
     required: set[str] = set()
     results = []
     findings = []
-    reasons = []
-    for rule in rules:
-        key = _identifier(rule["id"], identifiers)
+    reasons: list[str] = []
+
+    def entries(section: str) -> Iterator[tuple[str, dict[str, Any]]]:
+        # An invalid ID invalidates this entry, not the other observations.
+        for index, item in enumerate(plan[section]):
+            try:
+                key = _identifier(item.get("id") if isinstance(item, dict) else None, identifiers)
+            except ValueError:
+                reasons.append(f"{section}[{index}]: missing, invalid or duplicate identifier")
+                continue
+            yield key, item
+
+    for key, rule in entries("requirements"):
         required.add(key)
         try:
             row = _assess(root, rule, candidate, cache)
@@ -217,8 +228,7 @@ def evaluate_with_candidate(
         results.append(row)
         if row["issues"]:
             reasons.append(key + " " + ", ".join(row["issues"]))
-    for finding in plan["findings"]:
-        key = _identifier(finding["id"], identifiers)
+    for key, finding in entries("findings"):
         try:
             row = _finding(root, finding, required)
         except (OSError, ValueError, TypeError, LookupError, RuntimeError):
@@ -227,7 +237,10 @@ def evaluate_with_candidate(
         findings.append(row)
         if row["status"] != "VERIFIED":
             reasons.append(key + " " + row["verdict"])
-    status = min((r["status"] for r in results + findings), key=_PRIORITY.index)
+    states = [r["status"] for r in results + findings]
+    if len(results) != len(rules) or len(findings) != len(plan["findings"]):
+        states.append("INCOMPLETE")
+    status = min(states, key=_PRIORITY.index)
     return {
         "schema_version": "sdetkit.quality_report.v1",
         "status": status,

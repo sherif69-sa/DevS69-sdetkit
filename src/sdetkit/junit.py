@@ -40,6 +40,8 @@ class Report:
     outcomes: dict[str, str] = field(default_factory=dict)
     failures: dict[str, str] = field(default_factory=dict)
     errors: set[str] = field(default_factory=set)
+    # Only IDs with more than one possible "::" split need disambiguation.
+    ambiguous_owners: dict[str, str] = field(default_factory=dict)
 
 
 def _execution_error(problem: ET.Element) -> bool:
@@ -66,6 +68,20 @@ def _execution_error(problem: ET.Element) -> bool:
     return False
 
 
+def _check_pass(element: ET.Element, key: str) -> None:
+    """A producer may omit ordinary pass markers, but cannot contradict them."""
+    if (
+        element.get("status", "").lower() not in {"", "run", "passed", "success"}
+        or element.get("result", "").lower() not in {"", "completed", "passed", "success"}
+        or element.get("executed", "true").lower() not in {"true", "1"}
+        or any(
+            element.get(attr, "0").lower() not in {"0", "false"}
+            for attr in ("failure", "failed", "error")
+        )
+    ):
+        raise ReportError(f"unrecognised pass status: {key}")
+
+
 def _case(case: ET.Element, report: Report, *, pytest: bool) -> Counter[str]:
     name = case.get("name", "")
     if not name.strip():
@@ -73,20 +89,38 @@ def _case(case: ET.Element, report: Report, *, pytest: bool) -> Counter[str]:
     # Pytest collection errors have an empty classname, even in xunit1 with a file.
     owner = case.get("classname", "") or ("" if pytest else case.get("file", ""))
     key = f"{owner}::{name}"
+    if key.find("::") != key.rfind("::"):
+        if report.ambiguous_owners.setdefault(key, owner) != owner:
+            raise ReportError(f"ambiguous test ID: {key}")
     problems = [child for child in case if child.tag in ("failure", "error")]
     tags = {child.tag for child in case}
-    if "skipped" in tags and problems:
+    # GoogleTest reports disabled tests separately from runtime skips.
+    suppressed = case.get("status") == "notrun" and case.get("result") == "suppressed"
+    skipped = "skipped" in tags or suppressed
+    if skipped and problems:
         raise ReportError(f"both skipped and failed: {key}")
     if tags - {"failure", "error", "skipped", "system-out", "system-err", "properties"}:
         raise ReportError(f"unsupported testcase result: {key}")
-    outcome = "failed" if problems else "skipped" if "skipped" in tags else "passed"
-    if outcome == "passed" and (
-        case.get("status", "").lower() not in {"", "run", "passed", "success"}
-        or case.get("result", "").lower() not in {"", "completed", "passed", "success"}
+    outcome = "failed" if problems else "skipped" if skipped else "passed"
+    if not skipped and (
+        case.get("executed", "true").lower() not in {"true", "1"}
+        or any(
+            case.get(attr, "0").lower() not in {"0", "false"} for attr in ("disabled", "skipped")
+        )
+        or any(
+            case.get(attr, "").lower() in {"notrun", "suppressed", "skipped", "disabled"}
+            for attr in ("status", "result")
+        )
     ):
-        raise ReportError(f"unrecognised pass status: {key}")
+        raise ReportError(f"result for unexecuted test: {key}")
+    if outcome == "passed":
+        _check_pass(case, key)
+    if suppressed and "skipped" not in tags:
+        # Legacy readers inspect child elements. Keep suite totals based on the
+        # producer's original tags while normalizing this in-memory case.
+        ET.SubElement(case, "skipped")
 
-    counts = Counter(tests=1)
+    counts = Counter(tests=1, disabled=int(suppressed))
     if key in report.outcomes:
         # Pytest can emit two elements for one test whose assertion and teardown
         # both failed. Depending on the pytest version the total counts the
@@ -124,7 +158,9 @@ def _suite(suite: ET.Element, report: Report, *, pytest: bool, depth: int = 0) -
             counts.update(_suite(child, report, pytest=pytest, depth=depth + 1))
         elif child.tag not in {"properties", "system-out", "system-err"}:
             raise ReportError(f"unsupported suite element: {child.tag}")
-    for key in ("tests", "failures", "errors", "skipped"):
+    if not (counts["failures"] or counts["errors"] or counts["skipped"] or counts["disabled"]):
+        _check_pass(suite, suite.get("name") or suite.tag)
+    for key in ("tests", "failures", "errors", "skipped", "disabled"):
         value = suite.get(key)
         if value is not None and (
             not value.isascii()

@@ -531,3 +531,88 @@ def test_reused_retry_evidence_is_checked_even_when_labelled_verified(tmp_path: 
     runs.append({**runs[0], "run": 2})
     code, result = _summary(tmp_path, reports)
     assert (code, result["components"]["reports"]) == (1, "REVIEW")
+
+
+@pytest.mark.parametrize(
+    "field", ["fixed", "added", "now_skipped", "added_skips", "error_to_failure"]
+)
+def test_primary_comparison_must_agree_with_verifier_ids(tmp_path: Path, field: str) -> None:
+    reports = _reports(tmp_path)
+    reports["reports"]["runs"][0]["comparison"][field] = ["cart::test"]
+    code, result = _summary(tmp_path, reports)
+    assert (code, result["components"]["alignment"]) == (2, "INCOMPLETE")
+
+
+def test_same_counts_cannot_move_a_recovery_to_another_test(tmp_path: Path) -> None:
+    from sdetkit.junit_comparison import compare_reports
+
+    reports = _reports(tmp_path)
+    tests = reports["regression"]["tests"]
+    for side, name in (("base", "before.xml"), ("head", "test.xml")):
+        failure = "<failure/>" if side == "base" else ""
+        xml = (
+            '<testsuite><testcase classname="cart" name="other"/>'
+            f'<testcase classname="cart" name="test">{failure}</testcase></testsuite>'
+        )
+        (tmp_path / name).write_text(xml)
+        tests["junit_sha256"][side] = hashlib.sha256(xml.encode()).hexdigest()
+    reports["decision"]["candidate"]["sha256"] = tests["junit_sha256"]["head"]
+    reports["reports"] = compare_reports(
+        [str(tmp_path / "before.xml")], [[str(tmp_path / "test.xml")]]
+    )
+    tests["head"]["outcomes"]["cart::other"] = "passed"
+    tests["base"].update(exit_code=1, outcomes={"cart::test": "failed", "cart::other": "passed"})
+    assert _summary(tmp_path, reports)[1]["status"] == "READY_FOR_REVIEW"
+    tests["base"]["outcomes"] = {"cart::test": "passed", "cart::other": "failed"}
+    code, result = _summary(tmp_path, reports)
+    assert (code, result["status"], result["components"]["alignment"]) == (
+        2,
+        "INCOMPLETE",
+        "INCOMPLETE",
+    )
+
+
+@pytest.mark.parametrize("side", ["base", "head", "retry"])
+def test_incomplete_shards_cannot_be_relabelled_verified(tmp_path: Path, side: str) -> None:
+    reports = _reports(tmp_path)
+    comparison = reports["reports"]
+    runs = comparison["runs"]
+    if side == "retry":
+        runs.append({**runs[0], "run": 2, "files": [{"sha256": "c" * 64, "tests": 1}]})
+    (comparison["base"] if side == "base" else runs[-1])["reason"] = "missing shard"
+    code, result = _summary(tmp_path, reports)
+    assert (code, result["components"]["reports"]) == (2, "INCOMPLETE")
+
+
+def test_comparison_cannot_suppress_a_skipped_baseline(tmp_path: Path) -> None:
+    from sdetkit.release_summary import _comparison
+
+    comparison = _reports(tmp_path)["reports"]
+    base = comparison["base"]
+    base["counts"]["skipped"] = 1
+    base["files"][0]["tests"] = 2
+    assert _comparison(comparison) == "REVIEW"
+
+
+def test_pytest_recovery_with_file_fallback_uses_junit_comparison_ids(tmp_path: Path) -> None:
+    from sdetkit.junit_comparison import compare_reports
+
+    reports = _reports(tmp_path)
+    tests = reports["regression"]["tests"]
+    for side, name in (("base", "before.xml"), ("head", "test.xml")):
+        failure = "<failure/>" if side == "base" else ""
+        xml = f'<testsuite><testcase file="cart" classname="" name="test">{failure}</testcase></testsuite>'
+        (tmp_path / name).write_text(xml)
+        tests[side].update(
+            runner="pytest",
+            exit_code=int(side == "base"),
+            outcomes={"::test": "failed" if side == "base" else "passed"},
+        )
+        tests["junit_sha256"][side] = hashlib.sha256(xml.encode()).hexdigest()
+    reports["decision"]["candidate"]["sha256"] = tests["junit_sha256"]["head"]
+    reports["reports"] = compare_reports(
+        [str(tmp_path / "before.xml")], [[str(tmp_path / "test.xml")]]
+    )
+    assert reports["reports"]["runs"][0]["comparison"]["fixed"] == ["cart::test"]
+    code, result = _summary(tmp_path, reports)
+    assert (code, result["status"]) == (0, "READY_FOR_REVIEW")

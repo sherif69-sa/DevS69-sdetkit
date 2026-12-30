@@ -558,3 +558,137 @@ def test_pytest_report_diagnostic_belongs_to_the_current_run(
         assert status == ("VERIFIED" if kind == "valid" else "NOT_RUN")
         if kind == "empty_selection":
             assert "pytest collected no tests" in reasons[0]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _suite(PASS.replace("/>", f" {flag}/>"))
+        for flag in (
+            'executed="false"',
+            'skipped="true"',
+            'disabled="1"',
+            'failure="assertion"',
+            'result="skipped"',
+        )
+    ]
+    + [
+        f'<testsuite tests="1" {flag}>{PASS}</testsuite>'
+        for flag in ('disabled="1"', 'disabled="bad"', 'status="failed"', 'result="aborted"')
+    ],
+)
+def test_explicit_nonexecution_or_conflicting_totals_cannot_pass(tmp_path: Path, body: str) -> None:
+    from sdetkit.junit import ReportError, read_report
+
+    path = _file(tmp_path, "input.xml", body)
+    with pytest.raises(ReportError):
+        read_report(path)
+
+
+def test_gtest_suppressed_case_is_skipped_separately_from_runtime_skips(tmp_path: Path) -> None:
+    from sdetkit.junit import read_report
+
+    path = _file(
+        tmp_path,
+        "gtest.xml",
+        '<testsuite tests="4" failures="1" disabled="1" skipped="1">'
+        '<testcase name="a" status="run" result="completed"/>'
+        '<testcase name="b" status="run" result="completed"><failure/></testcase>'
+        '<testcase name="c" status="run" result="skipped"><skipped/></testcase>'
+        '<testcase name="d" status="notrun" result="suppressed"/></testsuite>',
+    )
+    assert read_report(path).outcomes == {
+        "::a": "passed",
+        "::b": "failed",
+        "::c": "skipped",
+        "::d": "skipped",
+    }
+
+
+def test_display_id_does_not_hide_a_changed_owner_and_name(tmp_path: Path) -> None:
+    from sdetkit.junit_comparison import compare_reports
+
+    before = _file(tmp_path, "base.xml", _suite('<testcase classname="a::b" name="c"/>'))
+    after = _file(tmp_path, "head.xml", _suite('<testcase classname="a" name="b::c"/>'))
+    for path in (before, after):
+        assert compare_reports([str(path)], [[str(path)]])["status"] == "VERIFIED"
+    report = compare_reports([str(before)], [[str(after)]])
+    assert report["status"] == "NOT_RUN"
+    assert "a::b::c" in report["reasons"][0]
+
+
+@pytest.mark.parametrize("partial", ["base", "head"])
+@pytest.mark.parametrize("missing_first", [True, False])
+def test_unreadable_shard_cannot_erase_a_confirmed_regression(
+    tmp_path: Path, partial: str, missing_first: bool
+) -> None:
+    base = [str(_file(tmp_path, "base.xml", _suite(PASS)))]
+    head = [str(_file(tmp_path, "head.xml", _suite(FAIL)))]
+    retry = base[0]
+    group = base if partial == "base" else head
+    group.insert(0 if missing_first else 1, str(tmp_path / "missing.xml"))
+    result = run_cli(
+        "experimental",
+        "report",
+        "junit",
+        "--base",
+        *base,
+        "--head",
+        *head,
+        "--head",
+        retry,
+        "--format",
+        "json",
+    )
+    report = json.loads(result.stdout)
+    assert (result.returncode, report["status"]) == (2, "FAILED")
+    assert "missing.xml" in report["reasons"][0]
+    first = report["runs"][0]
+    assert first["comparison"]["regressions"] == ["cart::price"]
+    assert first["files"][0]["sha256"] == hashlib.sha256(_suite(FAIL).encode()).hexdigest()
+
+
+def test_partial_evidence_cannot_establish_absence_addition_or_recovery(tmp_path: Path) -> None:
+    from sdetkit.junit_comparison import compare_reports
+
+    base = str(_file(tmp_path, "base.xml", _suite(FAIL + '<testcase name="old"/>')))
+    head = str(
+        _file(tmp_path, "head.xml", _suite(PASS + '<testcase name="new"><failure/></testcase>'))
+    )
+    missing = str(tmp_path / "missing.xml")
+    report = compare_reports([base, missing], [[head, missing]])
+    assert report["status"] == "NOT_RUN"
+    diff = report["runs"][0]["comparison"]
+    assert not any(diff[key] for key in ("missing", "added", "new_failures", "fixed"))
+
+
+def test_mixed_baseline_requires_review_for_previously_skipped_cases(tmp_path: Path) -> None:
+    from sdetkit.junit_comparison import compare_reports
+
+    other = '<testcase name="other"/>'
+    base = str(_file(tmp_path, "base.xml", _suite(SKIP + other)))
+    head = str(_file(tmp_path, "head.xml", _suite(PASS + other)))
+    report = compare_reports([base], [[head]])
+    assert report["status"] == "REVIEW"
+    assert report["runs"][0]["comparison"]["baseline_skipped"] == ["cart::price"]
+
+
+def test_suppression_is_visible_to_element_based_readers(tmp_path: Path) -> None:
+    from sdetkit import js_tests, tool_readers
+
+    case = '<testcase classname="cart" name="price" status="notrun" result="suppressed"/>'
+    path = _file(tmp_path, "suppressed.xml", _suite(case))
+    assert js_tests.read_vitest_junit(path) == {"cart::price": "skipped"}
+    result = tool_readers.read_junit(path, tmp_path, python=[sys.executable])
+    assert result and result.counts == {"passed": 0, "failed": 0, "skipped": 1}
+
+
+@pytest.mark.parametrize("marker", ['status="notrun"', 'result="skipped"', 'executed="false"'])
+def test_an_unexecuted_failure_cannot_prove_detection(tmp_path: Path, marker: str) -> None:
+    from sdetkit.junit import ReportError, read_report
+
+    path = _file(
+        tmp_path, "contradiction.xml", _suite(FAIL.replace(" name=", " " + marker + " name="))
+    )
+    with pytest.raises(ReportError):
+        read_report(path)
