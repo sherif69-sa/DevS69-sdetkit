@@ -3,9 +3,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 
 def _script_path() -> Path:
@@ -42,6 +45,16 @@ def _fake_cli(calls: list[tuple[Path, tuple[str, ...]]]):
     def fake_run(cli_python: Path, repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         calls.append((cli_python, args))
         command = [str(cli_python), "-m", "sdetkit", *args]
+
+        if args[:2] == ("repo", "init"):
+            src = _script_path().parents[2] / "src/sdetkit/templates/enterprise_python"
+            shutil.copytree(
+                src,
+                repo_root,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__init__.py", "__pycache__"),
+            )
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         if args[:2] == ("integration", "check"):
             payload = {
@@ -163,27 +176,21 @@ def _fake_package(root: Path, *, with_contract: bool) -> Path:
     return root
 
 
-def test_package_data_probe_reads_the_contract_from_the_package(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_package_data_probe_reads_the_contract_from_the_package(tmp_path: Path) -> None:
     module = _load_module()
     root = _fake_package(tmp_path, with_contract=True)
-    monkeypatch.setenv("PYTHONPATH", str(root))
-
-    proc = module._run_python(Path(sys.executable), root, module.PACKAGE_DATA_PROBE)
+    code = f"import sys\nsys.path.insert(0, {str(root)!r})\n" + module.PACKAGE_DATA_PROBE
+    proc = module._run_python(Path(sys.executable), root, code)
 
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "dict"
 
 
-def test_package_data_probe_fails_when_the_package_lacks_the_contract(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_package_data_probe_fails_when_the_package_lacks_the_contract(tmp_path: Path) -> None:
     module = _load_module()
     root = _fake_package(tmp_path, with_contract=False)
-    monkeypatch.setenv("PYTHONPATH", str(root))
-
-    proc = module._run_python(Path(sys.executable), root, module.PACKAGE_DATA_PROBE)
+    code = f"import sys\nsys.path.insert(0, {str(root)!r})\n" + module.PACKAGE_DATA_PROBE
+    proc = module._run_python(Path(sys.executable), root, code)
 
     assert proc.returncode != 0
     assert "public_command_surface.json" in proc.stderr
@@ -196,6 +203,7 @@ def test_run_clears_ci_environment_for_local_smoke(tmp_path: Path, monkeypatch) 
     captured: dict[str, str | None] = {}
 
     def fake_subprocess_run(*args, **kwargs):
+        assert "-I" in args[0]
         env = kwargs.get("env", {})
         captured["CI"] = env.get("CI")
         return subprocess.CompletedProcess(args[0], 0, stdout="{}", stderr="")
@@ -205,3 +213,46 @@ def test_run_clears_ci_environment_for_local_smoke(tmp_path: Path, monkeypatch) 
     module._run(Path(".venv-smoke/bin/python"), tmp_path, "kits", "list", "--format", "json")
 
     assert captured["CI"] is None
+
+
+@pytest.mark.parametrize("damage", ["removed", "changed", "empty"])
+def test_incomplete_preset_fails_even_when_cli_exits_zero(
+    tmp_path: Path, monkeypatch, capsys, damage: str
+) -> None:
+    module = _load_module()
+    calls = []
+    fake = _fake_cli(calls)
+
+    def incomplete(cli_python, cwd, *args):
+        result = fake(cli_python, cwd, *args)
+        if args[:2] == ("repo", "init"):
+            policy = cwd / ".github/workflows/security.yml"
+            if damage == "removed":
+                policy.unlink()
+            else:
+                policy.write_bytes(b"" if damage == "empty" else b"changed")
+        return result
+
+    monkeypatch.setattr(module, "_run", incomplete)
+    monkeypatch.setattr(module, "_run_python", _fake_python(calls, returncode=0, stdout="dict\n"))
+    assert module.main(["--python", "python", "--repo-root", str(tmp_path)]) == 1
+    assert ".github/workflows/security.yml" in capsys.readouterr().err
+
+
+def test_package_probe_cannot_import_from_pythonpath_or_working_directory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_module()
+    injected = tmp_path / "checkout"
+    injected.mkdir()
+    (injected / "checkout_marker.py").touch()
+    (tmp_path / "cwd_marker.py").touch()
+    monkeypatch.setenv("PYTHONPATH", str(injected))
+    proc = module._run_python(
+        Path(sys.executable),
+        tmp_path,
+        "from importlib.util import find_spec\n"
+        "print(find_spec('checkout_marker') is None, find_spec('cwd_marker') is None)",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "True True"

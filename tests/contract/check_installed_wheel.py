@@ -23,7 +23,7 @@ print(type(json.loads(resource.read_text(encoding="utf-8"))).__name__)
 
 def _run_python(cli_python: Path, cwd: Path, code: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [str(cli_python), "-c", code],
+        [str(cli_python), "-I", "-c", code],
         cwd=cwd,
         text=True,
         capture_output=True,
@@ -35,7 +35,7 @@ def _run(cli_python: Path, repo_root: Path, *args: str) -> subprocess.CompletedP
     env = os.environ.copy()
     env.pop("CI", None)
     return subprocess.run(
-        [str(cli_python), "-m", "sdetkit", *args],
+        [str(cli_python), "-I", "-m", "sdetkit", *args],
         cwd=repo_root,
         text=True,
         capture_output=True,
@@ -97,6 +97,34 @@ def main(argv: list[str] | None = None) -> int:
             f"as a JSON object (rc={data.returncode})\n"
             f"stdout:\n{data.stdout}\nstderr:\n{data.stderr}"
         )
+
+    # A successful exit with an empty plan used to hide missing package data.
+    with tempfile.TemporaryDirectory(prefix="sdetkit-wheel-init-") as raw_tmp:
+        root = Path(raw_tmp)
+        init = _run(cli_python, root, "repo", "init", "--preset", "enterprise_python")
+        check("repo init", init)
+        if init.returncode == 0:
+            source = Path(__file__).resolve().parents[2] / "src/sdetkit/templates/enterprise_python"
+            expected = {
+                ".github/workflows/ci.yml",
+                ".github/workflows/quality.yml",
+                ".github/workflows/security.yml",
+                "CODEOWNERS",
+                "CODE_OF_CONDUCT.md",
+                "CONTRIBUTING.md",
+                "LICENSE",
+                "SECURITY.md",
+            }
+            actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+            if actual != expected:
+                failures.append(
+                    f"repo init file mismatch: missing={sorted(expected - actual)}, "
+                    f"unexpected={sorted(actual - expected)}"
+                )
+            for name in sorted(expected & actual):
+                data = (root / name).read_bytes()
+                if not data.strip() or data != (source / name).read_bytes():
+                    failures.append(f"repo init produced empty or changed template: {name}")
 
     kits = _run(cli_python, repo_root, "kits", "list", "--format", "json")
     check("kits list", kits)
