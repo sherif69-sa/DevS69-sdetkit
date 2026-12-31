@@ -34,7 +34,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("build", "verify", "installed"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--requirements", type=Path, help="Write a new pip requirements file for the verified wheel"
+    )
     args = parser.parse_args()
+    if args.requirements is not None and args.stage != "verify":
+        parser.error("--requirements is only available for verify")
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     version = project["version"]
     wheels = list(args.directory.glob("*.whl"))
@@ -52,6 +57,14 @@ def main() -> None:
         raise SystemExit("The checkout differs from the commit that built the wheel")
     if digest != os.environ.get("WHEEL_SHA256"):
         raise SystemExit("The wheel differs from the one built for the corpus")
+    if args.requirements is not None:
+        # Bind pip to these exact bytes even if the wheel changes before installation.
+        requirement = f"{wheels[0].absolute().as_uri()} --hash=sha256:{digest}\n"
+        try:
+            with args.requirements.open("x", encoding="utf-8") as output:
+                output.write(requirement)
+        except OSError as exc:
+            raise SystemExit(f"Cannot create fresh corpus requirements file: {exc}") from exc
     if args.stage == "installed":
         check_installed(version, digest)
 

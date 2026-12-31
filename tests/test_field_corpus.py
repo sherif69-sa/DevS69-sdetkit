@@ -11,6 +11,7 @@ and its weekly issue.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -20,6 +21,7 @@ import re
 import runpy
 import subprocess
 import sys
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
@@ -1643,6 +1645,9 @@ def test_the_workflow_only_reads_and_runs_one_job_per_entry() -> None:
     assert upload["with"]["path"] == "build/field-corpus/"
 
 
+_CORPUS_WHEEL_FLAGS = "--require-hashes --no-deps --force-reinstall --no-index"
+
+
 def test_every_corpus_job_installs_the_one_wheel_from_the_plan() -> None:
     jobs = _workflow()["jobs"]
     plan = jobs["plan"]
@@ -1666,16 +1671,22 @@ def test_every_corpus_job_installs_the_one_wheel_from_the_plan() -> None:
     locked = "python -m pip install --require-hashes -r locks/runtime.txt"
     assert build["run"].index(locked) < build["run"].index("pip wheel")
     run = install["run"]
-    before = run.index("python -I scripts/check_corpus_install.py verify")
-    wheel = run.index("pip install --no-index --no-deps")
+    requirements = '"$RUNNER_TEMP/corpus-requirements.txt"'
+    before = run.index(
+        'python -I scripts/check_corpus_install.py verify "$RUNNER_TEMP/corpus-wheel" '
+        f"--requirements {requirements}"
+    )
+    pinned = f"python -m pip install {_CORPUS_WHEEL_FLAGS} -r {requirements}"
+    assert [line for line in run.splitlines() if "pip install" in line] == [locked, pinned]
+    wheel = run.index(pinned)
     after = run.index("python -I scripts/check_corpus_install.py installed")
     assert before < wheel < run.index("pip check") < after
     assert run.index(locked) < wheel
     assert all(" -e ." not in s.get("run", "") for s in steps)
 
 
-def test_corpus_wheel_guard_checks_source_version_digest_and_count(tmp_path: Path) -> None:
-    script = ROOT / "scripts" / "check_corpus_install.py"
+@pytest.fixture
+def corpus_wheel(tmp_path: Path) -> Path:
     version = "2.1.0"
     (tmp_path / "pyproject.toml").write_text(
         f'[project]\nname = "sdetkit"\nversion = "{version}"\n', encoding="utf-8"
@@ -1696,16 +1707,26 @@ def test_corpus_wheel_guard_checks_source_version_digest_and_count(tmp_path: Pat
         cwd=tmp_path,
         check=True,
     )
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
-    directory = tmp_path / "wheel"
+    directory = tmp_path / "wheel files #1"
     directory.mkdir()
-    wheel = directory / f"sdetkit-{version}-py3-none-any.whl"
+    return directory / f"sdetkit-{version}-py3-none-any.whl"
+
+
+def test_corpus_wheel_guard_checks_source_version_digest_and_count(
+    tmp_path: Path, corpus_wheel: Path
+) -> None:
+    script = ROOT / "scripts" / "check_corpus_install.py"
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    wheel = corpus_wheel
+    directory = wheel.parent
     wheel.write_bytes(b"synthetic wheel")
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
 
-    def check(stage: str = "verify", **changes: str) -> subprocess.CompletedProcess[str]:
+    def check(
+        stage: str = "verify", *args: str, **changes: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-I", str(script), stage, str(directory)],
+            [sys.executable, "-I", str(script), stage, str(directory), *args],
             env={**os.environ, "SOURCE_SHA": sha, "WHEEL_SHA256": digest, **changes},
             cwd=tmp_path,
             capture_output=True,
@@ -1719,6 +1740,15 @@ def test_corpus_wheel_guard_checks_source_version_digest_and_count(tmp_path: Pat
     assert check().returncode == 0
     assert check(SOURCE_SHA="0" * 40).returncode != 0
     assert check(WHEEL_SHA256="").returncode != 0
+    requirements = tmp_path / "requirements.txt"
+    output = ("--requirements", str(requirements))
+    assert check("build", *output).returncode != 0
+    assert check("verify", *output, SOURCE_SHA="0" * 40).returncode != 0
+    assert check("verify", *output, WHEEL_SHA256="").returncode != 0
+    assert not requirements.exists()
+    requirements.write_text("previous evidence", encoding="utf-8")
+    assert check("verify", *output).returncode != 0
+    assert requirements.read_text(encoding="utf-8") == "previous evidence"
     wheel.write_bytes(b"changed")
     assert check().returncode != 0
     wheel.write_bytes(b"synthetic wheel")
@@ -1729,6 +1759,91 @@ def test_corpus_wheel_guard_checks_source_version_digest_and_count(tmp_path: Pat
     assert check().returncode != 0
     second.unlink()
     assert check().returncode != 0
+
+
+def test_pip_rejects_a_corpus_wheel_replaced_after_verification(
+    tmp_path: Path, corpus_wheel: Path
+) -> None:
+    # A valid local wheel, including a path that needs URL encoding.
+    info = "sdetkit-2.1.0.dist-info"
+    with zipfile.ZipFile(corpus_wheel, "w") as archive:
+        archive.writestr("sdetkit/__init__.py", "verified = True\n")
+        archive.writestr(
+            f"{info}/METADATA", "Metadata-Version: 2.1\nName: sdetkit\nVersion: 2.1.0\n\n"
+        )
+        archive.writestr(
+            f"{info}/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        records = []
+        for name in archive.namelist():
+            data = archive.read(name)
+            encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            records.append(f"{name},sha256={encoded},{len(data)}\n")
+        archive.writestr(f"{info}/RECORD", "".join(records) + f"{info}/RECORD,,\n")
+
+    digest = hashlib.sha256(corpus_wheel.read_bytes()).hexdigest()
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    requirements = tmp_path / "corpus-requirements.txt"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(ROOT / "scripts/check_corpus_install.py"),
+            "verify",
+            str(corpus_wheel.parent),
+            "--requirements",
+            str(requirements),
+        ],
+        env={**os.environ, "SOURCE_SHA": sha, "WHEEL_SHA256": digest},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert requirements.read_text(encoding="utf-8") == (
+        f"{corpus_wheel.as_uri()} --hash=sha256:{digest}\n"
+    )
+
+    def install(target: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "pip",
+                "--isolated",
+                "--disable-pip-version-check",
+                "install",
+                "--no-cache-dir",
+                "--target",
+                str(target),
+                *_CORPUS_WHEEL_FLAGS.split(),
+                "-r",
+                str(requirements),
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    accepted = install(tmp_path / "valid")
+    assert accepted.returncode == 0, accepted.stderr
+    package = tmp_path / "valid/sdetkit/__init__.py"
+    assert package.read_text(encoding="utf-8") == "verified = True\n"
+    origin = json.loads((tmp_path / "valid" / info / "direct_url.json").read_text(encoding="utf-8"))
+    assert origin["archive_info"]["hashes"]["sha256"] == digest
+    # Keep the same name and a readable archive, but change the verified bytes.
+    with zipfile.ZipFile(corpus_wheel, "a") as archive:
+        archive.comment = b"replacement"
+    changed = hashlib.sha256(corpus_wheel.read_bytes()).hexdigest()
+    assert changed != digest
+    rejected = install(tmp_path / "rejected")
+    assert rejected.returncode != 0
+    assert digest in rejected.stderr and changed in rejected.stderr
+    assert not (tmp_path / "rejected/sdetkit").exists()
 
 
 def test_corpus_checks_pip_origin_version_and_actual_import(

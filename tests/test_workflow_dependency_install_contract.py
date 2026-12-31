@@ -54,13 +54,23 @@ def _pip_install_commands(path: Path) -> Iterator[tuple[int, str]]:
                 yield start, command.strip()
 
 
-def _problem(command: str) -> str | None:
+# The plan builds this project's wheel at runtime. test_field_corpus verifies the
+# producer of this single-wheel hash pin and proves pip rejects substituted bytes.
+_CORPUS_INSTALL = (
+    "python -m pip install --require-hashes --no-deps --force-reinstall --no-index "
+    '-r "$RUNNER_TEMP/corpus-requirements.txt"'
+)
+
+
+def _problem(command: str, *, path: Path | None = None) -> str | None:
     """Why this install is not hash-checked, or None when it is."""
     if command.startswith(_CLEAN_ROOM_VENVS):
         return None
     args = shlex.split(command)
     args = args[args.index("install") + 1 :]
     if "--require-hashes" in args:
+        if path == WORKFLOW_DIR / "field-corpus.yml" and command == _CORPUS_INSTALL:
+            return None
         if "-r" not in args:
             return "--require-hashes without a locks/ requirements file"
         locked = args[args.index("-r") + 1]
@@ -80,7 +90,7 @@ def _offenders(paths: list[Path]) -> list[str]:
     found = []
     for path in paths:
         for line_no, command in _pip_install_commands(path):
-            problem = _problem(command)
+            problem = _problem(command, path=path)
             if problem:
                 found.append(
                     f"{path.relative_to(ROOT).as_posix()}:{line_no}: {command} ({problem})"
@@ -113,6 +123,15 @@ def test_the_rule_rejects_unchecked_installs() -> None:
     assert _problem("python -m pip install --no-deps requests")
     assert _problem("python -m pip install --require-hashes -r requirements.txt")
     assert _problem("python -m pip install --require-hashes -r locks/no-such-set.txt")
+
+
+def test_only_the_corpus_can_install_its_generated_wheel_pin() -> None:
+    corpus = WORKFLOW_DIR / "field-corpus.yml"
+    assert _problem(_CORPUS_INSTALL, path=corpus) is None
+    assert _problem(_CORPUS_INSTALL, path=WORKFLOW_DIR / "ci.yml")
+    assert _problem(_CORPUS_INSTALL.replace("corpus-requirements", "other"), path=corpus)
+    for flag in ("--require-hashes", "--no-deps", "--force-reinstall", "--no-index"):
+        assert _problem(_CORPUS_INSTALL.replace(f"{flag} ", ""), path=corpus)
 
 
 def test_workflows_do_not_hard_code_tool_versions() -> None:

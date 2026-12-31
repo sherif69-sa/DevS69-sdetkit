@@ -145,9 +145,9 @@ jobs:
           SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
           WHEEL_SHA256: ${{ needs.plan.outputs.wheel_sha256 }}
         run: |
-          python -I scripts/check_corpus_install.py verify "$RUNNER_TEMP/corpus-wheel"
+          python -I scripts/check_corpus_install.py verify "$RUNNER_TEMP/corpus-wheel" --requirements "$RUNNER_TEMP/corpus-requirements.txt"
           python -m pip install --require-hashes -r locks/runtime.txt
-          python -m pip install --no-index --no-deps --force-reinstall "$RUNNER_TEMP"/corpus-wheel/*.whl
+          python -m pip install --require-hashes --no-deps --force-reinstall --no-index -r "$RUNNER_TEMP/corpus-requirements.txt"
           python -m pip check
           python -I scripts/check_corpus_install.py installed "$RUNNER_TEMP/corpus-wheel"
 
