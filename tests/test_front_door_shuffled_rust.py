@@ -299,8 +299,10 @@ def test_pinned_toolchain_and_reliable_order_evidence(
         for step, args in zip(record["tool_runs"], calls, strict=True):
             assert step["command"] == args
             command = Path(step["stdout"]).read_text().splitlines()[0]
-            assert "RUST_TEST_SHUFFLE_SEED" in command
-            assert "RUSTFLAGS=-Dwarnings" in command
+            replay = shlex.split(command, posix=os.name != "nt")
+            assert "RUST_TEST_SHUFFLE_SEED" in replay
+            flags = [arg.partition("=")[2] for arg in replay if arg.startswith("RUSTFLAGS=")]
+            assert flags == ["-Dwarnings"]
 
 
 def test_a_test_printing_a_nested_header_cannot_hide_a_failure(

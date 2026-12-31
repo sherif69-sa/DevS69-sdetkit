@@ -17,6 +17,7 @@ import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
 from sdetkit import lanes as lane
 from sdetkit.front_door import attack, project_checks
 from sdetkit.repo_model import build_repo_model
+from sdetkit.security import safe_path
 from sdetkit.verdict import SHIP, build_verdict
 
 
@@ -54,6 +55,14 @@ def test_it_applies_to_a_project_with_code_and_not_to_an_empty_folder(tmp_path: 
     assert project_checks.LANE.applies(build_repo_model(empty.resolve())) is False
 
 
+def _private_report_path(evidence: Path, filename: str) -> Path:
+    report = safe_path(evidence, filename)
+    assert str(report) == filename
+    assert report.name == "gate-fast.json"
+    assert report.parent.parent == evidence
+    return report
+
+
 def test_a_failing_test_reads_failed_with_its_output_and_verify_command(tmp_path: Path) -> None:
     root = _project(tmp_path / "project", "assert 2 + 2 == 5")
 
@@ -68,9 +77,7 @@ def test_a_failing_test_reads_failed_with_its_output_and_verify_command(tmp_path
     assert "pytest" in finding["verify"] and "test_add" in finding["verify"]
     out_flag, filename = record["tool_runs"][0]["command"][-2:]
     assert out_flag == "--out"
-    report_path = Path(filename)
-    assert report_path.name == "gate-fast.json"
-    assert report_path.parent.parent == tmp_path / "evidence"
+    report_path = _private_report_path(tmp_path / "evidence", filename)
     assert not report_path.parent.exists()
     assert (tmp_path / "evidence" / "gate-fast.json").is_file()
 
@@ -110,7 +117,8 @@ def test_gate_fast_must_supply_its_own_passing_report(
             public.write_bytes(old)
             return real(["git", "--version"], **kwargs)
         if failure == "bad_exit":
-            Path(command[command.index("--out") + 1]).write_bytes(old)
+            filename = command[command.index("--out") + 1]
+            _private_report_path(public.parent, filename).write_bytes(old)
         return real([command[0], "-c", "raise SystemExit(2)"], **kwargs)
 
     monkeypatch.setattr(lane, "run_tool", interrupted)

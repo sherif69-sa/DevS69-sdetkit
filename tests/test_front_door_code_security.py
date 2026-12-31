@@ -129,13 +129,16 @@ def test_a_scan_that_writes_no_report_reads_not_run(
 
 
 # One file per code-smell rule, each the shape the scan reports (Q5).
+# Compute a real, reproducible 24-character checksum in the fixture. The
+# high-entropy literal belongs only in the file that the lane inspects.
+_CHECKSUM = base64.b64encode(hashlib.sha256(b"content").digest()[:18]).decode("ascii")
 SMELLS = {
     "SEC_EMPTY_EXCEPT": "def f(g):\n    try:\n        g()\n    except Exception:\n        pass\n",
     "SEC_POTENTIAL_UNSAFE_WRITE": "def f():\n    with open('/srv/out.txt', 'w') as h:\n"
     "        h.write('x')\n",
     "SEC_POTENTIAL_PATH_TRAVERSAL": "import os\n\n\ndef f(base, filename):\n"
     "    return os.path.join(base, filename)\n",
-    "SEC_HIGH_ENTROPY_STRING": 'CHECKSUM = "q8Xv2LmZ4pR7tN1kW9bC3yH6"\n',
+    "SEC_HIGH_ENTROPY_STRING": f'CHECKSUM = "{_CHECKSUM}"\n',
 }
 
 
@@ -751,3 +754,29 @@ def test_minor_context_still_fails_the_standalone_threshold(
     assert report["counts"]["error"] == 2
     assert all(f["counted"] and f["severity"] == "error" for f in report["findings"])
     assert _run(root, tmp_path)["status"] == lane.PASSED
+
+
+def test_warning_controls_belong_to_the_sample_project(tmp_path: Path) -> None:
+    # The maintenance scan sees our test sources. The project under test
+    # must still contain and report both planted warning patterns.
+    names = [
+        "test_doctor_suites.py",
+        "test_front_door_code_security.py",
+        "test_front_door_project_checks.py",
+        "test_front_door_shuffled_rust.py",
+        "test_secrets_name_guess_reads_values.py",
+    ]
+    files = {
+        f"tests/{name}": Path(__file__).with_name(name).read_text(encoding="utf-8")
+        for name in names
+    }
+    rules = {"SEC_HIGH_ENTROPY_STRING", "SEC_POTENTIAL_PATH_TRAVERSAL"}
+    files.update({f"project/{rule}.py": SMELLS[rule] for rule in rules})
+    files["project/repeated.py"] = f"CHECKSUM = {'a' * len(_CHECKSUM)!r}\n"
+    root = _project(tmp_path / "repo", files)
+    warnings = [
+        (finding.path, finding.rule_id, finding.severity, finding.counted)
+        for finding in scan_repo(root)
+        if finding.rule_id in rules
+    ]
+    assert sorted(warnings) == sorted((f"project/{rule}.py", rule, "warn", True) for rule in rules)
