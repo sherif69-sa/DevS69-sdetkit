@@ -6,23 +6,7 @@ from pathlib import Path
 import pytest
 
 from sdetkit import doctor
-
-
-def _stubbed_doctor_environment(monkeypatch):
-    monkeypatch.setattr(doctor, "find_stdlib_shadowing", lambda _root: [])
-    monkeypatch.setattr(doctor, "_in_virtualenv", lambda: True)
-    monkeypatch.setattr(doctor, "_check_tools", lambda: (["git", "python3"], []))
-    monkeypatch.setattr(
-        doctor, "_check_pyproject_toml", lambda _root: (True, "pyproject.toml is valid TOML")
-    )
-    monkeypatch.setattr(doctor, "_check_release_meta", lambda _root: (True, "ok", [], [], {}))
-    monkeypatch.setattr(doctor, "_scan_non_ascii", lambda _root: ([], []))
-    monkeypatch.setattr(doctor, "_check_ci_workflows", lambda _root: ([], []))
-    monkeypatch.setattr(doctor, "_check_security_files", lambda _root: ([], []))
-    monkeypatch.setattr(doctor, "_check_pre_commit", lambda _root: True)
-    monkeypatch.setattr(doctor, "_check_deps", lambda _root: True)
-    monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: True)
-    monkeypatch.setattr(doctor, "_check_repo_readiness", lambda _root: ([], []))
+from tests.doctor_test_support import stub_enterprise_env
 
 
 def test_doctor_enterprise_profile_applies_reliability_defaults(
@@ -38,7 +22,7 @@ def test_doctor_enterprise_profile_applies_reliability_defaults(
         captured.update(kwargs)
         return True, "ok", [], [], {"packages_audited": 0, "actionable_packages": 0}
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_upgrade_audit", fake_upgrade)
     monkeypatch.chdir(root)
 
@@ -48,6 +32,8 @@ def test_doctor_enterprise_profile_applies_reliability_defaults(
     assert rc == 0
     assert data["profile"] == "enterprise"
     assert data["profile_mode"] == "full_scan"
+    assert data["checks"]["deps"]["status"] == "pass"
+    assert data["checks"]["deps"]["meta"]["python"] == str(root / ".venv" / "bin" / "python")
     assert data["policy"]["strict"] is True
     assert data["policy"]["fail_on"] == "medium"
     assert captured["used_in_repo_only"] is True
@@ -66,7 +52,7 @@ def test_doctor_enterprise_profile_respects_explicit_fail_on(tmp_path: Path, mon
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -92,7 +78,7 @@ def test_doctor_enterprise_profile_surfaces_blockers(tmp_path: Path, monkeypatch
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -128,7 +114,7 @@ def test_doctor_enterprise_rerun_failed_selects_only_failed_checks(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -170,7 +156,7 @@ def test_doctor_enterprise_markdown_includes_execution_section(tmp_path: Path, m
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -269,7 +255,7 @@ def test_doctor_enterprise_rerun_high_selects_high_only(tmp_path: Path, monkeypa
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -311,7 +297,7 @@ def test_doctor_enterprise_rerun_top_limits_selected_checks(tmp_path: Path, monk
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -363,7 +349,7 @@ def test_doctor_enterprise_markdown_includes_profile_mode_for_rerun_high(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -390,7 +376,7 @@ def test_doctor_enterprise_next_pass_only_prints_command(tmp_path: Path, monkeyp
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -422,7 +408,7 @@ def test_doctor_enterprise_next_pass_only_reports_no_follow_up(tmp_path: Path, m
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -460,7 +446,7 @@ def test_doctor_enterprise_next_pass_only_tolerates_non_dict_enterprise_payload(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_build_enterprise_insights", lambda _data: ["not-a-dict"])
     monkeypatch.chdir(root)
 
@@ -481,7 +467,7 @@ def test_doctor_enterprise_next_pass_only_json_reports_available_pass(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -518,7 +504,7 @@ def test_doctor_enterprise_next_pass_only_plain_no_follow_up_message(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.chdir(root)
 
     rc = doctor.main(["--enterprise-next-pass-only"])
@@ -559,7 +545,7 @@ def test_doctor_enterprise_next_pass_only_writes_out_file(tmp_path: Path, monkey
     out_file = root / "next-pass.txt"
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -592,7 +578,7 @@ def test_doctor_enterprise_next_pass_only_markdown_wraps_command(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,
@@ -626,7 +612,7 @@ def test_doctor_enterprise_next_pass_only_markdown_no_follow_up_message(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(
         doctor,
         "_check_upgrade_audit",
@@ -657,7 +643,7 @@ def test_doctor_enterprise_next_pass_only_can_return_exit_code_hint(
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='x'\nversion='0.1.0'\n", encoding="utf-8")
 
-    _stubbed_doctor_environment(monkeypatch)
+    stub_enterprise_env(monkeypatch)
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: False)
     monkeypatch.setattr(
         doctor,

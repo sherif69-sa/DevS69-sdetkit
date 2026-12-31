@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -11,6 +10,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tests.installed_project import installed_project_env
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ROOT = REPO_ROOT / "examples" / "adoption" / "real-repo"
@@ -62,14 +63,20 @@ def test_real_repo_fixture_has_canonical_structure() -> None:
     assert not missing, f"missing canonical fixture files: {missing}"
 
 
-def test_real_repo_fixture_pytest_wiring_passes() -> None:
+def test_real_repo_fixture_pytest_wiring_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer_report = tmp_path / "outer.xml"
+    monkeypatch.setenv("PYTEST_ADDOPTS", f'--junitxml="{outer_report}"')
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],
         cwd=FIXTURE_ROOT,
+        env=installed_project_env(),
         text=True,
         capture_output=True,
         check=False,
     )
+    assert not outer_report.exists()
     assert proc.returncode == 0, (
         "expected fixture pytest wiring to pass from fixture root\n"
         f"stdout:\n{proc.stdout}\n"
@@ -120,7 +127,7 @@ def test_real_repo_doctor_artifact_preserves_contract_keys() -> None:
 
 
 def _run_fixture_command(args: list[str], out_path: Path, rc_path: Path) -> dict[str, Any]:
-    env = os.environ.copy()
+    env = installed_project_env()
     env["PYTHONPATH"] = str(REPO_ROOT / "src")
 
     proc = subprocess.run(
@@ -140,7 +147,11 @@ def _run_fixture_command(args: list[str], out_path: Path, rc_path: Path) -> dict
     return json.loads(out_path.read_text(encoding="utf-8"))
 
 
-def test_real_repo_fixture_output_matches_golden_contract_projection(tmp_path: Path) -> None:
+def test_real_repo_fixture_output_matches_golden_contract_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer_report = tmp_path / "outer.xml"
+    monkeypatch.setenv("PYTEST_ADDOPTS", f'--junitxml="{outer_report}"')
     actual_gate = _run_fixture_command(
         ["gate", "fast", "--stable-json"], tmp_path / "gate-fast.json", tmp_path / "gate-fast.rc"
     )
@@ -151,6 +162,7 @@ def test_real_repo_fixture_output_matches_golden_contract_projection(tmp_path: P
         ["doctor"], tmp_path / "doctor.json", tmp_path / "doctor.rc"
     )
 
+    assert not outer_report.exists()
     golden_gate = json.loads((GOLDEN_ROOT / "gate-fast.json").read_text(encoding="utf-8"))
     golden_release = json.loads(
         (GOLDEN_ROOT / "release-preflight.json").read_text(encoding="utf-8")

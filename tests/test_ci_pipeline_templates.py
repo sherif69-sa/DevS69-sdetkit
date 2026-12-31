@@ -16,9 +16,12 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
+
+from tests.installed_project import template_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 GITLAB = ROOT / "examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml"
@@ -125,15 +128,34 @@ def _project(root: Path, *, passing: bool) -> Path:
     return root
 
 
-def _agent(tmp_path: Path) -> dict[str, str]:
-    """A CI machine: a fresh python on PATH (the image's or the agent's), nothing else."""
+def test_template_environment_isolates_the_sample_from_the_callers_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SDETKIT_ARGS", "--help")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
+    with patch.object(subprocess, "run") as run:
+        env = template_environment(tmp_path, ROOT)
 
-    image = tmp_path / "image"
-    subprocess.run([sys.executable, "-m", "venv", str(image)], check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("VIRTUAL_ENV", "PYTHON"))}
-    env["PATH"] = f"{image / 'bin'}{os.pathsep}{os.environ['PATH']}"
-    env["SDETKIT_PACKAGE"] = str(ROOT)
-    return env
+    for child in (run.call_args.kwargs["env"], env):
+        inherited = {
+            "PYTEST_ADDOPTS",
+            "PYTEST_XDIST_WORKER",
+            "PYTHONPATH",
+            "SDETKIT_ARGS",
+        }.intersection(child)
+        assert not inherited
+    source = Path(env["SDETKIT_PACKAGE"])
+    assert source.parent == tmp_path
+    for name in ("pyproject.toml", "README.md", "LICENSE", "src/sdetkit/__init__.py"):
+        assert (source / name).read_bytes() == (ROOT / name).read_bytes()
+        assert not (source / name).samefile(ROOT / name)
+    assert not (source / "build").exists()
+    assert not list((source / "src").glob("*.egg-info"))
+    assert env["PATH"].split(os.pathsep)[0] == str(tmp_path / "image" / "bin")
+    assert os.environ["SDETKIT_ARGS"] == "--help"
+    assert os.environ["PYTEST_ADDOPTS"] == "-n auto"
 
 
 def _run(script: str, project: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -160,7 +182,11 @@ def _verdict(project: Path) -> str:
 def test_the_gitlab_job_runs_the_gate(tmp_path: Path, passing: bool, verdict: str) -> None:
     job = _gitlab_job()
     project = _project(tmp_path / "app", passing=passing)
-    env = {**_agent(tmp_path), "CI_PROJECT_DIR": str(project), "SDETKIT_ARGS": ""}
+    env = {
+        **template_environment(tmp_path, ROOT),
+        "CI_PROJECT_DIR": str(project),
+        "SDETKIT_ARGS": "",
+    }
 
     proc = _run("\n".join(job["before_script"] + job["script"]), project, env)
     after = _run("\n".join(job["after_script"]), project, env)
@@ -180,7 +206,7 @@ def test_the_gitlab_job_runs_the_gate(tmp_path: Path, passing: bool, verdict: st
 def test_the_jenkins_pipeline_runs_the_gate(tmp_path: Path, passing: bool, verdict: str) -> None:
     environment, scripts, post = _jenkins()
     project = _project(tmp_path / "app", passing=passing)
-    env = {**environment, **_agent(tmp_path)}
+    env = {**environment, **template_environment(tmp_path, ROOT)}
 
     setup = _run(scripts[0], project, env)
     gate = _run(scripts[1], project, env)

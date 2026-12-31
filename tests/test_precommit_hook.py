@@ -14,8 +14,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+
+from tests.installed_project import installed_project_env
 
 pre_commit_clientlib = pytest.importorskip("pre_commit.clientlib")
 
@@ -64,16 +67,16 @@ def _project(root: Path, *, passing: bool) -> Path:
 
 
 def _venv_with_project(root: Path) -> None:
-    subprocess.run([sys.executable, "-m", "venv", str(root / ".venv")], check=True)
+    env = installed_project_env()
+    subprocess.run([sys.executable, "-m", "venv", str(root / ".venv")], check=True, env=env)
     python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     subprocess.run(
-        [str(python), "-m", "pip", "install", "-q", "pytest", "-e", str(root)], check=True
+        [str(python), "-m", "pip", "install", "-q", "pytest", "-e", str(root)], check=True, env=env
     )
 
 
 def _try_repo(project: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, **GIT_ENV}
-    env.pop("VIRTUAL_ENV", None)
+    env = {**installed_project_env(), **GIT_ENV}
     subprocess.run(["git", "init", "-q"], cwd=project, check=True, env=env)
     subprocess.run(["git", "add", "-A"], cwd=project, check=True, env=env)
     subprocess.run(["git", "commit", "-qm", "init"], cwd=project, check=True, env=env)
@@ -96,6 +99,27 @@ def _try_repo(project: Path) -> subprocess.CompletedProcess[str]:
         env=env,
         timeout=900,
     )
+
+
+def test_fixture_and_hook_do_not_inherit_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+        monkeypatch.setenv(name, str(tmp_path / "checkout"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path / "cache"))
+
+    with patch.object(subprocess, "run") as run:
+        _venv_with_project(tmp_path)
+        _try_repo(tmp_path)
+
+    for module in ("venv", "pip", "pre_commit"):
+        (call,) = [c for c in run.call_args_list if c.args[0][1:3] == ["-m", module]]
+        env = call.kwargs.get("env", os.environ)
+        inherited = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTEST_ADDOPTS"}.intersection(env)
+        assert not inherited
+        assert env["PIP_CACHE_DIR"] == str(tmp_path / "cache")
+    assert os.environ["PYTHONPATH"] == str(tmp_path / "checkout")
 
 
 @pytest.mark.network
