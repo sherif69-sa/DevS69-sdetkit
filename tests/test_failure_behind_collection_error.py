@@ -8,7 +8,6 @@ and the missing module made gate fast and doctor read NOT_RUN "environment": the
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +16,7 @@ import pytest
 
 from sdetkit.doctor_tools import run_tools
 from sdetkit.gates.gate_config import rerun_past_collection_errors
+from tests.installed_project import installed_project_env
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -36,10 +36,10 @@ def _planted(root: Path, *, failing: bool = True) -> Path:
 
 
 def _gate_fast(root: Path) -> tuple[int, dict[str, object]]:
-    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    # This fixture has no project environment. The outer pytest session's
+    # interpreter and xdist options would change the collection diagnosis.
+    env = {**installed_project_env(), "PYTHONPATH": str(SRC)}
     env.pop("SDETKIT_DOCTOR_NO_TOOLS", None)
-    # CI sets PYTEST_ADDOPTS="-n auto"; under xdist a collection error does not stop the run.
-    env.pop("PYTEST_ADDOPTS", None)
     completed = subprocess.run(
         [sys.executable, "-m", "sdetkit", "gate", "fast", "--only", "pytest", "--format", "json"],
         cwd=root,
@@ -67,7 +67,10 @@ def test_gate_fast_runs_and_names_the_failing_test(tmp_path: Path) -> None:
     assert "-m pytest" in str(verdict["next_action"])
 
 
-def test_a_loading_error_alone_still_reads_not_run(tmp_path: Path) -> None:
+def test_a_loading_error_alone_still_reads_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
     rc, report = _gate_fast(_planted(tmp_path / "loading", failing=False))
 
     verdict = report["verdict"]
@@ -77,6 +80,7 @@ def test_a_loading_error_alone_still_reads_not_run(tmp_path: Path) -> None:
     assert rc == 2
     [step] = [step for step in report["steps"] if step["id"] == "pytest"]  # type: ignore[union-attr]
     assert "2 passed" in step["stdout"]
+    assert "no environment of the project's own" in step["environment_problem"]
 
 
 def test_doctor_reports_the_failing_test_and_the_loading_error(
