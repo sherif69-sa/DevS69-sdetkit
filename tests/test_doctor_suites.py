@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -788,6 +789,7 @@ RUST_DENYING = Suite(
     env=(("RUSTFLAGS", "-Dwarnings"),),
     env_from=".github/workflows/ci.yml",
 )
+VERIFY_DENIED_WARNING = "env RUSTFLAGS=-Dwarnings cargo test --no-run"
 # cargo 1.75 when the CI's RUSTFLAGS names a lint this rustc does not know (with -Dwarnings).
 CARGO_UNKNOWN_LINT = """error[E0602]: unknown lint: `no_such_lint`
   |
@@ -1010,7 +1012,7 @@ def test_the_verify_command_carries_the_flags_the_ci_runs_the_suite_with(tmp_pat
     [finding] = _read(CARGO_DENIED_WARNING, RUST_DENYING, tmp_path, exit_code=101).findings
 
     assert (finding.code, finding.location_text()) == ("", "src/lib.rs:2:9")
-    assert finding.verify == ("env", "RUSTFLAGS=-Dwarnings", "cargo", "test", "--no-run")
+    assert finding.verify == tuple(shlex.split(VERIFY_DENIED_WARNING))
 
 
 MAVEN = Suite("java", ".", ("mvn test",))
@@ -1480,7 +1482,7 @@ def test_doctor_reads_a_warning_the_ci_denies_and_its_verify_command_proves_the_
     )
     [finding] = payload["findings"]
     assert (finding["location"]["file"], finding["location"]["line"]) == ("src/lib.rs", 2)
-    assert finding["verify"] == ["env", "RUSTFLAGS=-Dwarnings", "cargo", "test", "--no-run"]
+    assert finding["verify"] == shlex.split(VERIFY_DENIED_WARNING)
     assert _exit_code(finding["verify"], root) != 0
 
     lib = root / "src" / "lib.rs"

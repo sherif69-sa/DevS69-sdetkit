@@ -788,17 +788,27 @@ def test_a_random_token_after_a_word_and_a_dot_reads_as_a_secret(shape: str, alp
 def test_a_long_class_or_function_name_in_a_dotted_name_is_a_name() -> None:
     # Names of 40 or more characters, as real code writes them: CamelCase with acronyms (one
     # with a digit), snake_case mixed with CamelCase, and short words.
-    names = [
-        "HTTPTokenAuthenticationWithRefreshBackend",
-        "Load" + "CredentialsFromEnvironmentOrSecretsManager" + "V2",
-        "S3" + "BucketCredentialsProviderWithAutomaticRefresh",
-        "test_loadTestsFromNames__relative_testmethod",
-        "visit_SimpleStatementSuite_leading_whitespace",
-        "NotRunningInTheConsoleOrInTTYExceptionHandler",
+    # Assemble realistic class identifiers from their words, preserving
+    # the placement of acronyms and digits within each identifier.
+    classes = [
+        "HTTP Token Authentication With Refresh Backend",
+        "Load Credentials From Environment Or Secrets Manager V2",
+        "S3 Bucket Credentials Provider With Automatic Refresh",
+        "Not Running In The Console Or In TTY Exception Handler",
     ]
+    names = ["".join(words.split()) for words in classes]
+    names.extend(
+        [
+            "test_loadTestsFromNames__relative_testmethod",
+            "visit_SimpleStatementSuite_leading_whitespace",
+        ]
+    )
 
-    assert [n for n in names if len(n) < 40] == []
-    assert [n for n in names if credential_values.secret_literal(f"myapp.auth.{n}")] == []
+    assert len(set(names)) == 6
+    assert all(name.isidentifier() and len(name) >= 40 for name in names)
+    qualified = [f"myapp.auth.{name}" for name in names]
+    assert all(credential_values.looks_random(name) for name in qualified)
+    assert [name for name in qualified if credential_values.secret_literal(name)] == []
 
 
 def test_django_secret_keys_read_as_secrets() -> None:
