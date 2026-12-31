@@ -229,3 +229,52 @@ def test_update_behind_changes_nothing_without_a_token_or_pull_requests(tmp_path
     assert rc == 0
     assert [call.split(" ")[:2] for call in calls] == [["pr", "list"]]
     assert "No open Dependabot pull request has auto-merge on." in out
+
+
+def test_auto_merge_waits_for_the_exact_validated_head() -> None:
+    jobs = _workflow()["jobs"]
+    auto = jobs["auto-merge"]
+    assert auto["needs"] == "refresh-lock"
+    assert (
+        "needs.refresh-lock.outputs.checked_head == github.event.pull_request.head.sha"
+        in auto["if"]
+    )
+    job = jobs["refresh-lock"]
+    assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
+    assert job["outputs"]["checked_head"] == "${{ steps.lock.outputs.checked_head }}"
+    steps = {s.get("name"): s for s in job["steps"]}
+    script = steps["Refresh uv.lock"]["run"]
+    assert script.index("--classify") < script.index("bash scripts/refresh_uv_lock.sh")
+    assert script.index("scripts/export_locked_requirements.py") < script.rindex(
+        "scripts/check_dependency_refresh.py"
+    )
+    assert script.rindex("scripts/check_dependency_refresh.py") < script.index("git diff --quiet")
+    assert "steps.lock.outputs.changed == 'true'" in steps["Push the refreshed lock"]["if"]
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="requires a POSIX runner")
+@pytest.mark.parametrize(
+    "state", ["open current base", "open moved base", "open current stale", "closed current base"]
+)
+def test_stale_event_never_reaches_the_merge_helper(tmp_path: Path, state: str) -> None:
+    steps = _workflow()["jobs"]["auto-merge"]["steps"]
+    check, other, python = steps[-3:]
+    assert "kind == 'other'" in other["if"]
+    assert "kind == 'python'" in python["if"]
+    assert "semver-minor" in python["if"] and "semver-patch" in python["if"]
+    assert "semver-major" not in python["if"]
+    assert '--match-head-commit "$HEAD_SHA"' in python["run"]
+    fake = tmp_path / "gh"
+    fake.write_text('#!/bin/sh\ntest "$1" = api || exit 1\necho "$RESPONSE"\n')
+    fake.chmod(0o755)
+    env = dict(
+        os.environ,
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+        RESPONSE=state,
+        HEAD_SHA="current",
+        BASE_SHA="base",
+        GITHUB_REPOSITORY="owner/project",
+        PR_NUMBER="42",
+    )
+    proc = subprocess.run(["bash", "-ec", check["run"]], env=env, capture_output=True)
+    assert (proc.returncode == 0) == (state == "open current base")
