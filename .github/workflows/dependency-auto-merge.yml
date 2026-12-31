@@ -27,7 +27,11 @@ concurrency:
 
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && (github.actor == 'dependabot[bot]' || github.actor == github.repository_owner)
+    needs: refresh-lock
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (github.actor == 'dependabot[bot]' || github.actor == github.repository_owner) &&
+      needs.refresh-lock.outputs.checked_head == github.event.pull_request.head.sha
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -40,10 +44,22 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Confirm the pull request still points at the checked revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state,.head.sha,.base.sha] | join(" ")')"
+          test "$current" = "open $HEAD_SHA $BASE_SHA"
+
       - name: Enable auto-merge for safe updates
         if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          needs.refresh-lock.outputs.kind == 'other' &&
+          steps.metadata.outputs.package-ecosystem != 'pip' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor')
         # Keep this helper best-effort: repository auto-merge may be disabled
         # while protected-branch manual merge remains the authority.
         continue-on-error: true
@@ -53,7 +69,22 @@ jobs:
           merge-method: squash
           pull-request-number: ${{ github.event.pull_request.number }}
 
+      - name: Enable auto-merge for verified Python updates
+        if: |
+          needs.refresh-lock.outputs.kind == 'python' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ needs.refresh-lock.outputs.checked_head }}
+        run: gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"
+
   refresh-lock:
+    outputs:
+      checked_head: ${{ steps.lock.outputs.checked_head }}
+      kind: ${{ steps.lock.outputs.kind }}
     # Dependabot's pip updates change pyproject.toml and constraints-ci.txt but
     # not uv.lock, so CI's `uv lock --check` fails until the lock is refreshed.
     # Nor the hash-checked sets in locks/ or the ruff and mypy hook revs in .pre-commit-config.yaml,
@@ -75,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           token: ${{ secrets.DEPENDENCY_LOCK_TOKEN || github.token }}
 
@@ -87,22 +118,31 @@ jobs:
         id: lock
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Only refresh pull requests that touch nothing but dependency files.
-          other="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxE 'pyproject\.toml|requirements(-[a-z]+)?\.txt|constraints-ci\.txt|uv\.lock|\.pre-commit-config\.yaml|locks/[a-z-]+\.txt' || true)"
-          if [ -n "$other" ]; then
-            echo "Not a dependency-only pull request; leaving uv.lock alone:"
-            echo "$other"
+          # Run the guard from the trusted base, even on a subsequent synchronize event.
+          guard="$(mktemp -d)"
+          mkdir "$guard/scripts"
+          git show "$BASE_SHA:scripts/check_dependency_refresh.py" > "$guard/scripts/check_dependency_refresh.py"
+          kind="$(python -I "$guard/scripts/check_dependency_refresh.py" "$BASE_SHA" "$HEAD_SHA" --classify)"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "$kind" = other ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "checked_head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          test "$kind" = python
           python -m pip install --require-hashes -r locks/uv.txt
           bash scripts/refresh_uv_lock.sh
           python scripts/sync_pre_commit_revs.py
           python scripts/export_locked_requirements.py
+          python -I "$guard/scripts/check_dependency_refresh.py" "$BASE_SHA" "$HEAD_SHA"
+          # A push or a manual refresh needs a new event on the resulting commit.
           if git diff --quiet -- uv.lock .pre-commit-config.yaml locks; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "checked_head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           else
+            test "$?" -eq 1
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 

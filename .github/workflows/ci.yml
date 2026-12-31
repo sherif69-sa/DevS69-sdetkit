@@ -286,6 +286,26 @@ jobs:
           cache: "pip"
           cache-dependency-path: pyproject.toml
 
+      # Recheck the actual PR head in required CI, including requests that already
+      # had auto-merge enabled before a synchronization or a merge from main.
+      - name: Verify retained Dependabot targets
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          guard="$(mktemp -d)"
+          git show "$BASE_SHA:scripts/check_dependency_refresh.py" > "$guard/check.py"
+          git worktree add --quiet --detach "$guard/request" "$HEAD_SHA"
+          trap 'git worktree remove --force "$guard/request"' EXIT
+          (
+            cd "$guard/request"
+            kind="$(python -I "$guard/check.py" "$BASE_SHA" "$HEAD_SHA" --classify)"
+            if [ "$kind" != other ]; then
+              python -I "$guard/check.py" "$BASE_SHA" "$HEAD_SHA"
+            fi
+          )
+
       - name: Install project + dev extras
         run: |
           python -m pip install --require-hashes -r locks/dev-test.txt
