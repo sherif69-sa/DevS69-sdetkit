@@ -14,6 +14,29 @@ Use the [runner integrity walkthrough](handbook/INTEGRITY.md) to compare the can
 
 Use the [team workflow](handbook/TEAM-WORKFLOW.md) for the sequence from a developer's change to a release review. The [check map](handbook/CHECK-MAP.md) relates failure patterns to automated tests. The [engineering handbook](handbook/ENGINEERING.md), [independent review guide](handbook/REVIEW-GUIDE.md) and [printable checklist](handbook/CHECKLIST.md) cover manual investigations. See the [release map](handbook/RELEASE-MAP.md) for remaining qualification work.
 
+## Record pytest subtests
+
+Pytest 9.2 can count multiple subtests under one XML case. Install SDETKit
+in the test environment and run this on **each revision**, keeping separate
+output files for the comparison.
+
+```bash
+python -m pytest -p sdetkit.pytest_subtests --junitxml=results.xml
+```
+
+The plugin gives each child its own XML record. Use stable, distinct labels
+and simple parameter values. The child suffix contains a digest of the
+context and an occurrence number. Repeated labels rely on execution order,
+and unstable object representations can change identity. Failure messages
+may contain sensitive values. Review them before sharing.
+
+Doctor and change verification load the plugin for pytest automatically.
+Rerun a failed child by selecting its parent. Targeted verification can run
+the full baseline for unittest classes and tests using `subtests` or
+`request`. Collection cannot enumerate their children. Use full verification
+for dynamic fixture lookups in helpers and for release evidence. Keep inconsistent historical XML as unusable evidence
+and regenerate it from the original revision. Never edit its totals.
+
 ## Spot a regression that pass counts miss
 
 ```bash

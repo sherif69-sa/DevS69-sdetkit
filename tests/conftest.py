@@ -30,6 +30,7 @@ os.environ["SDETKIT_DOCTOR_NO_TOOLS"] = "1"
 # gets its own folder there.
 os.environ.setdefault("SDETKIT_CACHE_DIR", tempfile.mkdtemp(prefix="sdetkit-cache-"))
 
+from sdetkit.pytest_subtests import pytest_configure as pytest_configure  # noqa: E402
 from sdetkit.test_bootstrap import build_test_bootstrap_report  # noqa: E402
 
 _TRACKED_STATE_KEY = pytest.StashKey[dict[str, str]]()

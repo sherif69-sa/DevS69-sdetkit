@@ -94,9 +94,8 @@ jobs:
           test "${ATTACK_RC}" -le 1
 
   slow-lanes-decision:
-    # The slow lanes take about 46 minutes and gate no merge (plan item Q12): they run on a pull
-    # request that changes a file they load or install or that carries the slow-lanes label,
-    # nightly on main, and by hand. A change this job cannot read reads as "run", never "skip".
+    # Run slow lanes nightly, manually or on PRs with relevant paths or the slow-lanes
+    # label. If the diff cannot be read, run them (Q12).
     name: "sdetkit attack: should the slow lanes run"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -158,6 +157,7 @@ jobs:
             src/sdetkit/original_tests.py
             src/sdetkit/osv.py
             src/sdetkit/proof_runtime_guard.py
+            src/sdetkit/pytest_subtests/
             src/sdetkit/repo_model.py
             src/sdetkit/rust_ci.py
             src/sdetkit/rust_tests.py

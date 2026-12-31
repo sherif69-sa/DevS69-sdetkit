@@ -208,6 +208,7 @@ ignore_errors = false
 module = [
     "sdetkit.assertion_review", "sdetkit.audit_observations", "sdetkit.audit_replay",
     "sdetkit.coverage_review", "sdetkit.engineering_audit", "sdetkit.junit",
+    "sdetkit.pytest_subtests", "sdetkit.pytest_subtests._sdetkit_subtests",
     "sdetkit.junit_comparison", "sdetkit.release_checks", "sdetkit.release_summary",
     "sdetkit.review_quality", "sdetkit.runner_integrity", "sdetkit.snapshot_review",
 ]

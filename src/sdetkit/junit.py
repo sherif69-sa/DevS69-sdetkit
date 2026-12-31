@@ -171,7 +171,13 @@ def _suite(suite: ET.Element, report: Report, *, pytest: bool, depth: int = 0) -
                 and not (key == "tests" and int(value) == counts[key] - counts["teardowns"])
             )
         ):
-            raise ReportError(f"inconsistent {key} count: declared {value!r}, found {counts[key]}")
+            detail = f"inconsistent {key} count: declared {value!r}, found {counts[key]}"
+            if key == "tests" and suite.get("name") == "pytest":
+                detail += (
+                    ". Regenerate a complete report. For pytest subtests, install SDETKit "
+                    "in the test environment and rerun pytest with -p sdetkit.pytest_subtests"
+                )
+            raise ReportError(detail)
     return counts
 
 
