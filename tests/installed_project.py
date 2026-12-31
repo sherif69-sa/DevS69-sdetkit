@@ -22,6 +22,8 @@ def installed_project_env() -> dict[str, str]:
 def template_environment(tmp_path: Path, package: Path) -> dict[str, str]:
     """Give the pipeline a fresh Python on PATH and the package under test."""
     env = installed_project_env()
+    # Keep the template's own arguments when the caller also sets this variable.
+    env.pop("SDETKIT_ARGS", None)
     image = tmp_path / "image"
     subprocess.run([sys.executable, "-m", "venv", str(image)], check=True, env=env)
     env["PATH"] = f"{image / 'bin'}{os.pathsep}{env['PATH']}"

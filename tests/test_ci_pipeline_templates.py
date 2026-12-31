@@ -128,9 +128,10 @@ def _project(root: Path, *, passing: bool) -> Path:
     return root
 
 
-def test_template_environment_keeps_the_callers_pytest_options_out_of_the_sample(
+def test_template_environment_isolates_the_sample_from_the_callers_options(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SDETKIT_ARGS", "--help")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
@@ -138,10 +139,16 @@ def test_template_environment_keeps_the_callers_pytest_options_out_of_the_sample
         env = template_environment(tmp_path, ROOT)
 
     for child in (run.call_args.kwargs["env"], env):
-        inherited = {"PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER", "PYTHONPATH"}.intersection(child)
+        inherited = {
+            "PYTEST_ADDOPTS",
+            "PYTEST_XDIST_WORKER",
+            "PYTHONPATH",
+            "SDETKIT_ARGS",
+        }.intersection(child)
         assert not inherited
     assert env["SDETKIT_PACKAGE"] == str(ROOT)
     assert env["PATH"].split(os.pathsep)[0] == str(tmp_path / "image" / "bin")
+    assert os.environ["SDETKIT_ARGS"] == "--help"
     assert os.environ["PYTEST_ADDOPTS"] == "-n auto"
 
 
