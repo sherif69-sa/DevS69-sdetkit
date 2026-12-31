@@ -13,7 +13,14 @@ def stub_enterprise_env(monkeypatch, *, clean_tree_ok: bool = True) -> None:
     monkeypatch.setattr(doctor, "_check_ci_workflows", lambda _root: ([], []))
     monkeypatch.setattr(doctor, "_check_security_files", lambda _root: ([], []))
     monkeypatch.setattr(doctor, "_check_pre_commit", lambda _root: True)
-    monkeypatch.setattr(doctor, "_check_deps", lambda _root: True)
+
+    # Exercise the dependency check with the sample project's interpreter,
+    # independently of the environment running the outer pytest session.
+    def project_python(root):
+        return str(root / ".venv" / "bin" / "python")
+
+    monkeypatch.setattr(doctor, "_project_interpreter", project_python)
+    monkeypatch.setattr(doctor, "_check_deps", lambda root, python: python == project_python(root))
     monkeypatch.setattr(doctor, "_check_clean_tree", lambda _root: clean_tree_ok)
     monkeypatch.setattr(doctor, "_check_repo_readiness", lambda _root: ([], []))
     monkeypatch.setattr(
