@@ -146,7 +146,13 @@ def test_template_environment_isolates_the_sample_from_the_callers_options(
             "SDETKIT_ARGS",
         }.intersection(child)
         assert not inherited
-    assert env["SDETKIT_PACKAGE"] == str(ROOT)
+    source = Path(env["SDETKIT_PACKAGE"])
+    assert source.parent == tmp_path
+    for name in ("pyproject.toml", "README.md", "LICENSE", "src/sdetkit/__init__.py"):
+        assert (source / name).read_bytes() == (ROOT / name).read_bytes()
+        assert not (source / name).samefile(ROOT / name)
+    assert not (source / "build").exists()
+    assert not list((source / "src").glob("*.egg-info"))
     assert env["PATH"].split(os.pathsep)[0] == str(tmp_path / "image" / "bin")
     assert os.environ["SDETKIT_ARGS"] == "--help"
     assert os.environ["PYTEST_ADDOPTS"] == "-n auto"
