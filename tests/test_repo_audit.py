@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -396,3 +397,61 @@ dependencies = ["alpha>=1", "beta==2"]
     sbom = repo_mod._generate_sbom(tmp_path)
     names = {c["name"] for c in sbom["components"]}
     assert {"alpha", "beta", "react"}.issubset(names)
+
+
+@pytest.mark.parametrize("command", ["init", "apply"])
+@pytest.mark.parametrize("damage", ["missing", "blank", "encoding"])
+def test_incomplete_preset_refuses_partial_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    damage: str,
+) -> None:
+    source = Path(repo_mod.__file__).parent / "templates"
+    templates = shutil.copytree(source, tmp_path / "templates")
+    policy = templates / "enterprise_python/SECURITY.md"
+    if damage == "missing":
+        policy.unlink()
+    elif damage == "blank":
+        policy.write_bytes(b"  \n")
+    else:
+        policy.write_bytes(b"\xff")
+    monkeypatch.setattr(repo_mod.importlib_resources, "files", lambda name: templates)
+    root = tmp_path / "project"
+    root.mkdir()
+    args = [command, "--root", str(root), "--preset", "enterprise_python"]
+    if command == "init":
+        args.append("--write-config")
+    assert repo_mod.main(args) == 2
+    err = capsys.readouterr().err
+    assert "SECURITY.md" in err and "reinstall" in err
+    assert list(root.iterdir()) == []
+
+
+def test_preset_ignores_unrelated_installation_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = repo_mod._load_repo_preset_templates("enterprise_python")
+    templates = shutil.copytree(
+        Path(repo_mod.__file__).parent / "templates", tmp_path / "templates"
+    )
+    preset = templates / "enterprise_python"
+    (preset / "__pycache__").mkdir(exist_ok=True)
+    (preset / "__pycache__/__init__.pyc").write_bytes(b"compiled")
+    (preset / "unrelated.txt").write_text("extra", encoding="utf-8")
+    monkeypatch.setattr(repo_mod.importlib_resources, "files", lambda name: templates)
+    assert repo_mod._load_repo_preset_templates("enterprise_python") == expected
+
+
+def test_missing_preset_package_has_actionable_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def missing(name: str) -> None:
+        raise ModuleNotFoundError(name)
+
+    monkeypatch.setattr(repo_mod.importlib_resources, "files", missing)
+    assert repo_mod.main(["init", "--root", str(tmp_path), "--dry-run"]) == 2
+    err = capsys.readouterr().err
+    assert "enterprise_python" in err and "reinstall" in err
+    assert list(tmp_path.iterdir()) == []

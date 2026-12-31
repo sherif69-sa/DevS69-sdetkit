@@ -8,7 +8,21 @@ from typing import Any
 
 from .plugins import Fix
 
-REPO_PRESETS: frozenset[str] = frozenset({"enterprise_python"})
+# Read only the files the preset promises. Installations may contain bytecode or
+# other files that must never be copied into a customer repository.
+REPO_PRESET_FILES = {
+    "enterprise_python": (
+        ".github/workflows/ci.yml",
+        ".github/workflows/quality.yml",
+        ".github/workflows/security.yml",
+        "CODEOWNERS",
+        "CODE_OF_CONDUCT.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "SECURITY.md",
+    ),
+}
+REPO_PRESETS: frozenset[str] = frozenset(REPO_PRESET_FILES)
 
 
 @dataclass(frozen=True)

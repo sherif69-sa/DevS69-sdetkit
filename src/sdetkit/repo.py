@@ -47,6 +47,7 @@ from .projects import ProjectsConfigError, discover_projects, resolve_project
 from .repo_adoption import build_init_payload, render_init_payload
 from .repo_args import _build_repo_parser
 from .repo_base import (
+    REPO_PRESET_FILES,
     REPO_PRESETS,
     RepoAuditConfigError,
     RepoAuditPolicy,
@@ -216,31 +217,26 @@ def _resolve_root(user_path: str) -> Path:
     return (Path.cwd() / user_path).resolve()
 
 
-def _iter_template_files(node: Any) -> list[Any]:
-    stack = [node]
-    files: list[Any] = []
-    while stack:
-        current = stack.pop()
-        if current.is_dir():
-            children = list(current.iterdir())
-            children.sort(key=lambda item: item.as_posix(), reverse=True)
-            stack.extend(children)
-            continue
-        if current.is_file():
-            files.append(current)
-    return files
-
-
 def _load_repo_preset_templates(preset: str) -> dict[str, str]:
     if preset not in REPO_PRESETS:
         raise ValueError(f"unsupported preset: {preset}")
-    base = importlib_resources.files("sdetkit.templates").joinpath(preset)
+    try:
+        base = importlib_resources.files("sdetkit.templates").joinpath(preset)
+    except (ImportError, OSError) as exc:
+        raise RepoAuditConfigError(
+            f"Cannot load preset {preset}. Please reinstall sdetkit."
+        ) from exc
     templates: dict[str, str] = {}
-    for entry in _iter_template_files(base):
-        if entry.name == "__init__.py":
-            continue
-        rel = entry.relative_to(base).as_posix()
-        templates[rel] = entry.read_bytes().decode("utf-8", errors="replace")
+    for rel in REPO_PRESET_FILES[preset]:
+        try:
+            text = base.joinpath(rel).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise RepoAuditConfigError(
+                f"Cannot read {preset}/{rel} as UTF-8. Please reinstall sdetkit."
+            ) from exc
+        if not text.strip():
+            raise RepoAuditConfigError(f"Empty template {preset}/{rel}. Please reinstall sdetkit.")
+        templates[rel] = text
     return templates
 
 
