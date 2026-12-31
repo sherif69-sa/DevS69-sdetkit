@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any, TextIO
 
 from .doctor_tools import FAILED, NOT_RUN, PASSED, RERUN, ToolReport, ToolRun
+from .doctor_tools import REVIEW as TOOL_REVIEW
 from .findings import Finding, at_or_above
 from .gates.project_env import merge_setup_commands
 from .verdict import NO_SHIP, REVIEW, SHIP, build_verdict
@@ -64,7 +65,9 @@ def build_doctor_verdict(
     failed_checks = [str(item) for item in data.get("failed_checks") or []]
     unchecked = [run for run in report.runs if run.status == NOT_RUN and run.applies]
     # A guard (the secrets scan) can fail the project; its pass proves nothing about the code.
-    ran = [run for run in report.runs if run.status in (PASSED, FAILED) and not run.guard]
+    ran = [
+        run for run in report.runs if run.status in (PASSED, FAILED, TOOL_REVIEW) and not run.guard
+    ]
     first = report.findings[0] if report.findings else None
     next_action = f"{first.fix}; then run: {first.verify_text()}" if first else ""
     below = [f"{_count(len(report.findings), 'problem')} below {threshold} severity"]
@@ -128,7 +131,9 @@ def next_action_card(data: dict[str, Any], report: ToolReport) -> dict[str, str]
         "classification": str(first.get("kind", "")),
         "first_failure": str(first.get("id", "")),
         "affected_file": str(location.get("file") or ""),
-        "next_command": shlex.join(verify) if first.get("tool") == "go" else " ".join(verify),
+        "next_command": shlex.join(verify)
+        if first.get("tool") in {"go", "mvn", "./mvnw"}
+        else " ".join(verify),
         "authority": "review-first",
     }
 
@@ -150,7 +155,11 @@ def _join(names: Sequence[str]) -> str:
 
 def _headline(project: str, report: ToolReport) -> str:
     total_ms = sum(run.duration_ms for run in report.runs)
-    ran = [run.tool for run in report.runs if run.status in (PASSED, FAILED) and not run.guard]
+    ran = [
+        run.tool
+        for run in report.runs
+        if run.status in (PASSED, FAILED, TOOL_REVIEW) and not run.guard
+    ]
     if report.findings:
         found_by = _join([item.tool for item in report.findings])
         return (
@@ -162,8 +171,14 @@ def _headline(project: str, report: ToolReport) -> str:
     return f"{project}: no tool checked this project"
 
 
+def _label(item: Finding) -> str:
+    if item.kind == "test" and item.severity == "medium" and item.tool in {"mvn", "./mvnw"}:
+        return "TEST REVIEW"
+    return _LABELS.get(item.kind, item.kind.upper())
+
+
 def _finding_lines(number: int, item: Finding) -> list[str]:
-    label = _LABELS.get(item.kind, item.kind.upper())
+    label = _label(item)
     where = item.location_text()
     if item.kind == "test" and item.symbol:
         head = f"{number}  {label}  {item.id.removeprefix(f'{item.tool}:')}"
@@ -258,9 +273,7 @@ def render_markdown(report: ToolReport) -> str:
         lines.append("No problems found by the tools that ran.")
     for item in report.findings:
         where = item.location_text()
-        lines.append(
-            f"- **{_LABELS.get(item.kind, item.kind)}** `{where or item.id}` {item.message}"
-        )
+        lines.append(f"- **{_label(item)}** `{where or item.id}` {item.message}")
         if item.comparison is not None:
             lines.append(f"  - {item.comparison.text()}")
         if item.called:
