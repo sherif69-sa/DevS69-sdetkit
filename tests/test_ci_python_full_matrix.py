@@ -1,8 +1,14 @@
 """The compatibility jobs run the full default suite alongside the 3.12 coverage gate."""
 
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
+
+from tests.installed_project import installed_project_env
 
 CI = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 JOBS = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
@@ -49,3 +55,121 @@ def test_full_ci_still_measures_coverage_once_on_python_312() -> None:
     assert coverage["run"] == "bash quality.sh cov"
     assert coverage["env"]["COV_SCOPE"] == "full"
     assert coverage["env"]["COV_FAIL_UNDER"] == "95"
+
+
+def _required_cases(job: dict, step_id: str, filename: str) -> list[str]:
+    assert "if" not in job and not job.get("continue-on-error")
+    steps = job["steps"]
+    (run,) = (s for s in steps if s.get("id") == step_id)
+    assert "if" not in run and not run.get("continue-on-error")
+    command = shlex.split(run["run"])
+    path = "${{ runner.temp }}/" + filename
+    assert command[:4] == [
+        "python",
+        "-I",
+        "tests/contract/check_required_pytest.py",
+        f"--junitxml={path}",
+    ]
+    (upload,) = (s for s in steps if s.get("with", {}).get("path") == path)
+    assert steps.index(upload) > steps.index(run)
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert "always()" in upload["if"]
+    assert upload["with"]["if-no-files-found"] == "error"
+    return command[4:]
+
+
+def test_windows_drive_contract_runs_on_windows_and_keeps_its_report() -> None:
+    job = JOBS["windows-drive"]
+    assert job["runs-on"] == "windows-latest"
+    assert not any(s.get("continue-on-error") for s in job["steps"])
+    assert any(
+        "python -m pip install --require-hashes -r locks/test-requirements.txt"
+        in step.get("run", "").splitlines()
+        for step in job["steps"]
+    )
+    assert _required_cases(job, "drive", "windows-drive.xml") == [
+        "tests/test_portable_paths_and_patches.py::test_safe_path_accepts_windows_drive_paths"
+    ]
+
+
+def test_network_contract_names_each_required_case_and_checks_the_tools() -> None:
+    job = JOBS["verify-change-action"]
+    args = _required_cases(job, "online", "network-cases.xml")
+    assert args[:2] == ["-m", "network"]
+    assert sorted(args[2:]) == sorted(
+        [
+            "tests/test_front_door_install_cargo.py::test_a_dependency_the_registry_does_not_have_yet_is_not_run",
+            "tests/test_front_door_install_npm.py::test_a_dependency_that_does_not_exist_is_a_blocker",
+            "tests/test_ops_server.py::test_server_health_actions",
+            "tests/test_ops_server.py::test_server_rejects_invalid_run_id",
+            "tests/test_ops_server.py::test_server_rejects_run_workflow_path_with_directories",
+            "tests/test_provenance_licenses_online.py::test_the_real_deps_dev_knows_go_ethereums_license",
+        ]
+    )
+    steps = job["steps"]
+    before = steps[: next(i for i, s in enumerate(steps) if s.get("id") == "online")]
+    assert any(s.get("uses", "").startswith("actions/setup-node@") for s in before)
+    for tool in ("cargo", "rustc", "npm"):
+        assert any(f"{tool} --version" in s.get("run", "") for s in before)
+
+
+@pytest.mark.parametrize(
+    ("second", "exit_code"),
+    [
+        ("@pytest.mark.network", 0),
+        ("@pytest.mark.network\n@pytest.mark.skip(reason='unavailable')", 1),
+        ("", 1),  # pytest exits zero with only the first case selected.
+        ("@pytest.mark.network", 3),
+    ],
+    ids=["all-passed", "skipped", "deselected", "failed-process-with-green-xml"],
+)
+def test_required_cases_check_real_pytest_results(
+    tmp_path: Path, second: str, exit_code: int
+) -> None:
+    source = tmp_path / "test_sample.py"
+    source.write_text(
+        "import pytest\n@pytest.mark.network\ndef test_one(): assert 2 + 2 == 4\n"
+        f"{second}\ndef test_two(): assert 2 + 3 == 5\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = network\n", encoding="utf-8")
+    if exit_code == 3:
+        (tmp_path / "conftest.py").write_text(
+            "def pytest_sessionfinish(session): session.exitstatus = 3\n", encoding="utf-8"
+        )
+    root = CI.parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(root / "tests/contract/check_required_pytest.py"),
+            "--junitxml=cases.xml",
+            "-m",
+            "network",
+            "test_sample.py::test_one",
+            "test_sample.py::test_two",
+        ],
+        cwd=tmp_path,
+        env={**installed_project_env(), "PYTHONPATH": str(root / "src")},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    report = tmp_path / "cases.xml"
+    assert report.is_file(), result.stderr
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    if exit_code == 1:
+        assert "test_sample::test_two" in result.stderr
+    if exit_code == 3:
+        assert "2 passed" in result.stdout
+    if exit_code == 0:
+        original = report.read_bytes()
+        again = subprocess.run(
+            result.args,
+            cwd=tmp_path,
+            env={**installed_project_env(), "PYTHONPATH": str(root / "src")},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert again.returncode == 2 and "fresh report" in again.stderr
+        assert report.read_bytes() == original

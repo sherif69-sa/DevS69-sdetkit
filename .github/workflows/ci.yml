@@ -388,6 +388,75 @@ jobs:
             tests/test_planted_matrix_js.py | tee osv.log
           ! grep -q SKIPPED osv.log
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26"
+
+      # Ubuntu runners provide Rust. A missing tool must fail before pytest can skip its case.
+      - name: Check registry test tools
+        run: |
+          cargo --version
+          rustc --version
+          npm --version
+
+      - name: Verify registry, license and local server tests
+        id: online
+        run: >-
+          python -I tests/contract/check_required_pytest.py
+          --junitxml="${{ runner.temp }}/network-cases.xml" -m network
+          tests/test_front_door_install_cargo.py::test_a_dependency_the_registry_does_not_have_yet_is_not_run
+          tests/test_front_door_install_npm.py::test_a_dependency_that_does_not_exist_is_a_blocker
+          tests/test_ops_server.py::test_server_health_actions
+          tests/test_ops_server.py::test_server_rejects_invalid_run_id
+          tests/test_ops_server.py::test_server_rejects_run_workflow_path_with_directories
+          tests/test_provenance_licenses_online.py::test_the_real_deps_dev_knows_go_ethereums_license
+
+      - name: Upload network test evidence
+        if: ${{ always() && steps.online.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: network-cases
+          path: ${{ runner.temp }}/network-cases.xml
+          retention-days: 14
+          if-no-files-found: error
+
+  windows-drive:
+    name: Windows drive paths
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: locks/test-requirements.txt
+
+      - name: Install the project and test dependencies
+        shell: bash
+        run: |
+          python -m pip install --require-hashes -r locks/test-requirements.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+
+      - name: Verify drive paths on native Windows
+        id: drive
+        run: >-
+          python -I tests/contract/check_required_pytest.py
+          --junitxml="${{ runner.temp }}/windows-drive.xml"
+          tests/test_portable_paths_and_patches.py::test_safe_path_accepts_windows_drive_paths
+
+      - name: Upload Windows drive test evidence
+        if: ${{ always() && steps.drive.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-drive
+          path: ${{ runner.temp }}/windows-drive.xml
+          retention-days: 14
+          if-no-files-found: error
+
   precommit-hook:
     name: Pre-commit hook (self)
     runs-on: ubuntu-latest

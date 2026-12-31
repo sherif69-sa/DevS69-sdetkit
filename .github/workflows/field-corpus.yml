@@ -22,6 +22,8 @@ on:
       - "src/sdetkit/adoption_surface/**"
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/tool_readers.py"
+      - "src/sdetkit/pytest_subtests/**"
+      - "src/sdetkit/junit.py"
       - "src/sdetkit/lockfiles.py"
       # The wheel, its runtime dependencies and the corpus itself.
       - "pyproject.toml"

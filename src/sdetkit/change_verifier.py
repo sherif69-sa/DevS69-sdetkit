@@ -36,7 +36,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sdetkit import ci_weakening, original_tests
+from sdetkit import ci_weakening, original_tests, pytest_subtests
 from sdetkit.changed_coverage import (
     changed_lines,
     coverage_line,
@@ -1185,6 +1185,8 @@ def run_tests(
         "-q",
         "-p",
         "no:cacheprovider",
+        "-p",
+        pytest_subtests.PLUGIN,
         f"--junitxml={junit_path}",
         "-o",
         "junit_family=xunit2",
@@ -1199,8 +1201,8 @@ def run_tests(
     junit_path.unlink(missing_ok=True)
     environment = _execution_environment()
     # The clone's code must win over an editable install of the original checkout.
-    environment["PYTHONPATH"] = _import_path(workspace) + (
-        f"{os.pathsep}{plugin_dir}" if plugin_dir else ""
+    environment["PYTHONPATH"] = pytest_subtests.plugin_path(
+        _import_path(workspace) + (f"{os.pathsep}{plugin_dir}" if plugin_dir else "")
     )
     try:
         completed = subprocess.run(
@@ -1501,8 +1503,20 @@ def collect_ids(
     """The collected node IDs, pytest's diagnostic output and its collection exit code."""
 
     environment = _execution_environment()
-    environment["PYTHONPATH"] = _import_path(workspace)
-    argv = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *test_args]
+    environment["PYTHONPATH"] = pytest_subtests.plugin_path(_import_path(workspace))
+    environment["SDETKIT_CHECK_SUBTEST_PARENTS"] = "1"
+    argv = [
+        python,
+        "-m",
+        "pytest",
+        "--collect-only",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        pytest_subtests.PLUGIN,
+        *test_args,
+    ]
     completed = subprocess.run(
         isolate(argv) if isolate else argv,
         cwd=workspace,
@@ -1558,7 +1572,13 @@ def targeted_base_run(
         for test, outcome in head_run["outcomes"].items()
         if outcome in {"failed", "skipped"} and test in by_junit
     )
-    if len(targets) > MAX_TARGETED:
+    # A subtest exists only at execution time. Collecting its parent cannot
+    # establish that the same children ran on both revisions.
+    if (
+        len(targets) > MAX_TARGETED
+        or pytest_subtests.SUBTEST_COLLECTION in output
+        or any(pytest_subtests.parent_id(test) != test for test in head_run["outcomes"])
+    ):
         return run_tests(
             workspace=workspace,
             python=python,

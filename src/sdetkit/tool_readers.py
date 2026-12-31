@@ -24,6 +24,7 @@ from pathlib import Path
 from .failure_context import called_functions, comparison
 from .findings import Comparison, Finding, enclosing_function, relative_path, source_line
 from .junit import ReportError, read_report
+from .pytest_subtests import parent_id
 
 # How many of a failure's own lines a finding keeps.
 _MAX_OUTPUT_LINES = 20
@@ -203,7 +204,7 @@ def _test_finding(
         source_line=source_line(root, file, line) if file else "",
         output=tuple([*raised, *e_lines][-_MAX_OUTPUT_LINES:]),
         fix=_test_fix(code, deepest, test_frame, compared),
-        verify=(*python, "-m", "pytest", node_id),
+        verify=(*python, "-m", "pytest", parent_id(node_id)),
         comparison=compared,
         called=called,
     )

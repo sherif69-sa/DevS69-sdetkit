@@ -28,6 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import pytest_subtests
 from .findings import Finding, clear_caches, sort_findings
 from .gates.gate_config import (
     GateConfig,
@@ -173,6 +174,8 @@ def _run(
 ) -> _Result:
     env = {**os.environ, **(extra_env or {})}
     env[NO_TOOLS_ENV] = "1"
+    if pytest_subtests.PLUGIN in cmd:
+        env["PYTHONPATH"] = pytest_subtests.plugin_path(env.get("PYTHONPATH", ""))
     started = time.monotonic()
     try:
         proc = subprocess.run(
@@ -543,11 +546,13 @@ class _Runner:
                     *python,
                     "-m",
                     "pytest",
-                    *args,
+                    "-p",
+                    pytest_subtests.PLUGIN,
                     f"--junitxml={junit}",
                     "-o",
                     "junit_family=xunit1",
                     "--tb=short",
+                    *args,
                 ]
 
             self.start("pytest")
