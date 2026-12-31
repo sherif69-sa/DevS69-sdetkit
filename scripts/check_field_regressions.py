@@ -16,7 +16,7 @@ from sdetkit.junit import failure_exit_code, read_report
 from sdetkit.junit_comparison import compare_reports
 
 CORPUS = Path(__file__).resolve().parents[1] / "tests" / "field_corpus" / "corpus.toml"
-RUNNERS = {"python": "pytest", "node": "node", "go": "go", "rust": "cargo"}
+RUNNERS = {"python": "pytest", "node": "node", "go": "go", "rust": "cargo", "java": "maven"}
 PAIR_FIELDS = {
     "name",
     "url",

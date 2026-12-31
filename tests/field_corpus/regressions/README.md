@@ -34,7 +34,7 @@ of a run or the reason a test failed.
 ## Check the source history
 
 Supply a directory containing a trusted Git checkout for each control, named
-`click`, `execa`, `go-yaml` and `thiserror`. Each checkout must contain both
+`click`, `execa`, `go-yaml`, `thiserror` and `commons-lang`. Each checkout must contain both
 pinned commits. Fetching the child with depth two is sufficient for these pairs.
 Git must support `--no-lazy-fetch`. The source checks ran with Git 2.47.3 and 2.56.1.
 
@@ -55,8 +55,15 @@ working directory, the remote, the CI environment or the installed dependencies.
 | [Execa](execa/capture.toml) | Two tests sharing a readable stream failed with ECONNRESET for input descriptors 0 and 3. | A test fixture now drains both inputs. The child changed test files only. |
 | [Go YAML](go-yaml/capture.toml) | The inline custom unmarshaler received a malformed mapping on 33 of 100 parent attempts. All 100 child attempts passed. | The production repair changed the decoder. The group and subtest IDs describe the same invocations. The selected upstream job ran on 386. The recorded local comparison ran on amd64. Other jobs in the child matrix had unrelated failures. |
 | [thiserror](thiserror/capture.toml) | One Cargo harness failed when 9 of 38 diagnostic fixtures differed. All 38 matched after the update. | The repair updated expected diagnostics only. The local nightly was newer than the upstream nightly. An ignored test on stable Rust does not reproduce this control. |
+| [Apache Commons Lang](commons-lang/capture.toml) | Two parameterized cases incorrectly accepted an incompatible map value type. The static nested class control passed in both runs. | Only TypeUtils.java changed. The JDK 8 CI jobs reported two then zero failures among 565 TypeUtilsTest cases, with one skip each. The separate JDK 21 runs selected three cases with no skips. |
 
-Click and Go CI ran on temporary merge commits with the same source trees as the
+The Java archive keeps the original Surefire class names, method names, parameter
+indices and assertion messages. It omits system properties, paths, times and stack
+traces. The failing cases both expected false and observed true at
+`TypeUtilsTest.java:2514`. Check the unchanged test source before interpreting the
+indices. The XML does not contain the parameter values.
+
+Click, Go and Commons Lang CI ran on temporary merge commits with the same source trees as the
 pinned revisions. The XML files are from separate Linux runs. For Click and Execa,
 machine-specific paths, times, hostnames and the Node stack dump were removed.
 The archived and original reports have the same test identities and outcomes.
@@ -78,7 +85,13 @@ PYTHONPATH="$PWD/src" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -s -B -m pytest -p
 node --test --test-reporter=junit --test-name-pattern='can share a ReadableStream' test/stdio/web-stream.js > execa.xml
 go test -json -p 1 -count=100 -run '^TestDecoder_CustomUnmarshaler$/^inline_struct_receives_source_document$' .
 RUSTFLAGS='-Dwarnings -Zrandomize-layout --cfg=thiserror_nightly_testing' cargo test --offline --locked -p thiserror --test compiletest -- ui --exact
+mvn -o --batch-mode --no-transfer-progress '-Dtest=TypeUtilsTest#testTypesSatisfyVariablesBoundWithExternalTypeVariable+testTypesSatisfyVariablesBoundWithStaticNestedClass' test
 ```
+
+Run Maven in fresh working directories with the required plugins and dependencies
+already cached. Collect `target/surefire-reports/TEST-org.apache.commons.lang3.reflect.TypeUtilsTest.xml`
+after each run. The parent must exit 1 on the two expected assertions and the child
+must exit 0. A missing artifact or a compiler error invalidates the capture.
 
 Use the Go and Rust adapters to retain their JUnit reports. Preserve Rust's separate
 output streams so nested fixtures cannot be counted as separate harness tests. The
