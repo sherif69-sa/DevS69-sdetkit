@@ -1,0 +1,5 @@
+<testsuite name="org.apache.commons.lang3.reflect.TypeUtilsTest" tests="3" failures="0" errors="0" skipped="0">
+  <testcase classname="org.apache.commons.lang3.reflect.TypeUtilsTest" name="testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[1]" />
+  <testcase classname="org.apache.commons.lang3.reflect.TypeUtilsTest" name="testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[2]" />
+  <testcase classname="org.apache.commons.lang3.reflect.TypeUtilsTest" name="testTypesSatisfyVariablesBoundWithStaticNestedClass" />
+</testsuite>

@@ -157,3 +157,14 @@ child = "3072ea815143c2bde058dd585ad72c4079ac558f"
 failures = ["tests/compiletest.rs::ui"]
 controls = []
 capture_sha256 = "d17f68efc142d577fb4ce761a463e44772029cfad4aef248691b1651ad852d58"
+
+[[regression_pair]]
+name = "commons-lang"
+url = "https://github.com/apache/commons-lang"
+ecosystem = "java"
+repair = "production"
+parent = "c05a7fb33242458ff5354cfda8b73e3fc4214959"
+child = "ccd181e1ec1903807e35ea24c0a52d63eda410d6"
+failures = ["org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[1]", "org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[2]"]
+controls = ["org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithStaticNestedClass"]
+capture_sha256 = "0b2990854ea3e10db12de545f583a98e8be58d86e49acf3d275f8e749a13b64b"

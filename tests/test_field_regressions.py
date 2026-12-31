@@ -36,10 +36,27 @@ def test_every_current_ecosystem_replays_a_recovery_and_a_regression(tmp_path: P
     assert result["release_authorized"] is False
     assert result["checkouts_verified"] is False
     cases = result["pairs"]
-    assert {case["ecosystem"] for case in cases} >= {"python", "node", "go", "rust"}
+    assert {case["ecosystem"] for case in cases} >= {"python", "node", "go", "rust", "java"}
     for case in cases:
         assert case["fixed"] and case["fixed"] == case["regressions"]
     assert not list(tmp_path.iterdir())
+
+
+def test_maven_parameterized_cases_are_distinct_and_the_control_stays_green() -> None:
+    cases = regression.check(CORPUS)["pairs"]
+    case = next(row for row in cases if row["name"] == "commons-lang")
+    prefix = "org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWith"
+    expected = [f"{prefix}ExternalTypeVariable(ParameterizedType)[{i}]" for i in (1, 2)]
+    assert case["repair"] == "production"
+    assert case["fixed"] == case["regressions"] == expected
+    for side in ("parent", "child"):
+        report = regression.read_report(
+            CORPUS.parent / "regressions" / "commons-lang" / f"{side}.xml"
+        )
+        assert report.outcomes == {
+            prefix + "StaticNestedClass": "passed",
+            **dict.fromkeys(expected, "failed" if side == "parent" else "passed"),
+        }
 
 
 def test_weekly_entries_are_unaffected_by_the_opt_in_catalog(tmp_path: Path) -> None:
@@ -54,7 +71,7 @@ def test_weekly_entries_are_unaffected_by_the_opt_in_catalog(tmp_path: Path) -> 
         check=True,
     )
     assert json.loads(plan.stdout) == [row.name for row in rows]
-    assert "execa" not in {row.name for row in rows}
+    assert {"execa", "commons-lang"}.isdisjoint(row.name for row in rows)
 
 
 @pytest.fixture

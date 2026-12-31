@@ -1,0 +1,21 @@
+repository = "https://github.com/apache/commons-lang"
+ecosystem = "java"
+repair = "production"
+runtime = "OpenJDK 21.0.13, Apache Maven 3.9.11, Surefire 3.6.1"
+
+[parent]
+commit = "c05a7fb33242458ff5354cfda8b73e3fc4214959"
+tree = "997ef01ba029c631999b66d3cc3c89e33142d575"
+job = "https://github.com/apache/commons-lang/actions/runs/50921574804/job/157191351341"
+exit_code = 1
+original_sha256 = "6f8637228f8a61654a5c190ced87980f268efafc30452257525a229726863c23"
+report_sha256 = "eb9a6a482b8e6559fd5d77e4cbf68a3844bddc4eadd6cd593388c16e6d9bf482"
+
+[child]
+commit = "ccd181e1ec1903807e35ea24c0a52d63eda410d6"
+tree = "a5f5cf662167e07b10c1a67ec56f406698f8eb47"
+job = "https://github.com/apache/commons-lang/actions/runs/50922969544/job/157196025851"
+exit_code = 0
+original_sha256 = "b4b24637cff7dd672a36c4e70554acdaab4165f5ddbb75b2b4ee6bc4eb98d912"
+report_sha256 = "b24d75ed0776eba0c8bd7842f8075c16863b730ce50e818df4e328d0988b9866"
+parent = "c05a7fb33242458ff5354cfda8b73e3fc4214959"
