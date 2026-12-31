@@ -11,7 +11,6 @@ and run in CI's "CI templates (self)" job.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -20,6 +19,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tests.installed_project import template_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 GITLAB = ROOT / "examples/adoption/gitlab/sdetkit-verify-change.gitlab-ci.yml"
@@ -151,16 +152,6 @@ def _repository(root: Path, status: str) -> tuple[Path, str, str]:
     return clone, base, _git(clone, "rev-parse", "HEAD")
 
 
-def _agent(tmp_path: Path) -> dict[str, str]:
-    image = tmp_path / "image"
-    subprocess.run([sys.executable, "-m", "venv", str(image)], check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("VIRTUAL_ENV", "PYTHON"))}
-    env["PATH"] = f"{image / 'bin'}{os.pathsep}{os.environ['PATH']}"
-    env["SDETKIT_PACKAGE"] = str(ROOT)
-    env["SDETKIT_ARGS"] = ""
-    return env
-
-
 def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["sh", "-e", "-c", script], cwd=cwd, env=env, capture_output=True, text=True, timeout=900
@@ -180,7 +171,8 @@ def test_the_gitlab_job_verifies_the_merge_request(tmp_path: Path, status: str) 
     job = _gitlab_job()
     clone, base, head = _repository(tmp_path, status)
     env = {
-        **_agent(tmp_path),
+        **template_environment(tmp_path, ROOT),
+        "SDETKIT_ARGS": "",
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
         "CI_COMMIT_SHA": head,
     }
@@ -197,7 +189,12 @@ def test_the_gitlab_job_verifies_the_merge_request(tmp_path: Path, status: str) 
 def test_the_jenkins_stage_verifies_the_pull_request(tmp_path: Path, status: str) -> None:
     environment, setup, verify = _jenkins()
     clone, _, _ = _repository(tmp_path, status)
-    env = {**environment, **_agent(tmp_path), "CHANGE_TARGET": "main"}
+    env = {
+        **environment,
+        **template_environment(tmp_path, ROOT),
+        "SDETKIT_ARGS": "",
+        "CHANGE_TARGET": "main",
+    }
 
     assert _run(setup, clone, env).returncode == 0
     proc = _run(verify, clone, env)
