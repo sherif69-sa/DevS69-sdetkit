@@ -116,16 +116,21 @@ def _findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
         if step.get("environment_problem"):
             continue  # it checked nothing, so nothing in the code failed it: see `_not_run_steps`
         step_id = str(step.get("id") or "step")
-        command = _command(step)
+        command = str(step.get("failure_verify") or _command(step))
         # gate fast's next action is the exact command that reproduces its first failure.
         verify = next_action if next_action and step_id in next_action else command
         findings.append(
             lanes.build_finding(
                 severity="blocker",
                 location={"command": command or step_id},
-                message=f"{step_id} failed (exit code {step.get('rc')})",
-                evidence=_evidence(step),
-                fix=f"Fix what {step_id} reports, then run the verify command.",
+                message=str(
+                    step.get("failure_reason") or f"{step_id} failed (exit code {step.get('rc')})"
+                ),
+                evidence=str(step.get("failure_evidence") or _evidence(step)),
+                fix=str(
+                    step.get("failure_fix")
+                    or f"Fix what {step_id} reports, then run the verify command."
+                ),
                 verify=verify,
                 rule_id=f"gate_fast.{step_id}",
             )

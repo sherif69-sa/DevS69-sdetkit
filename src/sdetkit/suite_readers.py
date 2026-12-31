@@ -9,6 +9,7 @@
   error with its place;
 - `go test`: each failing test and subtest, with the file and line it reported, and each compile
   error of a package that did not build;
+- Maven Surefire, including failures ignored by the build and missing test totals;
 - TypeScript's `tsc` (often part of `npm test`): each error, as a type finding.
 
 A suite that failed without anything here to read is one finding quoting the end of its output.
@@ -311,9 +312,15 @@ def suite_environment_problem(
                 + _first_line_matching(output, _GO_DOWNLOAD),
                 next_command=f"{_in(suite, 'go mod download')} && {rerun}",
             )
-    if suite.ecosystem == "java" and _JVM_DOWNLOAD.search(output) and not _JVM_RAN.search(output):
-        # Without this, a build that could not download JUnit read as the tests failing.
+    if suite.ecosystem == "java":
         tool = (suite.commands[-1].split() or ["mvn"])[0] if suite.commands else "mvn"
+        return _jvm_setup(output, suite, rerun, tool)
+    return None
+
+
+def _jvm_setup(output: str, suite: TestSuite, rerun: str, tool: str) -> SetupProblem | None:
+    if _JVM_DOWNLOAD.search(output) and not _JVM_RAN.search(output):
+        # Without this, a build that could not download JUnit read as the tests failing.
         gradle = "gradle" in tool
         fetch = f"{tool} dependencies" if gradle else f"{tool} -B dependency:go-offline"
         return SetupProblem(
@@ -532,8 +539,9 @@ def _from_root(suite: TestSuite, command: Sequence[str]) -> list[str]:
         return ["go", "-C", wd, *argv[1:]]
     if exe == "cargo" and len(argv) > 1:
         return ["cargo", argv[1], "--manifest-path", f"{wd}/Cargo.toml", *argv[2:]]
-    if exe == "mvn":
-        return ["mvn", "-f", f"{wd}/pom.xml", *argv[1:]]
+    if exe in {"mvn", "./mvnw"}:
+        wrapper = "mvn" if exe == "mvn" else f"./{wd}/mvnw"
+        return [wrapper, "-f", f"{wd}/pom.xml", *argv[1:]]
     if exe in {"gradle", "./gradlew"}:
         wrapper = "gradle" if exe == "gradle" else f"./{wd}/gradlew"
         return [wrapper, "-p", wd, *argv[1:]]
@@ -542,6 +550,145 @@ def _from_root(suite: TestSuite, command: Sequence[str]) -> list[str]:
     if exe == "make":
         return ["make", "-C", wd, *argv[1:]]
     return argv
+
+
+# Surefire prints one timed line per class, then the totals for that execution. A
+# reactor can print several sets of totals. Never sum the two or trust just the last.
+_MAVEN_COUNTS = re.compile(
+    r"Tests run: ([0-9]{1,10}), Failures: ([0-9]{1,10}), Errors: ([0-9]{1,10}), "
+    r"Skipped: ([0-9]{1,10})(?:, Flakes: ([0-9]{1,10}))?"
+    r"(?P<detail>, Time elapsed: .+)?$"
+)
+
+
+@dataclass
+class MavenTests:
+    """Check Maven's own evidence on exit zero, before a sibling build tool runs.
+
+    Never read target/surefire-reports here. A skipped run leaves old XML in place.
+    """
+
+    suite: TestSuite
+    rerun: str
+    problem: SetupProblem | None = None
+    finding: Finding | None = None
+
+    executed: int = 0
+
+    @staticmethod
+    def applies(command: Sequence[str]) -> bool:
+        return bool(command) and command[0] in {"mvn", "./mvnw"} and "test" in command
+
+    def read(self, command: Sequence[str], stdout: str, stderr: str) -> bool:
+        """Stop on a confirmed failure. Incomplete evidence still allows sibling tests."""
+        if not self.applies(command):
+            return True
+
+        pending = invalid = interrupted = False
+        in_goal = False
+        class_tests: int | None = None
+        class_skips = 0
+        partial = build_failure = ""
+        for stream in (stdout, stderr):
+            for raw in stream.splitlines():
+                text = _ANSI.sub("", raw).strip()
+                line = re.sub(r"^\[(?:INFO|WARNING|WARN|ERROR)]\s*", "", text)
+                if re.match(r"^--- (?:maven-)?surefire(?:-plugin)?:[^: ]+:test ", line):
+                    # A previous module's green total cannot fill in for this execution.
+                    invalid |= pending or class_tests is not None
+                    in_goal = pending = True
+                    class_tests, class_skips = None, 0
+                elif line in {"Tests are skipped.", "No tests to run."}:
+                    partial = line
+                    pending = False
+                elif line.startswith("There was a timeout in the fork"):
+                    interrupted = True
+                elif line == "There are test failures.":
+                    return self._failure(command, line)
+                elif text != line and line in {"BUILD FAILURE", "Build failures were ignored."}:
+                    build_failure = line
+                elif line.startswith("Tests run:"):
+                    # Test stdout is interleaved with Maven logs, even after a goal
+                    # header. A test can print a saved summary of a different run.
+                    if text == line:
+                        continue
+                    match = _MAVEN_COUNTS.fullmatch(line)
+                    if not match:
+                        invalid = True
+                        continue
+                    total, failures, errors, skipped, flakes = (
+                        int(match[i] or 0) for i in range(1, 6)
+                    )
+                    counts = line.split(", Time elapsed:", 1)[0]
+                    if failures or errors:
+                        return self._failure(command, counts)
+                    if skipped + flakes > total:
+                        invalid = True
+                    if skipped or flakes or not total:
+                        partial = counts
+                    if match["detail"]:
+                        class_tests = (class_tests or 0) + total
+                        class_skips += skipped
+                        continue
+                    # Surefire may suppress class detail. When present, it must
+                    # explain this execution's total, not a different module's.
+                    if (in_goal and not pending) or (
+                        class_tests is not None and (class_tests, class_skips) != (total, skipped)
+                    ):
+                        invalid = True
+                    pending = False
+                    class_tests, class_skips = None, 0
+                    self.executed += total - skipped
+
+        invalid |= class_tests is not None
+        if build_failure and not interrupted:
+            # --fail-never can hide a dependency failure as well as a compiler error.
+            self.problem = _jvm_setup(f"{stdout}\n{stderr}", self.suite, self.rerun, command[0])
+            if not self.problem:
+                return self._failure(command, build_failure, build=True)
+        elif interrupted:
+            self.problem = SetupProblem(
+                "Maven Surefire reported a timeout in the fork",
+                f"diagnose the timed-out Maven test process and rerun without ignoring failures, then: {self.rerun}",
+            )
+        elif invalid or pending or not self.executed:
+            reason = (
+                "inconsistent or missing test totals"
+                if invalid or pending
+                else partial or "no complete test totals"
+            )
+            self.problem = SetupProblem(
+                f"Maven could not confirm test execution ({reason})",
+                f"enable Maven tests and Surefire summaries without quiet mode in "
+                f"{self.suite.working_directory}, then: {self.rerun}",
+            )
+        elif partial:
+            self.finding = Finding(
+                id=f"{self.suite.step_id}:maven-review",
+                tool=command[0],
+                kind="test",
+                severity="medium",
+                message=f"Maven reported skipped, empty or retried tests ({partial})",
+                output=(partial,),
+                fix="Review the Surefire selection, skips and retries. Rerun the affected tests.",
+                verify=tuple(_verify_suite(self.suite, command)),
+            )
+        return True
+
+    def _failure(self, command: Sequence[str], evidence: str, *, build: bool = False) -> bool:
+        self.finding = Finding(
+            id=f"{self.suite.step_id}:maven-failure",
+            tool=command[0],
+            kind="test",
+            severity="high",
+            message=f"Maven reported a failure despite exit code 0 ({evidence})",
+            output=(evidence,),
+            fix="Remove --fail-never (-fn) and fix the reported build failure."
+            if build
+            else "Remove maven.test.failure.ignore, fix the reported failure and rerun the tests.",
+            verify=tuple(_verify_suite(self.suite, command)),
+        )
+        return False
 
 
 def _rel(root: Path, wd: Path, path: str) -> str:

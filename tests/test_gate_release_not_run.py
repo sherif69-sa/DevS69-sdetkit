@@ -136,3 +136,46 @@ def test_a_passing_step_whose_verdict_is_not_run_still_keeps_the_release_from_sh
 
     assert payload["failed_steps"] == []
     assert payload["verdict"]["decision"] == "NOT_RUN"
+    assert payload["next_action"]["decision"] == "NOT_RUN"
+    assert "gate release: NOT_RUN" in gate._format_release_text(payload)
+
+
+def test_release_shows_the_maven_review_instead_of_continuing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    summary = "[WARNING] Tests run: 67, Failures: 0, Errors: 0, Skipped: 10"
+
+    def maven(cmd: list[str], cwd: Path) -> dict[str, Any]:
+        assert cmd == ["mvn", "test"]
+        return {"cmd": cmd, "rc": 0, "ok": True, "stdout": summary, "stderr": ""}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_run", maven)
+        patch.setattr(gate_config.shutil, "which", lambda name: name)
+        assert (
+            gate.main(["fast", "--only", "tests", "--root", str(tmp_path), "--format", "json"]) == 0
+        )
+    fast = capsys.readouterr().out
+    assert json.loads(fast)["verdict"]["decision"] == "REVIEW"
+    code, release = _release(tmp_path, monkeypatch, capsys, {"gate": (0, fast)})
+    assert code == 0 and release["verdict"]["decision"] == "REVIEW"
+    assert release["next_action"] == json.loads(fast)["next_action"]
+    assert "gate release: SHIP" not in release["verdict"]["reasons"]
+    assert "Skipped: 10" in " ".join(release["verdict"]["reasons"])
+    text = gate._format_release_text(release)
+    assert "gate release: REVIEW" in text and "[REVIEW] gate_fast" in text
+    assert "Skipped: 10" in text and "mvn test" in text and "CONTINUE" not in text
+
+
+def test_nested_review_without_a_usable_explanation_is_still_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fast = json.loads(_fast_without_go(_go_module(tmp_path), monkeypatch, capsys))
+    fast.pop("next_action")
+    fast["verdict"].update(decision="REVIEW", reasons=1)
+    _, payload = _release(tmp_path, monkeypatch, capsys, {"gate": (0, json.dumps(fast))})
+    assert payload["next_action"]["decision"] == "REVIEW"
+    assert payload["next_action"]["first_failure"] == "gate_fast"

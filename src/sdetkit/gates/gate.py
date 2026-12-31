@@ -17,11 +17,18 @@ from ..repo_model import CheckScript, TestSuite, build_repo_model
 from ..state_dir import project_state_dir, shown
 from ..suite_readers import (
     GoOrder,
+    MavenTests,
     rust_toolchain_refusal,
     suite_environment_problem,
 )
 from ..utils.bools import coerce_bool
-from ..verdict import build_verdict, combine_verdicts, git_provenance, verdict_from_artifact
+from ..verdict import (
+    build_verdict,
+    combine_verdicts,
+    git_provenance,
+    normalize_decision,
+    verdict_from_artifact,
+)
 from .gate_config import (
     ProjectPytest,
     load_gate_config,
@@ -222,6 +229,7 @@ def _run_chain(
     env: dict[str, str] | None = None,
     *,
     order: GoOrder | None = None,
+    maven: MavenTests | None = None,
 ) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
@@ -238,6 +246,9 @@ def _run_chain(
             if order.failed or order.problem:
                 result["ok"] = False
         if not result.get("ok"):
+            break
+        if maven and not maven.read(cmd, result.get("stdout", ""), result.get("stderr", "")):
+            result["ok"] = False
             break
     # stdout/stderr belong to the last command run, so a failure is diagnosed
     # from the command that failed rather than from earlier configure output.
@@ -533,6 +544,15 @@ def _next_action_card(payload: dict[str, Any]) -> dict[str, str]:
             "next_command": nested.get("next_command") or next_command,
             "authority": "review-first",
         }
+    if first_step and first_step.get("failure_reason"):
+        return {
+            "decision": "NO-SHIP",
+            "classification": "test",
+            "first_failure": first_step["failure_reason"],
+            "affected_file": "",
+            "next_command": first_step["failure_verify"],
+            "authority": "review-first",
+        }
     if log_text.strip():
         vector = extract_ecosystem_failure_vector(log_text, check=first_step_id).vector
         classification = vector.failure_class or "unknown"
@@ -588,6 +608,11 @@ def _attach_verdict(payload: dict[str, Any], *, source: str, root: Path) -> dict
         for step in payload.get("steps", [])
         if isinstance(step, dict) and step.get("environment_problem")
     }
+    reasons = {
+        str(step["id"]): str(step["failure_reason"])
+        for step in payload.get("steps", [])
+        if isinstance(step, dict) and step.get("failure_reason")
+    }
     if failed and all(step in problems for step in failed):
         # Nothing failed in the code: the checks could not run against this repository.
         payload["verdict"] = build_verdict(
@@ -605,7 +630,7 @@ def _attach_verdict(payload: dict[str, Any], *, source: str, root: Path) -> dict
         reasons=[
             f"{step} did not run against this repository: {problems[step]}"
             if step in problems
-            else f"step failed: {step}"
+            else reasons.get(step, f"step failed: {step}")
             for step in failed
         ],
         next_action=str(card.get("next_command") or ""),
@@ -734,6 +759,8 @@ def _format_md(payload: dict[str, Any]) -> str:
             result = ":eyes: review" if step.get("review") else ":white_check_mark: passed"
         elif step.get("environment_problem"):
             result = ":white_circle: not run (environment)"
+        elif step.get("failure_reason"):
+            result = f":x: {step['failure_reason']}"
         else:
             result = f":x: failed (exit {step.get('rc')})"
         rows.append(f"| {_md_code(step.get('id', 'unknown'))} | {result} | {_md_seconds(step)} |")
@@ -1209,6 +1236,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 unrunnable.append({"id": suite.step_id, "reason": suite_plan.skip_reason})
                 continue
             order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
+            maven = MavenTests(suite, "python -m sdetkit gate fast")
             suite_step = {
                 "id": suite.step_id,
                 "working_directory": suite.working_directory,
@@ -1217,23 +1245,40 @@ def _run_fast(ns: argparse.Namespace) -> int:
                     root / suite.working_directory,
                     suite.environment,
                     order=order,
+                    maven=maven,
                 ),
             }
             if suite.env:  # the CI's RUSTFLAGS: a warning it denies fails here too
                 suite_step["env"], suite_step["env_from"] = suite.environment, suite.env_from
             output = f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}"
-            if order and order.problem:
-                _mark_environment_problem(
-                    suite_step, order.problem.reason, order.problem.next_command
-                )
-            elif order and order.findings:
-                first = order.findings[0]
+            problem = order.problem if order else None
+            if maven.problem:
+                if suite_step["ok"]:
+                    suite_step["ok"] = False
+                    problem = maven.problem
+                else:
+                    suite_step["note"] = maven.problem.reason
+            elif maven.executed:
+                suite_step["maven_tests_executed"] = maven.executed
+                suite_step["maven_options_from_env"] = _maven_options_from_env()
+            suite_reviews = order.findings if order else []
+            if maven.finding and maven.finding.severity == "medium" and suite_step["ok"]:
+                suite_reviews = [maven.finding]
+            if problem:
+                _mark_environment_problem(suite_step, problem.reason, problem.next_command)
+            elif maven.finding and maven.finding.severity == "high":
+                suite_step["failure_reason"] = maven.finding.message
+                suite_step["failure_evidence"] = maven.finding.output[0]
+                suite_step["failure_verify"] = maven.finding.verify_text()
+                suite_step["failure_fix"] = maven.finding.fix
+            elif suite_reviews:
+                first = suite_reviews[0]
                 suite_step["ok"] = True
-                suite_step["review"] = " ".join(item.message for item in order.findings)[:4000]
+                suite_step["review"] = " ".join(item.message for item in suite_reviews)[:4000]
                 # The end of a long JSON stream can omit even the panic that failed the run.
                 suite_step["review_evidence"] = "\n".join(
                     f"{item.id}: {item.output[0] if item.output else item.message}"
-                    for item in order.findings
+                    for item in suite_reviews
                 )[:4000]
                 suite_step["review_fix"] = first.fix
                 suite_step["review_verify"] = first.verify_text()
@@ -1375,9 +1420,17 @@ def _normalize_release_cmd(cmd: list[str], root: Path) -> list[str]:
 
 
 def _format_release_text(payload: dict[str, Any]) -> str:
-    lines = [f"gate release: {'OK' if payload.get('ok') else 'FAIL'}"]
+    decision = (payload.get("verdict") or {}).get("decision")
+    status = "OK" if payload.get("ok") else "FAIL"
+    if payload.get("ok") and decision and decision != "SHIP":
+        status = decision
+    lines = [f"gate release: {status}"]
     for step in payload.get("steps", []):
-        status = "DRY" if step.get("dry_run") else ("OK" if step.get("ok") else "FAIL")
+        status = (
+            "DRY"
+            if step.get("dry_run")
+            else (step.get("decision", "OK") if step.get("ok") else "FAIL")
+        )
         lines.append(f"[{status}] {step.get('id')} rc={step.get('rc')}")
     if payload.get("failed_steps"):
         lines.append("failed_steps:")
@@ -1512,6 +1565,106 @@ def _release_commands(ns: argparse.Namespace, root: Path) -> list[tuple[str, lis
     ]
 
 
+def _maven_options_from_env() -> bool:
+    # Maven/JVM options may select tests or disable them without changing the tree.
+    # Do not store their values in an artifact (they may contain credentials).
+    return any(
+        os.environ.get(key)
+        for key in (
+            "MAVEN_ARGS",
+            "MAVEN_OPTS",
+            "JAVA_TOOL_OPTIONS",
+            "JDK_JAVA_OPTIONS",
+            "_JAVA_OPTIONS",
+        )
+    )
+
+
+def _maven_reuse_problem(payload: dict[str, Any], root: Path) -> str:
+    """A pre-reader report or a partial command chain cannot establish a Maven pass."""
+    suites = build_repo_model(root).non_python_suites()
+    maven = {s.step_id for s in suites if any(MavenTests.applies(cmd) for cmd in s.argv())}
+    if not maven:
+        return ""
+
+    steps = payload.get("steps")
+    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        return "missing Maven gate steps"
+    if (
+        payload.get("ok") is not True
+        or payload.get("failed_steps") != []
+        or any(
+            step.get("ok") is not True
+            or step.get("environment_problem")
+            or step.get("failure_reason")
+            for step in steps
+        )
+    ):
+        return "inconsistent Maven gate result"
+
+    verdict = verdict_from_artifact(payload)
+    expected = "REVIEW" if any(step.get("review") for step in steps) else "SHIP"
+    card = payload.get("next_action")
+    if (
+        not verdict
+        or verdict.get("source") != "gate fast"
+        or verdict.get("decision") != expected
+        or normalize_decision(verdict.get("source_decision")) != expected
+        or not isinstance(card, dict)
+        or normalize_decision(card.get("decision")) != expected
+    ):
+        return "missing or inconsistent Maven gate verdict"
+
+    # Discover the suites from this tree. A truncated report may itself omit a sibling.
+    by_id = {step["id"]: step for step in steps if isinstance(step.get("id"), str)}
+    if len(by_id) != len(steps) or any(s.step_id not in by_id for s in suites):
+        return "incomplete or repeated suites in Maven gate result"
+    for suite in suites:
+        step = by_id[suite.step_id]
+        # A sibling can have a successful summary and a failed or missing command.
+        # Use the same probe sequence as gate fast for Go's order check.
+        order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
+        commands = order.commands() if order else suite.argv()
+        chain = step.get("chain")
+        if (
+            step.get("working_directory") != suite.working_directory
+            or step.get("cmd") != commands[-1]
+            or not isinstance(chain, list)
+            or len(chain) != len(commands)
+            or any(
+                not isinstance(item, dict) or type(item.get("rc")) is not int
+                for item in [step, *chain]
+            )
+            or step["rc"] != chain[-1]["rc"]
+            or any(item["rc"] != 0 for item in chain[:-1])
+            or (step["rc"] != 0 and not (order and step.get("review")))
+            or [item.get("cmd") for item in chain] != commands
+        ):
+            return f"incomplete Maven command evidence for {suite.step_id}"
+        if suite.step_id not in maven:
+            continue
+        count = step.get("maven_tests_executed")
+        if type(count) is not int or count < 1:
+            return f"no confirmed Maven execution for {suite.step_id}"
+        if _maven_options_from_env() or step.get("maven_options_from_env") is not False:
+            return f"Maven options outside Git may change test selection for {suite.step_id}"
+        # Stable JSON omits the streams. When the last command was Maven and
+        # its output is retained, the underlying counts must agree as well.
+        if MavenTests.applies(commands[-1]) and ("stdout" in step or "stderr" in step):
+            stdout, stderr = step.get("stdout"), step.get("stderr")
+            if not isinstance(stdout, str) or not isinstance(stderr, str):
+                return f"invalid Maven output for {suite.step_id}"
+            evidence = MavenTests(suite, "python -m sdetkit gate fast")
+            if (
+                not evidence.read(commands[-1], stdout, stderr)
+                or evidence.problem
+                or evidence.executed != count
+                or bool(evidence.finding) != bool(step.get("review"))
+            ):
+                return f"contradictory Maven output for {suite.step_id}"
+    return ""
+
+
 def _reused_fast_step(path: Path, root: Path) -> tuple[dict[str, Any] | None, str]:
     """Reuse an earlier `gate fast` result only when it describes this exact tree."""
 
@@ -1528,9 +1681,11 @@ def _reused_fast_step(path: Path, root: Path) -> tuple[dict[str, Any] | None, st
     current = git_provenance(root)
     if not current["head_sha"] or recorded.get("head_sha") != current["head_sha"]:
         return None, "the gate fast result was recorded on a different commit"
-    if not recorded.get("tree_clean") or not current["tree_clean"]:
+    if recorded.get("tree_clean") is not True or current["tree_clean"] is not True:
         return None, "the working tree had uncommitted changes"
     ok = bool(payload.get("ok"))
+    if ok and (problem := _maven_reuse_problem(payload, root)):
+        return None, problem
     return {
         "ok": ok,
         "rc": 0 if ok else 2,
@@ -1548,6 +1703,13 @@ def _step_verdict(step: dict[str, Any]) -> dict[str, Any] | None:
     return verdict_from_artifact(data) if isinstance(data, dict) else None
 
 
+def _nested_reasons(verdict: dict[str, Any]) -> list[str]:
+    reasons = verdict.get("reasons")
+    if not isinstance(reasons, list):
+        return []
+    return [reason for reason in reasons if isinstance(reason, str) and reason.strip()]
+
+
 def _mark_nested_not_run(step: dict[str, Any]) -> None:
     """A sub-step whose own verdict is NOT_RUN (gate fast whose suites could not run) failed
     for its environment, not its code: the release reads NOT_RUN for it, with its reason and
@@ -1559,7 +1721,7 @@ def _mark_nested_not_run(step: dict[str, Any]) -> None:
     if not verdict or verdict.get("decision") != "NOT_RUN":
         return
     card = _nested_next_action(step) or {}
-    reasons = [str(reason) for reason in verdict.get("reasons") or [] if str(reason).strip()]
+    reasons = _nested_reasons(verdict)
     problem = card.get("first_failure") or (reasons[0] if reasons else "it could not run")
     next_command = card.get("next_command") or str(verdict.get("next_action") or "")
     _mark_environment_problem(step, problem, next_command)
@@ -1612,9 +1774,12 @@ def _run_release(ns: argparse.Namespace) -> int:
         steps.append({"id": step_id, **_run(cmd, cwd=root)})
 
     failed = [s["id"] for s in steps if not s.get("ok", False)]
-    nested_verdicts = [verdict for verdict in map(_step_verdict, steps) if verdict]
-    for step in steps:
+    nested = [(step, verdict) for step in steps if (verdict := _step_verdict(step))]
+    for step, verdict in nested:
         _mark_nested_not_run(step)
+        decision = normalize_decision(verdict.get("decision"))
+        if step.get("ok") and decision != "SHIP":
+            step["decision"] = decision
     # Diagnose from the raw step output before it is stripped for stable output.
     next_action = _next_action_card(
         {
@@ -1651,13 +1816,40 @@ def _run_release(ns: argparse.Namespace) -> int:
         payload["recommendations"] = recommendations
     payload["next_action"] = next_action
     _attach_verdict(payload, source="gate release", root=root)
+    nested_verdicts = [verdict for _, verdict in nested]
     if any(verdict.get("decision") != "SHIP" for verdict in nested_verdicts):
         # A step that passed without proving anything (gate fast whose suites
         # could not run) must not let the release read SHIP. When the release's own
         # verdict already says as much, it keeps its reasons, which name the cause.
-        combined = combine_verdicts("gate release", [payload["verdict"], *nested_verdicts])
+        # A provisional SHIP from process exit codes is not independent evidence.
+        inputs = (
+            nested_verdicts
+            if payload["verdict"]["decision"] == "SHIP"
+            else [payload["verdict"], *nested_verdicts]
+        )
+        combined = combine_verdicts("gate release", inputs)
         if combined["decision"] != payload["verdict"]["decision"]:
             payload["verdict"] = combined
+            # A successful process may still require review. Keep its diagnosis when
+            # rendering the release, even after the raw stdout has been removed.
+            winner = combined["decision"]
+            step, verdict = next(
+                (step, verdict)
+                for step, verdict in nested
+                if normalize_decision(verdict.get("decision")) == winner
+            )
+            card = _nested_next_action(step) or {}
+            explanations = _nested_reasons(verdict)
+            combined["reasons"].extend(explanations)
+            payload["next_action"] = {
+                "decision": "NO-SHIP" if winner == "NO_SHIP" else winner,
+                "classification": card.get("classification") or "unknown",
+                "first_failure": card.get("first_failure")
+                or (explanations[0] if explanations else step["id"]),
+                "affected_file": card.get("affected_file", ""),
+                "next_command": card.get("next_command") or combined["next_action"],
+                "authority": "review-first",
+            }
 
     rendered = (
         json.dumps(payload, sort_keys=True) + "\n"
