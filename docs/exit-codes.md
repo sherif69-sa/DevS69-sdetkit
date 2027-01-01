@@ -7,9 +7,8 @@ command is experimental (its exit codes may change with it) or an old name that 
 next release (see the last table).
 
 !!! note "New in 2.1.0"
-    `attack`, `flake-hunter` and `experimental` are on `main` and not in a release yet: PyPI
-    serves 2.0.0, which does not have them. To try them, install from the repository:
-    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+    The [PyPI release](install.md) includes `attack`, `flake-hunter` and `experimental`.
+    Commands under `experimental` may change between releases.
 
 An exit code says less than the verdict. Four commands can exit 0 when nothing was proven:
 `gate fast` when it found nothing to check, `gate release` when its `gate fast` step found

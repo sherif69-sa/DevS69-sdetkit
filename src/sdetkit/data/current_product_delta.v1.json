@@ -1,11 +1,11 @@
 {
   "schema_version": "sdetkit.current_product_delta.v1",
-  "generated_on": "2026-12-29",
-  "released_version": "2.0.0",
-  "released_on": "2026-11-16",
+  "generated_on": "2027-01-01",
+  "released_version": "2.1.0",
+  "released_on": "2027-01-01",
   "project_version": "2.1.0",
   "release_candidate_version": "2.1.0",
-  "release_status": "release_candidate_scope_established_not_qualified",
+  "release_status": "published_verified",
   "canonical_first_path": [
     "python -m sdetkit gate fast",
     "python -m sdetkit gate release",
@@ -13,18 +13,63 @@
   ],
   "published_package_contract": {
     "channel": "pypi",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "scope": "full_product_release",
-    "documentation_must_not_imply_release_candidate_capabilities_are_published": true
+    "documentation_must_not_imply_release_candidate_capabilities_are_published": true,
+    "source_sha": "bd18153ec06cb766f8df522950719998317b15fb",
+    "workflow_run_id": 53116597497
   },
   "release_candidate_contract": {
     "version": "2.1.0",
     "scope": "repository_full_product_candidate",
-    "publication_claimed": false,
-    "tag_created": false,
-    "public_install_verified": false
+    "publication_claimed": true,
+    "tag_created": true,
+    "public_install_verified": true
   },
-  "main_only_capability_groups": [
+  "main_only_capability_groups": [],
+  "release_blockers": [],
+  "authority_boundary": {
+    "automation_allowed": false,
+    "patch_application_allowed": false,
+    "merge_authorized": false,
+    "semantic_equivalence_proven": false
+  },
+  "released_capability_groups": [
+    {
+      "id": "release_confidence_cli",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Run gate fast or gate release and inspect a shared sdetkit.verdict.v1 decision."
+      ]
+    },
+    {
+      "id": "local_remediation_loop",
+      "stability": "experimental",
+      "capabilities": [
+        "Use experimental diagnose run with saved CI logs or failing gate steps, review a decision card and record a decision."
+      ]
+    },
+    {
+      "id": "trajectory_and_memory",
+      "stability": "experimental",
+      "capabilities": [
+        "Use experimental diagnose memory to inspect attempts, decisions and proven fix patterns."
+      ]
+    },
+    {
+      "id": "first_run_reliability",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "clean-tree checks that ignore SDETKit outputs, one lockfile detector for uv, Poetry, PDM and Pipenv, and any repository root"
+      ]
+    },
+    {
+      "id": "project_environment_checks",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "gate fast runs ruff, mypy and pytest in the project's own environment the way the repository runs them, reports environment failures as NOT_RUN with the setup command, and is proven on seven open-source projects"
+      ]
+    },
     {
       "id": "attack",
       "stability": "advanced_supported",
@@ -52,55 +97,12 @@
       "capabilities": [
         "Summarize the fast gate and surface the next investigation in the terminal."
       ]
-    }
-  ],
-  "release_blockers": [
-    "Check the candidate wheel against the pinned corpus and review the qualification verdict for the release commit.",
-    "Verify the protected pypi environment and PyPI Trusted Publisher binding.",
-    "Create the signed v2.1.0 tag on the reviewed commit.",
-    "Review provenance and approve publication of the qualified files.",
-    "Verify the public file digests and a clean install before updating published pins."
-  ],
-  "authority_boundary": {
-    "automation_allowed": false,
-    "patch_application_allowed": false,
-    "merge_authorized": false,
-    "semantic_equivalence_proven": false
-  },
-  "released_capability_groups": [
-    {
-      "id": "release_confidence_cli",
-      "stability": "advanced_supported",
-      "capabilities": [
-        "a table-driven CLI of about 40 commands, gate fast in any repository through one repository model, and one sdetkit.verdict.v1 verdict"
-      ]
     },
     {
-      "id": "local_remediation_loop",
-      "stability": "advanced_supported",
+      "id": "engineering_review",
+      "stability": "experimental",
       "capabilities": [
-        "diagnose run from saved CI logs or the latest failing gate run, decision cards, and recorded human decisions"
-      ]
-    },
-    {
-      "id": "trajectory_and_memory",
-      "stability": "advanced_supported",
-      "capabilities": [
-        "RepoMemory that accumulates attempts and feeds proven fix patterns to the patch scorer"
-      ]
-    },
-    {
-      "id": "first_run_reliability",
-      "stability": "advanced_supported",
-      "capabilities": [
-        "clean-tree checks that ignore SDETKit outputs, one lockfile detector for uv, Poetry, PDM and Pipenv, and any repository root"
-      ]
-    },
-    {
-      "id": "project_environment_checks",
-      "stability": "advanced_supported",
-      "capabilities": [
-        "gate fast runs ruff, mypy and pytest in the project's own environment the way the repository runs them, reports environment failures as NOT_RUN with the setup command, and is proven on seven open-source projects"
+        "Compare JUnit results, validate runner controls, evaluate test quality and review release evidence without authorizing publication."
       ]
     }
   ]

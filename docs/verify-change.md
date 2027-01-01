@@ -131,11 +131,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
-      - uses: sherif69-sa/DevS69-sdetkit/verify-change@main
+      - uses: sherif69-sa/DevS69-sdetkit/verify-change@v2.1.0
 ```
 
-!!! note "Not in 2.0.0"
-    The action is newer than the 2.0.0 release. Use `@main`, or pin a commit SHA from `main`, until the next release is tagged.
+The `verify-change` action ships with [v2.1.0](release-verification.md).
+For a development build, pin the full commit SHA you reviewed.
 
 The change it verifies is the pull request's own: from the commit where the branch left its base (`git merge-base`) to the pull request's head commit, the same diff as the "Files changed" tab. Outside a pull request it verifies `HEAD~1` to `HEAD`; set `base` and `head` to choose, or `patch` to verify a diff file an earlier step produced.
 
@@ -196,7 +196,7 @@ permissions:
   attestations: write
 
 # ...
-      - uses: sherif69-sa/DevS69-sdetkit/verify-change@main
+      - uses: sherif69-sa/DevS69-sdetkit/verify-change@v2.1.0
         with:
           fail-on: FAILED,NOT_RUN,REVIEW
           attest: "true"

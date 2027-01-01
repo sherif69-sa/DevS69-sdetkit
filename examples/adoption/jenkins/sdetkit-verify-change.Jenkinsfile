@@ -8,7 +8,7 @@ pipeline {
 
   environment {
     // What pip installs; a version pin, or a git URL to try an unreleased change.
-    SDETKIT_PACKAGE = 'sdetkit==2.0.0'
+    SDETKIT_PACKAGE = 'sdetkit==2.1.0'
     // Extra `verify change` options, separated by spaces, for example '--mutate'.
     SDETKIT_ARGS = ''
   }

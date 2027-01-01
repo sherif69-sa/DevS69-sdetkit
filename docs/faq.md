@@ -2,12 +2,13 @@
 
 ## What is `sdetkit attack`?
 
-The one command that runs every check that applies to a project and gives one verdict. It is new in 2.1.0: the 2.0.0 release on PyPI does not have it, so [install from `main`](install.md#install-from-main-for-what-is-new-in-210) to use it now.
+[`sdetkit attack`](attack.md) runs every applicable lane and gives one verdict.
+It is included in the [2.1.0 release](install.md).
 
 It runs the checks in lanes: the project's own checks (`gate fast`), whether the tests catch a bug in the change, whether the change weakened the tests, flaky tests, code security, dependencies, the package as a user installs it, and the repository's health. Each lane that does not apply to the project is left out and named. The report lists every problem with its evidence (each one above minor also has a fix and the command that verifies it), and every lane that could not run, with the command that sets it up. It exits `0` on `SHIP`, `1` on `REVIEW`, and `2` on `NO_SHIP` or `NOT_RUN`.
 
 ```bash
-python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"
+python -m pip install sdetkit==2.1.0
 python -m sdetkit attack
 ```
 
@@ -40,7 +41,7 @@ Otherwise `next_action.next_command` gives the setup command for your repository
 
 Some options edit source files. For example, `gate fast --fix` (or `--fix-only`) and `doctor --treat` (or `--treat-only` or `--apply-plan`) run `ruff check --fix` and `ruff format`. `security fix --apply` can rewrite Python files.
 
-On `main`, the latest gate run, [`attack` evidence](attack.md#evidence) and `verify change` reports default to a folder for your project in the user cache. In 2.0.0, gate records use `.sdetkit/` and `build/` in the project. You can choose a report file with `--out`.
+In 2.1.0, the latest gate run, [`attack` evidence](attack.md#evidence) and `verify change` reports default to a folder for your project in the user cache. In 2.0.0, gate records use `.sdetkit/` and `build/` in the project. You can choose a report file with `--out`.
 
 For a pytest failure, [`flake-hunter`](flake-hunter.md#replay-capsules) saves replay capsules under `capsules/` in the project's cache folder by default. The `attack` flakiness lane uses `lanes/flakiness/capsules/` there. To change the location, use `--capsule-dir` with `flake-hunter` or `--evidence-dir` with `attack`.
 
@@ -90,11 +91,12 @@ Yes. `gate fast` recognises Python, JavaScript/TypeScript, Go, Java, Rust, .NET 
 
 ## Which version should I install?
 
-2.0.0, the latest release on PyPI: `pip install sdetkit==2.0.0`. These docs follow `main`, which holds what is new in 2.1.0: `sdetkit attack`, `sdetkit flake-hunter` and the changes listed under `Unreleased` in the [changelog](changelog.md). To use them before 2.1.0 is published, [install from `main`](install.md).
+Use `python -m pip install sdetkit==2.1.0` for the [verified release](release-verification.md).
+The [changelog](changelog.md) lists later changes on `main` under `Unreleased`.
 
 ## How do I use it in CI?
 
-The [GitHub Action](gate-action.md) runs `gate fast` on every pull request with the 2.0.0 release. The [recommended CI flow](recommended-ci-flow.md) adds `sdetkit attack` (new in 2.1.0), `verify change` for pull requests from coding agents, and `gate release` before a release. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have reference packs.
+The [GitHub Action](gate-action.md) runs `gate fast` on every pull request with the 2.1.0 release. The [recommended CI flow](recommended-ci-flow.md) adds `sdetkit attack` (new in 2.1.0), `verify change` for pull requests from coding agents, and `gate release` before a release. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have reference packs.
 
 ## Where do I report a bug or a vulnerability?
 

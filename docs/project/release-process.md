@@ -31,7 +31,7 @@ Before any release tag is pushed:
 
 Missing or incorrect Trusted Publisher configuration is a release blocker. The workflow does not silently skip PyPI publication and continue to GitHub Release creation.
 
-Manual dispatch accepts only an existing tag matching `vX.Y.Z`. The input is passed through the environment, validated before shell use, and never interpolated directly into a shell script.
+Manual dispatch requires the workflow ref and input to name the same existing `vX.Y.Z` tag. The input is passed through the environment, validated before shell use, and never interpolated directly into a shell script.
 
 ## Maintainer path
 
@@ -60,10 +60,12 @@ Manual dispatch accepts only an existing tag matching `vX.Y.Z`. The input is pas
    ```
 
 5. Merge the release metadata PR only after required checks are green.
-6. Create and push the signed tag:
+6. The owner signs an annotated tag directly on the reviewed commit with an SSH key
+   registered as a signing key on GitHub. Confirm `HEAD` matches the qualified commit
+   and Git is configured for that key before creating the protected tag.
 
    ```bash
-   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+   git -c gpg.format=ssh tag -s vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
@@ -79,7 +81,8 @@ The release workflow performs these ordered jobs:
 
 1. **Build**
    - validate the requested tag before shell use;
-   - check out the existing tag;
+   - use the verifier from `main` to check the tag name, direct commit target, event revision and owner's SSH signature;
+   - check out the verified commit;
    - validate tag, package version, and changelog metadata;
    - run coverage and strict docs proof;
    - build the wheel and sdist exactly once;

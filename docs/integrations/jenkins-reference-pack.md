@@ -1,10 +1,14 @@
 # Jenkins
 
-A declarative pipeline with two stages, "Set up the project" and "SDETKit gate", runs `sdetkit gate fast`. The build fails unless the gate passes, the verdict is printed in the console log, and the report is archived.
+A declarative pipeline with two stages, "Set up the project" and "SDETKit gate", runs `sdetkit gate fast`. Jenkins prints the verdict in the console log and archives the report.
+
+A nonzero gate exit fails this job. When there is nothing to check, the gate can
+exit 0 with `NOT_RUN`. For a policy that requires `SHIP`, also check
+`verdict.decision` in a fresh `build/sdetkit/gate.json` and reject a missing report.
 
 ## Add the pipeline
 
-Copy `examples/adoption/jenkins/sdetkit-gate.Jenkinsfile` from this repository into your `Jenkinsfile`, or add its two stages and its `post` block to your pipeline. The agent needs `python3`; on a Docker-enabled agent, `agent { docker { image 'python:3.12' } }` works too.
+Copy `examples/adoption/jenkins/sdetkit-gate.Jenkinsfile` from `main` into your `Jenkinsfile`, or add its two stages and its `post` block to your pipeline. The agent needs `python3`; on a Docker-enabled agent, `agent { docker { image 'python:3.12' } }` works too.
 
 ## Set up your project
 
@@ -18,7 +22,7 @@ Set these in the `environment` block:
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `SDETKIT_PACKAGE` | `sdetkit==2.0.0` | What pip installs: a version pin, or a git URL to try an unreleased change. |
+| `SDETKIT_PACKAGE` | `sdetkit==2.1.0` | What pip installs: a version pin, or a git URL to try an unreleased change. |
 | `SDETKIT_ARGS` | empty | Extra `gate fast` options separated by spaces, for example `--skip mypy` or `--only ruff,pytest`. |
 
 ## What the pipeline does

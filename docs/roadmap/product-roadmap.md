@@ -4,10 +4,11 @@ The roadmap is [`PRODUCT_PLAN.md`](https://github.com/sherif69-sa/DevS69-sdetkit
 
 The plan's targets:
 
-- Release 2.1.0 ships `sdetkit attack`, the command that runs every check that applies to a repository and ends in one verdict (`SHIP`, `REVIEW`, `NOT_RUN` or `NO_SHIP`), with no known path to `SHIP` when nothing ran.
-- Release 3.0.0 ships every repository-level check, deep in Python, JavaScript/TypeScript, Go, Rust and Java.
+- [Release 2.1.0](../release-verification.md) introduced [`sdetkit attack`](../attack.md). It runs the applicable lanes and returns `SHIP`, `REVIEW`, `NOT_RUN` or `NO_SHIP`.
+- The 2.2.0 target is for `attack` to match the reviewed verdicts on 15 repositories across at least six languages.
+- The 3.0.0 target is at least 30 repositories across seven languages, with at least one known-bad commit per language.
 - Checking the running app and the database comes later, when a customer asks.
 
-`sdetkit attack` is on `main` now, before 2.1.0 is on PyPI: `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"` installs it.
+[Install the verified release](../install.md) to run `sdetkit attack` from PyPI.
 
 The changes on `main` since the latest release are in the `Unreleased` section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md). What is implemented and tested is in the machine-readable [platform capability matrix](../contracts/platform-capability-matrix.v1.json).

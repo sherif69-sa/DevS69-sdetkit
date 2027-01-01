@@ -1,9 +1,7 @@
 # flake-hunter
 
 !!! note "New in 2.1.0"
-    `sdetkit flake-hunter` is on `main` and not in a release yet: PyPI serves 2.0.0, which does
-    not have it. To try it, install from the repository:
-    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+    [Install SDETKit](install.md) from PyPI with `python -m pip install sdetkit==2.1.0`.
 
 `sdetkit flake-hunter` runs a pytest suite several times, in different orders and with different
 hash seeds, and reports whether the result changes. To check suites that use

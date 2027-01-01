@@ -2,13 +2,12 @@
 
 This project uses semantic versioning and a tag-driven, fail-closed release workflow.
 
-Current baseline release: **v2.0.0**.
+Current baseline release: **v2.1.0**.
 
-The [2.1.0 candidate](project/release-candidate-qualification.md) is prepared for testing.
-Keep public installation and Action examples on the verified release until the release
-workflow confirms the new distributions and a clean install. Then update the published
-contract, installation pins, workflow examples and [verification log](release-verification.md)
-together.
+See the [verification log](release-verification.md) for the published files and clean install.
+For the next release, keep the public examples on the verified version throughout
+[candidate qualification](project/release-candidate-qualification.md). Update the published
+contract, package pins, Action examples and verification log together after public verification.
 
 ## Version bump rules
 
@@ -51,7 +50,8 @@ The workflow uses OIDC and does not consume a long-lived PyPI API token. Missing
    ```
 
 6. Commit release metadata and merge only after required checks are green.
-7. Create and push a signed tag: `vX.Y.Z`.
+7. The owner signs the annotated `vX.Y.Z` tag on the reviewed commit with a registered
+   SSH signing key and pushes it. See the [maintainer instructions](project/release-process.md#maintainer-path).
 8. Review the exact source SHA and distribution manifest, then approve the protected `pypi` environment deployment.
 9. Confirm the release workflow completed in order:
    - build once;

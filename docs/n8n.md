@@ -6,7 +6,7 @@ The [SDETKit gate action](gate-action.md) posts the verdict on a pull request fr
 2. Have n8n start a runner or container job that checks out the pull request head and runs:
 
    ```bash
-   python -m pip install sdetkit==2.0.0
+   python -m pip install sdetkit==2.1.0
    python -m pip install -e ".[test]"   # however your project installs its tests' dependencies
    python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json --summary-out build/gate-summary.md
    ```

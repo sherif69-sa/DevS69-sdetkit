@@ -20,11 +20,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
-      - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
+      - uses: sherif69-sa/DevS69-sdetkit@v2.1.0
 ```
 
 !!! note "Which version runs"
-    `@v2.0.0` runs the 2.0.0 release, the latest. `@main` runs the unreleased code on `main`; to use it, pin a commit SHA from `main` so the job does not change under you. The `sdetkit-version` input installs a release from PyPI instead of the action's own source.
+    `@v2.1.0` runs the action from the [verified release](release-verification.md).
+    For a development build, pin a reviewed commit SHA. The `sdetkit-version` input
+    installs a release from PyPI instead of the action's own source.
 
 For repository hygiene findings in GitHub code scanning (governance files, configuration), see the [repo audit action](github-action.md#which-action-do-i-use).
 
@@ -85,7 +87,7 @@ When the project is not installed where the checks run, the verdict is `NOT_RUN`
 To keep the report, upload it in a later step:
 
 ```yaml
-      - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
+      - uses: sherif69-sa/DevS69-sdetkit@v2.1.0
         id: gate
       - if: always()
         uses: actions/upload-artifact@v4

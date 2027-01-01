@@ -1,6 +1,7 @@
 # First-failure triage
 
-Use this page when a run does not end in `SHIP`: `sdetkit attack`, `gate fast`, `gate release` or `doctor`. `sdetkit attack` is new in 2.1.0, which is not on PyPI yet; install it from `main` with `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+Use this page when `sdetkit attack`, `gate fast`, `gate release` or `doctor` gives a verdict
+other than `SHIP`. All four commands are available in the [2.1.0 release](install.md).
 
 Goal: fix the first real failure first, and do not guess.
 
@@ -8,7 +9,7 @@ Goal: fix the first real failure first, and do not guess.
 
 Every report names the first failure and the command to run next. Run that command before anything else.
 
-- **`sdetkit attack`** (new in 2.1.0, [install from `main`](install.md#install-from-main-for-what-is-new-in-210)): the report opens with the verdict, its reasons and a `next:` line. Under "Problems" it lists each problem by severity with where it is and its evidence, and with a fix and the command that verifies it where it has them; under "Not tested", each lane that could not run, with the command that sets it up. In the JSON these are `next_action`, `lanes[].findings` and `not_tested`.
+- **`sdetkit attack`**: the report opens with the verdict, its reasons and a `next:` line. Under "Problems" it lists each problem by severity with where it is and its evidence, and with a fix and the command that verifies it where it has them; under "Not tested", each lane that could not run, with the command that sets it up. In the JSON these are `next_action`, `lanes[].findings` and `not_tested`.
 - **`python -m sdetkit gate fast`**: the text output names the first failure on its `first failure` line and the command to run on its `next:` line. In the JSON, `next_action` holds `first_failure`, `affected_file` and `next_command`, and `failed_steps` lists every step that failed.
 - **`python -m sdetkit gate release`**: `failed_steps` lists the release steps that failed (`doctor_release`, `code_scanning` or `gate_fast`), `next_action` names the first failure, and `recommendations` gives one command per failed step.
 - **`python -m sdetkit doctor`**: `next_action` names the first failure. `quality.failed_check_ids` lists the doctor checks that failed, and `tool_runs` gives the status of each tool doctor ran (ruff, mypy, pytest and the secrets scan), so a failing test shows there, not in `quality.failed_check_ids`. Doctor runs these tools, and reports `tool_runs`, from 2.1.0 on: 2.0.0's doctor checks the setup only.

@@ -1,13 +1,17 @@
 # SDETKit gate for GitLab CI: runs `sdetkit gate fast` on merge requests and the default
-# branch, fails the job unless the gate passes, and keeps the report as job artifacts.
+# branch, fails on nonzero exit and keeps the report. Check verdict.decision too.
+# An empty project can exit 0 with NOT_RUN.
 #
-# Include it (pin the release tag) and, when your project needs more than
+# The tagged template predates publication. Override its package pin as shown.
+# When your project needs more than
 # `pip install -e ".[test]"`, replace before_script with your own setup:
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.0.0/examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml
+#     - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.1.0/examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml
 #
 #   sdetkit-gate:
+#     variables:
+#       SDETKIT_PACKAGE: "sdetkit==2.1.0"
 #     before_script:
 #       - python -m pip install -r requirements-dev.txt -e .
 #
@@ -19,7 +23,7 @@ sdetkit-gate:
   image: python:3.12
   variables:
     # What pip installs; a version pin, or a git URL to try an unreleased change.
-    SDETKIT_PACKAGE: "sdetkit==2.0.0"
+    SDETKIT_PACKAGE: "sdetkit==2.1.0"
     # Extra `gate fast` options, separated by spaces, for example "--skip mypy".
     SDETKIT_ARGS: ""
   rules:

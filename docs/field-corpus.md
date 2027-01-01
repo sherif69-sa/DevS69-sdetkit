@@ -195,7 +195,7 @@ builds a separate distribution from the reviewed source.
 
 To run one entry on Linux or WSL, use a fresh virtual environment and an empty `dist/`
 directory. You need Git and network access, plus Node, Go or Rust for projects that use them.
-If you already installed the [candidate wheel](install.md#test-the-210-wheel), run just the
+If you already installed the [wheel](install.md#test-the-210-wheel) for the same commit, run just the
 last command.
 
 ```bash

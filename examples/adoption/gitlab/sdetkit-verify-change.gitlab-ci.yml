@@ -3,14 +3,16 @@
 # the report, the JUnit results and the attestation. VERIFIED passes; REVIEW (tests weakened,
 # or below a minimum you set) passes with a warning; FAILED and NOT_RUN fail the job.
 #
-# Include it (pin the release tag) and, when your project needs more than
+# The tagged template predates publication. Override its package pin as shown.
+# When your project needs more than
 # `pip install -e ".[test]"`, replace before_script with your own setup:
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.0.0/examples/adoption/gitlab/sdetkit-verify-change.gitlab-ci.yml
+#     - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.1.0/examples/adoption/gitlab/sdetkit-verify-change.gitlab-ci.yml
 #
 #   sdetkit-verify-change:
 #     variables:
+#       SDETKIT_PACKAGE: "sdetkit==2.1.0"
 #       SDETKIT_ARGS: "--mutate --min-changed-coverage 80"
 #
 # Or copy this file into .gitlab-ci.yml. Guide:
@@ -21,7 +23,7 @@ sdetkit-verify-change:
   image: python:3.12
   variables:
     # What pip installs; a version pin, or a git URL to try an unreleased change.
-    SDETKIT_PACKAGE: "sdetkit==2.0.0"
+    SDETKIT_PACKAGE: "sdetkit==2.1.0"
     # Extra `verify change` options, separated by spaces, for example "--mutate" or
     # "--network deny" (tests run without the network: the change's code is not trusted yet).
     SDETKIT_ARGS: ""

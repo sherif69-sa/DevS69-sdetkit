@@ -1,24 +1,35 @@
 # GitLab CI
 
-One job, `sdetkit-gate`, runs `sdetkit gate fast` on merge requests and on the default branch. The job fails unless the gate passes, prints the verdict in the job log, and keeps the report as job artifacts, linked from the merge request as "SDETKit gate".
+One job, `sdetkit-gate`, runs `sdetkit gate fast` on merge requests and on the default branch. The job prints the verdict and keeps the report as job artifacts, linked from the merge request as "SDETKit gate".
+
+A nonzero gate exit fails this job. When there is nothing to check, the gate can
+exit 0 with `NOT_RUN`. For a policy that requires `SHIP`, also check
+`verdict.decision` in a fresh `build/sdetkit/gate.json` and reject a missing report.
 
 ## Add the job
 
-Include the template from a release tag in your `.gitlab-ci.yml`:
+Include the tagged template in your `.gitlab-ci.yml`. The tag was created before the
+new package was published, so override the template's older pin in the same job.
 
 ```yaml
 include:
-  - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.0.0/examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/sherif69-sa/DevS69-sdetkit/v2.1.0/examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml
+
+sdetkit-gate:
+  variables:
+    SDETKIT_PACKAGE: "sdetkit==2.1.0"
 ```
 
-Or copy `examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml` from this repository into your `.gitlab-ci.yml`. The job runs in the `test` stage on `python:3.12`.
+Or copy `examples/adoption/gitlab/sdetkit-gate.gitlab-ci.yml` from `main` into your `.gitlab-ci.yml`. The job runs in the `test` stage on `python:3.12`.
 
 ## Set up your project
 
-The gate runs ruff, mypy and pytest in your project's environment, so the job installs your project first. The template's `before_script` runs `python -m pip install -e ".[test]"` when the repository has a `pyproject.toml` or `setup.py`. When your project needs something else, override `before_script` in your `.gitlab-ci.yml`:
+The gate runs ruff, mypy and pytest in your project's environment, so the job installs your project first. The template's `before_script` runs `python -m pip install -e ".[test]"` when the repository has a `pyproject.toml` or `setup.py`. When your project needs something else, put `before_script` alongside the package pin in the same job. Replace the job block above with this one.
 
 ```yaml
 sdetkit-gate:
+  variables:
+    SDETKIT_PACKAGE: "sdetkit==2.1.0"
   before_script:
     - python -m pip install -r requirements-dev.txt -e .
 ```
@@ -31,9 +42,9 @@ When the environment is missing something, the gate reports `NOT_RUN` with `clas
 
 Set these under `variables:` in the `sdetkit-gate` job:
 
-| Variable | Default | Use |
+| Variable | Value in this setup | Use |
 | --- | --- | --- |
-| `SDETKIT_PACKAGE` | `sdetkit==2.0.0` | What pip installs: a version pin, or a git URL to try an unreleased change. |
+| `SDETKIT_PACKAGE` | `sdetkit==2.1.0` | What pip installs: a version pin, or a git URL to try an unreleased change. |
 | `SDETKIT_ARGS` | empty | Extra `gate fast` options separated by spaces, for example `--skip mypy` or `--only ruff,pytest`. |
 
 ## What the job does

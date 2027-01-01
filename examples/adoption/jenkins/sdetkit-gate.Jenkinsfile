@@ -1,5 +1,6 @@
-// SDETKit gate for Jenkins: runs `sdetkit gate fast`, fails the build unless the gate
-// passes, and archives the report. Copy it into your Jenkinsfile, or add its stages to
+// SDETKit gate for Jenkins: runs `sdetkit gate fast`, fails on nonzero exit and archives
+// the report. Check verdict.decision too. An empty project can exit 0 with NOT_RUN.
+// Copy it into your Jenkinsfile, or add its stages to
 // your pipeline. Needs python3 on the agent (or use `agent { docker { image 'python:3.12' } }`).
 // Guide: https://sherif69-sa.github.io/DevS69-sdetkit/integrations/jenkins-reference-pack/
 pipeline {
@@ -7,7 +8,7 @@ pipeline {
 
   environment {
     // What pip installs; a version pin, or a git URL to try an unreleased change.
-    SDETKIT_PACKAGE = 'sdetkit==2.0.0'
+    SDETKIT_PACKAGE = 'sdetkit==2.1.0'
     // Extra `gate fast` options, separated by spaces, for example '--skip mypy'.
     SDETKIT_ARGS = ''
   }
