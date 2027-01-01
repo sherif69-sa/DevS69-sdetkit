@@ -1,9 +1,7 @@
 # Lanes
 
 !!! note "New in 2.1.0"
-    Lanes run under [`sdetkit attack`](attack.md), which is on `main` and not in a release yet.
-    PyPI serves 2.0.0, which has neither. To try them, install from the repository:
-    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+    [Install SDETKit](install.md) from PyPI to run the lanes with [`sdetkit attack`](attack.md).
 
 A lane is one direction `sdetkit attack` checks a project from. Each lane wraps one engine, most
 often another sdetkit command, reads its report, and returns one `sdetkit.lane.v1` record: a

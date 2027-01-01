@@ -218,6 +218,6 @@ def test_the_monorepo_workflow_installs_each_project_and_verifies_them_all() -> 
         "web": "npm ci",
         "svc": "go mod download",
     }
-    assert uses[-1] == "sherif69-sa/DevS69-sdetkit/verify-change"
+    assert steps[-1]["uses"] == f"sherif69-sa/DevS69-sdetkit/verify-change@v{PUBLISHED_VERSION}"
     # No `project`: every project the pull request touches is verified, in one report.
     assert "project" not in (steps[-1].get("with") or {})

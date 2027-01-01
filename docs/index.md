@@ -4,14 +4,13 @@
 
 ## Get started
 
-Use Python 3.11 or newer in an isolated environment. Try [`attack`](attack.md) from source or [test the 2.1.0 wheel](install.md#test-the-210-wheel). The published 2.0.0 package provides the gate commands.
+Use Python 3.11 or newer in an isolated environment. [SDETKit 2.1.0 on PyPI](https://pypi.org/project/sdetkit/2.1.0/) includes [`attack`](attack.md), the gates and Doctor.
 
-### Run `attack` from source
+### Run `attack`
 
-Install from `main` and run this in a project you trust.
+After [installing the release](install.md), run this in a project you trust. Use a separate environment if you [follow development on `main`](install.md#install-from-main).
 
 ```bash
-python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit.git@main"
 python -m sdetkit attack
 ```
 
@@ -21,14 +20,16 @@ The report groups findings by severity, shows how to verify each fix and explain
 
 ### Use the published release
 
-The 2.0.0 release-confidence CLI provides deterministic ship/no-ship decisions with machine-readable evidence. Install the [verified PyPI release](release-verification.md) in a separate environment with your project's test dependencies.
+Install the [verified PyPI release](release-verification.md) in a separate environment with your project's test dependencies.
+
+The 2.1.0 release-confidence CLI provides deterministic ship/no-ship decisions with machine-readable evidence.
 
 **Primary outcome:** know if a change is ready to ship.
 
 Canonical first path: `python -m sdetkit gate fast` -> `python -m sdetkit gate release` -> `python -m sdetkit doctor`.
 
 ```bash
-python -m pip install sdetkit==2.0.0
+python -m pip install sdetkit==2.1.0
 python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
 python -m sdetkit gate release --format json --out build/release-preflight.json
 python -m sdetkit doctor --format json --out build/doctor.json
@@ -38,7 +39,7 @@ python -m sdetkit doctor --format json --out build/doctor.json
 
 ## One verdict per run
 
-`attack --format json` records the result in `decision`. The gate commands use `verdict.decision`. In 2.0.0, `doctor` writes a health report without a verdict. The source version adds `verdict.decision` to that report.
+`attack --format json` records the result in `decision`. Both gates and `doctor` use `verdict.decision` in 2.1.0. Older integrations that parse the 2.0.0 Doctor health report should account for this new field.
 
 | Verdict | Meaning | What to do |
 | --- | --- | --- |
@@ -49,7 +50,7 @@ python -m sdetkit doctor --format json --out build/doctor.json
 
 ## AI Coding Agents (MCP)
 
-On `main`, SDETKit offers a [Model Context Protocol (MCP)](mcp.md) server over standard input and output. An agent can start with these tools.
+SDETKit 2.1.0 offers a [Model Context Protocol (MCP)](mcp.md) server over standard input and output. An agent can start with these tools.
 
 - `attack`: runs every check that applies to the project and returns one verdict (SHIP, REVIEW, NOT_RUN or NO_SHIP), the problems it found and what it could not test.
 - `gate_fast`: runs the repository's own lint, format, types and tests.
@@ -84,7 +85,7 @@ python -m sdetkit verify change --base origin/main --head my-branch
 
 It answers `VERIFIED`, `REVIEW`, `FAILED` or `NOT_RUN`, and writes a signable attestation. Run it:
 
-- on every pull request, with the [verify-change GitHub Action](verify-change.md#in-github-actions) (`uses: sherif69-sa/DevS69-sdetkit/verify-change@main`), which posts the result as one comment;
+- on every pull request, with the [verify-change GitHub Action](verify-change.md#in-github-actions) (`uses: sherif69-sa/DevS69-sdetkit/verify-change@v2.1.0`), which posts the result as one comment;
 - from a coding agent before it commits, with [`sdetkit mcp`](mcp.md): `claude mcp add sdetkit -- python -m sdetkit mcp` gives the agent a `verify_change` tool that checks its uncommitted work.
 
 See [verify a change](verify-change.md).

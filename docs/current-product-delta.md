@@ -1,29 +1,36 @@
 # Current product delta
 
-Contract: [`docs/contracts/current-product-delta.v1.json`](contracts/current-product-delta.v1.json)
+The [machine-readable release record](contracts/current-product-delta.v1.json) tracks the
+latest verified package separately from development on `main`.
 
 ## Release truth
 
 | Surface | Current truth |
 |---|---|
-| Published package | `sdetkit==2.0.0` |
+| Published package | [`sdetkit==2.1.0`](https://pypi.org/project/sdetkit/2.1.0/) |
+| Published on | 2027-01-01 |
+| Signed tag | [`v2.1.0`](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.1.0) |
+| Source commit | [`bd18153ec06cb766f8df522950719998317b15fb`](https://github.com/sherif69-sa/DevS69-sdetkit/commit/bd18153ec06cb766f8df522950719998317b15fb) |
 | Repository package metadata | `2.1.0` |
-| Candidate | Prepared for qualification. Tag, publication and public install verification are pending. |
-| Release state | 2.0.0 published on 2026-11-16 |
-| Last published source SHA | `5b2b409910406cb7e637b7116436552824107e38` (`v2.0.0`) |
 
-The release verification log records the published 2.0.0 distributions and clean installation. Python 3.11 or newer is required. Development on `main` continues after the release; use a tagged release when you need a fixed version.
+[Install the release](install.md#install-the-release) with Python 3.11 or newer.
+The PyPI description and the release record inside the published wheel reflect the
+pre-publication checkout. Use the [verification log](release-verification.md) for the
+public file hashes and installation results. Later changes on `main` can share the
+same version number without being part of the tagged release.
 
-## What changes in 2.1.0
+## What changed in 2.1.0
 
-The [candidate wheel](install.md#test-the-210-wheel) adds `attack` with default and release
-profiles, test order checks and replay, and the MCP `attack` tool. The terminal cockpit is
-experimental. Version 2.0.0 already includes `verify change` and the original MCP tools.
-
-The [field corpus](field-corpus.md#the-corpus-today) compares each profile with hand review.
-The [candidate qualification](project/release-candidate-qualification.md) also checks the
-wheel on Python 3.11 and 3.12. Publishing requires a signed tag, verified publisher settings,
-provenance and approval of the protected deployment.
+- [`sdetkit attack`](attack.md) runs the applicable checks and reports one verdict,
+  findings and untested areas. Both the default and release profiles match the
+  [eight hand-reviewed corpus verdicts](field-corpus.md#the-corpus-today).
+- Test order checks record how to replay failures. The [MCP server](mcp.md) adds
+  `attack`. Version 2.0.0 already included `verify change` and the original MCP tools.
+- Run `sdetkit experimental --help` to identify experimental commands. These include
+  `diagnose run`, `diagnose memory`, `repo`, the terminal cockpit and the
+  [engineering review reports](https://github.com/sherif69-sa/DevS69-sdetkit/blob/v2.1.0/examples/release-review/README.md).
+  The combined evidence review can return `READY_FOR_REVIEW`.
+  It cannot authorize publication.
 
 ## Released 2.0.0 baseline
 
@@ -47,7 +54,11 @@ python -m sdetkit doctor
 
 ## Release verification
 
-Version 2.0.0 has been tagged, published and independently verified. See the [public release verification log](release-verification.md) for the exact source SHA, distributions and commands. This does not qualify later changes on `main` as part of that release.
+The [release workflow](https://github.com/sherif69-sa/DevS69-sdetkit/actions/runs/53116597497)
+qualified the tagged build on Python 3.11 and 3.12. Public wheel installs passed on
+Linux with Python 3.11, 3.12 and 3.13. The upgrade from 2.0.0 and the source install
+both passed on Python 3.12. Each future version needs its own
+[candidate qualification](project/release-candidate-qualification.md) and public verification.
 
 ## Authority boundary
 

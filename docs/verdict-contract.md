@@ -9,10 +9,9 @@ sdetkit writes its decisions as JSON records of three kinds:
 | Finding | `sdetkit.finding.v1` | `src/sdetkit/lanes.py` | each lane, in its record's `findings` |
 
 !!! note "New in 2.1.0"
-    The verdict record is in 2.0.0, written by `gate` and `verify change`. The lane and finding
-    records, the fields `sdetkit attack` adds, and doctor's `verdict` are on `main` and not in a
-    release yet. To try them, install from the repository:
-    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+    The [PyPI release](install.md) adds lane and finding records, the fields
+    `sdetkit attack` writes and doctor's `verdict`. Version 2.0.0 already wrote
+    verdicts for `gate` and `verify change`.
 
 Read `decision`, not an exit code alone: a command can exit 0 with a `NOT_RUN` verdict.
 `gate fast` does when it finds nothing to check (see [Exit codes](exit-codes.md)).

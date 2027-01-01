@@ -48,7 +48,7 @@ The root holds 40 entries, each one there because a tool, GitHub or a published 
 | `src/` | The `sdetkit` package (setuptools `package-dir`). |
 | `tests/` | The test suite (pytest `testpaths`), with its fixtures (`tests/fixtures/`), goldens (`tests/golden/`) and fuzz harnesses (`tests/fuzz/`). |
 | `tools/` | sdetkit reads its security allowlist (`tools/security_allowlist.json`, the `--allowlist` default) and the `sdetkit ops` workflow templates (`tools/workflows/templates/`) from here; the branch-protection and maintenance-autopilot workflows run its scripts. |
-| `verify-change/` | The published verify-change action (`uses: sherif69-sa/DevS69-sdetkit/verify-change@main`). |
+| `verify-change/` | The published verify-change action (`uses: sherif69-sa/DevS69-sdetkit/verify-change@v2.1.0`). |
 
 ### Documents
 

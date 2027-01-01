@@ -1,12 +1,15 @@
 # SDETKit architecture map (contributor and maintainer guide)
 
-This document is the authoritative architectural blueprint of SDETKit v2.0.0. It defines how subsystems are layered, how AI coding agents interact with gates over MCP, how evidence circulates deterministically, and where contributors should introduce changes.
+This guide describes the gate architecture introduced before 2.1.0. In the
+[2.1.0 release](../release-verification.md), [`sdetkit attack`](../attack.md) calls
+existing checks through [lanes](../lanes.md) and combines their evidence into
+[one verdict](../verdict-contract.md).
 
 ---
 
 ## 1. Stable first path (the public contract)
 
-The platform front door is intentionally narrow, deterministic, and stable:
+The individual gates and diagnostics remain available.
 
 1. `python -m sdetkit gate fast` &mdash; Fast commit-time quality gate (doctor, ci_templates, ruff, format, mypy, targeted pytest).
 2. `python -m sdetkit gate release` &mdash; Release preflight gate (`doctor_release`, `code_scanning` SARIF, `gate_fast`).

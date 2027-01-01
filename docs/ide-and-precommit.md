@@ -7,7 +7,7 @@ This repository publishes a [pre-commit](https://pre-commit.com) hook, `sdetkit-
 ```yaml
 repos:
   - repo: https://github.com/sherif69-sa/DevS69-sdetkit
-    rev: v2.0.0
+    rev: v2.1.0
     hooks:
       - id: sdetkit-gate
 ```
@@ -31,7 +31,10 @@ CI's `Pre-commit hook (self)` job runs this hook with `pre-commit try-repo` on e
 
 ## Experimental: a repository audit hook and IDE diagnostics
 
-The rest of this page uses `dev` and `repo`, which are experimental: they are not yet proven against planted defects, their output and options may change, and what they print is not a verdict. On `main` they print a line saying so on stderr, and they also run as `sdetkit experimental dev ...` and `sdetkit experimental repo ...`. They write files in your repository, as each section says. The `experimental` command is new in 2.1.0, which is not on PyPI yet; `python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"` installs it from `main`.
+The [2.1.0 release](install.md) includes `sdetkit experimental dev` and
+`sdetkit experimental repo`. The short forms `sdetkit dev` and `sdetkit repo` print an
+experimental warning on stderr. These tools can write files, as each section explains.
+Their options and output may change, and their output cannot establish a release verdict.
 
 ### Write a local hook with `dev precommit install`
 

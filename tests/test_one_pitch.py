@@ -7,9 +7,12 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
+from markdown_it import MarkdownIt
 
 PITCH = (
     "SDETKit checks your project before you ship. "
@@ -35,7 +38,7 @@ def test_readme_leads_with_output_from_the_bundled_project(tmp_path: Path) -> No
     example = "examples/adoption/real-repo"
     args = ["-m", "sdetkit", "attack", "--root", example, "--lane", "repo_health"]
     command = "python " + " ".join(args)
-    introduction = README.partition("sdetkit==2.0.0")[0]
+    introduction = README.partition("sdetkit==2.1.0")[0]
     assert command in introduction
     shutil.copytree(ROOT / example, tmp_path / example)
     result = subprocess.run(
@@ -62,7 +65,7 @@ def test_readme_leads_with_output_from_the_bundled_project(tmp_path: Path) -> No
 
 def test_front_pages_distinguish_source_and_release_and_explain_writes() -> None:
     for page in (README, HOME):
-        source, pin, release = page.partition("sdetkit==2.0.0")
+        source, pin, release = page.partition("sdetkit==2.1.0")
         assert "`main`" in source and "python -m sdetkit attack" in source
         assert pin and "python -m sdetkit gate fast" in release
         assert "auto-fix --dry-run" in page
@@ -80,3 +83,30 @@ def test_docs_distinguish_pytest_replay_paths() -> None:
         if name in {"flake-hunter", "faq", "security-model"}:
             assert "`capsules/`" in page, name
             assert "--capsule-dir" in page, name
+
+
+class _PackageLinks(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"a", "img"}:
+            self.urls.append(dict(attrs).get("href" if tag == "a" else "src") or "")
+
+
+def test_package_description_links_work_outside_github() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    parser = _PackageLinks()
+    parser.feed(MarkdownIt().render((ROOT / project["readme"]).read_text(encoding="utf-8")))
+    parser.close()
+    assert any(url.endswith("/docs/release-verification.md") for url in parser.urls)
+    for url in parser.urls:
+        link = urlsplit(url)
+        assert link.scheme == "https" and link.hostname, url
+        # PyPI has no repository-relative paths. Check the linked checkout too.
+        for kind in ("blob", "tree"):
+            prefix = f"https://github.com/sherif69-sa/DevS69-sdetkit/{kind}/main/"
+            if url.startswith(prefix):
+                target = ROOT / urlsplit(url.removeprefix(prefix)).path
+                assert target.is_file() if kind == "blob" else target.is_dir(), url

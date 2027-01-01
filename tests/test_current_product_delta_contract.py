@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from importlib import resources
 from pathlib import Path
@@ -26,24 +27,25 @@ def _delta() -> dict[str, object]:
     return payload
 
 
-def test_candidate_version_and_published_version_are_independent() -> None:
+def test_current_product_delta_records_verified_publication() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
     delta = _delta()
     published = delta["published_package_contract"]
     candidate = delta["release_candidate_contract"]
 
+    assert delta["schema_version"] == "sdetkit.current_product_delta.v1"
     assert delta["project_version"] == project["version"] == "2.1.0"
     assert delta["release_candidate_version"] == project["version"]
-    assert delta["released_version"] == published["version"] == "2.0.0"
-    assert delta["released_on"] == "2026-11-16"
-    assert delta["release_status"] == "release_candidate_scope_established_not_qualified"
+    assert delta["released_version"] == published["version"] == "2.1.0"
+    assert delta["released_on"] == "2027-01-01"
+    assert delta["release_status"] == "published_verified"
+    assert published["channel"] == "pypi"
     assert published[DOCUMENTATION_RELEASE_GUARD] is True
-    assert candidate["version"] == delta["release_candidate_version"]
-    assert candidate["version"] != published["version"]
-    assert candidate["publication_claimed"] is False
-    assert candidate["tag_created"] is False
-    assert candidate["public_install_verified"] is False
+    assert candidate["version"] == delta["release_candidate_version"] == published["version"]
+    assert candidate["publication_claimed"] is True
+    assert candidate["tag_created"] is True
+    assert candidate["public_install_verified"] is True
 
 
 def test_current_product_delta_preserves_review_first_authority() -> None:
@@ -55,61 +57,104 @@ def test_current_product_delta_preserves_review_first_authority() -> None:
     }
 
 
-def test_current_product_delta_separates_candidate_capabilities_and_publication_steps() -> None:
+def test_current_product_delta_records_released_groups_without_stale_blockers() -> None:
     delta = _delta()
+    assert delta["main_only_capability_groups"] == []
+    assert delta["release_blockers"] == []
     groups = delta["released_capability_groups"]
-    features = delta["main_only_capability_groups"]
-    assert {group["id"] for group in features} == {"attack", "test_order", "mcp_attack", "cockpit"}
-    assert all(group["capabilities"] for group in features)
-    blockers = delta["release_blockers"]
-
     assert isinstance(groups, list)
-    assert {group["id"] for group in groups} == {
+    by_id = {group["id"]: group for group in groups}
+    assert len(groups) == len(by_id)
+    assert by_id.keys() == {
         "release_confidence_cli",
         "local_remediation_loop",
         "trajectory_and_memory",
         "first_run_reliability",
         "project_environment_checks",
+        "attack",
+        "test_order",
+        "mcp_attack",
+        "cockpit",
+        "engineering_review",
     }
     assert all(group["capabilities"] for group in groups)
-    assert isinstance(blockers, list)
-    assert any("signed v2.1.0 tag" in b for b in blockers)
-    assert any("Trusted Publisher" in b for b in blockers)
-    assert any("public" in b and "install" in b for b in blockers)
+
+
+def test_published_experimental_commands_keep_their_stability_tier() -> None:
+    surface = json.loads(
+        resources.files("sdetkit")
+        .joinpath("public_command_surface.json")
+        .read_text(encoding="utf-8")
+    )
+    commands = {
+        "local_remediation_loop": "diagnose",
+        "trajectory_and_memory": "diagnose",
+        "cockpit": "cockpit",
+        "engineering_review": "report",
+    }
+    assert set(commands.values()) <= set(surface["experimental_commands"])
+    groups = _delta()["released_capability_groups"]
+    assert {g["id"] for g in groups if g["stability"] == "experimental"} == set(commands)
 
 
 def test_docs_and_packaged_delta_match_governing_fields() -> None:
     docs = json.loads(DOCS_DELTA_PATH.read_text(encoding="utf-8"))
     packaged = _delta()
+    assert docs == packaged
+    assert packaged["generated_on"] >= packaged["released_on"]
+    assert packaged["canonical_first_path"] == [
+        "python -m sdetkit gate fast",
+        "python -m sdetkit gate release",
+        "python -m sdetkit doctor",
+    ]
 
-    for field in (
-        "schema_version",
-        "generated_on",
-        "released_version",
-        "released_on",
-        "project_version",
-        "release_candidate_version",
-        "release_status",
-        "canonical_first_path",
-        "published_package_contract",
-        "release_candidate_contract",
-        "main_only_capability_groups",
-        "released_capability_groups",
-        "release_blockers",
-        "authority_boundary",
-    ):
-        assert docs[field] == packaged[field]
+
+def test_published_delta_matches_the_tagged_source_and_release_log() -> None:
+    delta = _delta()
+    published = delta["published_package_contract"]
+    assert re.fullmatch("[0-9a-f]{40}", published["source_sha"])
+    assert published["workflow_run_id"] > 0
+    page = (ROOT / "docs/current-product-delta.md").read_text(encoding="utf-8")
+    log = (ROOT / "docs/release-verification.md").read_text(encoding="utf-8")
+    tag = f"v{published['version']}"
+    status, record, *_ = log.split("\n## v")
+    assert f"The current verified public release is `{tag}`." in status
+    assert record.startswith(f"{published['version']} — {delta['released_on']}\n")
+    for text in (page, record):
+        assert f"sdetkit=={published['version']}" in text
+        assert f"/releases/tag/{tag}" in text
+        assert delta["released_on"] in text
+        assert published["source_sha"] in text
+        assert f"/actions/runs/{published['workflow_run_id']}" in text
+    assert "release-verification.md" in page
+
+
+def test_verified_210_record_preserves_the_published_distribution_digests() -> None:
+    log = (ROOT / "docs/release-verification.md").read_text(encoding="utf-8")
+    [record] = [part for part in log.split("\n## ") if part.startswith("v2.1.0 — 2027-01-01\n")]
+    assert "bd18153ec06cb766f8df522950719998317b15fb" in record
+    assert "/actions/runs/53116597497" in record
+    # Match each digest to its own download row, even once newer records precede this one.
+    expected = {
+        "sdetkit-2.1.0-py3-none-any.whl": "299e248d874085fecf9c1f92ab31d2e3aea6c5d906720bdc96907ec50332bb3b",
+        "sdetkit-2.1.0.tar.gz": "7458da9d6823631d34867bfc249947429c7f356babd8fc90f9101ac83ac5857f",
+    }
+    for filename, digest in expected.items():
+        [row] = [line for line in record.splitlines() if f"[{filename}]" in line]
+        assert f"/releases/download/v2.1.0/{filename})" in row
+        assert f"`{digest}`" in row
 
 
 def test_readme_pins_verified_release_and_distinguishes_main() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-
+    published = _delta()["published_package_contract"]
     assert "docs/current-product-delta.md" in readme
     assert "docs/release-verification.md" in readme
-    assert "changes made after 2.0.0" in readme
-    assert "sdetkit==2.0.0" in readme
+    assert "`@main` tracks development" in readme
+    assert f"sdetkit=={published['version']}" in readme
+    assert "sdetkit==2.0.0" not in readme
     assert "sdetkit==1.2.0" not in readme
-    assert "5b2b409910406cb7e637b7116436552824107e38" in readme
+    assert published["source_sha"] in readme
 
 
 def test_install_commands_pin_the_right_channel_and_lock() -> None:
@@ -128,7 +173,8 @@ def test_install_commands_pin_the_right_channel_and_lock() -> None:
     ):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert f"pip install sdetkit=={released}" in text, name
-        assert f"pip install sdetkit=={candidate}" not in text, name
+        pins = re.findall(r"sdetkit==([\w.+-]+)", text)
+        assert set(pins) == {released}, name
     extras = (ROOT / "docs/plugins-and-fix.md").read_text(encoding="utf-8")
     for extra in ("telegram", "whatsapp"):
         assert f"sdetkit[{extra}]=={released}" in extras
@@ -137,5 +183,7 @@ def test_install_commands_pin_the_right_channel_and_lock() -> None:
     qualification = (ROOT / "docs/project/release-candidate-qualification.md").read_text(
         encoding="utf-8"
     )
-    assert f"Before creating `v{candidate}`" in qualification
+    assert "Before creating `vX.Y.Z`" in qualification
     assert f"Before creating `v{released}`" not in qualification
+    assert "Trusted Publisher" in qualification
+    assert "publish_authorized=false" in qualification

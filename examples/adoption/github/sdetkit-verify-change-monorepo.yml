@@ -39,4 +39,4 @@ jobs:
         run: go mod download
         working-directory: svc
       # No `project` input: every project the pull request touches is verified.
-      - uses: sherif69-sa/DevS69-sdetkit/verify-change@main
+      - uses: sherif69-sa/DevS69-sdetkit/verify-change@v2.1.0

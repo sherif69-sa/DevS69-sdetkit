@@ -1,6 +1,6 @@
 # Install SDETKit
 
-SDETKit needs Python 3.11 or later; CI tests it on 3.11 and 3.12. The latest release on PyPI is 2.0.0, of November 16, 2026.
+SDETKit needs Python 3.11 or later. The [verified 2.1.0 release](release-verification.md) was published on January 1, 2027. Clean Linux installations were tested on Python 3.11, 3.12 and 3.13.
 
 ## Install the release
 
@@ -10,43 +10,50 @@ Install it in a virtual environment, so it stays out of the system Python:
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 python -m pip install -U pip
-python -m pip install sdetkit==2.0.0
+python -m pip install sdetkit==2.1.0
 python -m sdetkit --help
 ```
 
 Or install it as an application of its own, with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pipx install sdetkit==2.0.0
-uv tool install sdetkit==2.0.0
+pipx install sdetkit==2.1.0
+uv tool install sdetkit==2.1.0
 ```
 
 Do not install it with the system `pip` on Ubuntu or WSL: it may stop with an externally-managed-environment error. Use a virtual environment, pipx or uv instead.
 
+## Upgrade from 2.0.0
+
+In the environment where you installed SDETKit, run:
+
+```bash
+python -m pip install --upgrade sdetkit==2.1.0
+python -m pip check
+python -m sdetkit --version
+```
+
+Review [what changed](current-product-delta.md) before updating CI. Doctor now reports `verdict.decision`. Run `python -m sdetkit attack --lane repo_health` in a trusted project to try the new command.
+
 ## Test the 2.1.0 wheel
 
-The 2.1.0 candidate adds `sdetkit attack` and `sdetkit flake-hunter`. The public PyPI pin
-above stays at 2.0.0 until the new files and a clean install have been verified.
-
-Use a fresh checkout of the reviewed commit. In a clean virtual environment, build the
-candidate into an empty `dist/` directory and install from that directory only.
+To test the published file, download the [release wheel](https://github.com/sherif69-sa/DevS69-sdetkit/releases/download/v2.1.0/sdetkit-2.1.0-py3-none-any.whl)
+into an empty `dist/` and compare its SHA-256 with the [verification record](release-verification.md).
+Use a fresh checkout of `v2.1.0` for the runtime lock.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --require-hashes -r locks/runtime.txt
-python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
 python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.1.0"
 python -m pip check
 python -I -m sdetkit attack --help
 ```
 
-To test the exact [qualification artifact](project/release-candidate-qualification.md),
-check the source commit and wheel digest against its manifest, then put that wheel alone
-in `dist/` and skip the build command. Run the [field corpus](field-corpus.md#run-it)
-using the same interpreter.
+For a new build, follow [release candidate qualification](project/release-candidate-qualification.md).
+Check that candidate's own manifest and use the same interpreter for the [field corpus](field-corpus.md#run-it).
 
-## Install from `main` for what is new in 2.1.0
+## Install from `main`
 
 For a development install that follows the branch, use a separate environment.
 
@@ -55,7 +62,7 @@ python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit.git@mai
 python -m sdetkit attack --help
 ```
 
-The 2.1.0 section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) lists the candidate changes.
+The 2.1.0 section of [`CHANGELOG.md`](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md) lists the released changes.
 
 ## What your project needs installed
 
@@ -86,7 +93,7 @@ python -m sdetkit gate fast
 python -m sdetkit doctor
 ```
 
-With an install from `main`, one command runs every check that applies:
+In a project you trust, run all applicable lanes with:
 
 ```bash
 python -m sdetkit attack

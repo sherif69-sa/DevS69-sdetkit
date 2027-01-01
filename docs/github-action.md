@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: sherif69-sa/DevS69-sdetkit/.github/actions/repo-audit@v2.0.0
+      - uses: sherif69-sa/DevS69-sdetkit/.github/actions/repo-audit@v2.1.0
         with:
           path: .
           profile: default
@@ -45,7 +45,7 @@ jobs:
           upload_sarif: true
 ```
 
-The example uses the published `v2.0.0` tag. To try a candidate, pin the full commit SHA you reviewed.
+The example uses the published `v2.1.0` tag. To try a candidate, pin the full commit SHA you reviewed.
 
 **Installation:** the action installs sdetkit from its own source, the version you reference, into a separate virtual environment. Your project and its dependencies are not installed or changed. To install a release from PyPI instead, set `sdetkit_version`. The action does not check the repository out itself; run `actions/checkout` first.
 

@@ -2,13 +2,13 @@
 
 One CI path for a repository that adopts SDETKit, in three stages:
 
-1. **Pull requests:** one check gives the verdict. With the 2.0.0 release that is `gate fast`; with 2.1.0, which is new on `main`, it is `sdetkit attack`.
-2. **Pull requests from coding agents:** `verify change` runs the change and checks that the tests were not weakened.
-3. **Before a release:** `gate release`.
+1. **Pull requests** use `sdetkit attack` for all applicable lanes or the `gate fast` Action for the project's own checks.
+2. **Pull requests from coding agents** add `verify change` to run the change and check for weakened tests.
+3. **Before a release**, run `gate release`.
 
 First-time local users should start with [Blank repo to value in 60 seconds](blank-repo-to-value-60-seconds.md). Reading the JSON reports is covered in the [CI artifact walkthrough](ci-artifact-walkthrough.md).
 
-## Pull requests with the 2.0.0 release: `gate fast`
+## Run `gate fast` on pull requests
 
 The [GitHub Action](gate-action.md) runs `gate fast` on the pull request, puts the verdict in the job summary and in one pull request comment, and fails the job on `NO_SHIP` or `NOT_RUN`:
 
@@ -30,21 +30,24 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
-      - uses: sherif69-sa/DevS69-sdetkit@v2.0.0
+      - uses: sherif69-sa/DevS69-sdetkit@v2.1.0
 ```
 
 On another CI system, install the release and run the same command:
 
 ```bash
-python -m pip install sdetkit==2.0.0
+python -m pip install sdetkit==2.1.0
 python -m sdetkit gate fast --format json --stable-json --out build/gate-fast.json
 ```
 
-`gate fast` exits `0` when every step passed and `2` when a step failed or could not run. Two `NOT_RUN` results exit `0` in 2.0.0: a repository with nothing to check (no tests, and no ruff or mypy configuration), and a non-Python suite whose tool is not installed, which exits `2` from 2.1.0 on. So a job that must prove something reads `verdict.decision` in the report, as the action does. [GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have ready-made jobs.
+`gate fast` exits `0` when every step passed. A failure or missing test tool exits `2`.
+If the repository has no tests and no ruff or mypy configuration, the gate can exit `0`
+with `NOT_RUN`. Read `verdict.decision` in the report, as the Action does.
+[GitLab CI](integrations/gitlab-reference-pack.md) and [Jenkins](integrations/jenkins-reference-pack.md) have ready-made jobs.
 
-## Pull requests with 2.1.0: `sdetkit attack`
+## Run `sdetkit attack` on pull requests
 
-`sdetkit attack` is new in 2.1.0, which is not on PyPI yet: install it from `main`. It runs every lane that applies to the project (the project's own checks through `gate fast`, test strength, test integrity, flakiness, code security, dependencies, the install and the repository's health) and gives one verdict. It exits `0` on `SHIP`, `1` on `REVIEW`, and `2` on `NO_SHIP` or `NOT_RUN`.
+[`sdetkit attack`](attack.md) runs every lane that applies to the project (the project's own checks through `gate fast`, test strength, test integrity, flakiness, code security, dependencies, the install and the repository's health) and gives one verdict. It exits `0` on `SHIP`, `1` on `REVIEW`, and `2` on `NO_SHIP` or `NOT_RUN`.
 
 ```yaml
 name: SDETKit attack
@@ -68,17 +71,25 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[test]" # however your project installs its tests' dependencies
-      - run: python -m pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"
+      - run: python -m pip install sdetkit==2.1.0
       - name: Run sdetkit attack
         run: |
-          set +e
-          python -m sdetkit attack --format md --out build/attack.md
-          rc=$?
+          report=$(mktemp)
+          rc=0
+          python -m sdetkit attack --format md > "$report" || rc=$?
+          mkdir -p build
+          mv "$report" build/attack.md
           cat build/attack.md >> "$GITHUB_STEP_SUMMARY"
-          # REVIEW (exit 1) passes with its findings in the summary; NO_SHIP and NOT_RUN fail.
-          # A crash also exits 1, so the report's first line must name the verdict too.
-          test "$rc" -le 1 && grep -Eq '^# SDETKit attack: (SHIP|REVIEW)$' build/attack.md
+          case "$rc" in
+            0) expected=SHIP ;;
+            1) expected=REVIEW ;;
+            *) exit "$rc" ;;
+          esac
+          test "$(head -n 1 build/attack.md)" = "# SDETKit attack: $expected"
 ```
+
+This job accepts `SHIP` and flags `REVIEW` for a person to examine. It checks the first
+line of a fresh report against the exit code so a crash cannot reuse an earlier verdict.
 
 `--format json --out build/attack.json` writes the same report as JSON (`sdetkit.verdict.v1`) for another tool. With `--out`, nothing is printed.
 

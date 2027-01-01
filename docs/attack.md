@@ -1,9 +1,7 @@
 # sdetkit attack
 
 !!! note "New in 2.1.0"
-    `sdetkit attack` is on `main` and not in a release yet: PyPI serves 2.0.0, which does not
-    have it. To try it, install from the repository:
-    `pip install "git+https://github.com/sherif69-sa/DevS69-sdetkit"`.
+    [Install SDETKit](install.md) from PyPI with `python -m pip install sdetkit==2.1.0`.
 
 `sdetkit attack` runs every check that applies to a project and writes one verdict: `SHIP`,
 `REVIEW`, `NOT_RUN` or `NO_SHIP`. It adds no checks of its own. Each check is a
@@ -222,5 +220,5 @@ python -m sdetkit attack --lane test_strength --lane flakiness --format json \
   --out build/attack/slow-lanes.json || true
 ```
 
-In another project, install sdetkit in place of the checkout install (from the repository, as
-the note at the top of this page says: PyPI's 2.0.0 has no `attack`) and run the same commands.
+For another project, see the [recommended CI flow](recommended-ci-flow.md).
+It uses the released package and checks the report alongside the exit code.

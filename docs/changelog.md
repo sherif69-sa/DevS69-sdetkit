@@ -1,6 +1,7 @@
 # Changelog
 
-Read the 2.1.0 section for candidate changes and the 2.0.0 section for the latest published release. Later work goes under `Unreleased`.
+The 2.1.0 section describes the [verified release](release-verification.md).
+Later work goes under `Unreleased`.
 
 - Repository changelog: [CHANGELOG.md](https://github.com/sherif69-sa/DevS69-sdetkit/blob/main/CHANGELOG.md)
 - How a release is made: [Releasing](releasing.md)
