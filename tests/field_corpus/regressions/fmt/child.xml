@@ -1,0 +1,8 @@
+<testsuite name="format_test" tests="6" failures="0" errors="0" skipped="0">
+  <testcase classname="format_test" name="precision" />
+  <testcase classname="format_test" name="high_precision_long_double" />
+  <testcase classname="format_test" name="runtime_precision" />
+  <testcase classname="format_test" name="format_float" />
+  <testcase classname="format_test" name="format_double" />
+  <testcase classname="format_test" name="format_long_double" />
+</testsuite>

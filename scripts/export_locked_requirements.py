@@ -42,6 +42,7 @@ TOOL_SETS: dict[str, str] = {
     "pip-audit": "audit",
     "cyclonedx-bom": "sbom",
     "pre-commit": "pre-commit",
+    "cmake": "cmake",
 }
 
 

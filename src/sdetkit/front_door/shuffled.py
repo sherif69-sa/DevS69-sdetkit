@@ -2,6 +2,7 @@
 
 flake-hunter reorders pytest runs. Go, Rust, Maven and the JavaScript runners can reorder their own:
 
+- CTest 4.1+: `ctest -j1 --schedule-random --schedule-random-seed <seed>` per CI selection;
 - Go: `go test -count=1 -shuffle=<seed>` (tests within each package, a fresh run each time);
 - Rust: nightly libtest with `--test-threads=1 --shuffle-seed <seed>` within each test binary;
 - Maven: Surefire's `-Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed=<seed>`
@@ -129,6 +130,8 @@ def shuffle_args(runner: str, seed: int | None) -> list[str]:
         ]
     if seed is None:
         return []
+    if runner == "ctest":
+        return ["--schedule-random", "--schedule-random-seed", str(seed)]
     if runner == "vitest":
         return ["--sequence.shuffle", f"--sequence.seed={seed}"]
     if runner == "jest":
@@ -325,6 +328,8 @@ def run_shuffled(
     """
 
     if run_tests is None:
+        if runner == "ctest":
+            raise ValueError("CTest shuffle needs the project selection")
         if runner == "cargo":
             raise ValueError("cargo shuffle needs a detected suite and an installed nightly")
         if runner == "go":

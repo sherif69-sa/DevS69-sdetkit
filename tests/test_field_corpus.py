@@ -105,6 +105,36 @@ def test_each_python_entry_holds_its_dependencies_at_recorded_versions() -> None
         assert not any(line.split("==")[0].lower() == name for line in pins), path
 
 
+def test_utfcpp_selection_and_seeded_toolchain() -> None:
+    [entry] = [entry for entry in fc.load_corpus(CORPUS) if entry.name == "utfcpp"]
+    assert entry.ecosystem == "cpp" and entry.full_history
+    assert [cmd.split()[:2] for cmd in entry.install] == [
+        ["cmake", "-S"],
+        ["cmake", "--build"],
+        ["cmake", "--install"],
+    ]
+    record = json.loads(fc.expected_path(CORPUS, entry.name).read_text(encoding="utf-8"))
+    [step] = [s for s in record["gate_fast"]["steps"] if s["id"] == "tests:cpp"]
+    # Two invocations each exercise all six CTest cases.
+    assert step["status"] == "passed" and step["ctest_tests_executed"] == 12
+    for profile in ("attack", "attack_release"):
+        [order] = [lane for lane in record[profile]["lanes"] if lane["lane"] == "flakiness"]
+        assert order["status"] == "passed" and record[profile]["decision"] == "SHIP"
+    steps = _workflow()["jobs"]["corpus"]["steps"]
+    [setup] = [s for s in steps if "locks/cmake.txt" in s.get("run", "")]
+    assert setup["if"] == "matrix.name == 'utfcpp'"
+    assert "--require-hashes" in setup["run"] and "--only-binary=:all:" in setup["run"]
+    assert steps.index(setup) < next(
+        i for i, s in enumerate(steps) if "scripts/field_corpus.py --only" in s.get("run", "")
+    )
+    locked = (CORPUS.parents[2] / "locks/cmake.txt").read_text(encoding="utf-8")
+    assert "\ncmake==4.1.3 " in locked
+    # Include the verified Linux x86-64 wheel used in the first real CTest trial.
+    assert (
+        "--hash=sha256:81f11b72bc59cbe547d9f283487ef0519bf68176edffcdfa1a4dc5a52f292369" in locked
+    )
+
+
 def test_commons_cli_installation_and_review_are_in_the_weekly_plan() -> None:
     entries = fc.load_corpus(CORPUS)
     [cli] = [entry for entry in entries if entry.name == "commons-cli"]

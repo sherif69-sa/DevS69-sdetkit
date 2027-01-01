@@ -23,12 +23,15 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import tempfile
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from . import go_tests, java_tests
 from ._toml import loads as _toml_loads
+from .adoption_surface.cpp import configure_directory, verified_ctest_paths
 from .findings import Comparison, Finding, relative_path, source_line
 from .repo_model import RepoModel, TestSuite
 
@@ -313,6 +316,23 @@ def suite_environment_problem(
                 next_command=f"{_in(suite, 'go mod download')} && {rerun}",
             )
     if suite.ecosystem == "cpp" and any(CTestResults.applies(cmd) for cmd in suite.argv()):
+        for argv in suite.argv():
+            if argv[:2] != ["cmake", "--build"] or len(argv) < 3:
+                continue
+            directory = workdir(root, suite) / argv[2]
+            if (
+                output.strip()
+                in {
+                    "Error: could not load cache",
+                    "Error: not a CMake build directory (missing CMakeCache.txt)",
+                    f"Error: {directory.as_posix()} is not a directory",
+                }
+                and not (directory / "CMakeCache.txt").is_file()
+            ):
+                return SetupProblem(
+                    "CMake build directory is not configured",
+                    f"configure the project's CMake build directory, then: {rerun}",
+                )
         return _ctest_setup(output, rerun)
     if suite.ecosystem == "java":
         tool = (suite.commands[-1].split() or ["mvn"])[0] if suite.commands else "mvn"
@@ -848,6 +868,90 @@ class CTestResults:
             )
         self.executed += passed
         return True
+
+
+def ctest_build_steps(source_dir: Path, suite: TestSuite) -> list[list[str]]:
+    """Require an unambiguous configure and build for every selected test directory."""
+    commands = suite.argv()
+    steps = [argv for argv in commands if argv[:1] == ["cmake"]]
+    tests = [argv for argv in commands if CTestResults.applies(argv)]
+    if commands != steps + tests or not tests:
+        return []
+    configured: set[Path] = set()
+    built: dict[Path, str] = {}
+    for step in steps:
+        folder = configure_directory(step, source_dir, Path("."))
+        if folder is not None:
+            if folder in configured:
+                return []
+            source = step.index("-S") + 1
+            step[source] = str(source_dir / step[source])
+            configured.add(folder)
+            continue
+        # Never run install, custom targets, presets or other CMake modes as preparation.
+        if len(step) not in {3, 5} or step[1] != "--build":
+            return []
+        folder = Path(step[2])
+        if folder not in configured or folder in built:
+            return []
+        if len(step) == 5 and (step[3] != "--config" or not re.fullmatch(r"[\w.]+", step[4])):
+            return []
+        built[folder] = step[4] if len(step) == 5 else ""
+
+    selected: set[Path] = set()
+    for command in tests:
+        if command.count("--test-dir") != 1 or command[-1] in {
+            "--test-dir",
+            "-C",
+            "--build-config",
+        }:
+            return []
+        folder = Path(command[command.index("--test-dir") + 1])
+        configs = [
+            command[i + 1] for i, flag in enumerate(command) if flag in {"-C", "--build-config"}
+        ]
+        if folder not in built or (configs and configs != [built[folder]]):
+            return []
+        selected.add(folder)
+    return steps if selected == configured else []
+
+
+STALE_CTEST = "Cannot verify a fresh CTest build. Use a clean build directory or provide matching CMake configure and build commands."
+
+
+def _existing_ctest_tree(folder: Path, command: list[str]) -> bool:
+    if not CTestResults.applies(command) or "--preset" in command:
+        return False
+    if "--test-dir" in command:
+        index = command.index("--test-dir") + 1
+        if index == len(command):
+            return True
+        folder = folder / command[index]
+    return (folder / "CMakeCache.txt").exists() or (folder / "CTestTestfile.cmake").exists()
+
+
+@contextmanager
+def suite_workspace(
+    root: Path, suite: TestSuite, order: GoOrder | None
+) -> Iterator[tuple[Path, list[list[str]]] | None]:
+    """Keep CI's workspace unless CTest risks reusing stale generated tests or binaries."""
+    folder = workdir(root, suite)
+    commands = order.commands() if order else suite.argv()
+    if suite.ecosystem == "cpp" and any(CTestResults.applies(cmd) for cmd in commands):
+        if not verified_ctest_paths(folder, commands):
+            yield None
+            return
+    if suite.ecosystem != "cpp" or not any(_existing_ctest_tree(folder, cmd) for cmd in commands):
+        yield folder, commands
+        return
+    steps = ctest_build_steps(folder, suite)
+    if not steps:
+        yield None
+        return
+    # CMake may retain a previously generated CTestTestfile.cmake after
+    # enable_testing() is removed. Never clean or overwrite the original tree.
+    with tempfile.TemporaryDirectory(prefix="sdetkit-ctest-") as directory:
+        yield Path(directory), steps + commands[len(steps) :]
 
 
 def suite_evidence(suite: TestSuite, rerun: str) -> CTestResults | MavenTests:

@@ -16,12 +16,14 @@ from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import CheckScript, TestSuite, build_repo_model
 from ..state_dir import project_state_dir, shown
 from ..suite_readers import (
+    STALE_CTEST,
     CTestResults,
     GoOrder,
     MavenTests,
     rust_toolchain_refusal,
     suite_environment_problem,
     suite_evidence,
+    suite_workspace,
     unresolved_ctest,
 )
 from ..utils.bools import coerce_bool
@@ -84,6 +86,24 @@ def _normalize_gate_payload(payload: dict[str, object]) -> dict[str, object]:
     root = out.get("root")
     root_str = root if isinstance(root, str) else ""
     root_posix = root_str.replace("\\", "/")
+
+    def normalize_command(sd: dict[str, object]) -> None:
+        cmd = sd.get("cmd")
+        if isinstance(cmd, list):
+            new_cmd: list[object] = []
+            for tok in cmd:
+                if isinstance(tok, str):
+                    tok_posix = tok.replace("\\", "/")
+                    if root_str and (
+                        tok in (root_str, root_posix) or tok_posix.startswith(root_posix + "/")
+                    ):
+                        tok = tok_posix.replace(root_posix, "<repo>", 1)
+                    base = tok_posix.rsplit("/", 1)[-1].lower()
+                    if ("/" in tok_posix) and (base.startswith("python")):
+                        tok = "python"
+                new_cmd.append(tok)
+            sd["cmd"] = new_cmd
+
     out["root"] = "<repo>"
     out.pop("environment", None)
     steps = out.get("steps")
@@ -95,22 +115,16 @@ def _normalize_gate_payload(payload: dict[str, object]) -> dict[str, object]:
                 sd.pop("duration_ms", None)
                 sd.pop("stdout", None)
                 sd.pop("stderr", None)
-                cmd = sd.get("cmd")
-                if isinstance(cmd, list):
-                    new_cmd: list[object] = []
-                    for tok in cmd:
-                        if isinstance(tok, str):
-                            tok_posix = tok.replace("\\", "/")
-                            if root_str and (
-                                tok in (root_str, root_posix)
-                                or tok_posix.startswith(root_posix + "/")
-                            ):
-                                tok = tok_posix.replace(root_posix, "<repo>", 1)
-                            base = tok_posix.rsplit("/", 1)[-1].lower()
-                            if ("/" in tok_posix) and (base.startswith("python")):
-                                tok = "python"
-                        new_cmd.append(tok)
-                    sd["cmd"] = new_cmd
+                normalize_command(sd)
+                chain = sd.get("chain")
+                if isinstance(chain, list):
+                    normalized_chain: list[object] = []
+                    for item in chain:
+                        if isinstance(item, dict):
+                            item = dict(item)
+                            normalize_command(item)
+                        normalized_chain.append(item)
+                    sd["chain"] = normalized_chain
                 new_steps.append(sd)
             else:
                 new_steps.append(s)
@@ -849,6 +863,9 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
                 recommendations.append("")
             setups.append(str(step.get("next_command") or ""))
             continue
+        if step.get("isolated_ctest"):
+            recommendations.append("python -m sdetkit gate fast --only tests")
+            continue
         if step_id.startswith(_WORKSPACE_STEP_PREFIXES):
             command = _step_command(step)
             workdir = str(step.get("working_directory") or ".")
@@ -1243,17 +1260,23 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 continue
             order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
             evidence = suite_evidence(suite, "python -m sdetkit gate fast")
-            suite_step = {
-                "id": suite.step_id,
-                "working_directory": suite.working_directory,
-                **_run_chain(
-                    order.commands() if order else suite.argv(),
-                    root / suite.working_directory,
-                    suite.environment,
-                    order=order,
-                    evidence=evidence,
-                ),
-            }
+            with suite_workspace(root, suite, order) as workspace:
+                if workspace is None:
+                    record_skip(suite.step_id, STALE_CTEST)
+                    unrunnable.append({"id": suite.step_id, "reason": STALE_CTEST})
+                    continue
+                folder, commands = workspace
+                suite_step = {
+                    "id": suite.step_id,
+                    "working_directory": suite.working_directory,
+                    **_run_chain(
+                        commands,
+                        folder,
+                        suite.environment,
+                        order=order,
+                        evidence=evidence,
+                    ),
+                }
             if suite.env:  # the CI's RUSTFLAGS: a warning it denies fails here too
                 suite_step["env"], suite_step["env_from"] = suite.environment, suite.env_from
             output = f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}"
@@ -1302,6 +1325,12 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 )
                 if problem is not None:
                     _mark_environment_problem(suite_step, problem.reason, problem.next_command)
+            if folder != root / suite.working_directory:
+                # A direct CTest command would use the original stale tree.
+                suite_step["isolated_ctest"] = True
+                for key in ("failure_verify", "review_verify"):
+                    if key in suite_step:
+                        suite_step[key] = "python -m sdetkit gate fast --only tests"
             steps.append(suite_step)
 
     failed = [s["id"] for s in steps if not s.get("ok", False)]

@@ -103,6 +103,8 @@ lock = ["uv"]
 audit = ["pip-audit"]
 sbom = ["cyclonedx-bom"]
 pre-commit = ["pre-commit"]
+# CTest first accepts --schedule-random-seed in CMake 4.1. Only the C++ corpus job needs it.
+cmake = ["cmake==4.1.3"]
 # tests/fuzz/ and .github/workflows/fuzz.yml; Atheris ships wheels for Linux x86_64 only.
 fuzz = ["atheris; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
@@ -271,6 +273,7 @@ module = [
   "sdetkit.front_door.attack",
   "sdetkit.front_door.code_security",
   "sdetkit.front_door.common",
+  "sdetkit.front_door.ctest",
   "sdetkit.front_door.dependencies",
   "sdetkit.front_door.flakiness",
   "sdetkit.front_door.install",

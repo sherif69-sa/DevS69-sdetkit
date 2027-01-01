@@ -3,10 +3,8 @@
 #   See docs/ci/workflow-local-equivalents.md#front-door for workflow-specific operator notes.
 name: Front door
 
-# sdetkit checks itself with its own front door (PRODUCT_PLAN.md 3.9, rule 8): every pull request
-# and every push to main gets the attack verdict and its report in the run summary. The job,
-# `sdetkit attack`, is a required check on main: keep its name, and add no path filters, or a
-# pull request it skips can never merge.
+# The required sdetkit attack job must run on every PR and push to main.
+# Keep the name and omit path filters so every PR gets a verdict and summary.
 on:
   push:
     branches: [main]
@@ -133,6 +131,7 @@ jobs:
             src/sdetkit/core/_runtime.py
             src/sdetkit/coverage_thresholds.py
             src/sdetkit/depsdev.py
+            src/sdetkit/findings.py
             src/sdetkit/flake_hunter/
             src/sdetkit/front_door/
             src/sdetkit/gates/__init__.py
@@ -163,6 +162,7 @@ jobs:
             src/sdetkit/security.py
             src/sdetkit/sqlite_scalar.py
             src/sdetkit/state_dir.py
+            src/sdetkit/suite_readers.py
             src/sdetkit/utils/__init__.py
             src/sdetkit/utils/coerce.py
             src/sdetkit/utils/patchio.py

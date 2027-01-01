@@ -12,7 +12,7 @@ the first run, as collected, does not finish (with a runner's own shuffle also w
 it reported skipped itself), or all shuffles skip every test or return no results without
 timing out, the lane is `not_run`. It passes only when every
 planned run finished and passed. A test suite
-flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, Rust on nightly, Maven,
+flake-hunter cannot run yet (not pytest) is `not_run` with the reason, never a pass. Go, CTest 4.1+, Rust on nightly, Maven,
 Vitest, Jest and node --test (Node 26.1 and later) suites are reordered by their own runner
 instead (shuffled.py), each run one tool run of the lane.
 """
@@ -20,7 +20,9 @@ instead (shuffled.py), each run one tool run of the lane.
 from __future__ import annotations
 
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +140,7 @@ def _gradle(root: Path) -> bool:
 
 _ENGINES = {
     "cargo": "cargo test --shuffle-seed",
+    "ctest": "ctest --schedule-random-seed",
     "go": "go test -shuffle",
     "maven": "Maven Surefire runOrder=random",
     "vitest": "vitest --sequence.shuffle",
@@ -182,7 +185,7 @@ def _shuffled_lane(
     runs = result.tool_runs
 
     def replay(run: Mapping[str, Any], test: str = "") -> str:
-        if runner == "cargo" and run.get("command"):
+        if runner in {"cargo", "ctest"} and run.get("command"):
             return str(run["command"])
         return shuffled.reproduce(runner, run.get("seed"), test)
 
@@ -295,6 +298,10 @@ def _shuffled_lane(
                               f"Only {len(result.runs)} of the {result.planned} planned runs ran.",
                               setup=as_collected, runs=runs)  # fmt: skip
     gap = shuffled.cargo_order_problem(result) if runner == "cargo" else ""
+    if runner == "ctest":
+        from . import ctest
+
+        gap = ctest.order_problem(result)
     setup = as_collected
     if blocked:
         gap = " ".join(
@@ -317,10 +324,67 @@ def _shuffled_lane(
                             not_run_reason=gap or None, setup_command=setup if gap else None)  # fmt: skip
 
 
+def _ctest_lane(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
+    from . import ctest
+
+    engine = common.engine(_ENGINES["ctest"])
+    selections, gap = ctest.selections(model)
+    if gap:
+        return common.not_run(
+            LANE_ID, ctx, engine, gap, setup="Check the CTest selection and run ctest --version."
+        )
+    # Each CI invocation has its own arguments, identities, replay and evidence.
+    # Never accept another invocation's XML, even when the evidence root is reused.
+    ctx.evidence_dir.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="ctest-", dir=ctx.evidence_dir))
+    # CMake can leave both stale test inventories and compiled tests behind after
+    # reconfiguration. Keep relative build names, but use a new, empty build root.
+    with tempfile.TemporaryDirectory(dir=attempt, prefix="build-") as directory:
+        workspace = Path(directory)
+        build_runs, gap = ctest.prepare(model, workspace, attempt)
+        if gap:
+            return common.not_run(
+                LANE_ID,
+                ctx,
+                engine,
+                gap,
+                runs=build_runs,
+                setup="Check the CMake configure and build steps for each CTest directory.",
+            )
+        records = [
+            _shuffled_lane(
+                "ctest",
+                replace(ctx, root=workspace, evidence_dir=attempt / f"selection-{i}"),
+                ctest.runner(model.test_suites[0], command),
+            )
+            for i, command in enumerate(selections, 1)
+        ]
+    for record in records:
+        for finding in record["findings"]:
+            finding["fix"] += (
+                " Rebuild in a clean directory before replaying this order, "
+                "or run python -m sdetkit attack --lane flakiness."
+            )
+    priority = [lanes.FAILED, lanes.LANE_NOT_RUN, lanes.LANE_REVIEW, lanes.PASSED]
+    return lanes.build_lane(
+        lane=LANE_ID,
+        status=min((r["status"] for r in records), key=priority.index),
+        engine=engine,
+        evidence_dir=ctx.evidence_dir,
+        tool_runs=build_runs + [run for r in records for run in r["tool_runs"]],
+        findings=[f for r in records for f in r["findings"]],
+        not_run_reason=" ".join(r["not_run_reason"] for r in records if r["not_run_reason"])
+        or None,
+        setup_command=" ".join(r["setup_command"] for r in records if r["setup_command"]) or None,
+    )
+
+
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit flake-hunter")
     if not _python_suite(model):
         kinds = sorted({suite.ecosystem for suite in model.test_suites})
+        if kinds == ["cpp"]:
+            return _ctest_lane(model, ctx)
         js_runner, js_why = _js_shuffle(ctx.root) if "javascript_typescript" in kinds else ("", "")
         if js_runner:
             return _shuffled_lane(js_runner, ctx)

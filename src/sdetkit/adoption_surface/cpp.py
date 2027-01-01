@@ -370,6 +370,90 @@ def _scoped_ctest(
     return shlex.join(words), workspace
 
 
+def configure_directory(words: list[str], root: Path, folder: Path) -> Path | None:
+    """Validate literal configure steps in any flag order, excluding other modes like -E."""
+    if len(words) < 5 or words[0] != "cmake" or words[1] not in {"-B", "-G", "-S"}:
+        return None
+    options = iter(words[1:])
+    seen: set[str] = set()
+    for flag in options:
+        if re.fullmatch(r"-D\w+(?::BOOL|:STRING)?=[\w.+-]+", flag):
+            continue
+        value = next(options, "")
+        if not value or value.startswith("-") or flag in seen or flag not in {"-G", "-S", "-B"}:
+            return None
+        if flag in {"-S", "-B"}:
+            try:
+                _literal_directory(root, (folder / value).as_posix())
+            except (ValueError, OSError, RuntimeError):
+                return None
+        seen.add(flag)
+    if {"-B", "-S"} <= seen:
+        return folder / words[words.index("-B") + 1]
+    return None
+
+
+def _cmake_step(words: list[str], root: Path, folder: Path) -> str:
+    """Never fall back to string-prefix detection after a failed path check."""
+    if configure_directory(words, root, folder) is not None:
+        return "configure"
+    if words[1:2] == ["--preset"]:
+        return "configure" if len(words) == 3 else "unresolved_ctest"
+    if words[1:3] == ["--build", "--preset"]:
+        return "build" if len(words) == 4 else "unresolved_ctest"
+    if len(words) >= 3 and words[1] == "--build":
+        try:
+            _literal_directory(root, (folder / words[2]).as_posix())
+        except (ValueError, OSError, RuntimeError):
+            return "unresolved_ctest"
+        return "build"
+    return "unresolved_ctest"
+
+
+def _fresh_presets(folder: Path) -> bool:
+    """Resolve only direct configure presets with a literal, unused binary directory."""
+    presets = _core._read_json(folder, "CMakePresets.json")
+    if "include" in presets or (folder / "CMakeUserPresets.json").exists():
+        return False
+    configs, invalid = _preset_entries(presets, "configurePresets")
+    if not configs or invalid:
+        return False
+    for config in configs:
+        binary = config.get("binaryDir")
+        if "inherits" in config or not isinstance(binary, str):
+            return False
+        path = _literal_directory(folder, binary.removeprefix("${sourceDir}/"))
+        if (folder / path).exists():
+            return False
+    return True
+
+
+def verified_ctest_paths(folder: Path, commands: list[list[str]]) -> bool:
+    """Apply workflow path rules to commands from scripts as well, before execution."""
+    preset = False
+    try:
+        for argv in commands:
+            command = argv[0].lower().removesuffix(".exe")
+            if command == "cmake" and _cmake_step(argv, folder, Path(".")) == "unresolved_ctest":
+                return False
+            if command == "ctest":
+                if "--build-and-test" in argv or ("--test-dir" in argv and "--preset" in argv):
+                    return False
+                _scoped_ctest(argv.copy(), folder, Path("."), {})
+                for i, arg in enumerate(argv):
+                    flag, sep, inline = arg.partition("=")
+                    if flag in {"-O", "--output-log", "--output-junit"}:
+                        if not sep and i + 1 == len(argv):
+                            return False
+                        _literal_directory(folder, inline if sep else argv[i + 1])
+            if any(arg.startswith(("--test-dir=", "--preset=")) for arg in argv):
+                return False
+            preset |= "--preset" in argv
+        return not preset or _fresh_presets(folder)
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
 def _workflow_commands(
     root: Path, text: str, workspaces: dict[str, list[str]]
 ) -> Iterator[tuple[str, str, str | None]]:
@@ -397,9 +481,9 @@ def _workflow_commands(
         if words[0].lower() == "ctest":
             tests.append((words, folder, directory is not None))
             continue
-        purpose = _command_purpose(line)
-        if purpose == "unknown":
-            yield "", "unsupported", None
+        purpose = _cmake_step(words, root, folder)
+        if purpose == "unresolved_ctest":
+            yield "", purpose, None
             continue
         workspace = folder.as_posix() if directory is not None else None
         if workspace:

@@ -1,0 +1,197 @@
+{
+  "attack": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "dependencies",
+      "install"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "dependencies",
+      "install"
+    ],
+    "profile": "release"
+  },
+  "commit": "d5e00f2410bd926998249c3ec64bb9b3288daba8",
+  "doctor": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_checks": [],
+    "findings": [],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff"
+      },
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff format"
+      },
+      {
+        "applies": false,
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)",
+        "status": "not_run",
+        "tool": "mypy"
+      },
+      {
+        "applies": false,
+        "reason": "no Python detected (repository languages: cpp)",
+        "status": "not_run",
+        "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": [
+          "cmake -B build -DCMAKE_BUILD_TYPE=Release -DUTF8CPP_ENABLE_TESTS=ON -S <repo>",
+          "cmake --build build --config Release",
+          "ctest --test-dir build -VV",
+          "ctest --test-dir build -VV --build-config Release"
+        ],
+        "status": "passed",
+        "tool": "tests:cpp"
+      },
+      {
+        "applies": true,
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "status": "passed",
+        "tool": "secrets scan"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      },
+      {
+        "id": "ruff",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "ruff_format",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "mypy",
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)"
+      },
+      {
+        "id": "pytest",
+        "reason": "no Python detected (repository languages: cpp)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "id": "secrets",
+        "status": "passed"
+      },
+      {
+        "cmd": "ctest --test-dir build -VV --build-config Release",
+        "ctest_tests_executed": 12,
+        "id": "tests:cpp",
+        "status": "passed",
+        "working_directory": "."
+      }
+    ]
+  },
+  "name": "utfcpp",
+  "repository": "https://github.com/nemtrif/utfcpp",
+  "schema_version": "sdetkit.field_corpus.record.v2"
+}
