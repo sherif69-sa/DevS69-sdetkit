@@ -303,6 +303,402 @@ def test_doctor_still_names_what_ci_is_missing(
     assert "linter or formatter" in messages[0]
 
 
+def _maven_ci(root: Path, step: str, goal: str = "") -> None:
+    _write(
+        root,
+        "pom.xml",
+        '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+        f"<build><defaultGoal>{goal}</defaultGoal></build></project>",
+    )
+    _write(
+        root,
+        ".github/workflows/maven.yml",
+        "name: Build\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        f"    steps:\n      - {step}\n",
+    )
+
+
+def test_doctor_recognizes_the_default_quality_goal_in_maven_ci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _maven_ci(
+        tmp_path,
+        "run: mvn --errors --show-version --batch-mode --no-transfer-progress",
+        "clean verify apache-rat:check japicmp:cmp checkstyle:check spotbugs:check pmd:check",
+    )
+    monkeypatch.chdir(tmp_path)
+    doctor.main(["--ci", "--only", "ci_workflows", "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["ci_missing"] == ["security"]
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("checkstyle",)
+
+
+@pytest.mark.parametrize(
+    ("command", "tools"),
+    [
+        ("mvn", ("checkstyle",)),
+        ("mvn -B -e -V -ntp -U -DskipTests -Dcolor=always", ("checkstyle",)),
+        ("mvn -T 2 --define project=example -D checkstyle.skip=false", ("checkstyle",)),
+        ("mvn -B verify spotless:check", ("spotless",)),
+        ("mvn org.apache.maven.plugins:maven-checkstyle-plugin:3.5.0:check", ("checkstyle",)),
+        ("mvn unrelated:checkstyle:check", ()),
+        ("mvn checkstyle:check spotless:check -Dcheckstyle.skip", ("spotless",)),
+        ("mvn -P checkstyle:check test", ()),
+        ("mvn -B test", ()),
+        ("mvn -B test # TODO checkstyle:check", ()),
+        ("mvn -Dnote=checkstyle:check validate", ()),
+        ("mvn test -D checkstyle:check", ()),
+        ("mvn spotless:apply checkstyle:checkstyle", ()),
+        ("mvn -Dcheckstyle.skip", ()),
+        ("mvn -Dcheckstyle.skip=true checkstyle:check", ()),
+        ("mvn -Dspotless.check.skip=true spotless:check", ()),
+        ("mvn -v", ()),
+        ("mvn --version", ()),
+        ("mvn --help", ()),
+        ("mvn --unknown-flag", ()),
+        ("mvn ${{ matrix.goals }}", ()),
+        ("mvn $GOALS", ()),
+        ("echo checkstyle:check", ()),
+        ("echo 'mvn spotless:check'", ()),
+        ("echo no # mvn checkstyle:check", ()),
+        ("mvn test || echo checkstyle:check", ()),
+        ("cd sub && mvn", ()),
+    ],
+)
+def test_doctor_only_credits_checks_requested_by_a_maven_run(
+    tmp_path: Path, command: str, tools: tuple[str, ...]
+) -> None:
+    _maven_ci(tmp_path, f"run: {command}", "clean checkstyle:check")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == tools
+
+
+def test_doctor_scopes_maven_wrapper_and_alternate_pom_to_the_workflow_directory(
+    tmp_path: Path,
+) -> None:
+    _maven_ci(tmp_path, "run: mvn test", "checkstyle:check")
+    _write(tmp_path, "lib/mvnw", "#!/bin/sh\n")
+    _write(tmp_path, "lib/pom.xml", "<project/>")
+    _write(
+        tmp_path,
+        "lib/sub module/build.xml",
+        "<project><build><defaultGoal>spotless:check</defaultGoal></build></project>",
+    )
+    _write(
+        tmp_path,
+        ".github/workflows/maven.yml",
+        """defaults:
+  run:
+    working-directory: nowhere
+jobs:
+  build:
+    defaults:
+      run:
+        working-directory: lib
+    steps:
+      - run: >-
+          ./mvnw -B -DskipTests
+          -f "sub module/build.xml"
+      - run: mvn -B test
+        working-directory: .
+""",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("spotless",)
+
+
+@pytest.mark.parametrize("flag", ["-f other", "--file other/pom.xml", "--file=other/pom.xml"])
+def test_doctor_uses_the_selected_maven_pom_instead_of_the_root(tmp_path: Path, flag: str) -> None:
+    _maven_ci(tmp_path, f"run: mvn {flag} -B", "checkstyle:check")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+    _write(
+        tmp_path,
+        "other/pom.xml",
+        "<project><build><defaultGoal>spotless:check</defaultGoal></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("spotless",)
+
+
+@pytest.mark.parametrize(
+    "pom",
+    [
+        "<project/>",
+        "<project><build><defaultGoal>checkstyle:check</defaultGoal>",
+        "<project><!-- <build><defaultGoal>checkstyle:check</defaultGoal></build> --></project>",
+        "<project><profiles><profile><build><defaultGoal>spotless:check</defaultGoal></build>"
+        "</profile></profiles></project>",
+        "<project><build><plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId>"
+        "</plugin></plugins></build></project>",
+        '<!DOCTYPE project [<!ENTITY goal "checkstyle:check">]>'
+        "<project><build><defaultGoal>&goal;</defaultGoal></build></project>",
+    ],
+)
+def test_doctor_ignores_unusable_or_unrelated_maven_configuration(tmp_path: Path, pom: str) -> None:
+    _maven_ci(tmp_path, "run: mvn -B")
+    _write(tmp_path, "pom.xml", pom)
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+def test_doctor_ignores_non_commands_and_unresolved_maven_directories(tmp_path: Path) -> None:
+    _maven_ci(tmp_path, "run: mvn -B", "checkstyle:check")
+    _write(
+        tmp_path,
+        ".github/workflows/maven.yml",
+        """name: Run checkstyle:check
+jobs:
+  verify:
+    steps:
+      - name: spotless:check
+        run: mvn test
+      - run: mvn
+        working-directory: ${{ matrix.directory }}
+      - run: mvn -f ../pom.xml
+      - run: mvn --file=/pom.xml
+      - run: ./mvnw -B
+      - run: |
+          # mvn checkstyle:check
+          echo 'spotless:check'
+""",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "if: false\n        run: mvn -B",
+        "if: ${{ false }}\n        run: mvn checkstyle:check",
+        "run: mvn -f ../pom.xml checkstyle:check",
+        "run: mvn -f unknown.xml checkstyle:check",
+        "run: mvn -fn checkstyle:check",
+        "run: mvn\n        env:\n          MAVEN_ARGS: test",
+        "run: mvn\n        env:\n          MAVEN_ARGS: -Dcheckstyle.skip",
+        "run: |\n          export MAVEN_ARGS=test\n          mvn",
+        "run: |\n          cat <<EOF\n          mvn checkstyle:check\n          EOF",
+    ],
+)
+def test_doctor_rejects_disabled_or_unresolved_maven_runs(tmp_path: Path, step: str) -> None:
+    _maven_ci(tmp_path, step, "checkstyle:check")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+def test_doctor_does_not_guess_maven_goals_when_project_arguments_can_override(
+    tmp_path: Path,
+) -> None:
+    _maven_ci(tmp_path, "run: mvn -B", "checkstyle:check")
+    _write(tmp_path, ".mvn/maven.config", "-Dcheckstyle.skip=true\n")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+def test_doctor_maven_directory_override_and_continued_command(tmp_path: Path) -> None:
+    _maven_ci(
+        tmp_path,
+        "run: |\n          mvn -B \\\n            -DskipTests # $CI\n        working-directory: lib",
+        "checkstyle:check",
+    )
+    _write(
+        tmp_path,
+        "lib/pom.xml",
+        "<project><build><defaultGoal>spotless:check</defaultGoal></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("spotless",)
+
+
+def test_doctor_keeps_non_maven_quality_and_security_evidence(tmp_path: Path) -> None:
+    _maven_ci(tmp_path, "run: mvn test", "checkstyle:check")
+    _write(
+        tmp_path,
+        ".github/workflows/lint.yml",
+        """jobs:
+  verify:
+    steps:
+      - run: ./gradlew spotlessCheck
+      - run: ruff check .
+      - run: pip-audit
+""",
+    )
+    model = repo_model.build_repo_model(tmp_path)
+    assert model.ci_quality_tools() == ("ruff", "spotless")
+    assert model.ci_security_tools() == ("pip-audit", "pip_audit")
+
+
+def test_doctor_preserves_non_maven_ci_action_evidence(tmp_path: Path) -> None:
+    _write(tmp_path, "build.gradle", "plugins { id 'java' }\n")
+    _write(
+        tmp_path,
+        ".github/workflows/lint.yml",
+        "jobs:\n  lint:\n    steps:\n      - uses: ./actions/checkstyle\n",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("checkstyle",)
+
+
+def test_doctor_maven_ignores_logging_and_checks_the_next_command(tmp_path: Path) -> None:
+    _maven_ci(
+        tmp_path,
+        'run: |\n          echo "spotless:check $CI"\n          mvn -B',
+        "checkstyle:check",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("checkstyle",)
+
+
+@pytest.mark.parametrize("step", ["run: mvn -B", "run: mvn checkstyle:check spotless:check"])
+def test_doctor_honors_maven_skip_properties(tmp_path: Path, step: str) -> None:
+    _maven_ci(tmp_path, step)
+    _write(
+        tmp_path,
+        "pom.xml",
+        "<project><properties><checkstyle.skip>true</checkstyle.skip>"
+        "<spotless.check.skip>false</spotless.check.skip></properties>"
+        "<build><defaultGoal>checkstyle:check spotless:check</defaultGoal></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("spotless",)
+
+
+def test_doctor_honors_maven_skip_properties_in_ci_environment(tmp_path: Path) -> None:
+    _maven_ci(
+        tmp_path,
+        "run: mvn -B\n        env:\n          MAVEN_OPTS: -Xmx1g -Dcheckstyle.skip=true",
+        "checkstyle:check spotless:check",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ("spotless",)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "./gradlew test --exclude-task checkstyleMain",
+        "gradle check -x :lib:spotlessCheck",
+        "gradle checkstyleMain --exclude-task=checkstyleMain",
+    ],
+)
+def test_doctor_does_not_credit_an_excluded_gradle_check(tmp_path: Path, command: str) -> None:
+    _write(
+        tmp_path,
+        ".github/workflows/build.yaml",
+        f"jobs:\n  build:\n    steps:\n      - run: {command}\n",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ("<properties><checkstyle.skip>true</checkstyle.skip></properties>", ("checkstyle",)),
+        ("<properties><checkstyle.skip>false</checkstyle.skip></properties>", ("checkstyle",)),
+    ],
+)
+def test_maven_command_property_overrides_the_pom(
+    tmp_path: Path, extra: str, expected: tuple[str, ...]
+) -> None:
+    _maven_ci(tmp_path, "run: mvn -Dcheckstyle.skip=false")
+    _write(
+        tmp_path,
+        "pom.xml",
+        f"<project>{extra}<build><defaultGoal>checkstyle:check</defaultGoal></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == expected
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("-B", ("checkstyle",)),
+        ("-Pci", ()),
+        ("--activate-profiles=ci", ()),
+        ("-Pci -Dcheckstyle.skip=false", ("checkstyle",)),
+    ],
+)
+def test_maven_quality_only_reads_the_selected_profile_properties(
+    tmp_path: Path, args: str, expected: tuple[str, ...]
+) -> None:
+    _maven_ci(tmp_path, f"run: mvn {args}")
+    _write(
+        tmp_path,
+        "pom.xml",
+        "<project><profiles><profile><id>ci</id><properties><checkstyle.skip>true</checkstyle.skip>"
+        "</properties></profile></profiles><build><defaultGoal>checkstyle:check</defaultGoal></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == expected
+
+
+@pytest.mark.parametrize(
+    ("plugin", "skip", "expected"),
+    [
+        ("maven-checkstyle-plugin", "true", ()),
+        ("maven-checkstyle-plugin", "false", ("checkstyle",)),
+        ("maven-surefire-plugin", "true", ("checkstyle",)),
+    ],
+)
+def test_maven_quality_respects_only_the_matching_plugin_skip(
+    tmp_path: Path, plugin: str, skip: str, expected: tuple[str, ...]
+) -> None:
+    _maven_ci(tmp_path, "run: mvn -B")
+    _write(
+        tmp_path,
+        "pom.xml",
+        '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+        "<build><defaultGoal>checkstyle:check</defaultGoal><plugins><plugin>"
+        "<groupId>org.apache.maven.plugins</groupId>"
+        f"<artifactId>{plugin}</artifactId><configuration><skip>{skip}</skip></configuration>"
+        "</plugin></plugins></build></project>",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == expected
+
+
+@pytest.mark.parametrize("config", ["maven.config", "jvm.config"])
+def test_maven_quality_reads_launcher_flags_near_the_selected_pom(
+    tmp_path: Path, config: str
+) -> None:
+    _maven_ci(tmp_path, "run: mvn -B -f sub", "checkstyle:check")
+    _write(tmp_path, "sub/pom.xml", (tmp_path / "pom.xml").read_text(encoding="utf-8"))
+    _write(tmp_path, f"sub/.mvn/{config}", "-Dcheckstyle.skip=true\n")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+def test_maven_quality_needs_a_pom_even_with_an_explicit_goal(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        ".github/workflows/build.yml",
+        "jobs:\n  build:\n    steps:\n      - run: mvn checkstyle:check\n",
+    )
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("run: mvn -B\n        env:\n          JAVA_TOOL_OPTIONS: -Dcheckstyle.skip=true", ()),
+        ("run: mvn -B\n        env:\n          MAVEN_ARGS: -B", ("checkstyle",)),
+        ("run: mvn checkstyle:check -Dcheckstyle.failOnViolation=false", ()),
+        ("run: mvn -B\n        continue-on-error: true", ()),
+        ("uses: reviewdog/action-checkstyle@v1", ("checkstyle",)),
+        ("if: false\n        uses: reviewdog/action-checkstyle@v1", ()),
+        ("uses: third-party/action-checkstyle@v1", ()),
+        ("run: gradle --dry-run checkstyleMain", ()),
+        ("run: ./gradlew -m spotlessCheck", ()),
+        ("run: gradle help --task checkstyleMain", ()),
+        ("run: gradle spotlessApply", ()),
+        ("run: ./gradlew :sub:checkstyleMain", ("checkstyle",)),
+        ("run: checkstyle --version", ()),
+        ("run: checkstyle -h", ()),
+        ("run: checkstyle -c checks.xml src", ("checkstyle",)),
+    ],
+)
+def test_doctor_credits_only_a_configured_java_check(
+    tmp_path: Path, step: str, expected: tuple[str, ...]
+) -> None:
+    _maven_ci(tmp_path, step, "checkstyle:check")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == expected
+
+
+def test_doctor_does_not_use_a_directory_as_the_default_maven_file(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        ".github/workflows/build.yml",
+        "jobs:\n  build:\n    steps:\n      - run: mvn checkstyle:check\n",
+    )
+    _write(tmp_path, "pom.xml/pom.xml", "<project/>")
+    assert repo_model.build_repo_model(tmp_path).ci_quality_tools() == ()
+
+
 def test_init_reports_the_repository_it_scaffolds(tmp_path: Path) -> None:
     payload = repo_adoption.build_init_payload(_go_repo(tmp_path), preset="enterprise_python")
 

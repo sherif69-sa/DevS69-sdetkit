@@ -16,7 +16,8 @@ import fnmatch
 import json
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+import xml.etree.ElementTree as ET
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from ._toml import loads as _toml_loads
 from .adoption_surface import discover_adoption_surface
 from .adoption_surface.core import shared_walk, walk_files
+from .security import safe_path
 
 if TYPE_CHECKING:
     from .rust_ci import CargoRun
@@ -263,6 +265,283 @@ def _ci_dict(
     return out
 
 
+# Maven reads build/defaultGoal when the invocation supplies no goals. The flags
+# that just print help or the version are deliberately absent.
+_MAVEN_FLAGS = frozenset(
+    """-B --batch-mode -e --errors -V --show-version -ntp --no-transfer-progress
+    -q --quiet -X --debug -o --offline -U --update-snapshots -nsu --no-snapshot-updates
+    -N --non-recursive -C --strict-checksums -c --lax-checksums -ff --fail-fast
+    -fae --fail-at-end --no-plugin-updates""".split()
+)
+_MAVEN_OPTIONS = frozenset(
+    """-D --define -f --file -P --activate-profiles -s --settings -gs --global-settings
+    --color -T --threads -l --log-file -t --toolchains -gt --global-toolchains -b --builder""".split()
+)
+_MAVEN_SKIP = {
+    "checkstyle.skip": "checkstyle",
+    "spotless.check.skip": "spotless",
+    "spotless.skip": "spotless",
+}
+_MAVEN_LINTERS = {
+    "checkstyle": "org.apache.maven.plugins:maven-checkstyle-plugin",
+    "spotless": "com.diffplug.spotless:spotless-maven-plugin",
+}
+
+
+@dataclass
+class _MavenRun:
+    pom: str = ""
+    goals: list[str] = field(default_factory=list)
+    profiles: set[str] = field(default_factory=set)
+    properties: dict[str, str] = field(default_factory=dict)
+
+
+def _maven_args(args: Sequence[str]) -> _MavenRun:
+    """Separate goals from option values. Unknown options cannot establish a default run."""
+    run = _MavenRun()
+    remaining = iter(args)
+    for arg in remaining:
+        if arg in _MAVEN_FLAGS:
+            continue
+        if not arg.startswith("-"):
+            run.goals.append(arg)
+            continue
+        if arg[:2] in {"-D", "-f", "-P", "-T"} and len(arg) > 2 and arg != "-fn":
+            flag, value = arg[:2], arg[2:].removeprefix("=")
+        else:
+            flag, separator, value = arg.partition("=")
+            if flag not in _MAVEN_OPTIONS:
+                raise ValueError("unsupported Maven option")
+            if not separator:
+                value = next(remaining, "")
+        if not value or value.startswith("-"):
+            raise ValueError("missing Maven option value")
+        if flag in {"-f", "--file"}:
+            if run.pom:
+                raise ValueError("multiple Maven project files")
+            run.pom = value
+        elif flag in {"-D", "--define"}:
+            key, _, setting = value.partition("=")
+            run.properties[key] = setting.lower()
+        elif flag in {"-P", "--activate-profiles"}:
+            run.profiles.update(value.split(","))
+    return run
+
+
+def _maven_pom_quality(pom: Path, run: _MavenRun) -> set[str]:
+    """Read the project and explicitly selected profiles, without resolving external models."""
+    with pom.open("rb") as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024 or b"<!DOCTYPE" in raw or b"\x00" in raw:
+        return set()
+    project = ET.fromstring(raw.decode("utf-8"))
+    if project.tag not in ("project", "{http://maven.apache.org/POM/4.0.0}project"):
+        return set()
+    ns = project.tag.removesuffix("project")
+    profiles = project.findall(f"{ns}profiles/{ns}profile")
+    active = [profile for profile in profiles if profile.findtext(f"{ns}id") in run.profiles]
+    defaults = ""
+    properties: dict[str, str] = {}
+    skipped: set[str] = set()
+    for model in (project, *active):
+        for key in (*_MAVEN_SKIP, "checkstyle.failOnViolation"):
+            value = model.findtext(f"{ns}properties/{ns}{key}")
+            if value is not None:
+                properties[key] = value.strip().lower()
+        builds = model.findall(f"{ns}build")
+        if not builds:
+            continue
+        if len(builds) != 1:
+            return set()
+        build = builds[0]
+        goals = build.findall(f"{ns}defaultGoal")
+        if goals:
+            if len(goals) != 1 or len(goals[0]):
+                return set()
+            defaults = goals[0].text or ""
+        for plugin in build.findall(f"{ns}plugins/{ns}plugin"):
+            group = plugin.findtext(f"{ns}groupId", "org.apache.maven.plugins")
+            artifact = plugin.findtext(f"{ns}artifactId", "")
+            skip = plugin.findtext(f"{ns}configuration/{ns}skip")
+            if skip is not None and skip.strip().lower() != "false":
+                skipped.update(
+                    name
+                    for name, coordinate in _MAVEN_LINTERS.items()
+                    if coordinate == f"{group.strip()}:{artifact.strip()}"
+                )
+
+    # Maven's -D user properties override POM properties. Explicit plugin
+    # configuration is separate and cannot be undone by a property alone.
+    properties.update(run.properties)
+    for key, tool in _MAVEN_SKIP.items():
+        if properties.get(key, "false") != "false":
+            skipped.add(tool)
+    if properties.get("checkstyle.failOnViolation") == "false":
+        skipped.add("checkstyle")
+    selected = run.goals or ([] if "$" in defaults else defaults.split())
+    return {
+        name
+        for name, plugin in _MAVEN_LINTERS.items()
+        if name not in skipped
+        and any(
+            goal == f"{name}:check" or re.fullmatch(rf"{re.escape(plugin)}(?::[^:]+)?:check", goal)
+            for goal in selected
+        )
+    }
+
+
+def _maven_config(folder: Path, filename: str) -> list[str]:
+    config = safe_path(folder, f".mvn/{filename}")
+    if not config.is_file():
+        return []
+    if config.stat().st_size > 65536:
+        raise ValueError("oversize Maven configuration")
+    return shlex.split(config.read_text(encoding="utf-8"), comments=True)
+
+
+def _maven_quality(root: Path, directory: str, command: list[str], env: dict[str, Any]) -> set[str]:
+    try:
+        if directory.startswith(("/", "\\", "~")) or "$" in directory:
+            return set()
+        folder = safe_path(root, directory)
+        if command[0] == "./mvnw" and not safe_path(folder, "mvnw").is_file():
+            return set()
+        run = _maven_args(command[1:])
+        if run.pom.startswith(("/", "\\", "~")):
+            return set()
+        pom = safe_path(folder, run.pom or "pom.xml")
+        if run.pom and pom.is_dir():
+            pom = safe_path(pom, "pom.xml")
+        if not pom.is_file():
+            return set()
+
+        # The launcher searches from the selected project up to the first .mvn.
+        boundary = root.resolve()
+        base = next(
+            parent
+            for parent in pom.parents
+            if parent == boundary or safe_path(parent, ".mvn").is_dir()
+        )
+        flags = _maven_config(base, "maven.config")
+        flags.extend(shlex.split(str(env.get("MAVEN_ARGS", ""))))
+        jvm = _maven_config(base, "jvm.config")
+        for name in ("JAVA_TOOL_OPTIONS", "MAVEN_OPTS"):
+            jvm.extend(shlex.split(str(env.get(name, ""))))
+        flags.extend(opt for opt in jvm if opt.startswith("-D"))
+        if any("$" in flag for flag in flags):
+            return set()
+        # Accept literal options only. Never infer goals or a different POM from
+        # configuration text. An explicit CLI property wins over injected flags.
+        injected = _maven_args(flags)
+        if injected.goals or injected.pom:
+            return set()
+        run.profiles.update(injected.profiles)
+        run.properties = injected.properties | run.properties
+        return _maven_pom_quality(pom, run)
+    except (OSError, ValueError, RuntimeError, ET.ParseError):
+        return set()
+
+
+def _run_directory(node: dict[str, Any], fallback: str) -> str:
+    defaults = node.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    directory = run.get("working-directory", fallback) if isinstance(run, dict) else fallback
+    return directory if isinstance(directory, str) else ""
+
+
+def _literal_run(script: str) -> Iterator[list[str]]:
+    """Follow direct commands only, without evaluating shell state or expansions."""
+    if "<<" in script:
+        return
+    for line in script.replace("\\\n", " ").splitlines():
+        try:
+            words = shlex.split(line, comments=True)
+        except ValueError:
+            return
+        if not words:
+            continue
+        if words[0] in {"cd", "pushd", "popd", "exit", "export", "if", "for", "while", "case"}:
+            return
+        if any(re.search(r"[;&|`<>]", word) for word in words):
+            return
+        if words[0] in {"echo", "printf"}:
+            continue
+        if any("$" in word for word in words):
+            return
+        yield words
+
+
+def _gradle_quality(args: list[str]) -> set[str]:
+    if {"-m", "--dry-run", "help", "--task", "-h", "--help", "-v", "--version"}.intersection(args):
+        return set()
+    tasks: set[str] = set()
+    excluded: set[str] = set()
+    remaining = iter(args)
+    for arg in remaining:
+        if arg in {"-x", "--exclude-task"}:
+            excluded.add(next(remaining, "").split(":")[-1])
+        elif arg.startswith(("--exclude-task=", "-x")):
+            excluded.add(arg.removeprefix("--exclude-task=").removeprefix("-x").split(":")[-1])
+        elif not arg.startswith("-"):
+            tasks.add(arg.split(":")[-1])
+    checks = tasks - excluded
+    return {
+        name
+        for name in _MAVEN_LINTERS
+        if any(
+            task.startswith(name) and (name != "spotless" or task.endswith("Check"))
+            for task in checks
+        )
+    }
+
+
+def _github_java_quality(root: Path, text: str) -> set[str]:
+    """Read literal workflow commands without treating labels or comments as invocations."""
+    from .ci_weakening import read_yaml
+
+    result: set[str] = set()
+    workflow = read_yaml(text)
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return result
+    for job in workflow["jobs"].values():
+        if not isinstance(job, dict) or not isinstance(job.get("steps"), list):
+            continue
+        default = _run_directory(job, _run_directory(workflow, "."))
+        for step in job["steps"]:
+            if not isinstance(step, dict):
+                continue
+            if any(
+                re.fullmatch(r"(?:false|\$\{\{\s*false\s*\}\})", str(node.get("if", "")), re.I)
+                or str(node.get("continue-on-error", "")).lower() == "true"
+                for node in (job, step)
+            ):
+                continue
+            if re.fullmatch(r"reviewdog/action-checkstyle@[\w./-]+", str(step.get("uses", ""))):
+                result.add("checkstyle")
+            if not isinstance(step.get("run"), str):
+                continue
+            directory = step.get("working-directory", default)
+            if not isinstance(directory, str) or not directory:
+                continue
+            for words in _literal_run(step["run"]):
+                if words[0] in {"mvn", "./mvnw"}:
+                    # An injected goal may override the default or skip a check.
+                    env: dict[str, Any] = {}
+                    for node in (workflow, job, step):
+                        if isinstance(node.get("env"), dict):
+                            env.update(node["env"])
+                    result.update(_maven_quality(root, directory, words, env))
+                elif words[0] in {"gradle", "./gradlew"}:
+                    result.update(_gradle_quality(words[1:]))
+                elif (
+                    words[0] == "checkstyle"
+                    and len(words) > 1
+                    and not {"-h", "--help", "-V", "--version"}.intersection(words)
+                ):
+                    result.add("checkstyle")
+    return result
+
+
 @dataclass(frozen=True)
 class RepoModel:
     root: Path
@@ -287,20 +566,35 @@ class RepoModel:
     def other_languages(self) -> tuple[str, ...]:
         return tuple(language for language in self.languages if language != "python")
 
-    def _ci_mentions(self, tools: tuple[str, ...]) -> set[str]:
+    def _ci_mentions(self, tools: tuple[str, ...], *, quality: bool = False) -> set[str]:
         found: set[str] = set()
         for rel in self.ci_files:
             try:
-                text = (self.root / rel).read_text(encoding="utf-8", errors="ignore").lower()
+                text = (self.root / rel).read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            found.update(tool for tool in tools if tool in text)
+            lower = text.lower()
+            mentioned = {tool for tool in tools if tool in lower}
+            if (
+                quality
+                and rel.startswith(".github/workflows/")
+                and (
+                    "mvn" in lower
+                    or ("run:" in lower and mentioned.intersection(_MAVEN_LINTERS))
+                    or "action-checkstyle@" in lower
+                    or any(f"{name}:" in lower for name in _MAVEN_LINTERS)
+                    or ("maven" in self.package_managers and mentioned.intersection(_MAVEN_LINTERS))
+                )
+            ):
+                mentioned.difference_update(_MAVEN_LINTERS)
+                mentioned.update(_github_java_quality(self.root, text))
+            found.update(mentioned)
         return found
 
     def ci_quality_tools(self) -> tuple[str, ...]:
         """Lint and format tools a CI file invokes."""
 
-        return tuple(sorted(self._ci_mentions(CI_QUALITY_TOOLS)))
+        return tuple(sorted(self._ci_mentions(CI_QUALITY_TOOLS, quality=True)))
 
     def ci_security_tools(self) -> tuple[str, ...]:
         """Security scanners a CI file invokes, by discovery evidence or by name."""
