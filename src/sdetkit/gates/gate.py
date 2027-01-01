@@ -16,10 +16,13 @@ from ..failure_vector_adapters import extract_ecosystem_failure_vector
 from ..repo_model import CheckScript, TestSuite, build_repo_model
 from ..state_dir import project_state_dir, shown
 from ..suite_readers import (
+    CTestResults,
     GoOrder,
     MavenTests,
     rust_toolchain_refusal,
     suite_environment_problem,
+    suite_evidence,
+    unresolved_ctest,
 )
 from ..utils.bools import coerce_bool
 from ..verdict import (
@@ -229,7 +232,7 @@ def _run_chain(
     env: dict[str, str] | None = None,
     *,
     order: GoOrder | None = None,
-    maven: MavenTests | None = None,
+    evidence: MavenTests | CTestResults | None = None,
 ) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
@@ -247,7 +250,7 @@ def _run_chain(
                 result["ok"] = False
         if not result.get("ok"):
             break
-        if maven and not maven.read(cmd, result.get("stdout", ""), result.get("stderr", "")):
+        if evidence and not evidence.read(cmd, result.get("stdout", ""), result.get("stderr", "")):
             result["ok"] = False
             break
     # stdout/stderr belong to the last command run, so a failure is diagnosed
@@ -1229,6 +1232,9 @@ def _run_fast(ns: argparse.Namespace) -> int:
             continue
         steps.append(_run_check(root, check))
     if not getattr(ns, "no_tests", False) and should_run("tests"):
+        if gap := unresolved_ctest(model):
+            record_skip("tests:cpp:selection", gap)
+            unrunnable.append({"id": "tests:cpp:selection", "reason": gap})
         for suite in model.non_python_suites():
             suite_plan = plan_suite(root, suite)
             if suite_plan.skipped:
@@ -1236,7 +1242,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 unrunnable.append({"id": suite.step_id, "reason": suite_plan.skip_reason})
                 continue
             order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
-            maven = MavenTests(suite, "python -m sdetkit gate fast")
+            evidence = suite_evidence(suite, "python -m sdetkit gate fast")
             suite_step = {
                 "id": suite.step_id,
                 "working_directory": suite.working_directory,
@@ -1245,32 +1251,34 @@ def _run_fast(ns: argparse.Namespace) -> int:
                     root / suite.working_directory,
                     suite.environment,
                     order=order,
-                    maven=maven,
+                    evidence=evidence,
                 ),
             }
             if suite.env:  # the CI's RUSTFLAGS: a warning it denies fails here too
                 suite_step["env"], suite_step["env_from"] = suite.environment, suite.env_from
             output = f"{suite_step.get('stdout', '')}\n{suite_step.get('stderr', '')}"
             problem = order.problem if order else None
-            if maven.problem:
+            if evidence.problem:
                 if suite_step["ok"]:
                     suite_step["ok"] = False
-                    problem = maven.problem
+                    problem = evidence.problem
                 else:
-                    suite_step["note"] = maven.problem.reason
-            elif maven.executed:
-                suite_step["maven_tests_executed"] = maven.executed
+                    suite_step["note"] = evidence.problem.reason
+            elif isinstance(evidence, CTestResults) and evidence.executed:
+                suite_step["ctest_tests_executed"] = evidence.executed
+            elif evidence.executed:
+                suite_step["maven_tests_executed"] = evidence.executed
                 suite_step["maven_options_from_env"] = _maven_options_from_env()
             suite_reviews = order.findings if order else []
-            if maven.finding and maven.finding.severity == "medium" and suite_step["ok"]:
-                suite_reviews = [maven.finding]
+            if evidence.finding and evidence.finding.severity == "medium" and suite_step["ok"]:
+                suite_reviews = [evidence.finding]
             if problem:
                 _mark_environment_problem(suite_step, problem.reason, problem.next_command)
-            elif maven.finding and maven.finding.severity == "high":
-                suite_step["failure_reason"] = maven.finding.message
-                suite_step["failure_evidence"] = maven.finding.output[0]
-                suite_step["failure_verify"] = maven.finding.verify_text()
-                suite_step["failure_fix"] = maven.finding.fix
+            elif evidence.finding and evidence.finding.severity == "high":
+                suite_step["failure_reason"] = evidence.finding.message
+                suite_step["failure_evidence"] = evidence.finding.output[0]
+                suite_step["failure_verify"] = evidence.finding.verify_text()
+                suite_step["failure_fix"] = evidence.finding.fix
             elif suite_reviews:
                 first = suite_reviews[0]
                 suite_step["ok"] = True
@@ -1341,19 +1349,24 @@ def _run_fast(ns: argparse.Namespace) -> int:
     if unrunnable and not failed:
         # Green steps do not prove a release when the repository's own tests never ran.
         reasons = [f"{item['id']} did not run: {item['reason']}" for item in unrunnable]
+        next_command = (
+            "Resolve the CTest directory and test selection, then run python -m sdetkit gate fast"
+            if unrunnable[0]["id"] == "tests:cpp:selection"
+            else _INSTALL_AND_RERUN
+        )
         gate_payload["next_action"] = {
             "decision": "NOT_RUN",
             "classification": "environment",
             "first_failure": reasons[0],
             "affected_file": "",
-            "next_command": _INSTALL_AND_RERUN,
+            "next_command": next_command,
             "authority": "review-first",
         }
         gate_payload["verdict"] = build_verdict(
             source="gate fast",
             decision="NOT_RUN",
             reasons=reasons,
-            next_action=_INSTALL_AND_RERUN,
+            next_action=next_command,
         )
     reviews = [step for step in steps if step.get("ok") and step.get("review")]
     if reviews and gate_payload["verdict"].get("decision") == "SHIP":
@@ -1580,9 +1593,16 @@ def _maven_options_from_env() -> bool:
     )
 
 
-def _maven_reuse_problem(payload: dict[str, Any], root: Path) -> str:
-    """A pre-reader report or a partial command chain cannot establish a Maven pass."""
-    suites = build_repo_model(root).non_python_suites()
+def _suite_reuse_problem(payload: dict[str, Any], root: Path) -> str:
+    """A cached pass must still establish execution for every required command."""
+    model = build_repo_model(root)
+    if gap := unresolved_ctest(model):
+        return gap
+    suites = model.non_python_suites()
+    # A cached chain retains only the last output. Re-run CTest to verify
+    # each selection, including passes recorded before execution was checked.
+    if any(CTestResults.applies(cmd) for suite in suites for cmd in suite.argv()):
+        return "recheck CTest execution for every selection"
     maven = {s.step_id for s in suites if any(MavenTests.applies(cmd) for cmd in s.argv())}
     if not maven:
         return ""
@@ -1684,7 +1704,7 @@ def _reused_fast_step(path: Path, root: Path) -> tuple[dict[str, Any] | None, st
     if recorded.get("tree_clean") is not True or current["tree_clean"] is not True:
         return None, "the working tree had uncommitted changes"
     ok = bool(payload.get("ok"))
-    if ok and (problem := _maven_reuse_problem(payload, root)):
+    if ok and (problem := _suite_reuse_problem(payload, root)):
         return None, problem
     return {
         "ok": ok,

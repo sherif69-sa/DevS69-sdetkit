@@ -57,11 +57,12 @@ from .gates.project_env import (
 from .repo_model import RepoModel, build_repo_model
 from .suite_readers import (
     GoOrder,
-    MavenTests,
     SuiteResult,
     read_suite_output,
     suite_environment_problem,
+    suite_evidence,
     suite_setup_problem,
+    unresolved_ctest,
 )
 from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format, ruff_format_json
 
@@ -621,6 +622,14 @@ class _Runner:
         as `gate fast` runs it: its configure, build and test commands in its own folder,
         stopping at the first that fails."""
 
+        if gap := unresolved_ctest(model):
+            self.add(
+                _not_run(
+                    "tests:cpp:selection",
+                    gap,
+                    next_command=f"Resolve the CTest directory and test selection, then run {RERUN}",
+                )
+            )
         for suite in model.non_python_suites():
             tool = suite.step_id
             shown = suite.argv()[-1] if suite.commands else []
@@ -649,7 +658,7 @@ class _Runner:
             total_ms = 0
             result = _Result(0, "", "", 0)
             order = GoOrder.for_suite(suite, self.root, RERUN)
-            maven = MavenTests(suite, RERUN)
+            evidence = suite_evidence(suite, RERUN)
             for argv in order.commands() if order else suite.argv():
                 # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
                 exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
@@ -667,7 +676,7 @@ class _Runner:
                     result = replace(result, stdout=text)
                 if result.exit_code != 0 or (order and (order.problem or order.failed)):
                     break
-                if not maven.read(argv, result.stdout, result.stderr):
+                if not evidence.read(argv, result.stdout, result.stderr):
                     break
             failed = ran[-1] if ran else shown
             unchecked = None
@@ -677,8 +686,10 @@ class _Runner:
                 )
             elif result.error:
                 unchecked = _not_run(tool, f"could not start: {result.error}", failed)
-            elif maven.problem and result.exit_code == 0:
-                unchecked = _not_run(tool, maven.problem.reason, failed, maven.problem.next_command)
+            elif evidence.problem and result.exit_code == 0:
+                unchecked = _not_run(
+                    tool, evidence.problem.reason, failed, evidence.problem.next_command
+                )
             elif order and order.problem:
                 unchecked = _not_run(tool, order.problem.reason, failed, order.problem.next_command)
             elif result.exit_code != 0 and not (order and order.findings):
@@ -688,7 +699,7 @@ class _Runner:
                 if problem is not None:
                     unchecked = _not_run(tool, problem.reason, failed, problem.next_command)
             if unchecked is not None:
-                if order is not None or maven.problem:
+                if order is not None or evidence.problem:
                     unchecked.command, unchecked.more_commands = ran[0], ran[1:]
                 unchecked.exit_code, unchecked.duration_ms = result.exit_code, total_ms
                 unchecked.working_directory = where
@@ -707,8 +718,8 @@ class _Runner:
                     command=failed,
                 )
             )
-            if maven.finding and result.exit_code == 0:
-                read = SuiteResult(findings=[maven.finding])
+            if evidence.finding and result.exit_code == 0:
+                read = SuiteResult(findings=[evidence.finding])
             run = ToolRun(
                 tool,
                 PASSED,
@@ -721,10 +732,10 @@ class _Runner:
                 env_from=suite.env_from,
             )
             run = _finish(run, result, read.findings)
-            if maven.finding and maven.finding.severity == "medium" and result.exit_code == 0:
+            if evidence.finding and evidence.finding.severity == "medium" and result.exit_code == 0:
                 run.status = REVIEW
-            if maven.problem:
-                run.summary = maven.problem.reason
+            if evidence.problem:
+                run.summary = evidence.problem.reason
             run.duration_ms = total_ms
             self.add(run, read.findings)
 

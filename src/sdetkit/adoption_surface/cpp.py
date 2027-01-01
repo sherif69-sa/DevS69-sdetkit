@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from sdetkit.adoption_surface import _base
 from sdetkit.adoption_surface import core as _core
+from sdetkit.security import safe_path
 
 _BUILD_FILES = (
     "CMakeLists.txt",
@@ -300,6 +303,134 @@ def _preset_workspace(command: str, presets: dict[str, set[str]]) -> str | None:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+def _run_directory(node: dict[str, Any], inherited: object) -> object:
+    defaults = node.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    return run.get("working-directory", inherited) if isinstance(run, dict) else inherited
+
+
+def _workflow_runs(text: str) -> Iterator[tuple[str, object]]:
+    """Read whole Actions steps. The directory may follow run or come from a default."""
+    from sdetkit.ci_weakening import read_yaml
+
+    workflow = read_yaml(text)
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        yield "", ""
+        return
+    for job in workflow["jobs"].values():
+        if not isinstance(job, dict) or not isinstance(job.get("steps"), list):
+            continue
+        default = _run_directory(job, _run_directory(workflow, None))
+        for step in job["steps"]:
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            directory = step.get("working-directory", default)
+            for line in step["run"].splitlines():
+                if re.match(r"\s*(?:cd|pushd|popd)\b", line):
+                    directory = ""  # later commands may be in a different directory
+                if re.match(r"\s*(?:cmake|ctest)(?:\s|$)", line, re.I):
+                    yield line.strip(), directory
+                elif _literal_cpp_command(line)[1] and re.search(
+                    r"\b(?:cmake|ctest)\b", line, re.I
+                ):
+                    yield "", ""  # wrapped or compound commands cannot be scoped reliably
+
+
+def _literal_directory(root: Path, directory: object) -> Path:
+    if (
+        not isinstance(directory, str)
+        or not re.fullmatch(r"[\w. +/-]+", directory)
+        or directory.startswith(("/", "-"))
+    ):
+        raise ValueError("Expected a literal relative workflow directory")
+    safe_path(root, directory)
+    return Path(directory)
+
+
+def _scoped_ctest(
+    words: list[str], root: Path, folder: Path, workspaces: dict[str, list[str]]
+) -> tuple[str, str]:
+    """Keep CTest in its configure/build suite, even before the build directory exists."""
+    target = folder
+    if "--test-dir" in words:
+        index = words.index("--test-dir") + 1
+        if index == len(words) or words.count("--test-dir") != 1 or not words[index]:
+            raise ValueError("Expected one CTest directory")
+        target = _literal_directory(root, (folder / words[index]).as_posix())
+    if _PRESET_RE.search(shlex.join(words)) or "--build-and-test" in words:
+        # Presets and build-and-test paths are relative to the invocation directory.
+        return shlex.join(words), folder.as_posix()
+
+    workspace = _workspace_for_source(folder.as_posix(), workspaces)
+    relative = target.relative_to(workspace).as_posix()
+    if "--test-dir" in words:
+        words[index] = relative
+    elif relative != "." or len(words) == 1:
+        words[1:1] = ["--test-dir", relative]
+    return shlex.join(words), workspace
+
+
+def _workflow_commands(
+    root: Path, text: str, workspaces: dict[str, list[str]]
+) -> Iterator[tuple[str, str, str | None]]:
+    # A CMake step can establish a separate workspace even without a named preset.
+    # Resolve all such steps before matching CTest directories to them.
+    scoped = workspaces.copy()
+    tests: list[tuple[list[str], Path, bool]] = []
+    for line, directory in _workflow_runs(text):
+        if "--version" in line or "--help" in line:
+            continue
+        if not line:
+            yield "", "unresolved_ctest", None
+            continue
+        is_ctest = line.split()[0].lower() == "ctest"
+        # A regex end anchor in a test selector is not a variable expansion.
+        if _dynamic_name(re.sub(r"""\$(?=['"\s]|$)""", "", line)):
+            yield "", "unresolved_ctest" if is_ctest else "dynamic", None
+            continue
+        try:
+            words = shlex.split(line, comments=True)
+            folder = _literal_directory(root, directory if directory is not None else ".")
+        except (ValueError, OSError, RuntimeError):
+            yield "", "unresolved_ctest" if is_ctest else "directory", None
+            continue
+        if words[0].lower() == "ctest":
+            tests.append((words, folder, directory is not None))
+            continue
+        purpose = _command_purpose(line)
+        if purpose == "unknown":
+            yield "", "unsupported", None
+            continue
+        workspace = folder.as_posix() if directory is not None else None
+        if workspace:
+            scoped.setdefault(workspace, [])
+        yield shlex.join(words), purpose, workspace
+
+    for words, folder, explicit in tests:
+        try:
+            command, workspace = _scoped_ctest(words, root, folder, scoped)
+        except (ValueError, OSError, RuntimeError):
+            yield "", "unresolved_ctest", None
+        else:
+            yield command, "test", workspace if explicit else None
+
+
+def _literal_commands(
+    root: Path, path: str, workspaces: dict[str, list[str]]
+) -> Iterator[tuple[str, str, str | None]]:
+    text = _core._read_text(root, path)
+    scoped = path.startswith(".github/workflows/") and "ctest" in text.lower()
+    for raw_line in text.splitlines():
+        if scoped:
+            match = _CPP_COMMAND_RE.search(raw_line)
+            if match and match.group("command").lower().startswith(("cmake", "ctest")):
+                continue  # never also run these commands from the repository root
+        command, purpose = _literal_cpp_command(raw_line)
+        yield command, purpose, None
+    if scoped:
+        yield from _workflow_commands(root, text, workspaces)
+
+
 def _extend_literal_commands(
     payload: dict[str, Any],
     *,
@@ -309,8 +440,17 @@ def _extend_literal_commands(
 ) -> set[str]:
     evidence: set[str] = set()
     for path in _command_files(root):
-        for raw_line in _core._read_text(root, path).splitlines():
-            command, classification = _literal_cpp_command(raw_line)
+        for command, classification, directory in _literal_commands(root, path, workspaces):
+            if classification in {"unresolved_ctest", "directory"}:
+                if classification == "unresolved_ctest":
+                    missing = payload.setdefault("unresolved_ctest_workflows", [])
+                    if path not in missing:
+                        missing.append(path)
+                payload["review_first_unknowns"].append(
+                    f"Could not safely resolve a CMake/CTest command and its working-directory in {path}"
+                )
+                evidence.add(path)
+                continue
             if classification == "dynamic":
                 payload["review_first_unknowns"].append(
                     f"C++ command in {path} is dynamic or compound and was not guessed"
@@ -326,8 +466,10 @@ def _extend_literal_commands(
             if not command:
                 continue
 
-            workspace = _preset_workspace(command, preset_workspaces) or _workspace_for_source(
-                path, workspaces
+            workspace = (
+                directory
+                or _preset_workspace(command, preset_workspaces)
+                or _workspace_for_source(path, workspaces)
             )
             _add_proof_command(
                 payload,
