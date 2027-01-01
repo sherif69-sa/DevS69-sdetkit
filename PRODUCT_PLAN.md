@@ -94,6 +94,8 @@ The order: a red corpus or a known false verdict on main first, then false-SHIP 
 
 **Q8 Go setup.** In the Go YAML trial, disabled module lookup prevented two nested packages from building. The default Go reader now reports that specific setup failure as NOT_RUN. The projects in the weekly matrix are unchanged.
 
+**Q7 signed release tags (proposed).** Verify the event tag against the repository owner’s registered SSH signing keys before building. Require complete gate and Doctor evidence from each installed wheel job before attestation. Keep environment protection and approval separate.
+
 **Q7 maintenance warnings.** Reproduce the eight fixture warnings in #2592. Check the same command arguments and qualified names, generate the sample checksum at runtime, and validate the recorded report path. Require both planted warnings to remain visible and verify the zero-warning maintenance threshold.
 
 **Q7 corpus installation.** Give pip the verified wheel’s file URL and SHA-256 so it rejects a replacement between verification and installation. Keep the separate check of the installed distribution and imported package.
@@ -877,6 +879,7 @@ Priority is set by dependency as well as by score: the Must items gate a later p
 | Q8 offline Go modules | Distinguish missing dependencies with `GOPROXY=off` from compiler and test failures. Keep both outcomes blocking. | `src/sdetkit/suite_readers.py`, `tests/test_go_order.py` |
 | Q8 Maven test evidence | Keep skipped runs and ignored failures out of SHIP. Carry partial results through the release summary. | `tests/test_maven_test_evidence.py`, `tests/test_gate_release_not_run.py` |
 | Q13 attack verdicts on the real corpus | Done for all eight pinned commits. Both profiles retain the evidence behind the Python findings. The seeded Go order still reproduces the panic in uuid. See the [recorded verdicts](docs/field-corpus.md#the-corpus-today) and [lane rules](docs/lanes.md#code_security). | #2709, #2710, #2713, #2714, #2715, #2716, #2733, #2734, #2735, #2737, #2741, #2743 |
+| Q7 signed release tags | Proposed. Bind the annotated tag to the owner and event revision. Validate the fast gate, release gate and Doctor reports against the build manifest on both Python versions. | `tests/test_release_tag_signature.py`, `tests/test_tagged_release_evidence.py` |
 | Q7 maintenance warnings | Exercise high-entropy and unsafe path detections in sample projects. Keep the source fixtures clear of those warnings without suppressing the rules. | `tests/test_front_door_code_security.py`, `tests/test_doctor_suites.py`, `tests/test_front_door_shuffled_rust.py`, `tests/test_front_door_project_checks.py`, `tests/test_secrets_name_guess_reads_values.py` |
 | Q7 corpus installation | Pin the verified wheel in a fresh requirements file. Confirm pip installs it and rejects changed bytes under the same filename. | `scripts/check_corpus_install.py`, `tests/test_field_corpus.py` |
 | Q7 installed repository preset | Require the complete preset before writing any files. Check all eight installed outputs against the repository templates. | `tests/contract/check_installed_wheel.py`, `tests/test_repo_audit.py` |

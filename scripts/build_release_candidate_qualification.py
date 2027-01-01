@@ -27,11 +27,33 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate JSON key in qualification evidence: {key}")
+        fields[key] = value
+    return fields
+
+
 def _read_json(path: Path) -> dict[str, Any]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(payload, dict):
         raise ValueError(f"JSON evidence must be an object: {path}")
     return payload
+
+
+def _consistent_action(report: dict[str, Any]) -> bool:
+    # Older reports can omit the card. A supplied card must agree with success.
+    if "next_action" not in report:
+        return True
+    action = report["next_action"]
+    return (
+        isinstance(action, dict)
+        and action.get("decision") == "CONTINUE"
+        and action.get("first_failure", "") == ""
+        and action.get("classification", "") == ""
+    )
 
 
 def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
@@ -45,9 +67,12 @@ def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
         or report.get("gate_profile") != "strict"
         or dry_run is not False
         or report.get("failed_steps") != []
-        or report.get("skipped_steps")
+        or report.get("skipped_steps", []) != []
         or not isinstance(verdict, dict)
         or verdict.get("decision") != "SHIP"
+        or verdict.get("source", f"gate {profile}") != f"gate {profile}"
+        or not _consistent_action(report)
+        or verdict.get("source_decision", "CONTINUE") not in ("CONTINUE", "SHIP")
     ):
         raise ValueError(f"{name} must be a completed strict gate with a SHIP verdict")
     if (
@@ -65,13 +90,18 @@ def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
         if (
             not isinstance(step, dict)
             or not isinstance(step.get("id"), str)
-            or not step["id"]
+            or not step["id"].strip()
             or step["id"] in ran
             or step.get("ok") is not True
             or type(step.get("rc")) is not int
             or step["rc"] != 0
-            or step.get("dry_run")
-            or step.get("skipped")
+            or step.get("dry_run", False) is not False
+            or step.get("skipped", False) is not False
+            # A child process can exit zero and still report an incomplete verdict.
+            or step.get("decision", "SHIP") != "SHIP"
+            or step.get("review")
+            or step.get("environment_problem")
+            or step.get("failure_reason")
         ):
             raise ValueError(f"{name} has a failed, skipped or invalid step")
         ran.add(step["id"])
@@ -95,9 +125,9 @@ def _check_doctor(report: dict[str, Any], version: str, python_version: str) -> 
         raise ValueError(f"doctor must report sdetkit {version} on Python {python_version}")
     if not isinstance(checks, dict):
         raise ValueError("doctor checks are missing")
-    ran = False
+    passed = 0
     for name, check in checks.items():
-        if not isinstance(check, dict):
+        if not name.strip() or not isinstance(check, dict):
             raise ValueError(f"doctor check is invalid: {name}")
         # Plain --checkup leaves optional checks explicitly marked as not_run.
         if (
@@ -106,11 +136,82 @@ def _check_doctor(report: dict[str, Any], version: str, python_version: str) -> 
             and check.get("ok") is None
         ):
             continue
-        if check.get("status") != "pass" or check.get("ok") is not True or check.get("skipped"):
+        if (
+            check.get("status") != "pass"
+            or check.get("ok") is not True
+            or check.get("skipped", False) is not False
+        ):
             raise ValueError(f"doctor check did not pass: {name}")
-        ran = True
-    if not ran:
+        passed += 1
+    if not passed:
         raise ValueError("doctor ran no checks")
+    # Plain --checkup always runs the shadowing check. An unrelated pass
+    # must not replace it, even when every reported count adds up.
+    if checks.get("stdlib_shadowing", {}).get("status") != "pass":
+        raise ValueError("doctor must pass stdlib_shadowing")
+    shadowing = checks["stdlib_shadowing"]
+    meta = shadowing.get("meta", {})
+    if (
+        not isinstance(meta, dict)
+        or meta.get("shadow", []) != []
+        or shadowing.get("shadow", []) != []
+    ):
+        raise ValueError("doctor stdlib_shadowing reports conflicting shadowed modules")
+    if not _consistent_action(report):
+        raise ValueError("doctor next action contradicts a passing checkup")
+    _check_doctor_summary(report, checks, passed)
+    judgment = report.get("judgment", {})
+    alignment = judgment.get("contract_alignment", {}) if isinstance(judgment, dict) else None
+    if (
+        not isinstance(alignment, dict)
+        or judgment.get("status", "pass") != "pass"
+        or judgment.get("contradictions", []) != []
+        or alignment.get("blocking", False) is not False
+        or alignment.get("workflow_ok", True) is not True
+    ):
+        raise ValueError("doctor judgment did not pass")
+
+
+def _check_doctor_summary(report: dict[str, Any], checks: dict[str, Any], passed: int) -> None:
+    # Earlier v2 records may omit the summary. When present, reconcile
+    # optional not-run checks separately from checks without a result.
+    quality = report.get("quality", {})
+    selected = report.get("selected_checks", list(checks))
+    if (
+        not isinstance(quality, dict)
+        or not isinstance(selected, list)
+        or not all(isinstance(name, str) and name.strip() for name in selected)
+        or len(selected) != len(set(selected))
+        or not checks.keys() <= set(selected)
+    ):
+        raise ValueError("invalid doctor check selection")
+    unavailable = [name for name in selected if name not in checks]
+    if unavailable and quality.get("unavailable_check_ids") != unavailable:
+        raise ValueError("doctor check selection has missing results")
+    skipped = [name for name in selected if name in checks and checks[name].get("skipped")]
+    expected = {
+        "selected_checks": len(selected),
+        "passed_checks": passed,
+        "failed_checks": 0,
+        "skipped_checks": len(skipped) + len(unavailable),
+        "actionable_checks": passed,
+        "pass_rate": 100,
+        "highest_failure_severity": "none",
+        "failed_check_ids": [],
+        "not_run_check_ids": skipped,
+        "unavailable_check_ids": unavailable,
+    }
+    for field, value in expected.items():
+        actual = quality.get(field, value)
+        if type(actual) is not type(value) or actual != value:
+            raise ValueError(f"doctor check totals contradict the results: {field}")
+    breakdown = quality.get("failed_severity_breakdown", {})
+    if not isinstance(breakdown, dict) or any(
+        type(count) is not int or count != 0 for count in breakdown.values()
+    ):
+        raise ValueError("doctor failure severity counts contradict a passing checkup")
+    if report.get("failed_checks", []) != []:
+        raise ValueError("doctor check totals contradict the reported failures")
 
 
 def _file_evidence(
@@ -120,7 +221,7 @@ def _file_evidence(
         data = path.read_bytes()
     except OSError as exc:
         raise ValueError(f"cannot read {name} qualification evidence: {path}") from exc
-    report = json.loads(data)
+    report = json.loads(data, object_pairs_hook=_unique_fields)
     if not isinstance(report, dict) or report.get("ok") is not True:
         raise ValueError(f"{name} report did not pass: {path}")
     if name == "doctor":
@@ -343,6 +444,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Build release-candidate qualification evidence")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    check = subparsers.add_parser(
+        "check-reports", help="Validate the tagged wheel's gate and Doctor reports"
+    )
+    check.add_argument("--distribution-manifest", type=Path, required=True)
+    check.add_argument("--python-version", required=True)
+    check.add_argument("--reports", type=Path, required=True)
+
     record = subparsers.add_parser("record")
     record.add_argument("--distribution-manifest", type=Path, required=True)
     record.add_argument("--python-version", required=True)
@@ -362,6 +470,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if args.command == "check-reports":
+        # Validate the same evidence as the candidate jobs without emitting a pre-tag record.
+        build_python_record(
+            manifest=_read_json(args.distribution_manifest),
+            python_version=args.python_version,
+            evidence_paths={name: args.reports / path for name, path in REPORT_FILES.items()},
+        )
+        return 0
     if args.command == "record":
         payload = build_python_record(
             manifest=_read_json(args.distribution_manifest),
