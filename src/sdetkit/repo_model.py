@@ -148,6 +148,7 @@ class TestSuite:
     env_from: str = ""
     toolchains: tuple[str, ...] = ()
     rust_test_selection: str = ""
+    unresolved_rust_workspace: str = ""
 
     @property
     def step_id(self) -> str:
@@ -171,6 +172,11 @@ class TestSuite:
             "working_directory": self.working_directory,
             "commands": list(self.commands),
             "evidence": list(self.evidence),
+            **(
+                {"unresolved_rust_workspace": self.unresolved_rust_workspace}
+                if self.unresolved_rust_workspace
+                else {}
+            ),
             **_ci_dict(self.env, self.env_from, self.toolchains),
         }
 
@@ -898,8 +904,17 @@ def _with_ci_rustflags(
         if suite.ecosystem != "rust" or not mine:
             out.append(suite)
             continue
+        # With a nonvirtual workspace, plain cargo test defaults to the root
+        # package. Members can sit under tests/ and have no separate suite.
+        commands = suite.commands if any(run.workspace == "none" for run in mine) else ()
+        if any(run.workspace == "all" for run in mine):
+            commands = (*commands, "cargo test --workspace")
         suite = replace(
             suite,
+            commands=commands,
+            unresolved_rust_workspace=next(
+                (run.source for run in mine if run.workspace == "unresolved"), ""
+            ),
             toolchains=merged_toolchains(run.toolchains for run in mine),
             rust_test_selection=next(
                 (run.test_selection for run in mine if run.test_selection), ""

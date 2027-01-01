@@ -21,7 +21,7 @@ import shlex
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 # The variables cargo reads rustc's flags from. The encoded one wins when both are set, and
 # separates its flags with the unit separator, so one flag may hold a space.
@@ -197,6 +197,7 @@ class CargoRun:
     source: str  # the CI file
     cfgs: tuple[str, ...] = ()  # the `--cfg` words of the variable that the whole workflow sets
     test_selection: str = ""  # a CI option that can change the default set of tests
+    workspace: Literal["none", "all", "unresolved"] = "none"
 
     def strictness(self) -> tuple[bool, int]:
         """What makes one run of the CI stricter than another: whether it denies warnings, then
@@ -548,6 +549,7 @@ def _cargo_run(
     rest = list(words[1:])
     if rest and rest[0].startswith("+"):
         toolchains, rest = (rest[0][1:],), rest[1:]
+    cargo_test = rest[:1] == ["test"]
     if rest[:1] in (["clippy"], ["test"]):
         subcommand, rest = rest[0], rest[1:]
     elif rest[:2] == ["nextest", "run"]:
@@ -556,6 +558,11 @@ def _cargo_run(
         return None
     cut = rest.index("--") if "--" in rest else len(rest)
     own, after = rest[:cut], rest[cut + 1 :]
+    # Check the original words. Normalization drops dynamic options and target
+    # flags, which must never turn a restricted selection into the full workspace.
+    workspace: Literal["none", "all", "unresolved"] = "none"
+    if subcommand == "test" and any(word in {"--workspace", "--all"} for word in own):
+        workspace = "all" if cargo_test and len(rest) == 1 else "unresolved"
     if subcommand == "clippy" and any(word.partition("=")[0] in _FIXES for word in own):
         return None
     variable, rustflags = _rustflags(env)
@@ -572,6 +579,7 @@ def _cargo_run(
         source=source,
         cfgs=cfgs,
         test_selection=_test_selection(own, after) if subcommand == "test" else "",
+        workspace=workspace,
     )
 
 

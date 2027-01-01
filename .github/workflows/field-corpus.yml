@@ -14,6 +14,8 @@ on:
       - "src/sdetkit/lanes.py"
       - "src/sdetkit/findings.py"
       - "src/sdetkit/repo_model.py"
+      - "src/sdetkit/rust_ci.py"
+      - "src/sdetkit/rust_tests.py"
       - "src/sdetkit/adoption_surface/**"
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/java_tests.py"
@@ -213,8 +215,7 @@ jobs:
     steps:
       - name: Open the issue, comment on it or close it
         run: |
-          # Every open issue with exactly this title, oldest first. A plain list, not a search:
-          # a search can miss an issue opened a minute ago, and a second one would open.
+          # List issues oldest first. Search can miss recent issues and cause duplicates.
           open_issues="$(gh issue list --state open --limit 1000 --json number,title \
             --jq '[.[] | select(.title == env.ISSUE_TITLE) | .number] | sort | .[]')"
 

@@ -322,6 +322,10 @@ def project_pytest(root: Path, executable: str, plan: StepPlan) -> ProjectPytest
 def plan_suite(root: Path, suite: TestSuite) -> StepPlan:
     """Run a non-Python workspace's own test chain, or say why it cannot run here."""
 
+    if suite.unresolved_rust_workspace and not suite.commands:
+        return StepPlan(
+            skip_reason=f"Cannot verify the Cargo workspace selection in {suite.unresolved_rust_workspace}"
+        )
     workdir = root / suite.working_directory
     if not workdir.is_dir():
         return StepPlan(skip_reason=f"working directory {suite.working_directory} is missing")
