@@ -176,11 +176,13 @@ def test_max_mutation_seconds_reaches_the_verifier(tmp_path: Path, runner: Runne
         },
     )
 
-    # The first mutant starts at once; by then the budget is spent, so the second does not.
-    # The first may itself be cut short (its timeout is what is left: a second), so the
-    # summary reads one way or the other, but always says the budget ran out.
+    # Selection itself can use up the millisecond. Check propagation and the
+    # blocking result here. The controlled clock test checks both start counts.
     mutation = json.loads(Path(outputs["report"]).read_text(encoding="utf-8"))["mutation"]
-    assert (len(mutation["mutants"]), mutation["not_started"]) == (1, 1)
+    assert (mutation["max_mutants"], mutation["max_seconds"]) == (2, 0.001)
+    assert (len(mutation["mutants"]), mutation["not_started"]) in {(0, 2), (1, 1)}
+    assert (outputs["status"], outputs["verdict"]) == ("REVIEW", "REVIEW")
+    assert "changed_lines_not_mutated" in runner.summary.read_text(encoding="utf-8")
     assert "the 0.001-second budget ran out" in runner.summary.read_text(encoding="utf-8")
 
 
