@@ -168,9 +168,27 @@ in InfluxQL describe how the upstream projects run tests. These results do not
 confirm execution on either external service. The passing Rust entries exercise
 single crates. No multi-member Cargo workspace is counted here.
 Gate and Doctor preserve literal `cargo test --workspace` and `cargo test --all`
-from CI. A passing root crate alone cannot establish the workspace result. Check
-the recorded command and each target. Unresolved workspace selections need
-manual verification. The order check cannot establish multi-member coverage.
+from CI. A passing root crate alone cannot establish the workspace result.
+If a manifest's default selection can omit declared members, the development
+version also checks the whole workspace. Check the recorded command and each
+target. Unresolved workspace selections need manual verification.
+
+### Checking Cargo workspace test order
+
+From the workspace root, use a committed lockfile, locally available dependencies
+and the installed nightly toolchain used by the corpus.
+
+```bash
+SDETKIT_RUST_SHUFFLE_TOOLCHAIN=nightly-2026-12-15 python -m sdetkit attack --lane flakiness --format json
+```
+
+The development version checks the selected members and test binaries against
+Cargo metadata. It compares the original order with six seeded runs. Look for
+the crate, target and test name together when replaying failures. A failure that
+occurs in some runs needs review. Repeating the test in isolation helps distinguish
+order dependence from a timing issue. An unavailable toolchain, unresolved
+membership or unsupported selection such as a package exclusion leaves the
+comparison incomplete. These controls run separately from the weekly pins.
 
 <!-- field-corpus:verdicts:start -->
 

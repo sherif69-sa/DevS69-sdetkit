@@ -887,14 +887,41 @@ def _clippy_checks(root: Path, runs: Sequence[CargoRun]) -> tuple[CheckScript, .
     return tuple(checks)
 
 
+def cargo_manifest(root: Path, suite: TestSuite) -> dict[str, Any]:
+    """Read Cargo's own manifest, including its optional UTF-8 byte order mark."""
+    folder = safe_path(root, suite.working_directory)
+    if folder != root.resolve() / suite.working_directory:
+        raise ValueError("redirected Cargo directory")
+    manifest = safe_path(folder, "Cargo.toml")
+    return _toml_loads(manifest.read_text(encoding="utf-8-sig"))
+
+
+def _include_workspace_members(root: Path, suite: TestSuite) -> TestSuite:
+    """A nonvirtual root or default-members can omit even a declared member."""
+    if (
+        suite.commands != ("cargo test",)
+        or suite.rust_test_selection
+        or suite.unresolved_rust_workspace
+    ):
+        return suite
+    try:
+        manifest = cargo_manifest(root, suite)
+    except (ValueError, OSError, RuntimeError):
+        return suite  # Cargo itself reports the manifest problem.
+    workspace = manifest.get("workspace")
+    if isinstance(workspace, dict) and (
+        "default-members" in workspace or ("package" in manifest and workspace.get("members"))
+    ):
+        return replace(suite, commands=(*suite.commands, "cargo test --workspace"))
+    return suite
+
+
 def _with_ci_rustflags(
-    suites: tuple[TestSuite, ...], runs: Sequence[CargoRun]
+    root: Path, suites: tuple[TestSuite, ...], runs: Sequence[CargoRun]
 ) -> tuple[TestSuite, ...]:
     """Each Rust suite with the RUSTFLAGS of the CI's strictest test run in its folder, and the
     toolchains the CI's test runs there run on (none when one runs on the CI's default)."""
 
-    if not runs:
-        return suites
     from .rust_ci import CargoRun, merged_toolchains
 
     tests = [run for run in runs if run.subcommand == "test"]
@@ -925,7 +952,7 @@ def _with_ci_rustflags(
             run = max(flagged, key=CargoRun.strictness)
             suite = replace(suite, env=run.env(), env_from=run.source)
         out.append(suite)
-    return tuple(out)
+    return tuple(_include_workspace_members(root, s) if s.ecosystem == "rust" else s for s in out)
 
 
 def _ci_text(root: Path, ci_files: tuple[str, ...]) -> str:
@@ -1012,7 +1039,9 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         ci_security_evidence=_ci_security_tools(surface.get("security_tools"), ci_files),
         quality_commands=quality,
         test_suites=_with_ci_rustflags(
-            _without_placeholders(repo_root, _test_suites(command_items, languages)), rust_runs
+            repo_root,
+            _without_placeholders(repo_root, _test_suites(command_items, languages)),
+            rust_runs,
         ),
         file_count=len(files),
         python_sources=_python_sources(files),

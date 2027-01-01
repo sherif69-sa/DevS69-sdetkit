@@ -78,6 +78,30 @@ def _required_cases(job: dict, step_id: str, filename: str) -> list[str]:
     return command[4:]
 
 
+def test_workspace_orders_require_real_cargo_members() -> None:
+    job = JOBS["workspace-orders"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert not any(step.get("continue-on-error") for step in job["steps"])
+    toolchain = job["env"]["SDETKIT_RUST_SHUFFLE_TOOLCHAIN"]
+    field = yaml.safe_load((CI.parent / "field-corpus.yml").read_text(encoding="utf-8"))
+    assert toolchain == field["env"]["RUST_SHUFFLE_TOOLCHAIN"]
+    assert any(
+        'rustup toolchain install "$SDETKIT_RUST_SHUFFLE_TOOLCHAIN"' in step.get("run", "")
+        for step in job["steps"]
+    )
+    prefix = "tests/test_cargo_workspace_order.py::test_"
+    assert _required_cases(job, "orders", "workspace-orders.xml") == [
+        prefix + "manifest_workspaces_without_a_ci_selection_keep_hidden_members[nested]",
+        prefix + "manifest_workspaces_without_a_ci_selection_keep_hidden_members[bom]",
+        prefix + "virtual_workspace_runs_every_member_from_its_manifest",
+        prefix + "plain_and_whole_workspace_runs_cannot_overwrite_each_other",
+        *(
+            prefix + f"workspace_member_with_same_named_tests_has_independent_orders[{case}]"
+            for case in ("clean", "intermittent", "broken")
+        ),
+    ]
+
+
 def test_windows_drive_contract_runs_on_windows_and_keeps_its_report() -> None:
     job = JOBS["windows-drive"]
     assert job["runs-on"] == "windows-latest"
