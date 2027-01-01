@@ -6,26 +6,23 @@ name: Field corpus
 # Each pinned project must match its record in tests/field_corpus/expected/.
 # See docs/field-corpus.md for verdicts and reproduction steps.
 # The path filter skips some PRs, so requiring this check would block them.
-# Project jobs get read access only. The weekly issue job handles failures and recovery.
 on:
   pull_request:
     paths:
-      # Gate, attack and doctor.
       - "src/sdetkit/gates/**"
       - "src/sdetkit/front_door/**"
       - "src/sdetkit/doctor*"
-      # Shared verdicts, project detection and tool output readers.
       - "src/sdetkit/verdict.py"
       - "src/sdetkit/lanes.py"
       - "src/sdetkit/findings.py"
       - "src/sdetkit/repo_model.py"
       - "src/sdetkit/adoption_surface/**"
       - "src/sdetkit/suite_readers.py"
+      - "src/sdetkit/java_tests.py"
       - "src/sdetkit/tool_readers.py"
       - "src/sdetkit/pytest_subtests/**"
       - "src/sdetkit/junit.py"
       - "src/sdetkit/lockfiles.py"
-      # The wheel, its runtime dependencies and the corpus itself.
       - "pyproject.toml"
       - "locks/runtime.txt"
       - "scripts/check_corpus_install.py"
@@ -155,6 +152,12 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
         run: |
+          if [ "$NAME" = commons-cli ]; then
+            export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            javac -version | grep -E '^javac 21([.]|$)'
+            mvn --version
+          fi
           node --version && go version && cargo --version && python --version
           python scripts/field_corpus.py --only "$NAME" \
             --workdir "$RUNNER_TEMP/field-corpus" --out-dir build/field-corpus
