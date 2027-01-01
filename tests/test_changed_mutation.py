@@ -1006,6 +1006,39 @@ def test_go_mutants_skip_packages_that_cannot_reach_the_change(tmp_path: Path) -
 # --- the time budget ------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("first_check", "started"), [(0.0009, 1), (0.001, 0), (0.002, 0)])
+def test_mutant_start_at_the_budget_boundary(
+    tmp_path: Path, first_check: float, started: int
+) -> None:
+    source = "def add(a, b):\n    return a + b if a >= 0 else 0\n"
+    (tmp_path / "calc.py").write_text(source, encoding="utf-8")
+    # Start the budget, check the first candidate, then reach the deadline.
+    ticks = iter((0.0, first_check))
+    ran: list[int] = []
+
+    def run(mutant: Mutant) -> dict[str, object]:
+        ran.append(mutant.line)
+        return {"outcomes": {"test_add": "passed"}}
+
+    mutation = changed_mutation.mutate_changed_lines(
+        workspace=tmp_path,
+        lines={"calc.py": [2]},
+        head_run={"outcomes": {"test_add": "passed"}},
+        run=run,
+        max_mutants=2,
+        max_seconds=0.001,
+        clock=lambda: next(ticks, max(first_check, 0.001)),
+    )
+
+    assert ran == [2] * started
+    assert (len(mutation["mutants"]), mutation["not_started"]) == (started, 2 - started)
+    assert any(
+        finding["code"] == "changed_lines_not_mutated" and finding["blocking"] is True
+        for finding in change_verifier.mutation_findings(mutation)
+    )
+    assert (tmp_path / "calc.py").read_text(encoding="utf-8") == source
+
+
 def test_no_mutant_starts_once_the_time_budget_is_spent(tmp_path: Path) -> None:
     source = "".join(f"x{n} = {n} < y\n" for n in range(1, 6))
     (tmp_path / "m.py").write_text(source, encoding="utf-8")
