@@ -18,6 +18,7 @@ finding that quotes its output.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +33,7 @@ from . import pytest_subtests
 from .findings import Finding, clear_caches, sort_findings
 from .gates.gate_config import (
     GateConfig,
+    StepPlan,
     load_gate_config,
     plan_mypy,
     plan_pytest,
@@ -54,7 +56,8 @@ from .gates.project_env import (
     tagless_clone_problem,
     uninstalled_tool_problem,
 )
-from .repo_model import RepoModel, build_repo_model
+from .repo_model import RepoModel, TestSuite, build_repo_model
+from .security import safe_path
 from .suite_readers import (
     STALE_CTEST,
     GoOrder,
@@ -517,8 +520,20 @@ class _Runner:
         self.add(run, found)
 
     # pytest -------------------------------------------------------------------------------
-    def pytest(self, env: ProjectPython, config: GateConfig, setup: str, *, quick: bool) -> None:
-        plan = plan_pytest(self.root, config, None, False, model=build_repo_model(self.root))
+    def pytest(
+        self,
+        env: ProjectPython,
+        config: GateConfig,
+        setup: str,
+        *,
+        quick: bool,
+        workspace: bool = False,
+        plan: StepPlan | None = None,
+    ) -> None:
+        if plan is None:
+            model = build_repo_model(self.root)
+            plan = plan_pytest(self.root, config, None, False, model=model)
+            workspace = model.needs_suite_isolation()
         if plan.skipped:
             self.add(_skipped("pytest", plan.skip_reason))
             return
@@ -577,7 +592,7 @@ class _Runner:
         run = ToolRun(
             "pytest", PASSED, shown, read_as="junit", env=test_env, env_from=test_env_from
         )
-        if result.exit_code == 5:
+        if result.exit_code == 5 and not (report and report.findings):
             unchecked = _not_run("pytest", "pytest collected no tests", shown)
             unchecked.exit_code, unchecked.duration_ms = result.exit_code, result.duration_ms
             self.add(unchecked)
@@ -616,10 +631,29 @@ class _Runner:
             if not found:
                 run.read_as = "output"
                 found = [_tool_error("pytest", shown, result)]
+        if workspace and not found and report and report.counts["skipped"]:
+            found = [
+                Finding(
+                    id="pytest:skips",
+                    tool="pytest",
+                    kind="test",
+                    severity="medium",
+                    message="pytest reported skipped workspace tests",
+                    output=(run.summary,),
+                    fix="Review the skipped cases and run the affected tests.",
+                    verify=tuple(shown),
+                )
+            ]
+            run = _finish(run, result, found)
+            run.status = REVIEW
+            self.add(run, found)
+            return
         self.add(_finish(run, result, found), found)
 
     # every other suite ----------------------------------------------------------------------
-    def suites(self, model: RepoModel, *, quick: bool) -> None:
+    def suites(
+        self, model: RepoModel, *, quick: bool, project: ProjectPython | None = None
+    ) -> None:
         """Each JavaScript/TypeScript, Go, Rust (and other) suite the repository model names, run
         as `gate fast` runs it: its configure, build and test commands in its own folder,
         stopping at the first that fails."""
@@ -632,6 +666,15 @@ class _Runner:
                     next_command=f"Resolve the CTest directory and test selection, then run {RERUN}",
                 )
             )
+        for suite in model.nested_python_suites():
+            if quick:
+                skipped = _not_run(suite.step_id, "--quick skips the tests")
+                skipped.left_out = True
+                skipped.working_directory = suite.working_directory
+                self.add(skipped)
+                continue
+            self.start(suite.step_id)
+            self.add(*run_workspace_pytest(self.root, suite, timeout=self.timeout, project=project))
         for suite in model.non_python_suites():
             tool = suite.step_id
             shown = suite.argv()[-1] if suite.commands else []
@@ -660,7 +703,7 @@ class _Runner:
             total_ms = 0
             result = _Result(0, "", "", 0)
             order = GoOrder.for_suite(suite, self.root, RERUN)
-            evidence = suite_evidence(suite, RERUN)
+            evidence = suite_evidence(suite, RERUN, root=self.root)
             with suite_workspace(self.root, suite, order) as workspace:
                 if workspace is None:
                     self.add(_not_run(tool, STALE_CTEST, shown, RERUN))
@@ -771,6 +814,69 @@ class _Runner:
         return None
 
 
+def run_workspace_pytest(
+    root: Path,
+    suite: TestSuite,
+    *,
+    timeout: int | None = None,
+    project: ProjectPython | None = None,
+    full: bool = False,
+    plan: StepPlan | None = None,
+) -> tuple[ToolRun, list[Finding]]:
+    """Share Doctor's isolated JUnit run with Gate, keeping paths relative to the repository."""
+    where = suite.working_directory
+    rerun = ("python", "-m", "sdetkit", "gate", "fast", f"--root={where}", "--only", "pytest")
+    try:
+        folder = safe_path(root, where)
+        if folder != root.resolve() / where or not folder.is_dir():
+            raise ValueError(f"missing or redirected workspace {where}")
+        config = load_gate_config(folder)
+        if config.errors:
+            raise ValueError("; ".join(config.errors))
+        if project is not None and (where == "." or project.source == "--python"):
+            env = project
+        else:
+            env = resolve_project_python(folder, None)
+            if project and (env.is_sdetkit or env.source in ("VIRTUAL_ENV", "PATH")):
+                env = project
+    except (OSError, ValueError, RuntimeError) as exc:
+        skipped = _not_run(
+            suite.step_id,
+            str(exc),
+            next_command="Restore the workspace directory and configuration, then: python -m sdetkit gate fast --only pytest",
+        )
+        skipped.working_directory = where
+        return skipped, []
+    runner = _Runner(folder, timeout=timeout, progress=None)
+    if plan is None:
+        # The model identified this suite, so even an empty workspace needs
+        # an execution result. Never silently skip its pytest command.
+        plan = plan_pytest(folder, config, None, full, force=True, model=build_repo_model(folder))
+    runner.pytest(env, config, setup_command(folder), quick=False, workspace=True, plan=plan)
+    [run] = runner.report.runs
+    if where != ".":
+        run.tool = suite.step_id
+        run.working_directory = where
+    if run.status == NOT_RUN:
+        install = run.next_command.removesuffix(f" && {RERUN}")
+        run.next_command = (
+            f"(cd {shlex.quote(where)} && {install}) && {RERUN}" if install else shlex.join(rerun)
+        )
+    if where == ".":
+        return run, runner.report.findings
+    findings = [
+        replace(
+            item,
+            id=f"{suite.step_id}:{item.id}",
+            file=f"{where}/{item.file}" if item.file else "",
+            called=tuple(replace(call, file=f"{where}/{call.file}") for call in item.called),
+            verify=rerun,
+        )
+        for item in runner.report.findings
+    ]
+    return run, findings
+
+
 def run_tools(
     root: Path,
     *,
@@ -789,6 +895,7 @@ def run_tools(
         for tool in tools:
             runner.add(_not_run(tool, "; ".join(config.errors)))
         return runner.report
+    env = None
     try:
         env = resolve_project_python(root, None)
     except ValueError as exc:
@@ -800,7 +907,7 @@ def run_tools(
         runner.ruff_format(env, config, setup)
         runner.mypy(env, config, setup)
         runner.pytest(env, config, setup, quick=quick)
-    runner.suites(build_repo_model(root), quick=quick)
+    runner.suites(build_repo_model(root), quick=quick, project=env)
     runner.secrets()
     runner.report.findings = sort_findings(runner.report.findings)
     return runner.report

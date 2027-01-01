@@ -87,6 +87,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=f"Number of test iterations to execute (default: {DEFAULT_FLAKE_RUNS})",
     )
     parser.add_argument(
+        "--workspace-only",
+        action="store_true",
+        help="For separate workspace runs, exclude nested Python suites from default collection. Explicit selections take precedence.",
+    )
+    parser.add_argument(
         "--no-shuffle",
         action="store_true",
         help="Disable execution order / hash seed randomization",
@@ -146,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         target=args.target,
         runs=args.runs,
         shuffle=not args.no_shuffle,
+        workspace_only=args.workspace_only,
         seed=args.seed,
         timeout=args.timeout,
         max_seconds=args.max_seconds,

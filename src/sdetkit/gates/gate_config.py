@@ -127,18 +127,26 @@ def _ini_has_section(path: Path, *sections: str) -> bool:
     return any(parser.has_section(section) for section in sections)
 
 
-def has_tests(root: Path) -> bool:
-    if any((root / name).is_dir() for name in _TEST_DIR_NAMES):
+def _pytest_configured(root: Path) -> bool:
+    if any(
+        (root / name).is_file()
+        for name in ("conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml")
+    ):
         return True
-    if (root / "conftest.py").is_file() or (root / "pytest.ini").is_file():
-        return True
-    if _tool_table(_read_pyproject(root), "pytest", "ini_options") is not None:
+    if _tool_table(_read_pyproject(root), "pytest") is not None:
         return True
     if _ini_has_section(root / "setup.cfg", "tool:pytest"):
         return True
-    if _ini_has_section(root / "tox.ini", "pytest"):
-        return True
-    return any(root.glob("test_*.py")) or any(root.glob("*_test.py"))
+    return _ini_has_section(root / "tox.ini", "pytest")
+
+
+def has_tests(root: Path) -> bool:
+    return (
+        any((root / name).is_dir() for name in _TEST_DIR_NAMES)
+        or _pytest_configured(root)
+        or any(root.glob("test_*.py"))
+        or any(root.glob("*_test.py"))
+    )
 
 
 def ruff_configured(root: Path) -> bool:
@@ -282,6 +290,11 @@ def plan_pytest(
         return StepPlan(skip_reason="native C++ tests detected without a pytest suite")
     if not force and not has_tests(root):
         return StepPlan(skip_reason="no tests detected (tests/, test/, or pytest config)")
+    # The default recursive walk can import another project's tests with
+    # the wrong configuration or collide with an identically named module.
+    # Each workspace gets its own run. Preserve explicit root selections.
+    if model and (nested := model.nested_python_suites()) and not _pytest_configured(root):
+        return StepPlan(("-q", *(f"--ignore={suite.working_directory}" for suite in nested)))
     return StepPlan(("-q",))
 
 

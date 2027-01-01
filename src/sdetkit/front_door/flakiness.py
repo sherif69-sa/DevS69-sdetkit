@@ -19,6 +19,9 @@ instead (shuffled.py), each run one tool run of the lane.
 
 from __future__ import annotations
 
+import json
+import re
+import shlex
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
@@ -27,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import lanes
-from ..repo_model import RepoModel
+from ..repo_model import RepoModel, TestSuite
 from . import common
 
 LANE_ID = "flakiness"
@@ -185,7 +188,9 @@ def _shuffled_lane(
     runs = result.tool_runs
 
     def replay(run: Mapping[str, Any], test: str = "") -> str:
-        if runner in {"cargo", "ctest"} and run.get("command"):
+        if (runner in {"cargo", "ctest"} or (runner == "node" and run.get("argv"))) and run.get(
+            "command"
+        ):
             return str(run["command"])
         return shuffled.reproduce(runner, run.get("seed"), test)
 
@@ -450,13 +455,161 @@ def _cargo_lane(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     return _combine_lanes(records, ctx, engine, runs)
 
 
+def _node_workspace(ctx: lanes.LaneContext) -> dict[str, Any]:
+    """Retain literal Node selectors instead of substituting default discovery."""
+    from ..js_tests import run_js_tests
+    from ..security import safe_path
+
+    manifest = json.loads((ctx.root / "package.json").read_text(encoding="utf-8"))
+    script = manifest["scripts"]["test"]
+    args = shlex.split(script)
+    # Do not evaluate shell syntax or let an option change the test reporter.
+    # A static filename or a glob in the final segment needs no shell.
+    if args[:2] != ["node", "--test"]:
+        raise ValueError("Unsupported Node test selection")
+    patterns = args[2:]
+    for pattern in patterns:
+        path = Path(pattern)
+        if (
+            not re.fullmatch(r"[\w./ *-]+", pattern)
+            or pattern.startswith("-")
+            or path.is_absolute()
+            or ".." in path.parts
+            or "*" in str(path.parent)
+            or "**" in pattern
+        ):
+            raise ValueError("Unsupported Node test selection")
+        folder = safe_path(ctx.root, path.parent.as_posix())
+        if folder != ctx.root / path.parent or not path.name:
+            raise ValueError("Invalid Node test selection")
+        matches = list(folder.glob(path.name))
+        if not matches or any(p.is_symlink() or not p.is_file() for p in matches):
+            raise ValueError("Node test selection must match local files")
+    if not patterns:
+        return _shuffled_lane("node", ctx)
+
+    def selected(**kwargs: Any) -> dict[str, Any]:
+        kwargs.pop("runner_name")
+        argv = [*kwargs.pop("test_args"), *patterns]
+        record = run_js_tests("node", test_args=argv, **kwargs)
+        record["argv"] = ["node", "--test", *argv]
+        record["command"] = shlex.join(record["argv"])
+        return record
+
+    return _shuffled_lane("node", ctx, selected)
+
+
+def _scope_result(record: dict[str, Any], suite: TestSuite) -> None:
+    """Name each suite, including in replays copied from a combined report."""
+
+    folder = suite.working_directory
+    prefix = (
+        ""
+        if folder == "." or suite.ecosystem in {"cpp", "rust"}
+        else f"cd {shlex.quote('./' + folder if folder.startswith('-') else folder)} && "
+    )
+
+    def replay(command: str) -> str:
+        if suite.ecosystem == "python":
+            command = command.replace(
+                "sdetkit flake-hunter ", "sdetkit flake-hunter --workspace-only ", 1
+            )
+        return prefix + command
+
+    for tool in record["tool_runs"]:
+        tool["suite"] = suite.step_id
+    for finding in record["findings"]:
+        finding["message"] = f"{suite.step_id}: {finding['message']}"
+        location = finding["location"]
+        if "file" in location and folder != ".":
+            location["file"] = f"{folder}/{location['file']}"
+        if location.get("command"):
+            location["command"] = replay(location["command"])
+        if finding.get("verify"):
+            finding["verify"] = replay(finding["verify"])
+    if record["not_run_reason"]:
+        record["not_run_reason"] = f"{suite.step_id}: {record['not_run_reason']}"
+        setup = record["setup_command"]
+        record["setup_command"] = (
+            replay(setup)
+            if setup and "sdetkit flake-hunter" in setup
+            else f"From {folder}: {setup}"
+        )
+
+
+def _workspace_orders(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
+    """Compare each suite independently. Cargo's root owns its resolved member inventory."""
+    from ..security import safe_path
+
+    engine = common.engine("workspace test order")
+    ctx.evidence_dir.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="suites-", dir=ctx.evidence_dir))
+    records = []
+    rust = tuple(s for s in model.test_suites if s.ecosystem == "rust")
+    supported = {"python", "javascript_typescript", "go", "java", "cpp", "rust"}
+    for index, suite in enumerate(model.test_suites, 1):
+        # Cargo checks the whole selection against its resolved members once.
+        if suite.ecosystem == "rust" and suite is not rust[0]:
+            continue
+        directory = attempt / f"suite-{index}"
+        directory.mkdir()
+        target = replace(ctx, evidence_dir=directory)
+        try:
+            folder = suite.working_directory
+            root = safe_path(ctx.root, folder)
+            if root != ctx.root / folder or not root.is_dir():
+                raise ValueError("missing or redirected workspace directory")
+            if suite.ecosystem == "rust" and all(
+                s.ecosystem in supported for s in model.test_suites
+            ):
+                record = _cargo_lane(replace(model, test_suites=rust), target)
+            elif suite.ecosystem == "rust":
+                record = common.not_run(
+                    LANE_ID,
+                    target,
+                    engine,
+                    "Rust order checks require a separate Cargo workspace.",
+                    setup="Run sdetkit attack --lane flakiness at the Cargo workspace root.",
+                )
+            elif suite.ecosystem == "cpp":
+                record = _ctest_lane(replace(model, test_suites=(suite,)), target)
+            else:
+                target = replace(target, root=root)
+                local = replace(suite, working_directory=".")
+                selection = replace(model, root=root, test_suites=(local,))
+                record = _run_selected(selection, target, workspace_only=True)
+        except (OSError, ValueError, RuntimeError) as exc:
+            record = common.not_run(
+                LANE_ID,
+                target,
+                engine,
+                f"Cannot verify test order: {exc}",
+                setup="Check the workspace path and test runner, then rerun sdetkit attack --lane flakiness.",
+            )
+        _scope_result(record, suite)
+        records.append(record)
+    return _combine_lanes(records, ctx, engine, [])
+
+
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
+    suites = model.test_suites
+    if suites and (len(suites) > 1 or suites[0].working_directory != "."):
+        if not all(s.ecosystem == "rust" for s in suites):
+            return _workspace_orders(model, ctx)
+    return _run_selected(model, ctx)
+
+
+def _run_selected(
+    model: RepoModel, ctx: lanes.LaneContext, *, workspace_only: bool = False
+) -> dict[str, Any]:
     engine = common.engine("sdetkit flake-hunter")
     if not _python_suite(model):
         kinds = sorted({suite.ecosystem for suite in model.test_suites})
         if kinds == ["cpp"]:
             return _ctest_lane(model, ctx)
         js_runner, js_why = _js_shuffle(ctx.root) if "javascript_typescript" in kinds else ("", "")
+        if js_runner == "node" and workspace_only:
+            return _node_workspace(ctx)
         if js_runner:
             return _shuffled_lane(js_runner, ctx)
         if "go" in kinds and lanes.find_tool("go"):
@@ -492,6 +645,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         "--timeout", str(RUN_TIMEOUT), "--max-seconds", str(MAX_SECONDS),
         "--capsule-dir", str(ctx.evidence_dir / "capsules"),
     ]  # fmt: skip
+    if workspace_only:
+        command.append("--workspace-only")
     tool_run, _, report = common.run_json_command(ctx, command, name="flake-hunter")
     if report is None:
         return common.not_run(
