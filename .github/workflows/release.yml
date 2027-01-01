@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release (example: v1.1.0)"
+        description: "Select the signed tag as the workflow ref and enter the same vX.Y.Z tag"
         required: true
         type: string
 
@@ -34,6 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
       - name: Resolve and validate tag
@@ -43,23 +44,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            candidate="$GITHUB_REF_NAME"
-          else
-            candidate="${REQUESTED_TAG:-}"
-          fi
+          candidate="${REQUESTED_TAG:-}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then candidate="$GITHUB_REF_NAME"; fi
+          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF" == "refs/tags/$candidate" ]] ||
+            { echo "Run from the requested tag ref" >&2; exit 1; }
           [[ "$candidate" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
             echo "Release tag must match vX.Y.Z" >&2
             exit 1
           }
           printf 'value=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
       - name: Checkout requested tag
-        if: ${{ github.ref_type != 'tag' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
-          git fetch --tags --force origin
-          git checkout --detach "refs/tags/${RELEASE_TAG}"
+          set -euo pipefail
+          commit="$(gh api --paginate --jq '@json' "users/$GITHUB_REPOSITORY_OWNER/ssh_signing_keys" |
+            python3 -I scripts/verify_release_tag.py "$RELEASE_TAG" "$GITHUB_SHA")"
+          git checkout --detach "$commit"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
@@ -157,7 +159,7 @@ jobs:
             --python "$RUNNER_TEMP/release-venv/bin/python" --repo-root .
       - name: Run exact-wheel repository gates
         run: |
-          mkdir -p build/release-qualification
+          mkdir -p build && mkdir build/release-qualification
           "$RUNNER_TEMP/release-venv/bin/python" -m sdetkit gate fast \
             --format json --stable-json \
             --out build/release-qualification/gate-fast.json
@@ -166,6 +168,9 @@ jobs:
             --out build/release-qualification/gate-release.json
           "$RUNNER_TEMP/release-venv/bin/python" -m sdetkit doctor \
             --checkup --format json --out build/release-qualification/doctor.json
+          "$RUNNER_TEMP/release-venv/bin/python" scripts/build_release_candidate_qualification.py check-reports \
+            --distribution-manifest "$RUNNER_TEMP/release-candidate/build/release/distribution-manifest.json" \
+            --python-version "${{ matrix.python-version }}" --reports build/release-qualification
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-qualification-py${{ matrix.python-version }}
@@ -241,15 +246,16 @@ jobs:
           path: release-candidate
       - name: Verify public package
         env:
+          SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           mkdir -p build/release-verification
           python scripts/verify_pypi_release.py --version "$RELEASE_VERSION" \
             --manifest release-candidate/build/release/distribution-manifest.json \
             --out build/release-verification/pypi-release.json --install
           python -m sdetkit --help
           python -m pip show sdetkit
-
   github-release:
     needs: [build, verify-pypi]
     runs-on: ubuntu-latest
