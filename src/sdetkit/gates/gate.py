@@ -20,6 +20,7 @@ from ..suite_readers import (
     CTestResults,
     GoOrder,
     MavenTests,
+    RustWorkspaceTests,
     rust_toolchain_refusal,
     suite_environment_problem,
     suite_evidence,
@@ -246,7 +247,7 @@ def _run_chain(
     env: dict[str, str] | None = None,
     *,
     order: GoOrder | None = None,
-    evidence: MavenTests | CTestResults | None = None,
+    evidence: MavenTests | CTestResults | RustWorkspaceTests | None = None,
 ) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
@@ -1289,7 +1290,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                     suite_step["note"] = evidence.problem.reason
             elif isinstance(evidence, CTestResults) and evidence.executed:
                 suite_step["ctest_tests_executed"] = evidence.executed
-            elif evidence.executed:
+            elif isinstance(evidence, MavenTests) and evidence.executed:
                 suite_step["maven_tests_executed"] = evidence.executed
                 suite_step["maven_options_from_env"] = _maven_options_from_env()
             suite_reviews = order.findings if order else []
@@ -1630,6 +1631,8 @@ def _suite_reuse_problem(payload: dict[str, Any], root: Path) -> str:
     suites = model.non_python_suites()
     # A cached chain retains only the last output. Re-run CTest to verify
     # each selection, including passes recorded before execution was checked.
+    if any(s.unresolved_rust_workspace or "cargo test --workspace" in s.commands for s in suites):
+        return "recheck the Cargo workspace selection and execution"
     if any(CTestResults.applies(cmd) for suite in suites for cmd in suite.argv()):
         return "recheck CTest execution for every selection"
     maven = {s.step_id for s in suites if any(MavenTests.applies(cmd) for cmd in s.argv())}

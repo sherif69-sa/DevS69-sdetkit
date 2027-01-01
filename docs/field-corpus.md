@@ -167,6 +167,10 @@ The checks run on Linux. The GitLab CI configuration in zek and the Jenkinsfile
 in InfluxQL describe how the upstream projects run tests. These results do not
 confirm execution on either external service. The passing Rust entries exercise
 single crates. No multi-member Cargo workspace is counted here.
+Gate and Doctor preserve literal `cargo test --workspace` and `cargo test --all`
+from CI. A passing root crate alone cannot establish the workspace result. Check
+the recorded command and each target. Unresolved workspace selections need
+manual verification. The order check cannot establish multi-member coverage.
 
 <!-- field-corpus:verdicts:start -->
 

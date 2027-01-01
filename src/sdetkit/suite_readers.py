@@ -508,7 +508,7 @@ def read_suite_output(
         summary = node.summary
         found += _read_tsc(output, suite, root, wd, command)
     elif suite.ecosystem == "rust":
-        cargo = _read_cargo(output, suite, root, wd)
+        cargo = _read_cargo(output, suite, root, wd, command)
         found += cargo.findings
         summary = cargo.summary
     elif suite.ecosystem == "go":
@@ -956,7 +956,49 @@ def suite_workspace(
         yield Path(directory), steps + commands[len(steps) :]
 
 
-def suite_evidence(suite: TestSuite, rerun: str) -> CTestResults | MavenTests:
+@dataclass
+class RustWorkspaceTests:
+    """Retain supported failures even when a different CI selection is unresolved."""
+
+    suite: TestSuite
+    rerun: str
+    problem: SetupProblem | None = None
+    finding: Finding | None = None
+
+    def read(self, command: Sequence[str], stdout: str, stderr: str) -> bool:
+        from .rust_tests import workspace_failure, workspace_problem
+
+        if source := self.suite.unresolved_rust_workspace:
+            self.problem = SetupProblem(
+                f"Cannot verify the Cargo workspace selection in {source}",
+                f"Check the workspace command in {source}, then: {self.rerun}",
+            )
+        if list(command) != ["cargo", "test", "--workspace"]:
+            return True
+        text = _ANSI.sub("", stdout)
+        if line := workspace_failure(text):
+            self.finding = Finding(
+                id=f"{self.suite.step_id}:workspace-failure",
+                tool="cargo",
+                kind="test",
+                severity="high",
+                message="Cargo reported failed workspace tests despite exit code 0",
+                output=(line,),
+                fix="Fix the failed member tests and rerun the workspace.",
+                verify=tuple(_verify_suite(self.suite, command)),
+            )
+            self.problem = None
+            return False
+        if reason := workspace_problem(text, _ANSI.sub("", stderr)):
+            self.problem = SetupProblem(
+                reason, f"Check {_in(self.suite, 'cargo test --workspace')}, then: {self.rerun}"
+            )
+        return True
+
+
+def suite_evidence(suite: TestSuite, rerun: str) -> CTestResults | MavenTests | RustWorkspaceTests:
+    if suite.unresolved_rust_workspace or "cargo test --workspace" in suite.commands:
+        return RustWorkspaceTests(suite, rerun)
     if suite.ecosystem == "cpp":
         return CTestResults(suite, rerun)
     return MavenTests(suite, rerun)
@@ -1302,7 +1344,9 @@ def _fix(code: str, compared: Comparison | None) -> str:
 # --- cargo test ----------------------------------------------------------------------------------
 
 
-def _read_cargo(output: str, suite: TestSuite, root: Path, wd: Path) -> SuiteResult:
+def _read_cargo(
+    output: str, suite: TestSuite, root: Path, wd: Path, command: Sequence[str]
+) -> SuiteResult:
     lines = output.splitlines()
     found: list[Finding] = []
     index = 0
@@ -1319,8 +1363,8 @@ def _read_cargo(output: str, suite: TestSuite, root: Path, wd: Path) -> SuiteRes
         ):
             body.append(lines[index])
             index += 1
-        found.append(_cargo_finding(name, body, suite, root, wd))
-    found += _read_rustc(lines, suite, root, wd)
+        found.append(_cargo_finding(name, body, suite, root, wd, command))
+    found += _read_rustc(lines, suite, root, wd, command)
     passed = failed = 0
     seen = False
     for line in lines:
@@ -1424,7 +1468,7 @@ def _cargo_comparison(source: str, message_lines: Sequence[str]) -> Comparison |
 
 
 def _cargo_finding(
-    name: str, body: Sequence[str], suite: TestSuite, root: Path, wd: Path
+    name: str, body: Sequence[str], suite: TestSuite, root: Path, wd: Path, command: Sequence[str]
 ) -> Finding:
     file, message_lines = "", list[str]()
     line: int | None = None
@@ -1474,11 +1518,13 @@ def _cargo_finding(
         output=tuple(message_lines)[:_MAX_OUTPUT_LINES],
         comparison=compared,
         fix=_fix("AssertionError" if code == "assertion" else "", compared),
-        verify=tuple(_verify_suite(suite, ["cargo", "test", name, "--", "--exact"])),
+        verify=tuple(_verify_suite(suite, [*command, name, "--", "--exact"])),
     )
 
 
-def _read_rustc(lines: Sequence[str], suite: TestSuite, root: Path, wd: Path) -> list[Finding]:
+def _read_rustc(
+    lines: Sequence[str], suite: TestSuite, root: Path, wd: Path, command: Sequence[str]
+) -> list[Finding]:
     found: list[Finding] = []
     for index, text in enumerate(lines):
         error = _RUST_ERROR.match(text)
@@ -1516,7 +1562,7 @@ def _read_rustc(lines: Sequence[str], suite: TestSuite, root: Path, wd: Path) ->
                 source_line=source_line(root, file, line),
                 output=tuple(block)[:_MAX_OUTPUT_LINES],
                 fix="fix the compile error; no test in this crate ran",
-                verify=tuple(_verify_suite(suite, ["cargo", "test", "--no-run"])),
+                verify=tuple(_verify_suite(suite, [*command, "--no-run"])),
             )
         )
     return found

@@ -399,6 +399,42 @@ def _libtest_blocks(stdout: str) -> list[tuple[re.Match[str], str]]:
     ]
 
 
+def workspace_failure(stdout: str) -> str:
+    """A named failure remains blocking even when a later summary is missing."""
+    for line in stdout.splitlines():
+        case = _RESULT.match(line)
+        if line.startswith("test result: FAILED.") or (case and case["result"] == "FAILED"):
+            return line
+    return ""
+
+
+def workspace_problem(stdout: str, stderr: str) -> str:
+    """Check each libtest target separately. Members can all be named src/lib.rs."""
+    blocks = _libtest_blocks(stdout)
+    if not blocks or len(blocks) != len(_cargo_targets(stderr)):
+        return "missing Cargo workspace target results"
+    total = 0
+    for header, block in blocks:
+        lines = block.splitlines()
+        results = [match for line in lines if (match := _RESULT.match(line))]
+        count = len(results)
+        if any(match["result"] != "ok" for match in results):
+            return "a Cargo workspace test did not pass"
+        summaries = [line for line in lines if line.startswith("test result: ")]
+        expected = (
+            f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;"
+        )
+        if (
+            str(count) != header[1]
+            or len({match["name"] for match in results}) != count
+            or len(summaries) != 1
+            or not summaries[0].startswith(expected)
+        ):
+            return "incomplete Cargo workspace test results"
+        total += count
+    return "" if total else "cargo test --workspace ran no tests"
+
+
 def _order_problem(
     targets: list[str], stdout: str, seed: str | None, outcomes: Mapping[str, str]
 ) -> str:
