@@ -9,7 +9,7 @@
 #   commit     the full commit SHA to fetch (shallow by default)
 #   full_history  fetch the pinned commit and its ancestors, without importing upstream tags
 #   version_tag  optional tag name and object SHA for builds that need the commit history
-#   ecosystem  python, node, rust or go
+#   ecosystem  python, node, rust, go or java
 #   install    the commands that install the project's development environment, the way the
 #              project documents it, run in the clone. A Python project gets a virtual
 #              environment of its own in .venv first; {python} is its interpreter.
@@ -28,6 +28,7 @@
 # CI records these entries on Linux with Python 3.12, Node 22, Go 1.25 and Rust 1.100.1
 # with clippy. Commander uses Node 26.15.1 for deterministic test shuffling. Requests
 # installs the Ruff version from the pinned commit's pre-commit configuration.
+# Commons CLI runs a clean Maven install with JDK 21.
 # Only semver uses nightly-2026-12-15 for the seeded Rust orders. Stable remains the default.
 
 [[repository]]
@@ -110,6 +111,16 @@ ecosystem = "go"
 install = []
 hand_checked = "REVIEW"
 hand_checked_why = "No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them."
+
+[[repository]]
+name = "commons-cli"
+url = "https://github.com/apache/commons-cli"
+commit = "d74613321325f6081fa0206c4ab608ab65d80e2e"
+full_history = true
+ecosystem = "java"
+install = ["mvn -B -ntp -C clean install"]
+hand_checked = "REVIEW"
+hand_checked_why = "No GitHub checks were recorded for this release candidate. Maven on JDK 21 passed 916 tests and skipped 61, including unsupported parser cases. The skipped cases still require review."
 
 # Public regression pairs are offline controls. Only [[repository]] entries run weekly.
 # See regressions/README.md for the scope and provenance of these selected tests.

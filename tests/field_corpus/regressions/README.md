@@ -1,7 +1,7 @@
 # Replaying upstream regressions
 
 These controls test whether SDETKit can recognize a repair and detect its reversal.
-The eight weekly projects still run through [field_corpus.py](../../../scripts/field_corpus.py).
+The weekly projects run through [field_corpus.py](../../../scripts/field_corpus.py).
 A control here exercises only the named tests. It never authorizes publication.
 
 ## Run the offline checks

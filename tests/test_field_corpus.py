@@ -105,6 +105,20 @@ def test_each_python_entry_holds_its_dependencies_at_recorded_versions() -> None
         assert not any(line.split("==")[0].lower() == name for line in pins), path
 
 
+def test_commons_cli_installation_and_review_are_in_the_weekly_plan() -> None:
+    entries = fc.load_corpus(CORPUS)
+    [cli] = [entry for entry in entries if entry.name == "commons-cli"]
+    assert cli.ecosystem == "java" and cli.full_history
+    assert cli.install == ("mvn -B -ntp -C clean install",)
+    assert cli.hand_checked == "REVIEW" and not cli.gaps
+    record = json.loads(fc.expected_path(CORPUS, cli.name).read_text(encoding="utf-8"))
+    [step] = [s for s in record["gate_fast"]["steps"] if s["id"] == "tests:java"]
+    assert step["status"] == "review" and step["maven_tests_executed"] == 916
+    for block, _ in fc.VERDICT_BLOCKS:
+        assert record[block]["decision"] == cli.hand_checked
+    assert "| Java |" in fc.render_verdicts(CORPUS)
+
+
 def test_the_corpus_starts_with_the_hand_field_tested_repositories() -> None:
     urls = {entry.url for entry in fc.load_corpus(CORPUS)}
 
@@ -301,6 +315,70 @@ def test_a_gate_step_needing_review_is_never_counted_as_a_pass() -> None:
     step = {"id": "tests:go", "ok": True, "rc": 1, "review": "failed only in another order"}
     record = fc.reduce_gate_fast({"steps": [step]}, 0, _plain)
     assert record["steps"] == [{"id": "tests:go", "status": "review"}]
+
+
+@pytest.mark.parametrize(
+    ("suite", "command", "key", "total"),
+    [
+        ("tests:java", ["mvn", "test"], "maven_tests_executed", 916),
+        ("tests:cpp:lib", ["ctest", "--test-dir", "build"], "ctest_tests_executed", 12),
+    ],
+)
+def test_gate_records_executions_even_when_the_verdict_stays_the_same(
+    suite: str, command: list[str], key: str, total: int
+) -> None:
+    step = {"id": suite, "cmd": command, "ok": True, "rc": 0}
+    if suite == "tests:java":
+        step["review"] = "Some tests were skipped"
+    before = fc.reduce_gate_fast({"steps": [{**step, key: total}]}, 0, _plain)
+    after = fc.reduce_gate_fast({"steps": [{**step, key: 1}]}, 0, _plain)
+    assert before["steps"][0][key] == total
+    assert before["steps"][0]["status"] == after["steps"][0]["status"]
+    assert fc.diff(fc.render(before), fc.render(after), "sample")
+
+
+@pytest.mark.parametrize("value", [None, True, 0, -1, 1.0, "1"])
+@pytest.mark.parametrize(
+    ("suite", "command", "key"),
+    [
+        ("tests:java:core", ["./mvnw", "test"], "maven_tests_executed"),
+        ("tests:cpp", ["CTest.exe"], "ctest_tests_executed"),
+    ],
+)
+def test_empty_or_malformed_suite_counts_are_not_reviewable(
+    suite: str, command: list[str], key: str, value: object
+) -> None:
+    step: dict[str, Any] = {"id": suite, "cmd": command, "ok": True, "rc": 0}
+    if value is not None:
+        step[key] = value
+    with pytest.raises(fc.CorpusError, match=key):
+        fc.reduce_gate_fast({"steps": [step]}, 0, _plain)
+
+
+@pytest.mark.parametrize("chain", [None, "ctest", [{}], [{"cmd": [None]}], [{"cmd": [""]}]])
+def test_gate_refuses_a_malformed_ctest_command_chain(chain: object) -> None:
+    step = {
+        "id": "tests:cpp",
+        "ok": True,
+        "cmd": ["ctest"],
+        "chain": chain,
+        "ctest_tests_executed": 12,
+    }
+    with pytest.raises(fc.CorpusError, match="command"):
+        fc.reduce_gate_fast({"steps": [step]}, 0, _plain)
+
+
+def test_gate_checks_maven_before_gradle_without_requiring_counts_for_gradle() -> None:
+    gradle = {"id": "tests:java", "cmd": ["./gradlew", "test"], "ok": True, "rc": 0}
+    chain = [{"cmd": ["mvn", "test"], "rc": 0}, {"cmd": gradle["cmd"], "rc": 0}]
+    mixed = {**gradle, "chain": chain, "review": "Some tests were skipped"}
+    with pytest.raises(fc.CorpusError, match="maven_tests_executed"):
+        fc.reduce_gate_fast({"steps": [mixed]}, 0, _plain)
+
+    failed = {"id": "tests:cpp", "cmd": ["ctest"], "ok": False, "rc": 8}
+    missing = {**failed, "environment_problem": "CTest missing"}
+    record = fc.reduce_gate_fast({"steps": [gradle, failed, missing]}, 2, _plain)
+    assert [s["status"] for s in record["steps"]] == ["passed", "failed", "not_run"]
 
 
 def test_gate_fast_reduces_to_decision_steps_and_skips() -> None:
@@ -1622,6 +1700,21 @@ def _workflow() -> dict[Any, Any]:
     payload = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert isinstance(payload, dict)
     return payload
+
+
+def test_maven_uses_the_declared_jdk_before_running_the_corpus() -> None:
+    workflow = _workflow()
+    [run] = [
+        step["run"]
+        for step in workflow["jobs"]["corpus"]["steps"]
+        if "scripts/field_corpus.py --only" in step.get("run", "")
+    ]
+    setup = run.split("python scripts/field_corpus.py --only", 1)[0]
+    assert 'if [ "$NAME" = commons-cli ]' in setup
+    assert 'export JAVA_HOME="${JAVA_HOME_21_X64:?}"' in setup
+    assert 'export PATH="$JAVA_HOME/bin:$PATH"' in setup
+    assert "javac -version" in setup and "mvn --version" in setup
+    assert "JDK 21" in CORPUS.read_text(encoding="utf-8")
 
 
 def test_the_workflow_only_reads_and_runs_one_job_per_entry() -> None:

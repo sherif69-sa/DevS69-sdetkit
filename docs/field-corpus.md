@@ -32,7 +32,7 @@ check.
 ## What a record holds
 
 The runner checks out the pinned commit of each project. By default it fetches that commit
-alone. The eight reference projects also fetch the history needed for the release check.
+alone. The current reference projects also fetch the history needed for the release check.
 An entry with `full_history = true` gets the commit and its ancestors without other branches
 or tags. Projects that derive their version from Git can pin a `version_tag` in the corpus file.
 For these entries the runner fetches the commit's history and only the named tag. It checks
@@ -44,6 +44,10 @@ Python projects get their own `.venv` and the development groups or requirements
 the corpus file. The runner puts that environment's scripts first on the child processes'
 `PATH` so tests can find commands such as `mypy`. SDETKit still uses its own interpreter.
 Node projects use `npm ci`. Rust and Go need no separate install step.
+For Apache Commons CLI the runner first runs `mvn -B -ntp -C clean install` with JDK 21.
+Maven builds the JAR, checks the project and installs it in its local repository.
+This setup step is separate from SDETKit’s install lane. It cannot prove that all
+upstream checks ran. The skipped Maven tests remain visible as REVIEW.
 
 The runner then runs these commands in order inside the clone.
 
@@ -57,7 +61,7 @@ sdetkit attack --profile release --format json
 and keeps:
 
 - **gate fast**: the exit code, the verdict's decision, each step with its command and its status
-  (`passed`, `failed`, or `not_run` when the step could not run here), the failed steps, the
+  (`passed`, `review`, `failed`, or `not_run` when the step could not run here), the failed steps, the
   skipped steps with their reasons, and the verdict's reasons when it is `NOT_RUN`.
 - **doctor**: the exit code, the decision, each tool with its command, its status and whether it
   applies to the project (with the reason when it did not run), the failed checkup checks, the
@@ -71,8 +75,11 @@ The commands are there because a passing step says nothing about what it checked
 `src tests` and ruff on `.` both pass on a project whose package sits at the root. Paths of the
 machine read `<repo>` (the clone), `<python>` (the interpreter that made the project's `.venv`)
 and `~`, and the machine's Node version, which a reason may quote, reads `<node-version>`.
-Durations, test counts, how often and where a rule fired, and the wording of findings are left
-out: they change without the verdict changing.
+Passing and reviewed Maven and CTest gate steps retain their execution counts. This
+catches a reduced selection even when the decision stays the same. Skips are excluded,
+and separate invocations of a case count separately. Equal totals cannot establish
+that the identities match. Keep the raw reports for that comparison. The reduced record
+omits other test counts, durations, finding text and rule frequencies.
 
 Each command has a time budget: 15 minutes for `gate fast` and for `doctor`, 40 for each
 `attack`, and the time the commands before it did not use. The four together never run longer
@@ -161,8 +168,9 @@ git diff tests/field_corpus/
 | [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
+| [apache/commons-cli](https://github.com/apache/commons-cli) | Java | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 
-`attack` gives the hand-checked verdict on 8 of 8 entries, and `attack --profile release` on 8 of 8.
+`attack` gives the hand-checked verdict on 9 of 9 entries, and `attack --profile release` on 9 of 9.
 
 Every verdict is the hand-checked one: no gap is declared.
 
@@ -176,6 +184,7 @@ The hand-checked verdicts and their evidence:
 - **commander**: `SHIP`. Its CI is green at this commit: tests on Node 22, 24 and 26 on Linux, macOS and Windows, and CodeQL; eslint, prettier, tsc and npm test pass in the corpus.
 - **semver**: `SHIP`. Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus.
 - **uuid**: `REVIEW`. No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them.
+- **commons-cli**: `REVIEW`. No GitHub checks were recorded for this release candidate. Maven on JDK 21 passed 916 tests and skipped 61, including unsupported parser cases. The skipped cases still require review.
 
 <!-- field-corpus:verdicts:end -->
 
@@ -185,16 +194,17 @@ test fails when they are out of date.
 
 The Linux jobs use Python 3.12, Node 22, Go 1.25 and Rust 1.100.1 with clippy.
 Commander uses Node 26.15.1. Only semver also needs Rust nightly-2026-12-15.
+The Commons CLI job selects JDK 21 and verifies the compiler and Maven before setup.
 
 ## Run it
 
-The workflow builds one wheel for all eight entries. Each job checks its source commit,
+The workflow builds one wheel for all entries. Each job checks its source commit,
 version and SHA-256 digest before installation, then checks pip's installation record and
 the imported package location. The [release qualification](project/release-candidate-qualification.md)
 builds a separate distribution from the reviewed source.
 
 To run one entry on Linux or WSL, use a fresh virtual environment and an empty `dist/`
-directory. You need Git and network access, plus Node, Go or Rust for projects that use them.
+directory. You need Git and network access, plus the toolchains named above for the projects you select.
 If you already installed the [wheel](install.md#test-the-210-wheel) for the same commit, run just the
 last command.
 
@@ -209,6 +219,16 @@ python scripts/field_corpus.py --only click
 Install sdetkit with its runtime dependencies only, as the workflow does: a ruff or pytest next
 to sdetkit would be on PATH for the corpus projects, whose own environments decide what sdetkit
 finds.
+
+For Commons CLI, set `JAVA_HOME` to a JDK 21 installation and put its `bin` directory
+first on `PATH`. Use a disposable environment with a writable Maven repository and
+access to Maven Central. Confirm the versions and rerun the four commands together.
+
+```bash
+javac -version
+mvn --version
+python scripts/field_corpus.py --only commons-cli
+```
 
 For semver, keep Rust 1.100.1 as the default and install the extra test harness
 with rustup. The corpus entry sets `SDETKIT_RUST_SHUFFLE_TOOLCHAIN` for this
@@ -296,7 +316,7 @@ python -m pytest -q tests/test_field_corpus.py
    name = "click"                     # lowercase; names the expected file and the job
    url = "https://github.com/pallets/click"
    commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
-   ecosystem = "python"               # python, node, rust or go
+   ecosystem = "python"               # python, node, rust, go or java
    # The project's documented development install, run in the clone. {python} is the
    # interpreter of the .venv the runner makes for a Python project.
    install = ["{python} -m pip install -e . --group dev --group tests --group typing"]

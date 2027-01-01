@@ -1,0 +1,189 @@
+{
+  "attack": {
+    "decision": "REVIEW",
+    "exit_code": 1,
+    "lanes": [
+      {
+        "findings": [
+          {
+            "rule_id": "gate_fast.tests:java",
+            "severity": "major"
+          }
+        ],
+        "lane": "project_checks",
+        "status": "review"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "REVIEW",
+    "exit_code": 1,
+    "lanes": [
+      {
+        "findings": [
+          {
+            "rule_id": "gate_fast.tests:java",
+            "severity": "major"
+          }
+        ],
+        "lane": "project_checks",
+        "status": "review"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "release"
+  },
+  "commit": "d74613321325f6081fa0206c4ab608ab65d80e2e",
+  "doctor": {
+    "decision": "REVIEW",
+    "exit_code": 0,
+    "failed_checks": [],
+    "findings": [
+      {
+        "count": 1,
+        "file": "",
+        "kind": "test",
+        "tool": "mvn"
+      }
+    ],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff"
+      },
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff format"
+      },
+      {
+        "applies": false,
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)",
+        "status": "not_run",
+        "tool": "mypy"
+      },
+      {
+        "applies": false,
+        "reason": "no Python detected (repository languages: java)",
+        "status": "not_run",
+        "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": "mvn test",
+        "status": "review",
+        "tool": "tests:java"
+      },
+      {
+        "applies": true,
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "status": "passed",
+        "tool": "secrets scan"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "REVIEW",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      },
+      {
+        "id": "ruff",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "ruff_format",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "mypy",
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)"
+      },
+      {
+        "id": "pytest",
+        "reason": "no Python detected (repository languages: java)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "id": "secrets",
+        "status": "passed"
+      },
+      {
+        "cmd": "mvn test",
+        "id": "tests:java",
+        "maven_tests_executed": 916,
+        "status": "review",
+        "working_directory": "."
+      }
+    ]
+  },
+  "name": "commons-cli",
+  "repository": "https://github.com/apache/commons-cli",
+  "schema_version": "sdetkit.field_corpus.record.v2"
+}

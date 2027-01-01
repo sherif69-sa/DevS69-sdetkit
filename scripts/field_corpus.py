@@ -64,7 +64,8 @@ DEFAULT_PAGE = ROOT / "docs" / "field-corpus.md"
 DEFAULT_OUT_DIR = ROOT / "build" / "field-corpus"
 DEFAULT_WORKDIR = Path(tempfile.gettempdir()) / "sdetkit-field-corpus"
 
-ECOSYSTEMS = ("python", "node", "rust", "go")
+ECOSYSTEM_LABELS = {"python": "Python", "node": "Node", "rust": "Rust", "go": "Go", "java": "Java"}
+ECOSYSTEMS = tuple(ECOSYSTEM_LABELS)
 DECISIONS = ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
 # The verdict a careful engineer gives a commit. NOT_RUN is what sdetkit says when it could
 # not check; a person who checked says one of these.
@@ -542,6 +543,44 @@ def _reasons(verdict: Mapping[str, Any], normalize: Callable[[str], str]) -> lis
     return [normalize(str(reason)) for reason in _sequence(verdict.get("reasons"))]
 
 
+def _suite_counts(step: Mapping[str, Any]) -> dict[str, int]:
+    """Keep reduced selections visible even if they still give the same verdict."""
+    suite = str(step.get("id", ""))
+    kind = tuple(suite.split(":", 2)[:2])
+    if kind not in (("tests", "java"), ("tests", "cpp")):
+        return {}
+    # Matrix planning runs without the wheel. Match the gate's own runner rules
+    # only when reducing a real report. A second runner can follow Maven.
+    try:
+        from sdetkit.suite_readers import CTestResults, MavenTests
+    except ImportError as exc:
+        raise CorpusError("Install the SDETKit wheel to validate suite counts.") from exc
+
+    key, reader = (
+        ("maven_tests_executed", MavenTests)
+        if kind[1] == "java"
+        else ("ctest_tests_executed", CTestResults)
+    )
+    chain = step.get("chain", [])
+    if not isinstance(chain, list):
+        raise CorpusError(f"{suite}: invalid command chain")
+    commands = [step.get("cmd"), *(_mapping(part).get("cmd") for part in chain)]
+    if any(
+        not isinstance(cmd, list)
+        or not cmd
+        or not all(isinstance(arg, str) for arg in cmd)
+        or not cmd[0]
+        for cmd in commands
+    ):
+        raise CorpusError(f"{suite}: missing or invalid test command")
+    if not any(reader.applies(cmd) for cmd in commands):
+        return {}
+    count = step.get(key)
+    if type(count) is not int or count < 1:
+        raise CorpusError(f"{suite}: expected a positive {key} count. Rerun gate fast.")
+    return {key: count}
+
+
 def reduce_gate_fast(
     payload: Mapping[str, Any] | None, exit_code: int | None, normalize: Callable[[str], str]
 ) -> dict[str, Any]:
@@ -561,7 +600,9 @@ def reduce_gate_fast(
             status = "review"
         else:
             status = "passed" if step.get("ok") else "failed"
-        item = {"id": str(step.get("id", "")), "status": status}
+        item: dict[str, Any] = {"id": str(step.get("id", "")), "status": status}
+        if status in {"passed", "review"}:
+            item.update(_suite_counts(step))
         command = step.get("cmd")
         if isinstance(command, list) and command:
             item["cmd"] = normalize(" ".join(str(part) for part in command))
@@ -1087,7 +1128,6 @@ def verdict_problems(entry: Entry, record: Mapping[str, Any]) -> list[str]:
 
 PAGE_START = "<!-- field-corpus:verdicts:start -->"
 PAGE_END = "<!-- field-corpus:verdicts:end -->"
-ECOSYSTEM_LABELS = {"python": "Python", "node": "Node", "rust": "Rust", "go": "Go"}
 
 
 def _decision(record: Mapping[str, Any], block: str) -> str:
