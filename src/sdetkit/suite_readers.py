@@ -27,7 +27,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from . import go_tests
+from . import go_tests, java_tests
 from ._toml import loads as _toml_loads
 from .findings import Comparison, Finding, relative_path, source_line
 from .repo_model import TestSuite
@@ -319,6 +319,15 @@ def suite_environment_problem(
 
 
 def _jvm_setup(output: str, suite: TestSuite, rerun: str, tool: str) -> SetupProblem | None:
+    if problem := java_tests.maven_release_problem(output):
+        # The command chain stops on failure. The compiler goal identifies Maven
+        # even if the last planned command in the same workspace was Gradle.
+        maven = next((cmd[0] for cmd in suite.argv() if MavenTests.applies(cmd)), None)
+        if maven:
+            return SetupProblem(
+                reason=problem,
+                next_command=f"check {_in(suite, maven + ' -version')} and select a JDK supporting the requested release, then: {rerun}",
+            )
     if _JVM_DOWNLOAD.search(output) and not _JVM_RAN.search(output):
         # Without this, a build that could not download JUnit read as the tests failing.
         gradle = "gradle" in tool
@@ -590,8 +599,8 @@ class MavenTests:
         class_skips = 0
         partial = build_failure = ""
         for stream in (stdout, stderr):
-            for raw in stream.splitlines():
-                text = _ANSI.sub("", raw).strip()
+            for raw in java_tests.maven_log(stream).splitlines():
+                text = raw.strip()
                 line = re.sub(r"^\[(?:INFO|WARNING|WARN|ERROR)]\s*", "", text)
                 if re.match(r"^--- (?:maven-)?surefire(?:-plugin)?:[^: ]+:test ", line):
                     # A previous module's green total cannot fill in for this execution.
@@ -605,6 +614,9 @@ class MavenTests:
                     interrupted = True
                 elif line == "There are test failures.":
                     return self._failure(command, line)
+                elif text.startswith("[ERROR] Failed to execute goal "):
+                    # Quiet Maven can omit the INFO banner under --fail-never.
+                    build_failure = line
                 elif text != line and line in {"BUILD FAILURE", "Build failures were ignored."}:
                     build_failure = line
                 elif line.startswith("Tests run:"):

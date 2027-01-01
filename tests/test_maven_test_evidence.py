@@ -510,3 +510,104 @@ def test_a_test_printing_a_report_cannot_supply_the_surefire_total(
     expected = "SHIP" if summary else "NOT_RUN"
     assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == expected
     assert fast["steps"][0].get("maven_tests_executed") == (1 if summary else None)
+
+
+# Maven compiler output on a JDK that cannot target the requested Java release.
+UNSUPPORTED_RELEASE = (
+    "[INFO] BUILD FAILURE\n"
+    "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:"
+    "compile (default-compile) on project app: Fatal error compiling: "
+    "error: release version 8 not supported -> [Help 1]"
+)
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_unsupported_release_is_an_incomplete_maven_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rc: int,
+) -> None:
+    log = "\x1b[31m" + UNSUPPORTED_RELEASE + "\x1b[0m\n"
+    if not rc:
+        log += "[INFO] Build failures were ignored."
+    fast, diagnosis = _reports(tmp_path, monkeypatch, capsys, PASS, stderr=log, rc=rc)
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NOT_RUN"
+    assert "release 8" in fast["steps"][0]["environment_problem"]
+    assert "JDK" in fast["next_action"]["next_command"]
+    assert not diagnosis["findings"] and not project_checks._findings(fast)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        FAIL,
+        "[ERROR] src/Main.java:[12,4] cannot find symbol",
+        "[ERROR] Failed to execute goal another:plugin:1:test (test) on project app: failed",
+        "[ERROR] There are test failures.",
+    ],
+)
+@pytest.mark.parametrize("rc", [0, 1])
+def test_real_maven_failure_precedes_an_unsupported_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+    rc: int,
+) -> None:
+    diagnostic = UNSUPPORTED_RELEASE if rc else UNSUPPORTED_RELEASE.splitlines()[-1]
+    fast, diagnosis = _reports(tmp_path, monkeypatch, capsys, failure + "\n" + diagnostic, rc=rc)
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NO_SHIP"
+
+
+def test_compiler_rejection_uses_maven_even_when_gradle_would_run_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fast, diagnosis = _reports(
+        tmp_path, monkeypatch, capsys, UNSUPPORTED_RELEASE, rc=1, nested=True
+    )
+    assert fast["steps"][0]["chain"] == [{"cmd": ["./mvnw", "test"], "rc": 1}]
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NOT_RUN"
+    for report in (fast, diagnosis):
+        assert "./mvnw -version" in report["next_action"]["next_command"]
+
+
+@pytest.mark.parametrize("gradle_rc", [0, 1])
+def test_ignored_maven_compiler_rejection_without_a_build_banner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    gradle_rc: int,
+) -> None:
+    # A reactor sibling passed. Quiet Maven omitted the INFO-level failure banner.
+    diagnostic = UNSUPPORTED_RELEASE.splitlines()[-1]
+    fast, diagnosis = _reports(
+        tmp_path, monkeypatch, capsys, PASS, stderr=diagnostic, nested=True, gradle_rc=gradle_rc
+    )
+    assert fast["steps"][0]["chain"][-1] == {"cmd": ["gradle", "test"], "rc": gradle_rc}
+    expected = "NO_SHIP" if gradle_rc else "NOT_RUN"
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == expected
+    if not gradle_rc:
+        assert "release 8" in fast["steps"][0]["environment_problem"]
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+@pytest.mark.parametrize("prefix", ["", "[main] "])
+def test_warnings_do_not_turn_a_jdk_problem_into_a_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rc: int,
+    prefix: str,
+) -> None:
+    diagnostic = prefix + UNSUPPORTED_RELEASE.splitlines()[-1]
+    warning = "[WARNING] Good.java:[2,3] getOld() in Foo has been deprecated"
+    fast, diagnosis = _reports(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        f"{warning}\n{PASS}\n{diagnostic}",
+        rc=rc,
+    )
+    assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NOT_RUN"
+    assert "release 8" in fast["steps"][0]["environment_problem"]

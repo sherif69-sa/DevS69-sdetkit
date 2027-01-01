@@ -57,7 +57,15 @@ class ShuffledRuns:
     def finished(self) -> list[JsonObject]:
         """The runs that ended in time with test results."""
 
-        return [r for r in self.runs if not r.get("timed_out") and r.get("outcomes")]
+        # A Maven reactor can report passes for one module before another needs a newer JDK.
+        return [
+            r
+            for r in self.runs
+            if not r.get("timed_out")
+            and not r.get("environment_problem")
+            and not r.get("build_failure")
+            and r.get("outcomes")
+        ]
 
     @property
     def tool_runs(self) -> list[JsonObject]:
@@ -76,6 +84,8 @@ def first_run_problem(run: Mapping[str, Any]) -> str:
 
     if run.get("timed_out"):
         return f"did not finish within {RUN_TIMEOUT} s"
+    if run.get("environment_problem") or run.get("build_failure"):
+        return str(run.get("environment_problem") or run["build_failure"])
     outcomes = run.get("outcomes") or {}
     if not outcomes:
         return "reported no test result"
@@ -426,7 +436,8 @@ def unfinished(result: ShuffledRuns) -> list[tuple[JsonObject, str]]:
         if run.get("timed_out"):
             found.append((run, f"stopped at the {RUN_TIMEOUT}-s limit"))
             continue
-        if _failed(run):
+        # A toolchain problem is missing evidence, independent of test order.
+        if run.get("environment_problem") or run.get("build_failure") or _failed(run):
             continue
         why = []
         if run.get("exit_code", 0):

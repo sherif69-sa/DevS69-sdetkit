@@ -522,10 +522,65 @@ _GRADLE_BROKEN = re.compile(r"^> Task ((?::[\w.-]+)*):compile\w+ FAILED$", re.M)
 _GRADLE_COMPILE_ERROR = re.compile(r"^(\S+\.java:\d+: error: .*|e: .*)$", re.M)
 
 
+_MAVEN_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_MAVEN_UNSUPPORTED_RELEASE = re.compile(
+    r"^\[ERROR\] Failed to execute goal org\.apache\.maven\.plugins:maven-compiler-plugin:"
+    r"[^:\s]+:(?:compile|testCompile) \(\S+\) on project [\w.-]+: Fatal error compiling: "
+    r"(?:error: )?release version (\d+) not supported(?: -> \[Help \d+\])?$",
+    re.M,
+)
+_MAVEN_OTHER_FAILURE = re.compile(
+    r"COMPILATION ERROR|There are test failures|<<< (?:FAILURE|ERROR)!|"
+    r"(?:Failures|Errors): [1-9]|\[ERROR\] \S+\.java:\[\d+,\d+\]|\.java:\d+: error:"
+)
+
+
+_MAVEN_THREAD = re.compile(r"^\[[^\]\r\n]+\] (?=\[(?:ERROR|INFO|WARN|WARNING)\] )", re.M)
+_MAVEN_FAILED_TESTS = re.compile(
+    r"^\[ERROR\] (?:There are test failures\.|Tests run: \d+, "
+    r"(?:Failures: [1-9]\d*|Failures: 0, Errors: [1-9]\d*))",
+    re.M,
+)
+_MAVEN_FAILED_BUILD = re.compile(
+    r"^\[ERROR\] Failed to execute goal |^\[INFO\] (?:BUILD FAILURE|Build failures were ignored\.)$",
+    re.M,
+)
+
+
+def maven_log(output: str) -> str:
+    """Normalize colors and the optional Maven logger thread prefix."""
+    return _MAVEN_THREAD.sub("", _MAVEN_ANSI.sub("", output).replace("\r\n", "\n"))
+
+
+def maven_release_problem(output: str) -> str:
+    """Recognize javac rejecting --release before checking the source.
+
+    A failed sibling module or a real assertion must remain a finding. Match the
+    compiler plugin's own failure, not a line of test output quoting javac.
+    """
+    if "not supported" not in output:
+        return ""
+    log = maven_log(output)
+    match = _MAVEN_UNSUPPORTED_RELEASE.search(log)
+    if not match or _MAVEN_OTHER_FAILURE.search(log):
+        return ""
+    if "[ERROR] Failed to execute goal " in _MAVEN_UNSUPPORTED_RELEASE.sub("", log):
+        return ""
+    return _release_reason(match[1])
+
+
+def _release_reason(release: str) -> str:
+    return f"Maven's JDK does not support Java release {release}"
+
+
 def read_build_failures(output: str, runner: str, workspace: Path) -> dict[str, str]:
     """{`::<project>`: the compiler's errors} for each project whose code did not compile."""
 
     if runner == "maven":
+        # A reactor can contain both a genuine source error and a module
+        # whose target JDK was unavailable. Keep only the source failure.
+        output = maven_log(output)
+        output = _MAVEN_UNSUPPORTED_RELEASE.sub("", output)
         projects = _MAVEN_BROKEN.findall(output)
         errors = _MAVEN_COMPILE_ERROR.findall(output)
     else:
@@ -703,9 +758,20 @@ def run_java_tests(
         outcomes = events
         if errors - events.keys():
             result["junit_error"] = "unmatched Gradle execution error"
-    broken = read_build_failures(output, runner, workspace) if result["exit_code"] else {}
-    if broken:
-        # The classes the run asked for that never ran did not compile with the rest.
+    # --fail-never can exit zero after one module ran and another did not build.
+    maven = runner == "maven"
+    if maven:
+        output = maven_log(output)
+    # Quiet Maven may suppress BUILD FAILURE. Record a target rejection
+    # even alongside a genuine failing sibling, so this run cannot prove a fix.
+    unsupported = _MAVEN_UNSUPPORTED_RELEASE.search(output) if maven else None
+    if unsupported and not result["timed_out"]:
+        result["environment_problem"] = _release_reason(unsupported[1])
+    build_failed = result["exit_code"] or (maven and _MAVEN_BROKEN.search(output))
+    broken = read_build_failures(output, runner, workspace) if build_failed else {}
+    # With a missing target we cannot tell which unexecuted class belongs to
+    # a module with a source error. Do not assign its failure to every class.
+    if broken and not unsupported:
         broken.update(
             {
                 f"::{name}": next(iter(broken.values()))
@@ -716,6 +782,17 @@ def run_java_tests(
     for test_id, why in broken.items():
         outcomes[test_id] = "failed"
         failures[test_id] = why
+    if maven and not result["timed_out"] and "failed" not in outcomes.values():
+        # With ignored failures, a module may omit its XML entirely. A sibling
+        # pass cannot explain these diagnostics or identify which test failed.
+        if _MAVEN_FAILED_TESTS.search(output):
+            result["build_failure"] = "Maven reported test failures missing from the XML reports"
+        elif (
+            result["exit_code"] == 0
+            and _MAVEN_FAILED_BUILD.search(output)
+            and not maven_release_problem(output)
+        ):
+            result["build_failure"] = "Maven reported a failed build despite exit code 0"
     write_junit(outcomes, junit_path, errors=errors)
     result["execution_errors"] = sorted(errors)
     result["outcomes"] = outcomes

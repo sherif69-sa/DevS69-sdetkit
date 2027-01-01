@@ -506,7 +506,12 @@ def outcome(run: Mapping[str, Any], ignore: Collection[str] = ()) -> tuple[str, 
     failed = sorted(
         test for test, result in outcomes.items() if result == "failed" and test not in ignore
     )
-    if run.get("junit_error") or run.get("execution_errors"):
+    if (
+        run.get("junit_error")
+        or run.get("execution_errors")
+        or run.get("environment_problem")
+        or run.get("build_failure")
+    ):
         return "not_built", ""
     if failed and "exit_code" in run:
         expected = failure_exit_code(run)
@@ -627,6 +632,8 @@ def mutate_changed_lines(
     failed = {test for test, result in outcomes.items() if result == "failed"}
     if (
         head_run.get("timed_out")
+        or head_run.get("environment_problem")
+        or head_run.get("build_failure")
         or "passed" not in outcomes.values()
         or (head_run.get("exit_code") and not failed)
         or failed - set(known_failures)

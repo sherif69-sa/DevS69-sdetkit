@@ -100,3 +100,94 @@ def test_a_failure_still_wins_over_a_missing_tool(
     assert go["not_run_reason"] == "go was not found on PATH"
     md = test_bootstrap.render_polyglot_markdown(report)
     assert "NOT_RUN" in md
+
+
+@pytest.mark.parametrize(("exit_code", "passed"), [(1, 0), (0, 3)])
+@pytest.mark.parametrize(("python", "verdict"), [("passed", "NOT_RUN"), ("failed", "FAIL")])
+def test_maven_toolchain_failure_survives_passing_modules_and_keeps_other_failures(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exit_code: int,
+    passed: int,
+    python: str,
+    verdict: str,
+) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]", encoding="utf-8")
+    reason = "The configured Java compiler does not support release 8"
+    run = {
+        "exit_code": exit_code,
+        "counts": {"passed": passed},
+        "environment_problem": reason,
+        "output_tail": "[ERROR] [Help 1] Maven execution error",
+    }
+    with (
+        patch("sdetkit.java_tests.run_java_tests", return_value=run),
+        patch("sdetkit.test_bootstrap._run_python_project", return_value=_run(python)),
+    ):
+        code = test_bootstrap.polyglot_main(["--root", str(tmp_path), "--format", "json"])
+    report = json.loads(capsys.readouterr().out)
+    java = next(item for item in report["matrix"] if item["language"] == "java")
+    assert java["status"] == "NOT_RUN"
+    assert java["exit_code"] == exit_code and java["passed"] == passed
+    assert java["not_run_reason"] == reason
+    assert reason in test_bootstrap.render_polyglot_markdown(report)
+    assert report["verdict"] == verdict and code == 1
+    shared = report["shared_verdict"]
+    assert shared["decision"] == ("NO_SHIP" if verdict == "FAIL" else "NOT_RUN")
+    assert any(reason in line for line in shared["reasons"])
+    if verdict == "NOT_RUN":
+        assert "JDK" in shared["next_action"]
+
+
+@pytest.mark.parametrize(
+    ("xml", "expected", "reason"),
+    [
+        (None, "NOT_RUN", "no test results"),
+        ("<testsuite>", "NOT_RUN", "unusable"),
+        ('<testsuite><testcase name="a"><skipped/></testcase></testsuite>', "NOT_RUN", "skipped"),
+        (
+            '<testsuite tests="2" failures="1">'
+            '<testcase classname="App" name="works"/>'
+            '<testcase classname="App" name="fails"><failure message="wrong value"/></testcase>'
+            "</testsuite>",
+            "FAILED",
+            "",
+        ),
+        (
+            '<testsuite><testcase name="a"><skipped/></testcase><testcase name="b"/></testsuite>',
+            "PASSED",
+            "",
+        ),
+    ],
+)
+def test_maven_exit_zero_needs_executed_tests_and_no_failures(
+    tmp_path: Path, xml: str | None, expected: str, reason: str
+) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]", encoding="utf-8")
+
+    def maven(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert "-Dmaven.test.failure.ignore=true" in argv
+        if xml is not None:
+            result = tmp_path / "target/surefire-reports/TEST-App.xml"
+            result.parent.mkdir(parents=True)
+            result.write_text(xml, encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "[INFO] BUILD SUCCESS", "")
+
+    with (
+        patch("sdetkit.java_tests._command", return_value=["mvn"]),
+        patch("sdetkit.java_tests.subprocess.run", side_effect=maven),
+        patch("sdetkit.test_bootstrap._run_python_project", return_value=_run("passed")),
+    ):
+        report = test_bootstrap.run_polyglot_matrix(tmp_path)
+    java = next(item for item in report["matrix"] if item["language"] == "java")
+    assert java["exit_code"] == 0 and java["status"] == expected
+    shared = report["shared_verdict"]
+    if expected == "NOT_RUN":
+        assert shared["decision"] == "NOT_RUN" and reason in java["not_run_reason"]
+        assert "JUnit" in shared["next_action"]
+    elif expected == "FAILED":
+        assert java["failed"] == 1 and shared["decision"] == "NO_SHIP"
+    else:
+        assert java["passed"] == java["skipped"] == 1 and shared["decision"] == "SHIP"

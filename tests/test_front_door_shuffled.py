@@ -57,6 +57,68 @@ def test_maven_runs_surefire_random_with_each_seed(tmp_path: Path) -> None:
     assert calls == [[], ["-Dsurefire.runOrder=random", "-Dsurefire.runOrder.random.seed=5"]]
 
 
+_JDK_PROBLEM = "Maven cannot compile release 21. Select a compatible JDK."
+
+
+@pytest.mark.parametrize("blocked_run", [1, 3])
+@pytest.mark.parametrize("partial", [False, True])
+def test_maven_toolchain_gap_is_not_a_pass_or_an_order_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked_run: int, partial: bool
+) -> None:
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    calls = 0
+
+    def maven(runner: str, **kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        assert runner == "maven"
+        passing = {"p.ATest::a": "passed"}
+        if calls == blocked_run:
+            return {
+                "environment_problem": _JDK_PROBLEM,
+                "outcomes": passing if partial else {},
+                "exit_code": 0 if partial else 1,
+            }
+        return {"outcomes": passing, "exit_code": 0}
+
+    monkeypatch.setattr("sdetkit.java_tests.run_java_tests", maven)
+    record = flakiness._shuffled_lane("maven", ctx)
+
+    assert (record["status"], record["findings"]) == ("not_run", [])
+    assert _JDK_PROBLEM in record["not_run_reason"]
+    seed = None if blocked_run == 1 else shuffled.SEEDS[blocked_run - 2]
+    assert record["setup_command"] == shuffled.reproduce("maven", seed, "")
+    assert len(record["tool_runs"]) == calls == (1 if blocked_run == 1 else 1 + len(shuffled.SEEDS))
+    assert record["tool_runs"][blocked_run - 1]["rc"] == (0 if partial else 1)
+    assert lane.validate_lane(record, project_root=ctx.root) == []
+
+
+@pytest.mark.parametrize("intermittent", [False, True])
+def test_maven_partial_module_results_cannot_clear_or_confirm_a_failure(
+    tmp_path: Path, intermittent: bool
+) -> None:
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+
+    def run_tests(**kwargs: Any) -> dict[str, Any]:
+        args = kwargs["test_args"]
+        if args == shuffled.shuffle_args("maven", shuffled.SEEDS[0]):
+            return {"environment_problem": _JDK_PROBLEM, "outcomes": {"p.ATest::a": "passed"}}
+        state = "passed" if intermittent and args else "failed"
+        return {"outcomes": {"p.ATest::a": "passed", "p.BTest::b": state}}
+
+    record = flakiness._shuffled_lane("maven", ctx, run_tests)
+    assert record["status"] == ("review" if intermittent else "failed")
+    [finding] = record["findings"]
+    assert finding["rule_id"] == (
+        "flakiness.flaky_test" if intermittent else "flakiness.always_fails"
+    )
+    assert f"{len(shuffled.SEEDS)} runs" in finding["message"]
+    assert _JDK_PROBLEM in record["not_run_reason"]
+    assert lane.validate_lane(record, project_root=ctx.root) == []
+
+
 def test_a_test_that_fails_only_in_some_orders_is_flaky(tmp_path: Path) -> None:
     passing = {".::TestSetup": "passed", ".::TestUsesSetup": "passed"}
     reordered = {".::TestSetup": "passed", ".::TestUsesSetup": "failed"}
@@ -638,3 +700,53 @@ def test_a_real_go_package_that_leaks_in_some_orders_reads_review(
 )
 def test_maven_reproduce_commands(runner: str, seed: int | None, command: str) -> None:
     assert shuffled.reproduce(runner, seed, "p.BTest::uses") == command
+
+
+@pytest.mark.parametrize("failed_run", [1, 3])
+def test_maven_sibling_failure_survives_a_toolchain_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_run: int
+) -> None:
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    calls = 0
+
+    def maven(runner: str, **kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == failed_run:
+            return {
+                "environment_problem": _JDK_PROBLEM,
+                "outcomes": {"Other::bad": "failed"},
+                "exit_code": 0,
+            }
+        return {"outcomes": {"Other::bad": "passed"}, "exit_code": 0}
+
+    monkeypatch.setattr("sdetkit.java_tests.run_java_tests", maven)
+    record = flakiness._shuffled_lane("maven", ctx)
+    assert record["status"] == "failed"
+    [finding] = record["findings"]
+    assert "Other::bad" in finding["evidence"]
+    assert _JDK_PROBLEM in record["not_run_reason"]
+    assert lane.validate_lane(record, project_root=ctx.root) == []
+
+
+def test_unreported_maven_failure_cannot_prove_test_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    reason = "Maven reported test failures missing from the XML reports"
+
+    def maven(runner: str, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "build_failure": reason,
+            "outcomes": {"Other::ok": "passed"},
+            "exit_code": 0,
+        }
+
+    monkeypatch.setattr("sdetkit.java_tests.run_java_tests", maven)
+    record = flakiness._shuffled_lane("maven", ctx)
+    assert record["status"] == "failed"
+    [finding] = record["findings"]
+    assert reason in finding["evidence"] and "Other::ok" not in finding["evidence"]
+    assert lane.validate_lane(record, project_root=ctx.root) == []
