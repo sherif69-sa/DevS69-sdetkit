@@ -149,6 +149,41 @@ def test_commons_cli_installation_and_review_are_in_the_weekly_plan() -> None:
     assert "| Java |" in fc.render_verdicts(CORPUS)
 
 
+def test_q8_measures_distinct_repositories_in_all_six_languages() -> None:
+    entries = fc.load_corpus(CORPUS)
+    upstreams = {row.url.lower().rstrip("/").removesuffix(".git") for row in entries}
+    assert len(upstreams) == len(entries) >= 15
+    assert {row.ecosystem for row in entries} >= {"python", "node", "rust", "go", "java", "cpp"}
+    for row in entries:
+        record = json.loads(fc.expected_path(CORPUS, row.name).read_text(encoding="utf-8"))
+        for block, _ in fc.VERDICT_BLOCKS:
+            assert record[block]["decision"] == row.hand_checked, (row.name, block)
+
+
+def test_zek_build_error_is_never_counted_as_a_failed_test() -> None:
+    [entry] = [row for row in fc.load_corpus(CORPUS) if row.name == "zek"]
+    record = json.loads(fc.expected_path(CORPUS, entry.name).read_text(encoding="utf-8"))
+    assert entry.hand_checked == "NO_SHIP"
+    for block in ("attack", "attack_release"):
+        assert record[block]["exit_code"] == 2
+        [lane] = [item for item in record[block]["lanes"] if item["lane"] == "flakiness"]
+        assert lane["status"] == "failed"
+        assert lane["findings"] == [
+            {"rule_id": "flakiness.incomplete_run_failure", "severity": "blocker"}
+        ]
+
+
+def test_pflag_order_failure_stays_visible_in_both_profiles() -> None:
+    [entry] = [row for row in fc.load_corpus(CORPUS) if row.name == "pflag"]
+    record = json.loads(fc.expected_path(CORPUS, entry.name).read_text(encoding="utf-8"))
+    assert entry.hand_checked == "REVIEW"
+    for block in ("attack", "attack_release"):
+        assert record[block]["exit_code"] == 1
+        [lane] = [item for item in record[block]["lanes"] if item["lane"] == "flakiness"]
+        assert lane["status"] == "review"
+        assert {"rule_id": "flakiness.flaky_test", "severity": "major"} in lane["findings"]
+
+
 def test_the_corpus_starts_with_the_hand_field_tested_repositories() -> None:
     urls = {entry.url for entry in fc.load_corpus(CORPUS)}
 
@@ -2028,19 +2063,21 @@ def test_requests_installs_the_ruff_version_its_pre_commit_hooks_use() -> None:
     assert pin in constraints.read_text(encoding="utf-8").splitlines()
 
 
-def test_semver_alone_gets_the_dated_shuffle_toolchain() -> None:
+def test_each_rust_entry_gets_the_dated_shuffle_toolchain() -> None:
     workflow = _workflow()
     steps = workflow["jobs"]["corpus"]["steps"]
     nightly = workflow["env"]["RUST_SHUFFLE_TOOLCHAIN"]
     assert re.fullmatch(r"nightly-\d{4}-\d\d-\d\d", nightly)
     [setup] = [s for s in steps if "$RUST_SHUFFLE_TOOLCHAIN" in s.get("run", "")]
-    assert setup["if"] == "matrix.name == 'semver'"
+    rust = {entry.name for entry in fc.load_corpus(CORPUS) if entry.ecosystem == "rust"}
+    assert {"semver", "cfg-if"} <= rust
+    assert setup["if"] == " || ".join(f"matrix.name == '{name}'" for name in sorted(rust))
     assert 'rustup toolchain install "$RUST_SHUFFLE_TOOLCHAIN"' in setup["run"]
     assert "rustup default" not in setup["run"]
     assert any('rustup default "$RUST_VERSION"' in s.get("run", "") for s in steps)
     for entry in fc.load_corpus(CORPUS):
         configured = fc.corpus_env(entry, {}).get("SDETKIT_RUST_SHUFFLE_TOOLCHAIN")
-        assert configured == (nightly if entry.name == "semver" else None), entry.name
+        assert configured == (nightly if entry.name in rust else None), entry.name
 
 
 def test_the_corpus_names_the_toolchains_the_workflow_sets_up() -> None:

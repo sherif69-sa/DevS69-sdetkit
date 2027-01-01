@@ -94,7 +94,6 @@ _GO_PACKAGE_FAIL = re.compile(
 )
 _GO_PACKAGE_OK = re.compile(r"^ok\s+(?P<package>\S+)\s")
 _GO_BUILD_HEADER = re.compile(r"^# (?P<package>\S+)")
-_GO_COMPILE = re.compile(r"^(?P<path>[^\s:]+\.go):(?P<line>\d+):(?P<col>\d+): (?P<message>.+)$")
 _GO_PANIC = re.compile(r"^panic: (?P<message>.+?)(?: \[recovered\])?$")
 # A frame of a goroutine trace: an absolute path (`C:/...` on Windows) and the line.
 _GO_FRAME = re.compile(r"^\t(?P<path>(?:[A-Za-z]:)?/\S+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+)?$")
@@ -126,7 +125,6 @@ _CARGO_DOWNLOAD = re.compile(
     r"Could not resolve host|failed to fetch"
 )
 _GO_TOO_OLD = re.compile(r"go\.mod requires go >= (?P<want>[\d.]+) \(running go (?P<have>[\d.]+)")
-_GO_OFFLINE = "module lookup disabled by GOPROXY=off"
 _GO_DOWNLOAD = re.compile(
     r"dial tcp|proxy\.golang\.org.*(?:timeout|refused|no such host)|i/o timeout"
 )
@@ -309,7 +307,11 @@ def suite_environment_problem(
             )
         # GoOrder checks disabled imports against the original build events.
         # An unrelated timeout cannot turn a mixed failure into a setup problem.
-        if _GO_OFFLINE not in output and _GO_DOWNLOAD.search(output) and "--- FAIL" not in output:
+        if (
+            go_tests.OFFLINE_LOOKUP not in output
+            and _GO_DOWNLOAD.search(output)
+            and "--- FAIL" not in output
+        ):
             return SetupProblem(
                 reason="go could not download the modules: "
                 + _first_line_matching(output, _GO_DOWNLOAD),
@@ -1526,65 +1528,6 @@ def _read_rustc(lines: Sequence[str], suite: TestSuite, root: Path, wd: Path) ->
 _NO_SHUFFLE = re.compile(r"(?:flag provided but not defined|unknown flag): -(?:test\.)?shuffle\b")
 
 
-def _offline_go_setup(stdout: str, stderr: str, module: str) -> bool:
-    """Recognize a Go package blocked only by unavailable imports in offline mode."""
-    if not module or _GO_OFFLINE not in stdout:
-        return False
-    if any(
-        not re.fullmatch(r"go: downloading \S+ \S+", line) for line in stderr.splitlines() if line
-    ):
-        return False
-
-    # Check the actual build events. Test output can quote these diagnostics, and
-    # flattening the stream would lose interrupted tests or other package failures.
-    try:
-        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
-    except ValueError:
-        return False
-    if (
-        len(events) < 6
-        or len(events) % 3
-        or any(
-            not isinstance(e, dict)
-            or "Test" in e
-            or (e.get("Output") and e.get("Action") not in ("build-output", "output"))
-            for e in events
-        )
-    ):
-        return False
-    package = events[-3:]
-    if (
-        [e.get("Action") for e in package] != ["start", "output", "fail"]
-        or any(e.get("Package") != module for e in package)
-        or package[1].get("Output") != f"FAIL\t{module} [setup failed]\n"
-    ):
-        return False
-
-    # Each missing import has its own header, compiler diagnostic and build-fail.
-    imports: set[str] = set()
-    for index in range(0, len(events) - 3, 3):
-        header, diagnostic, failure = events[index : index + 3]
-        path = header.get("ImportPath")
-        match = _GO_COMPILE.fullmatch(str(diagnostic.get("Output", "")).removesuffix("\n"))
-        if (
-            not isinstance(path, str)
-            or not path
-            or path in imports
-            or diagnostic.get("ImportPath") != path
-            or failure.get("ImportPath") != path
-            or header.get("Action") != "build-output"
-            or diagnostic.get("Action") != "build-output"
-            or failure.get("Action") != "build-fail"
-            or header.get("Output") != f"# {module}\n"
-            or not match
-            or match["message"] != _GO_OFFLINE
-        ):
-            return False
-        imports.add(path)
-    failed = package[2].get("FailedBuild")
-    return isinstance(failed, str) and failed in imports
-
-
 @dataclass
 class GoOrder:
     """Read two fresh runs of one Go suite. Only compare with a successful first run.
@@ -1624,11 +1567,7 @@ class GoOrder:
         failed = sorted(key for key, status in outcomes.items() if status == "failed")
         ran = "passed" in outcomes.values()
         self.failed = bool(failed)
-        if (
-            exit_code == 1
-            and outcomes == {"::.": "failed"}
-            and _offline_go_setup(stdout, stderr, module)
-        ):
+        if go_tests.offline_setup(stdout, stderr, module, outcomes, exit_code):
             self.problem = SetupProblem(
                 "GOPROXY=off prevented Go module lookup. No tests ran in this package.",
                 f"Restore the Go module cache for {self.suite.working_directory} "
@@ -1747,7 +1686,7 @@ def _read_go(output: str, suite: TestSuite, root: Path, wd: Path) -> list[Findin
         if header:
             build_package = header.group("package").split(" ")[0]
             continue
-        compile_error = _GO_COMPILE.match(text)
+        compile_error = go_tests.COMPILE_DIAGNOSTIC.match(text)
         if compile_error and build_package:
             found.append(_go_compile_finding(compile_error, suite, root, wd))
             continue

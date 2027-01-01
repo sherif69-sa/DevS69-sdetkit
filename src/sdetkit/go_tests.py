@@ -26,6 +26,10 @@ JsonObject = dict[str, Any]
 
 # The fast checks try the first of the flakiness lane's reproducible orders.
 FIRST_SHUFFLE_SEED = 2026
+OFFLINE_LOOKUP = "module lookup disabled by GOPROXY=off"
+COMPILE_DIAGNOSTIC = re.compile(
+    r"^(?P<path>[^\s:]+\.go):(?P<line>\d+):(?P<col>\d+): (?P<message>.+)$"
+)
 
 _TEST_FUNC = re.compile(
     r"^func\s+(Test(?:[A-Z0-9_]\w*)?)\s*\(\s*\w+\s+\*\s*testing\.T\s*\)\s*\{", re.M
@@ -286,8 +290,8 @@ def read_go_json(text: str, module: str) -> dict[str, str]:
 
 def _go_results(
     text: str, module: str
-) -> tuple[dict[str, str], dict[str, dict[str, int]], set[str]]:
-    """Logical outcomes, completed attempts for repeated IDs and unfinished tests."""
+) -> tuple[dict[str, str], dict[str, dict[str, int]], set[str], set[str]]:
+    """Logical outcomes, repeated attempts, unfinished tests and packages that failed to build."""
 
     outcomes: dict[str, str] = {}
     attempt_counts: dict[str, dict[str, int]] = {}
@@ -296,6 +300,7 @@ def _go_results(
     # The packages with a failing test: that test says why the package failed.
     with_failing_test: set[str] = set()
     failed_packages: list[str] = []
+    build_failures: set[str] = set()
     for line in text.splitlines():
         try:
             event = json.loads(line)
@@ -327,6 +332,11 @@ def _go_results(
             outcomes[key] = outcome
         elif not test and action == "fail":
             failed_packages.append(directory)
+            # TestMain can exit unsuccessfully after every test passed. Only
+            # FailedBuild distinguishes a build failure from such a test run.
+            failed_build = event.get("FailedBuild")
+            if isinstance(failed_build, str) and failed_build.strip():
+                build_failures.add(directory)
     # A package that failed with no failing test did not build, or failed outside its tests:
     # before one ran (a crash), or after they passed (TestMain's exit code, a leak check, go
     # test's own -timeout, whose stopped test gets no event). It is a failure all the same.
@@ -340,7 +350,7 @@ def _go_results(
         # A stopped attempt is a package execution error, never an assertion
         # failure. Reuse the package ID when Go also reported a package failure.
         outcomes[f"::{key.split('::', 1)[0]}"] = "failed"
-    return outcomes, attempt_counts, unfinished
+    return outcomes, attempt_counts, unfinished, build_failures
 
 
 def go_test_text(text: str) -> str:
@@ -409,6 +419,69 @@ def read_go_failures(text: str, module: str, *, stderr: str = "") -> dict[str, s
     return failures
 
 
+def offline_setup(
+    stdout: str, stderr: str, module: str, outcomes: Mapping[str, str], exit_code: int | None
+) -> bool:
+    """Recognize a Go package blocked only by unavailable imports in offline mode."""
+    if exit_code != 1 or outcomes != {"::.": "failed"}:
+        return False
+    if not module or OFFLINE_LOOKUP not in stdout:
+        return False
+    if any(
+        not re.fullmatch(r"go: downloading \S+ \S+", line) for line in stderr.splitlines() if line
+    ):
+        return False
+
+    # Check the actual build events. Test output can quote these diagnostics, and
+    # flattening the stream would lose interrupted tests or other package failures.
+    try:
+        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    except ValueError:
+        return False
+    if (
+        len(events) < 6
+        or len(events) % 3
+        or any(
+            not isinstance(e, dict)
+            or "Test" in e
+            or (e.get("Output") and e.get("Action") not in ("build-output", "output"))
+            for e in events
+        )
+    ):
+        return False
+    package = events[-3:]
+    if (
+        [e.get("Action") for e in package] != ["start", "output", "fail"]
+        or any(e.get("Package") != module for e in package)
+        or package[1].get("Output") != f"FAIL\t{module} [setup failed]\n"
+    ):
+        return False
+
+    # Each missing import has its own header, compiler diagnostic and build-fail.
+    imports: set[str] = set()
+    for index in range(0, len(events) - 3, 3):
+        header, diagnostic, failure = events[index : index + 3]
+        path = header.get("ImportPath")
+        match = COMPILE_DIAGNOSTIC.fullmatch(str(diagnostic.get("Output", "")).removesuffix("\n"))
+        if (
+            not isinstance(path, str)
+            or not path
+            or path in imports
+            or diagnostic.get("ImportPath") != path
+            or failure.get("ImportPath") != path
+            or header.get("Action") != "build-output"
+            or diagnostic.get("Action") != "build-output"
+            or failure.get("Action") != "build-fail"
+            or header.get("Output") != f"# {module}\n"
+            or not match
+            or match["message"] != OFFLINE_LOOKUP
+        ):
+            return False
+        imports.add(path)
+    failed = package[2].get("FailedBuild")
+    return isinstance(failed, str) and failed in imports
+
+
 def run_go_tests(
     *,
     workspace: Path,
@@ -420,12 +493,14 @@ def run_go_tests(
     isolate: Callable[[list[str]], list[str]] | None = None,
     cover_profile: Path | None = None,
     fail_fast: bool = False,
+    check_order: bool = False,
 ) -> JsonObject:
     """Run `go test -json`; the result has the same shape as a pytest run's. `isolate` wraps
     the command, to run it without network access (modules must then be in the module cache).
     `cover_profile` records coverage there, of every package of the module (`-coverpkg=./...`),
     so code a test in another package runs counts too. `fail_fast` stops a package at its
-    first failing test."""
+    first failing test. For order checks, a confirmed build failure prevents comparing orders,
+    and a proven offline setup failure is missing evidence, not a failed test."""
 
     go = shutil.which("go", path=environment.get("PATH"))
     args = list(test_args) or ["./..."]
@@ -466,7 +541,17 @@ def run_go_tests(
             for part in (exc.stdout, exc.stderr)
         )
     module = _module_path(workspace)
-    outcomes, attempt_counts, unfinished = _go_results(stdout, module)
+    outcomes, attempt_counts, unfinished, build_failures = _go_results(stdout, module)
+    if check_order and build_failures:
+        if offline_setup(stdout, stderr, module, outcomes, result["exit_code"]):
+            # The only outcome is Go's package setup marker. No test ran.
+            outcomes = {}
+            result["environment_problem"] = (
+                "GOPROXY=off prevented Go module lookup. Restore the Go module cache "
+                "from a trusted source and retry."
+            )
+        else:
+            result["build_failure"] = "Go could not build: " + ", ".join(sorted(build_failures))
     if attempt_counts:
         result["attempt_counts"] = attempt_counts
     errors = {f"::{key.split('::', 1)[0]}" for key in unfinished}

@@ -192,22 +192,32 @@ def _shuffled_lane(
     first = result.runs[0] if result.runs else {}
     as_collected = replay(first)
     blocked = [run for run in result.runs if run.get("environment_problem")]
-    failures = [
+    failures = [(run, run["build_failure"]) for run in result.runs if run.get("build_failure")]
+    failures.extend(
         (run, test)
         for run in blocked
         for test, outcome in run.get("outcomes", {}).items()
         if outcome == "failed"
-    ]
-    failures.extend((run, run["build_failure"]) for run in result.runs if run.get("build_failure"))
+    )
     if failures:
-        # A real failure is actionable even if another module could not compile.
-        # The partial attempt says nothing about order dependence.
+        # Keep the failing build's replay command, but do not lose named failures
+        # from sibling packages or other orders. They cannot establish flakiness.
         command = replay(failures[0][0])
+        failures.extend(
+            (run, test)
+            for run in result.runs
+            if not run.get("environment_problem")
+            for test, outcome in run.get("outcomes", {}).items()
+            if outcome == "failed" and not (runner == "go" and test.startswith("::"))
+        )
+        evidence = [f"Run {run['run']} {test}" for run, test in failures[:10]]
+        if len(failures) > len(evidence):
+            evidence.append(f"{len(failures) - len(evidence)} more failures in the run reports")
         finding = lanes.build_finding(
             severity="blocker",
             location={"command": command},
             message="The test run failed before it completed. Order dependence is unknown.",
-            evidence=", ".join(f"Run {run['run']} {test}" for run, test in failures[:10]),
+            evidence=", ".join(evidence),
             fix="Fix the reported failures and complete the build before comparing orders.",
             verify=command,
             rule_id=f"{LANE_ID}.incomplete_run_failure",

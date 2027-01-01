@@ -1,0 +1,208 @@
+{
+  "attack": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "default"
+  },
+  "attack_release": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "lanes": [
+      {
+        "findings": [],
+        "lane": "project_checks",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "flakiness",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "security.SEC_TEST_FIXTURE_CREDENTIAL",
+            "severity": "minor"
+          }
+        ],
+        "lane": "code_security",
+        "status": "passed"
+      },
+      {
+        "findings": [],
+        "lane": "dependencies",
+        "status": "passed"
+      },
+      {
+        "findings": [
+          {
+            "rule_id": "doctor.ci_workflows",
+            "severity": "minor"
+          },
+          {
+            "rule_id": "doctor.security_files",
+            "severity": "minor"
+          }
+        ],
+        "lane": "repo_health",
+        "status": "passed"
+      }
+    ],
+    "not_applicable": [
+      "test_strength",
+      "test_integrity",
+      "install"
+    ],
+    "profile": "release"
+  },
+  "commit": "1a11b19c90a6108ae6b865cb55dc66a1a8e93961",
+  "doctor": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_checks": [],
+    "findings": [],
+    "not_run_reasons": [],
+    "tool_runs": [
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff"
+      },
+      {
+        "applies": false,
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)",
+        "status": "not_run",
+        "tool": "ruff format"
+      },
+      {
+        "applies": false,
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)",
+        "status": "not_run",
+        "tool": "mypy"
+      },
+      {
+        "applies": false,
+        "reason": "no Python detected (repository languages: go)",
+        "status": "not_run",
+        "tool": "pytest"
+      },
+      {
+        "applies": true,
+        "cmd": [
+          "go test -json -count=1 ./...",
+          "go test -json -count=1 -shuffle=2026 ./..."
+        ],
+        "status": "passed",
+        "tool": "tests:go"
+      },
+      {
+        "applies": true,
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "status": "passed",
+        "tool": "secrets scan"
+      }
+    ]
+  },
+  "gate_fast": {
+    "decision": "SHIP",
+    "exit_code": 0,
+    "failed_steps": [],
+    "not_run_reasons": [],
+    "skipped_steps": [
+      {
+        "id": "ci_templates",
+        "reason": "not enabled ([tool.sdetkit.gate] ci_templates = true)"
+      },
+      {
+        "id": "ruff",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "ruff_format",
+        "reason": "ruff is not configured (pyproject [tool.ruff] or ruff.toml)"
+      },
+      {
+        "id": "mypy",
+        "reason": "mypy is not configured (pyproject [tool.mypy] or mypy.ini)"
+      },
+      {
+        "id": "pytest",
+        "reason": "no Python detected (repository languages: go)"
+      }
+    ],
+    "steps": [
+      {
+        "cmd": "python -m sdetkit doctor --checkup --dev --deps --clean-tree --fail-on high --format json",
+        "id": "doctor",
+        "status": "passed"
+      },
+      {
+        "cmd": "python -m sdetkit security scan --secrets-only",
+        "id": "secrets",
+        "status": "passed"
+      },
+      {
+        "cmd": "go vet ./...",
+        "id": "lint:go",
+        "status": "passed",
+        "working_directory": "."
+      },
+      {
+        "cmd": "go test -json -count=1 -shuffle=2026 ./...",
+        "id": "tests:go",
+        "status": "passed",
+        "working_directory": "."
+      }
+    ]
+  },
+  "name": "influxql",
+  "repository": "https://github.com/influxdata/influxql",
+  "schema_version": "sdetkit.field_corpus.record.v2"
+}
