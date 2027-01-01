@@ -730,6 +730,47 @@ def test_maven_sibling_failure_survives_a_toolchain_gap(
     assert lane.validate_lane(record, project_root=ctx.root) == []
 
 
+@pytest.mark.parametrize("failure_run", [1, 2])
+def test_go_build_failure_is_not_a_test_order_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_run: int
+) -> None:
+    import subprocess
+
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    (ctx.root / "go.mod").write_text("module example.com/planted\n", encoding="utf-8")
+    package = "example.com/planted/cmd/cli"
+    calls = 0
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal calls
+        calls += 1
+        events = list(_CLEAN)
+        if calls == failure_run:
+            events.extend(
+                [
+                    {
+                        "Action": "build-output",
+                        "ImportPath": package,
+                        "Output": "main.go:2: error\n",
+                    },
+                    {"Action": "build-fail", "ImportPath": package},
+                    {"Action": "fail", "Package": package, "FailedBuild": package},
+                ]
+            )
+        return subprocess.CompletedProcess(args, int(calls == failure_run), _go_json(events), "")
+
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: "go")
+    monkeypatch.setattr(subprocess, "run", run)
+    record = flakiness._shuffled_lane("go", ctx)
+    assert record["status"] == "failed"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.incomplete_run_failure"
+    assert "cmd/cli" in finding["evidence"]
+    assert calls == (1 if failure_run == 1 else 1 + len(shuffled.SEEDS))
+    assert lane.validate_lane(record, project_root=ctx.root) == []
+
+
 def test_unreported_maven_failure_cannot_prove_test_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -749,4 +790,39 @@ def test_unreported_maven_failure_cannot_prove_test_order(
     assert record["status"] == "failed"
     [finding] = record["findings"]
     assert reason in finding["evidence"] and "Other::ok" not in finding["evidence"]
+    assert lane.validate_lane(record, project_root=ctx.root) == []
+
+
+@pytest.mark.parametrize(
+    ("runner", "name", "reason"),
+    [
+        ("go", ".::TestAdd", "Go could not build: cmd/cli"),
+        ("maven", "p.ATest::add", "Maven reported test failures missing from the XML reports"),
+    ],
+)
+@pytest.mark.parametrize("failed_run", [1, 3])
+def test_build_failure_keeps_named_failures_in_other_orders(
+    tmp_path: Path, runner: str, name: str, reason: str, failed_run: int
+) -> None:
+    ctx = lane.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    calls = 0
+
+    def run_tests(**kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            return {"build_failure": reason, "outcomes": {name: "passed"}, "exit_code": 1}
+        if calls == failed_run:
+            return {"outcomes": {name: "failed"}, "exit_code": 1}
+        return {"outcomes": {name: "passed"}, "exit_code": 0}
+
+    record = flakiness._shuffled_lane(runner, ctx, run_tests)
+    assert record["status"] == "failed"
+    [finding] = record["findings"]
+    assert finding["rule_id"] == "flakiness.incomplete_run_failure"
+    assert f"Run 2 {reason}" in finding["evidence"]
+    assert f"Run {failed_run} {name}" in finding["evidence"]
+    assert finding["verify"] == shuffled.reproduce(runner, shuffled.SEEDS[0], "")
+    assert record["not_run_reason"] == reason
     assert lane.validate_lane(record, project_root=ctx.root) == []

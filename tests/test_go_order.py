@@ -435,3 +435,59 @@ def test_go_module_lookup_error_does_not_hide_stderr(
     assert fast["verdict"]["decision"] == diagnosis["verdict"]["decision"] == "NO_SHIP"
     assert "environment_problem" not in fast["steps"][0]
     assert diagnosis["findings"]
+
+
+@pytest.mark.parametrize("failure_run", [1, 2])
+@pytest.mark.parametrize(
+    ("output", "extra", "code", "setup_only"),
+    [
+        (GO_OFFLINE, "", 1, True),
+        (_uncached_module("example.org/other", 10) + GO_OFFLINE, "", 1, True),
+        (PANIC + GO_OFFLINE, "", 1, False),
+        (GO_OFFLINE + _event("fail", Package="example.com/clock/other"), "", 1, False),
+        (GO_OFFLINE, "clock.go:2:1: undefined: field\n", 1, False),
+        (GO_OFFLINE, "", 2, False),
+    ],
+)
+def test_go_order_lane_marks_only_proven_offline_setup_as_not_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_run: int,
+    output: str,
+    extra: str,
+    code: int,
+    setup_only: bool,
+) -> None:
+    import shutil
+    import subprocess
+
+    from sdetkit import lanes
+    from sdetkit.front_door import flakiness, shuffled
+
+    ctx = lanes.LaneContext(tmp_path / "project", tmp_path / "evidence")
+    ctx.root.mkdir()
+    (ctx.root / "go.mod").write_text("module example.com/clock\n", encoding="utf-8")
+    calls = 0
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal calls
+        calls += 1
+        if calls == failure_run:
+            return subprocess.CompletedProcess(args, code, output, GO_DOWNLOAD + extra)
+        return subprocess.CompletedProcess(args, 0, PASS, "")
+
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: "go")
+    monkeypatch.setattr(subprocess, "run", run)
+    record = flakiness._shuffled_lane("go", ctx)
+    assert calls == (1 if failure_run == 1 else 1 + len(shuffled.SEEDS))
+    assert lanes.validate_lane(record, project_root=ctx.root) == []
+    if setup_only:
+        assert record["status"] == "not_run"
+        assert record["findings"] == []
+        assert "GOPROXY=off" in record["not_run_reason"]
+    else:
+        assert record["status"] == "failed"
+        [finding] = record["findings"]
+        assert finding["rule_id"] == "flakiness.incomplete_run_failure"
+        if PANIC in output:
+            assert ".::TestSequence" in finding["evidence"]

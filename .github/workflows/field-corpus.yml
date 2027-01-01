@@ -17,6 +17,7 @@ on:
       - "src/sdetkit/adoption_surface/**"
       - "src/sdetkit/suite_readers.py"
       - "src/sdetkit/java_tests.py"
+      - "src/sdetkit/go_tests.py"
       - "src/sdetkit/tool_readers.py"
       - "src/sdetkit/pytest_subtests/**"
       - "src/sdetkit/junit.py"
@@ -123,7 +124,7 @@ jobs:
           rustup default "$RUST_VERSION"
 
       - name: Install the Rust test harness for seeded orders
-        if: matrix.name == 'semver'
+        if: matrix.name == 'cfg-if' || matrix.name == 'semver'
         run: rustup toolchain install "$RUST_SHUFFLE_TOOLCHAIN" --profile minimal --no-self-update
 
       # A retry of just the failed jobs needs the original plan's wheel.

@@ -43,7 +43,8 @@ installing. For attrs, the tag `26.1.0` is 106 commits behind the pin, so the bu
 Python projects get their own `.venv` and the development groups or requirements listed in
 the corpus file. The runner puts that environment's scripts first on the child processes'
 `PATH` so tests can find commands such as `mypy`. SDETKit still uses its own interpreter.
-Node projects use `npm ci`. Rust and Go need no separate install step.
+Node projects use `npm ci`. Rust uses Cargo directly. The Go entries for zek and InfluxQL download and verify
+their modules before testing. The remaining Go entries have no setup commands.
 For Apache Commons CLI the runner first runs `mvn -B -ntp -C clean install` with JDK 21.
 Maven builds the JAR, checks the project and installs it in its local repository.
 This setup step is separate from SDETKit’s install lane. It cannot prove that all
@@ -156,6 +157,17 @@ git diff tests/field_corpus/
 
 ## The corpus today
 
+A matching comparison means SDETKit reproduced the reviewed outcome for that pin.
+For example, seven tests pass in zek, but a sibling command package fails the Go
+build checks. Its expected decision is `NO_SHIP`. Treat a change to `SHIP` as a
+discrepancy to investigate. For pflag, the normal order passes and shuffled runs
+expose shared state. The expected decision is `REVIEW`.
+
+The checks run on Linux. The GitLab CI configuration in zek and the Jenkinsfile
+in InfluxQL describe how the upstream projects run tests. These results do not
+confirm execution on either external service. The passing Rust entries exercise
+single crates. No multi-member Cargo workspace is counted here.
+
 <!-- field-corpus:verdicts:start -->
 
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
@@ -170,8 +182,13 @@ git diff tests/field_corpus/
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 | [apache/commons-cli](https://github.com/apache/commons-cli) | Java | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 | [nemtrif/utfcpp](https://github.com/nemtrif/utfcpp) | C++ | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [spf13/pflag](https://github.com/spf13/pflag) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
+| [google/go-cmp](https://github.com/google/go-cmp) | Go | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [rust-lang/cfg-if](https://github.com/rust-lang/cfg-if) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [miku/zek](https://github.com/miku/zek) | Go | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | yes |
+| [influxdata/influxql](https://github.com/influxdata/influxql) | Go | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 
-`attack` gives the hand-checked verdict on 10 of 10 entries, and `attack --profile release` on 10 of 10.
+`attack` gives the hand-checked verdict on 15 of 15 entries, and `attack --profile release` on 15 of 15.
 
 Every verdict is the hand-checked one: no gap is declared.
 
@@ -187,6 +204,11 @@ The hand-checked verdicts and their evidence:
 - **uuid**: `REVIEW`. No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them.
 - **commons-cli**: `REVIEW`. No GitHub checks were recorded for this release candidate. Maven on JDK 21 passed 916 tests and skipped 61, including unsupported parser cases. The skipped cases still require review.
 - **utfcpp**: `SHIP`. All three upstream compiler jobs passed. A clean Linux Release build installed the headers and CMake package. All six CTest cases passed, including invalid input and builds without exceptions.
+- **pflag**: `REVIEW`. Upstream CI run 52613970613 passed but explicitly leaves shuffling disabled because tests share global state. All 329 tests and subtests pass in order. With seed 2026 TestEverything loses the flags registered at package initialization.
+- **go-cmp**: `SHIP`. Upstream race tests and formatting passed on Linux and macOS in run 40792201878. All 710 cases passed on Go 1.25 in three orders. Extra go vet diagnostics are confined to type-formatting and unkeyed struct fixtures outside the project's lint selection.
+- **cfg-if**: `SHIP`. Upstream CI run 35129380185 passed on Rust 1.32, stable, beta and nightly. Cargo passed two unit tests, a cross-crate test and a doctest. The three non-doc tests also passed in a seeded nightly run.
+- **zek**: `NO_SHIP`. No upstream job result is retained on GitHub. The GitLab pipeline runs go test -v ./... on Go 1.25. Seven tests pass but cmd/zek/main.go lines 181 and 183 fail the default printf check. The full suite exits 1 in all three orders.
+- **influxql**: `SHIP`. No external build result is retained on GitHub. The Jenkinsfile runs Go tests and the CircleCI job also runs vet. All 76 cases passed on Go 1.25 in three orders and vet passed. The old Jenkins image is below the declared Go version and remains unverified.
 
 <!-- field-corpus:verdicts:end -->
 
@@ -195,7 +217,7 @@ The table, the counts and the two lists are written by
 test fails when they are out of date.
 
 The Linux jobs use Python 3.12, Node 22, Go 1.25 and Rust 1.100.1 with clippy.
-Commander uses Node 26.15.1. Only semver also needs Rust nightly-2026-12-15.
+Commander uses Node 26.15.1. Both semver and cfg-if use Rust nightly-2026-12-15 for seeded orders.
 The Commons CLI job selects JDK 21 and verifies the compiler and Maven before setup.
 
 ## Run it
@@ -249,13 +271,13 @@ followed by CTest selections from the same directory. It builds in a separate di
 to avoid testing stale binaries. Complex presets and unresolved directories can give
 `NOT_RUN`. Review the commands and the build logs before relying on a previous pass.
 
-For semver, keep Rust 1.100.1 as the default and install the extra test harness
+For semver and cfg-if, keep Rust 1.100.1 as the default and install the extra test harness
 with rustup. The corpus entry sets `SDETKIT_RUST_SHUFFLE_TOOLCHAIN` for this
 project only.
 
 ```bash
 rustup toolchain install nightly-2026-12-15 --profile minimal --no-self-update
-python scripts/field_corpus.py --only semver
+python scripts/field_corpus.py --only semver --only cfg-if
 ```
 
 - `--only NAME` runs one entry (repeatable); without it every entry runs.

@@ -336,7 +336,7 @@ def run_shuffled(
 
             def run_tests(**kwargs: Any) -> JsonObject:
                 kwargs.pop("runner_name")
-                return go_tests.run_go_tests(**kwargs)
+                return go_tests.run_go_tests(check_order=True, **kwargs)
         elif runner in JS_COMMANDS:
             from ..js_tests import run_js_tests
 
