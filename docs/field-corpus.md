@@ -169,8 +169,9 @@ git diff tests/field_corpus/
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 | [apache/commons-cli](https://github.com/apache/commons-cli) | Java | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
+| [nemtrif/utfcpp](https://github.com/nemtrif/utfcpp) | C++ | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 
-`attack` gives the hand-checked verdict on 9 of 9 entries, and `attack --profile release` on 9 of 9.
+`attack` gives the hand-checked verdict on 10 of 10 entries, and `attack --profile release` on 10 of 10.
 
 Every verdict is the hand-checked one: no gap is declared.
 
@@ -185,6 +186,7 @@ The hand-checked verdicts and their evidence:
 - **semver**: `SHIP`. Its CI is green at this commit: stable, beta, nightly, 1.68.0 and 1.86.0, clippy, miri, fuzz, docs and minimal versions; one of 169 daily 1.68.0 runs failed, on a serde_core release that needed rustc 1.71, not on semver. clippy and cargo test pass in the corpus.
 - **uuid**: `REVIEW`. No CI result is kept for this 2024 merge commit (its tests run on pull requests). `go test` passes in order, but `TestSetRand` and `TestRandPool` replace the random source and never restore it, so `TestClockSeq` panics in any order that runs it after them.
 - **commons-cli**: `REVIEW`. No GitHub checks were recorded for this release candidate. Maven on JDK 21 passed 916 tests and skipped 61, including unsupported parser cases. The skipped cases still require review.
+- **utfcpp**: `SHIP`. All three upstream compiler jobs passed. A clean Linux Release build installed the headers and CMake package. All six CTest cases passed, including invalid input and builds without exceptions.
 
 <!-- field-corpus:verdicts:end -->
 
@@ -229,6 +231,23 @@ javac -version
 mvn --version
 python scripts/field_corpus.py --only commons-cli
 ```
+
+UTF8-CPP needs a C++ compiler and CMake with seeded CTest scheduling. In the
+isolated Linux x86-64 environment, install the same hash-checked binary used in CI.
+
+```bash
+python -m pip install --force-reinstall --no-deps --require-hashes --only-binary=:all: -r locks/cmake.txt
+ctest --version
+python scripts/field_corpus.py --only utfcpp
+```
+
+The entry configures, builds and installs the headers and CMake package. Two CTest
+invocations exercise the same six cases. The gate records 12 executions. A missing
+seed option or an unconfirmed change of order leaves the order check incomplete.
+For a reproducible comparison, SDETKit needs a literal configure and build sequence
+followed by CTest selections from the same directory. It builds in a separate directory
+to avoid testing stale binaries. Complex presets and unresolved directories can give
+`NOT_RUN`. Review the commands and the build logs before relying on a previous pass.
 
 For semver, keep Rust 1.100.1 as the default and install the extra test harness
 with rustup. The corpus entry sets `SDETKIT_RUST_SHUFFLE_TOOLCHAIN` for this
@@ -316,7 +335,7 @@ python -m pytest -q tests/test_field_corpus.py
    name = "click"                     # lowercase; names the expected file and the job
    url = "https://github.com/pallets/click"
    commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
-   ecosystem = "python"               # python, node, rust, go or java
+   ecosystem = "python"               # python, node, rust, go, java or cpp
    # The project's documented development install, run in the clone. {python} is the
    # interpreter of the .venv the runner makes for a Python project.
    install = ["{python} -m pip install -e . --group dev --group tests --group typing"]
@@ -344,7 +363,8 @@ python -m pytest -q tests/test_field_corpus.py
 
 ## The toolchains
 
-The workflow pins Python, Node, Go and Rust (its `env` block), and the corpus file names the same
-versions; `tests/test_field_corpus.py` keeps the two in step. A new version can change what a
+The workflow selects JDK 21 for Commons CLI and installs the wheel listed in
+`locks/cmake.txt` for UTF8-CPP. Its `env` block specifies Python,
+Node, Go and Rust. The corpus lists the same versions and `tests/test_field_corpus.py` keeps the two in step. A new version can change what a
 project's tests do or what its tools print, so moving one is an intended change: move it in the
 workflow and the corpus file, run the corpus with `--update`, and review the expected files.

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .._toml import loads as _toml_loads
+from ..adoption_surface.core import walk_files
 from ..repo_model import CheckScript, RepoModel, TestSuite
 from .repo_commands import (
     MIRRORS_MYPY_DEFAULT_ARGS,
@@ -226,6 +227,36 @@ def rerun_past_collection_errors(args: Sequence[str], output: str) -> list[str] 
     return [*args, CONTINUE_PAST_COLLECTION_ERRORS]
 
 
+def _only_native_tests(root: Path, model: RepoModel) -> bool:
+    """A CMake project's test/ and a root helper like conanfile.py are not a Python suite."""
+    if "cpp" not in model.languages or "python" in model.languages:
+        return False
+    if not any(suite.ecosystem == "cpp" for suite in model.test_suites):
+        return False
+    for filename in (*model.ci_files, *TEST_SCRIPTS):
+        script = root / filename
+        if script.is_file():
+            try:
+                if "pytest" in script.read_text(encoding="utf-8"):
+                    return False
+            except (OSError, UnicodeDecodeError):
+                return False
+    native = False
+    for path in walk_files(root):
+        name = path.rsplit("/", 1)[-1]
+        in_tests = path.split("/", 1)[0] in _TEST_DIR_NAMES
+        if name.endswith(".py") and (
+            in_tests
+            or name.startswith("test_")
+            or name.endswith("_test.py")
+            or name == "conftest.py"
+        ):
+            return False
+        if in_tests and (name == "CMakeLists.txt" or name.endswith((".cpp", ".cc", ".cxx"))):
+            native = True
+    return native
+
+
 def plan_pytest(
     root: Path,
     config: GateConfig,
@@ -247,6 +278,8 @@ def plan_pytest(
             + ", ".join(model.other_languages)
             + ")"
         )
+    if not force and model is not None and _only_native_tests(root, model):
+        return StepPlan(skip_reason="native C++ tests detected without a pytest suite")
     if not force and not has_tests(root):
         return StepPlan(skip_reason="no tests detected (tests/, test/, or pytest config)")
     return StepPlan(("-q",))

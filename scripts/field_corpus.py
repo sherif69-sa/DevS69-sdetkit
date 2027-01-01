@@ -64,7 +64,14 @@ DEFAULT_PAGE = ROOT / "docs" / "field-corpus.md"
 DEFAULT_OUT_DIR = ROOT / "build" / "field-corpus"
 DEFAULT_WORKDIR = Path(tempfile.gettempdir()) / "sdetkit-field-corpus"
 
-ECOSYSTEM_LABELS = {"python": "Python", "node": "Node", "rust": "Rust", "go": "Go", "java": "Java"}
+ECOSYSTEM_LABELS = {
+    "python": "Python",
+    "node": "Node",
+    "rust": "Rust",
+    "go": "Go",
+    "java": "Java",
+    "cpp": "C++",
+}
 ECOSYSTEMS = tuple(ECOSYSTEM_LABELS)
 DECISIONS = ("SHIP", "REVIEW", "NOT_RUN", "NO_SHIP")
 # The verdict a careful engineer gives a commit. NOT_RUN is what sdetkit says when it could

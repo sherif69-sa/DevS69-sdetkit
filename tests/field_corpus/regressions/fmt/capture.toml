@@ -1,0 +1,21 @@
+repository = "https://github.com/fmtlib/fmt"
+ecosystem = "cpp"
+repair = "production"
+runtime = "GCC 14.2.0, C++17 Debug, CMake 4.1.3, bundled GoogleTest, FMT_FUZZ=ON, FMT_FUZZ_LINKMAIN=ON"
+
+[parent]
+commit = "7e6bbb4bfdc6eb7914f3b6b9a8b6a19f4a8eea06"
+tree = "03be6bee666c134171f7fa6f68706eb9ddbcb3ac"
+job = "https://github.com/fmtlib/fmt/actions/runs/49838992994/job/153567119976"
+exit_code = 1
+original_sha256 = "7fcb2ce3b516ddeab4148b018360b7de44cb2261369db506c5db1f825804b3e3"
+report_sha256 = "453a8fde64d0b531c322cb48e65baeaacd71828327553b53234079118bcfd349"
+
+[child]
+commit = "3c81055c8b0e81cfb95433fa61f1d84230d98ba2"
+tree = "795764ae5ed4eeb9f8e1f8cbb4dd7a18ec01f8e1"
+job = "https://github.com/fmtlib/fmt/actions/runs/49843851515/job/153584376465"
+exit_code = 0
+original_sha256 = "baf474a5fcda3fa5b87dca83a012e1a861efe58f2ef7f1acfbd9c76487bc5bea"
+report_sha256 = "d00be3b6b29edefa1031e09cf057c835704b977171da4a5c131dff89e2e610d1"
+parent = "7e6bbb4bfdc6eb7914f3b6b9a8b6a19f4a8eea06"

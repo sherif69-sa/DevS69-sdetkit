@@ -34,7 +34,7 @@ of a run or the reason a test failed.
 ## Check the source history
 
 Supply a directory containing a trusted Git checkout for each control, named
-`click`, `execa`, `go-yaml`, `thiserror` and `commons-lang`. Each checkout must contain both
+`click`, `execa`, `go-yaml`, `thiserror`, `commons-lang` and `fmt`. Each checkout must contain both
 pinned commits. Fetching the child with depth two is sufficient for these pairs.
 Git must support `--no-lazy-fetch`. The source checks ran with Git 2.47.3 and 2.56.1.
 
@@ -56,6 +56,7 @@ working directory, the remote, the CI environment or the installed dependencies.
 | [Go YAML](go-yaml/capture.toml) | The inline custom unmarshaler received a malformed mapping on 33 of 100 parent attempts. All 100 child attempts passed. | The production repair changed the decoder. The group and subtest IDs describe the same invocations. The selected upstream job ran on 386. The recorded local comparison ran on amd64. Other jobs in the child matrix had unrelated failures. |
 | [thiserror](thiserror/capture.toml) | One Cargo harness failed when 9 of 38 diagnostic fixtures differed. All 38 matched after the update. | The repair updated expected diagnostics only. The local nightly was newer than the upstream nightly. An ignored test on stable Rust does not reproduce this control. |
 | [Apache Commons Lang](commons-lang/capture.toml) | Two parameterized cases incorrectly accepted an incompatible map value type. The static nested class control passed in both runs. | Only TypeUtils.java changed. The JDK 8 CI jobs reported two then zero failures among 565 TypeUtilsTest cases, with one skip each. The separate JDK 21 runs selected three cases with no skips. |
+| [fmt](fmt/capture.toml) | Four precision and long double cases threw an exception. The ordinary float and double controls passed. | The direct child changed only `include/fmt/format.h`. The GoogleTest cases and build settings stayed the same. |
 
 The Java archive keeps the original Surefire class names, method names, parameter
 indices and assertion messages. It omits system properties, paths, times and stack
@@ -106,3 +107,35 @@ Go failure counts may vary. Require the same named decoder failure and all 100 a
    values in `capture.toml`, then pin that file's digest in the catalog.
 5. Check the selection, both comparison directions, source history and weekly job list.
    Re-review the evidence whenever a source, test, runner or expected result changes.
+
+## Reproduce the C++ precision cases
+
+The [parent CI job](https://github.com/fmtlib/fmt/actions/runs/49838992994/job/153567119976)
+used Clang 11 with C++17 and the upstream fuzzing configuration. Two of 27 CTest
+targets failed. The [child job](https://github.com/fmtlib/fmt/actions/runs/49843851515/job/153584376465)
+passed all 27. In the parent, formatting a wide value allocated more scratch space
+than the configured limit permitted. The fix separates the temporary digits from the output buffer.
+
+Use a clean checkout of each revision in [the capture](fmt/capture.toml), a distinct
+empty build directory for each and GCC 14.2 on Linux. Run the following from that checkout.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_CXX_VISIBILITY_PRESET=hidden -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
+  -DFMT_DOC=OFF -DFMT_PEDANTIC=ON -DFMT_WERROR=ON -DFMT_FUZZ=ON -DFMT_FUZZ_LINKMAIN=ON
+cmake --build build --target format-test printf-test
+ctest --test-dir build --output-on-failure -R '^(printf-test|format-test)$' --no-tests=error
+```
+
+Both targets fail on the parent (CTest exit 8) and pass on the child (exit 0).
+Run the selected cases separately, including after the expected CTest failure.
+
+```bash
+build/bin/format-test --gtest_output=xml:result.xml \
+  --gtest_filter=format_test.precision:format_test.high_precision_long_double:format_test.runtime_precision:format_test.format_long_double:format_test.format_double:format_test.format_float
+```
+
+The archived evidence covers six GoogleTest cases from `format-test` only. The parent
+exits 1 with four `fuzzing limit reached` exceptions. The child exits 0 with six passes.
+The XML keeps names, totals and exception messages. Collection times and timestamps
+are omitted. The raw digest identifies that specific run, so a new capture can differ.

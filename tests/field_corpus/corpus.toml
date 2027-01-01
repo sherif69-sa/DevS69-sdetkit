@@ -9,7 +9,7 @@
 #   commit     the full commit SHA to fetch (shallow by default)
 #   full_history  fetch the pinned commit and its ancestors, without importing upstream tags
 #   version_tag  optional tag name and object SHA for builds that need the commit history
-#   ecosystem  python, node, rust, go or java
+#   ecosystem  python, node, rust, go, java or cpp
 #   install    the commands that install the project's development environment, the way the
 #              project documents it, run in the clone. A Python project gets a virtual
 #              environment of its own in .venv first; {python} is its interpreter.
@@ -28,7 +28,7 @@
 # CI records these entries on Linux with Python 3.12, Node 22, Go 1.25 and Rust 1.100.1
 # with clippy. Commander uses Node 26.15.1 for deterministic test shuffling. Requests
 # installs the Ruff version from the pinned commit's pre-commit configuration.
-# Commons CLI runs a clean Maven install with JDK 21.
+# Commons CLI uses Maven and JDK 21. UTF8-CPP uses CMake 4.1.3 for seeded CTest runs.
 # Only semver uses nightly-2026-12-15 for the seeded Rust orders. Stable remains the default.
 
 [[repository]]
@@ -122,6 +122,20 @@ install = ["mvn -B -ntp -C clean install"]
 hand_checked = "REVIEW"
 hand_checked_why = "No GitHub checks were recorded for this release candidate. Maven on JDK 21 passed 916 tests and skipped 61, including unsupported parser cases. The skipped cases still require review."
 
+[[repository]]
+name = "utfcpp"
+url = "https://github.com/nemtrif/utfcpp"
+commit = "d5e00f2410bd926998249c3ec64bb9b3288daba8"
+ecosystem = "cpp"
+full_history = true
+install = [
+    "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUTF8CPP_ENABLE_TESTS=ON",
+    "cmake --build build --config Release --parallel 2",
+    "cmake --install build --prefix build/package",
+]
+hand_checked = "SHIP"
+hand_checked_why = "All three upstream compiler jobs passed. A clean Linux Release build installed the headers and CMake package. All six CTest cases passed, including invalid input and builds without exceptions."
+
 # Public regression pairs are offline controls. Only [[repository]] entries run weekly.
 # See regressions/README.md for the scope and provenance of these selected tests.
 
@@ -179,3 +193,14 @@ child = "ccd181e1ec1903807e35ea24c0a52d63eda410d6"
 failures = ["org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[1]", "org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithExternalTypeVariable(ParameterizedType)[2]"]
 controls = ["org.apache.commons.lang3.reflect.TypeUtilsTest::testTypesSatisfyVariablesBoundWithStaticNestedClass"]
 capture_sha256 = "0b2990854ea3e10db12de545f583a98e8be58d86e49acf3d275f8e749a13b64b"
+
+[[regression_pair]]
+name = "fmt"
+url = "https://github.com/fmtlib/fmt"
+ecosystem = "cpp"
+repair = "production"
+parent = "7e6bbb4bfdc6eb7914f3b6b9a8b6a19f4a8eea06"
+child = "3c81055c8b0e81cfb95433fa61f1d84230d98ba2"
+failures = ["format_test::precision", "format_test::high_precision_long_double", "format_test::runtime_precision", "format_test::format_long_double"]
+controls = ["format_test::format_float", "format_test::format_double"]
+capture_sha256 = "13a51f9544c83def281757503651eec8e8a335c57a2d7635fb715351b9b176b9"

@@ -36,10 +36,29 @@ def test_every_current_ecosystem_replays_a_recovery_and_a_regression(tmp_path: P
     assert result["release_authorized"] is False
     assert result["checkouts_verified"] is False
     cases = result["pairs"]
-    assert {case["ecosystem"] for case in cases} >= {"python", "node", "go", "rust", "java"}
+    assert {case["ecosystem"] for case in cases} >= {"python", "node", "go", "rust", "java", "cpp"}
     for case in cases:
         assert case["fixed"] and case["fixed"] == case["regressions"]
     assert not list(tmp_path.iterdir())
+
+
+def test_fmt_precision_failures_and_normal_float_controls() -> None:
+    [case] = [row for row in regression.check(CORPUS)["pairs"] if row["name"] == "fmt"]
+    failures = [
+        "format_test::format_long_double",
+        "format_test::high_precision_long_double",
+        "format_test::precision",
+        "format_test::runtime_precision",
+    ]
+    assert case["ecosystem"] == "cpp" and case["repair"] == "production"
+    assert case["fixed"] == case["regressions"] == failures
+    for side in ("parent", "child"):
+        report = regression.read_report(CORPUS.parent / "regressions" / "fmt" / f"{side}.xml")
+        assert report.outcomes == {
+            "format_test::format_double": "passed",
+            "format_test::format_float": "passed",
+            **dict.fromkeys(failures, "failed" if side == "parent" else "passed"),
+        }
 
 
 def test_maven_parameterized_cases_are_distinct_and_the_control_stays_green() -> None:

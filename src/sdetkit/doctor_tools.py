@@ -56,12 +56,14 @@ from .gates.project_env import (
 )
 from .repo_model import RepoModel, build_repo_model
 from .suite_readers import (
+    STALE_CTEST,
     GoOrder,
     SuiteResult,
     read_suite_output,
     suite_environment_problem,
     suite_evidence,
     suite_setup_problem,
+    suite_workspace,
     unresolved_ctest,
 )
 from .tool_readers import read_junit, read_mypy, read_ruff, read_ruff_format, ruff_format_json
@@ -659,25 +661,29 @@ class _Runner:
             result = _Result(0, "", "", 0)
             order = GoOrder.for_suite(suite, self.root, RERUN)
             evidence = suite_evidence(suite, RERUN)
-            for argv in order.commands() if order else suite.argv():
-                # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
-                exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
-                folder = self.root / suite.working_directory
-                # A Rust suite runs with the CI's RUSTFLAGS: a warning the CI denies fails here.
-                result = (
-                    _run([exe, *argv[1:]], folder, self.timeout, suite.environment)
-                    if suite.env
-                    else _run([exe, *argv[1:]], folder, self.timeout)
-                )
-                ran.append(argv)
-                total_ms += result.duration_ms
-                if order:
-                    text = order.read(result.stdout, result.stderr, result.exit_code)
-                    result = replace(result, stdout=text)
-                if result.exit_code != 0 or (order and (order.problem or order.failed)):
-                    break
-                if not evidence.read(argv, result.stdout, result.stderr):
-                    break
+            with suite_workspace(self.root, suite, order) as workspace:
+                if workspace is None:
+                    self.add(_not_run(tool, STALE_CTEST, shown, RERUN))
+                    continue
+                folder, commands = workspace
+                for argv in commands:
+                    # `npm` is `npm.cmd` on Windows, which only a lookup on PATH finds.
+                    exe = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
+                    # A Rust suite runs with the CI's RUSTFLAGS: a warning the CI denies fails here.
+                    result = (
+                        _run([exe, *argv[1:]], folder, self.timeout, suite.environment)
+                        if suite.env
+                        else _run([exe, *argv[1:]], folder, self.timeout)
+                    )
+                    ran.append(argv)
+                    total_ms += result.duration_ms
+                    if order:
+                        text = order.read(result.stdout, result.stderr, result.exit_code)
+                        result = replace(result, stdout=text)
+                    if result.exit_code != 0 or (order and (order.problem or order.failed)):
+                        break
+                    if not evidence.read(argv, result.stdout, result.stderr):
+                        break
             failed = ran[-1] if ran else shown
             unchecked = None
             if result.timed_out:
@@ -720,6 +726,11 @@ class _Runner:
             )
             if evidence.finding and result.exit_code == 0:
                 read = SuiteResult(findings=[evidence.finding])
+            if folder != self.root / suite.working_directory:
+                # Running just CTest would replay the stale tree instead of rebuilding.
+                read = replace(
+                    read, findings=[replace(f, verify=tuple(RERUN.split())) for f in read.findings]
+                )
             run = ToolRun(
                 tool,
                 PASSED,
