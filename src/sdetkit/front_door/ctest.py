@@ -68,8 +68,14 @@ def selections(model: RepoModel) -> tuple[list[list[str]], str]:
         )
         if "--schedule-random-seed" in help_text.stdout:
             return commands, ""
-    except (OSError, subprocess.SubprocessError):
-        pass
+    except subprocess.TimeoutExpired:
+        return [], "ctest --help timed out before reporting seed support."
+    except subprocess.CalledProcessError as exc:
+        return [], f"ctest --help exited with code {exc.returncode}. Check the CTest installation."
+    except OSError:
+        return [], "Could not start ctest --help. Check that CTest is executable on PATH."
+    except (UnicodeError, subprocess.SubprocessError):
+        return [], "Could not read the result of ctest --help. Check the CTest installation."
     return [], "Reproducible test order requires CTest 4.1 or newer."
 
 

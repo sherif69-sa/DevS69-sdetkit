@@ -123,6 +123,34 @@ def test_missing_ctest_seed_support_blocks_comparison(
     assert "4.1" in record["not_run_reason"]
 
 
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (FileNotFoundError("private/tool-path"), "could not start"),
+        (subprocess.CalledProcessError(6, "ctest"), "exited with code 6"),
+        (subprocess.TimeoutExpired("ctest", 30), "timed out"),
+        (UnicodeError("bad bytes"), "could not read"),
+    ],
+)
+def test_ctest_help_failure_is_distinct_from_an_old_toolchain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, detail: str
+) -> None:
+    root = _project(tmp_path, "ctest --test-dir build")
+    model = build_repo_model(root)
+
+    def failed_probe(command: list[str], **kwargs: object) -> None:
+        assert command == ["ctest", "--help"]
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", failed_probe)
+    record = flakiness.run(model, lanes.LaneContext(root, tmp_path / "results"))
+    assert record["status"] == "not_run"
+    reason = record["not_run_reason"]
+    assert "ctest --help" in reason and detail in reason.lower()
+    assert "private/tool-path" not in reason and "4.1" not in reason
+    assert "ctest --version" in record["setup_command"]
+
+
 def _compare(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, *commands: str
 ) -> dict:
