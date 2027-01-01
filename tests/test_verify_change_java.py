@@ -708,3 +708,220 @@ def test_surefire_errors_cannot_prove_a_fix_or_mutation(tmp_path: Path, issue: s
     else:
         assert result["junit_error"]
         assert not junit.exists()
+
+
+@pytest.mark.parametrize("case", ["failure", "partial", "quiet", "mixed", "other_goal"])
+def test_unsupported_release_cannot_prove_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # A module built before Maven encountered the unsupported release can leave real XML.
+    test = tmp_path / "ValidTest.java"
+    test.write_text("package example;\nclass ValidTest {}", encoding="utf-8")
+    output = (
+        "[INFO] BUILD FAILURE\n"
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:"
+        "testCompile (default-testCompile) on project app: Fatal error compiling: "
+        "error: release version 8 not supported -> [Help 1]"
+    )
+
+    if case == "quiet":
+        output = output.split("\n", 1)[1]
+    if case == "other_goal":
+        output += "\n[ERROR] Failed to execute goal enforcer:1:test (check) on project lib: failed"
+
+    def build(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if case != "failure":
+            path = tmp_path / "target/surefire-reports/TEST-Other.xml"
+            path.parent.mkdir(parents=True)
+            failure = "<failure/>" if case == "mixed" else ""
+            path.write_text(
+                f'<testsuite tests="1"><testcase classname="Other" name="ok">{failure}</testcase></testsuite>',
+                encoding="utf-8",
+            )
+        return subprocess.CompletedProcess(argv, int(case == "failure"), output, "")
+
+    monkeypatch.setattr(java_tests, "_command", lambda *args: ["mvn"])
+    monkeypatch.setattr(subprocess, "run", build)
+    run = java_tests.run_java_tests(
+        "maven",
+        workspace=tmp_path,
+        junit_path=tmp_path / "results.xml",
+        test_args=["ValidTest.java"],
+        timeout_seconds=10,
+        environment={},
+        output_tail_chars=500,
+    )
+    green = {
+        "runner": "maven",
+        "pytest_missing": False,
+        "timed_out": False,
+        "exit_code": 0,
+        "outcomes": {"example.ValidTest::passes": "passed"},
+    }
+    assert change_verifier.proving_tests(run, green) == {"proving": [], "not_proving": []}
+    state = "failed" if case == "mixed" else "passed"
+    assert run["outcomes"] == ({} if case == "failure" else {"Other::ok": state})
+    assert "release 8" in run["environment_problem"]
+    green["outcomes"] = {"Other::ok": "passed"}
+    assert change_verifier.proving_tests(run, green) == {"proving": [], "not_proving": []}
+    assert changed_mutation.outcome(run) == ("not_built", "")
+    for head, base in ((run, green), (green, run)):
+        decision, reasons = change_verifier.decide(
+            head_run=head,
+            base_run=base,
+            comparison=change_verifier.compare_runs(base, head),
+            findings=[],
+            not_imported=[],
+        )
+        if case == "other_goal" and head is run:
+            assert decision == "FAILED" and "Maven" in reasons[0]
+            assert "release 8" in reasons[1]
+        elif case == "mixed" and head is run:
+            assert decision == "FAILED" and "Other::ok" in reasons[0]
+        else:
+            assert decision == "NOT_RUN" and "release 8" in reasons[0]
+    decision, reasons = change_verifier.decide(
+        head_run=green,
+        base_run=green,
+        proof_run=run,
+        comparison=change_verifier.compare_runs(green, green),
+        findings=[],
+        not_imported=[],
+    )
+    assert decision == "NOT_RUN" and "test proof" in reasons[0]
+
+
+def test_maven_ignoring_a_source_build_failure_cannot_pass_a_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = (
+        "[INFO] BUILD FAILURE\n"
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:"
+        "compile (default-compile) on project app: Compilation failure\n"
+        "[ERROR] Main.java:[2,3] cannot find symbol\n"
+        "[INFO] Build failures were ignored."
+    )
+
+    def build(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        path = tmp_path / "target/surefire-reports/TEST-Other.xml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            '<testsuite tests="1"><testcase classname="Other" name="ok"/></testsuite>',
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(java_tests, "_command", lambda *args: ["mvn"])
+    monkeypatch.setattr(subprocess, "run", build)
+    run = java_tests.run_java_tests(
+        "maven",
+        workspace=tmp_path,
+        junit_path=tmp_path / "results.xml",
+        test_args=[],
+        timeout_seconds=10,
+        environment={},
+        output_tail_chars=500,
+    )
+    assert run["outcomes"] == {"Other::ok": "passed", "::app": "failed"}
+    assert not run.get("environment_problem")
+
+
+def test_mixed_jdk_and_source_errors_do_not_prove_an_unexecuted_class(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    goal = "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile (default-compile) on project "
+    output = (
+        "[INFO] BUILD FAILURE\n"
+        f"{goal}first: Fatal error compiling: error: release version 8 not supported -> [Help 1]\n"
+        "[ERROR] Second.java:[5,7] cannot find symbol\n"
+        f"{goal}second: Compilation failure\n"
+    )
+    assert not java_tests.maven_release_problem(output)
+    assert java_tests.read_build_failures(output, "maven", tmp_path) == {
+        "::second": "Second.java:[5,7] cannot find symbol"
+    }
+    (tmp_path / "ValidTest.java").write_text(
+        "package sample;\nclass ValidTest {}", encoding="utf-8"
+    )
+    monkeypatch.setattr(java_tests, "_command", lambda *args: ["mvn"])
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, output, "")
+    )
+    run = java_tests.run_java_tests(
+        "maven",
+        workspace=tmp_path,
+        junit_path=tmp_path / "results.xml",
+        test_args=["ValidTest.java"],
+        timeout_seconds=10,
+        environment={},
+        output_tail_chars=500,
+    )
+    assert run["outcomes"] == {"::second": "failed"}
+    assert not change_verifier.proving_tests(run, {"outcomes": {"sample.ValidTest::ok": "passed"}})[
+        "proving"
+    ]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-enforcer-plugin:3.6.0:"
+        "enforce (enforce) on project app: Rule 0 failed\n[INFO] Build failures were ignored.",
+        "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0\n"
+        "[ERROR] There are test failures.\n[INFO] BUILD SUCCESS",
+        "[main] [ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0",
+    ],
+)
+def test_unreported_maven_failure_blocks_a_passing_sibling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    from sdetkit import test_bootstrap
+
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+
+    def build(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        path = tmp_path / "target/surefire-reports/TEST-Other.xml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '<testsuite tests="1"><testcase classname="Other" name="ok"/></testsuite>',
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(java_tests, "_command", lambda *args: ["mvn"])
+    monkeypatch.setattr(subprocess, "run", build)
+    run = java_tests.run_java_tests(
+        "maven",
+        workspace=tmp_path,
+        junit_path=tmp_path / "results.xml",
+        test_args=[],
+        timeout_seconds=10,
+        environment={},
+        output_tail_chars=500,
+    )
+    assert run["outcomes"] == {"Other::ok": "passed"}
+    assert run["counts"]["failed"] == 0
+    assert run["exit_code"] == 0
+    green = {**run, "build_failure": ""}
+    for head, base, proof, expected in (
+        (run, green, None, "FAILED"),
+        (green, run, None, "NOT_RUN"),
+        (green, green, run, "NOT_RUN"),
+    ):
+        decision, reasons = change_verifier.decide(
+            head_run=head,
+            base_run=base,
+            proof_run=proof,
+            comparison=change_verifier.compare_runs(base, head),
+            findings=[],
+            not_imported=[],
+        )
+        assert decision == expected and "Maven" in reasons[0]
+    assert changed_mutation.outcome(run) == ("not_built", "")
+    assert not change_verifier.proving_tests(run, green)["proving"]
+    report = test_bootstrap.run_polyglot_matrix(tmp_path)
+    assert report["shared_verdict"]["decision"] == "NO_SHIP"
+    assert report["matrix"][0]["status"] == "FAILED"
+    assert "Maven" in report["shared_verdict"]["reasons"][0]

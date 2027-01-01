@@ -1824,6 +1824,10 @@ def proving_tests(proof_run: Mapping[str, Any], head_run: Mapping[str, Any]) -> 
     one error named after the module.
     """
 
+    if any(
+        run.get("environment_problem") or run.get("build_failure") for run in (proof_run, head_run)
+    ):
+        return {"proving": [], "not_proving": []}
     before: Mapping[str, str] = proof_run["outcomes"]
     after: Mapping[str, str] = head_run["outcomes"]
     # An interrupted Go package also uses ::name. Unlike a missing Python
@@ -2019,6 +2023,7 @@ def decide(
     findings: Sequence[Mapping[str, Any]],
     not_imported: Sequence[str],
     python_env: ProjectPython | None = None,
+    proof_run: Mapping[str, Any] | None = None,
 ) -> tuple[str, list[str]]:
     """The status and the reasons for it, most important first. `python_env` is the
     interpreter the Python tests ran with, so a missing pytest can name it."""
@@ -2043,6 +2048,17 @@ def decide(
             "the tests would import the changed code from outside the clone: "
             + ", ".join(not_imported)
         ]
+    if head_run.get("build_failure"):
+        failure_reasons = [f"failed on the change: {head_run['build_failure']}"]
+        if head_run.get("environment_problem"):
+            failure_reasons.append(f"test setup on the change: {head_run['environment_problem']}")
+        return FAILED, failure_reasons
+    if head_run.get("environment_problem"):
+        failed_ids = sorted(t for t, outcome in head_run["outcomes"].items() if outcome == "failed")
+        reason = f"test setup on the change: {head_run['environment_problem']}"
+        if failed_ids:
+            return FAILED, ["failed on the change: " + ", ".join(failed_ids[:5]), reason]
+        return NOT_RUN, [reason]
     if head_run.get("junit_error"):
         return NOT_RUN, [f"unusable test report on the change: {head_run['junit_error']}"]
     if not head_run["outcomes"]:
@@ -2072,6 +2088,14 @@ def decide(
         head_run["exit_code"] == 1 and "failed" not in head_run["outcomes"].values()
     ):
         return FAILED, [f"{runner} exited with code {head_run['exit_code']} on the change"]
+    for label, attempt in (("baseline", base_run), ("test proof", proof_run)):
+        if attempt and attempt.get("build_failure"):
+            reason = f"incomplete {label}: {attempt['build_failure']}"
+            if attempt.get("environment_problem"):
+                reason += f" ({attempt['environment_problem']})"
+            return NOT_RUN, [reason]
+        if attempt and attempt.get("environment_problem"):
+            return NOT_RUN, [f"{label} setup: {attempt['environment_problem']}"]
     if base_run is not None:
         if base_run.get("junit_error"):
             return NOT_RUN, [f"unusable baseline report: {base_run['junit_error']}"]
@@ -3352,6 +3376,7 @@ def _verify_project(
         findings=findings,
         not_imported=not_imported,
         python_env=python_env,
+        proof_run=proof_run,
     )
     # Why the broken tests fail, so whoever made the change can fix it without running them.
     every_run = (

@@ -188,6 +188,37 @@ def _shuffled_lane(
 
     first = result.runs[0] if result.runs else {}
     as_collected = replay(first)
+    blocked = [run for run in result.runs if run.get("environment_problem")]
+    failures = [
+        (run, test)
+        for run in blocked
+        for test, outcome in run.get("outcomes", {}).items()
+        if outcome == "failed"
+    ]
+    failures.extend((run, run["build_failure"]) for run in result.runs if run.get("build_failure"))
+    if failures:
+        # A real failure is actionable even if another module could not compile.
+        # The partial attempt says nothing about order dependence.
+        command = replay(failures[0][0])
+        finding = lanes.build_finding(
+            severity="blocker",
+            location={"command": command},
+            message="The test run failed before it completed. Order dependence is unknown.",
+            evidence=", ".join(f"Run {run['run']} {test}" for run, test in failures[:10]),
+            fix="Fix the reported failures and complete the build before comparing orders.",
+            verify=command,
+            rule_id=f"{LANE_ID}.incomplete_run_failure",
+        )
+        return lanes.build_lane(
+            lane=LANE_ID,
+            status=lanes.FAILED,
+            engine=engine,
+            evidence_dir=ctx.evidence_dir,
+            tool_runs=runs,
+            findings=[finding],
+            not_run_reason=shuffled.first_run_problem(failures[0][0]),
+            setup_command=command,
+        )
     problem = shuffled.first_run_problem(first) if first else "did not run"
     if problem:
         tail = str(first.get("output_tail") or "").strip()[-400:]
@@ -195,13 +226,15 @@ def _shuffled_lane(
             why = (f"The tests did not finish as collected within {shuffled.RUN_TIMEOUT} s: "
                    f"{as_collected} was stopped at that limit, so no other order could be "
                    "compared with them.")  # fmt: skip
+        elif first.get("environment_problem"):
+            why = f"Run 1 ({as_collected}, as collected) could not complete. {problem}"
         elif first.get("outcomes"):
             why = (f"Run 1 ({as_collected}, as collected) {problem}, so no other order could be "
                    f"compared with it; see the output: {tail}")  # fmt: skip
         else:
             why = f"No run finished with test results ({runner}); see the output: {tail}"
         return common.not_run(LANE_ID, ctx, engine, why, setup=as_collected, runs=runs)
-    if shuffled.no_other_order_ran(result):
+    if not blocked and shuffled.no_other_order_ran(result):
         second = result.runs[1]
         command = replay(second)
         others = len(result.runs) - 2
@@ -262,19 +295,26 @@ def _shuffled_lane(
                               f"Only {len(result.runs)} of the {result.planned} planned runs ran.",
                               setup=as_collected, runs=runs)  # fmt: skip
     gap = shuffled.cargo_order_problem(result) if runner == "cargo" else ""
+    setup = as_collected
+    if blocked:
+        gap = " ".join(
+            f"Run {run['run']} ({shuffled.order(run)}) could not complete. {run['environment_problem']}"
+            for run in blocked
+        )
+        setup = replay(blocked[0])
     if gap and not findings:
         return common.not_run(
             LANE_ID,
             ctx,
             engine,
             gap,
-            setup=as_collected,
+            setup=setup,
             runs=runs,
         )
     status = lanes.FAILED if always else lanes.LANE_REVIEW if findings else lanes.PASSED
     return lanes.build_lane(lane=LANE_ID, status=status, engine=engine,
                             evidence_dir=ctx.evidence_dir, tool_runs=runs, findings=findings,
-                            not_run_reason=gap or None, setup_command=as_collected if gap else None)  # fmt: skip
+                            not_run_reason=gap or None, setup_command=setup if gap else None)  # fmt: skip
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:

@@ -355,6 +355,16 @@ def _run_java_project(
     passed = int(counts.get("passed", 0))
     failed = int(counts.get("failed", 0))
     skipped = int(counts.get("skipped", 0))
+    # Maven can ignore test failures and return zero after a partial build.
+    # Only the runner's fresh evidence can establish what actually executed.
+    problem = res.get("environment_problem")
+    action = "Configure Maven to use a JDK supporting the requested release, then re-run"
+    if not problem and res.get("exit_code") == 0:
+        if res.get("junit_error"):
+            problem = f"unusable Java test report: {res['junit_error']}"
+        elif not passed and not failed:
+            problem = "all Java tests were skipped" if skipped else "no test results from Java"
+        action = "Enable Java tests and check the JUnit XML reports, then re-run"
     return {
         "exit_code": int(res.get("exit_code", 1)),
         "duration_seconds": dur,
@@ -366,6 +376,9 @@ def _run_java_project(
         },
         "output_tail": str(res.get("output_tail", "")),
         "runner_missing": bool(res.get("runner_missing", False)),
+        "not_run_reason": problem,
+        "build_failure": res.get("build_failure"),
+        "setup_action": action if problem else "",
         "timed_out": bool(res.get("timed_out", False)),
     }
 
@@ -395,6 +408,7 @@ def run_polyglot_matrix(
         discovered = [p for p in discovered if p["language"].lower() in lang_set]
 
     matrix: list[dict[str, Any]] = []
+    setup_action = ""
     totals = {"projects": 0, "passed": 0, "failed": 0, "skipped": 0, "total": 0}
 
     temp_dir: str | None = None
@@ -445,10 +459,16 @@ def run_polyglot_matrix(
             p_skipped = int(counts.get("skipped", 0))
             p_total = int(counts.get("total", 0))
 
+            not_run_reason = run_res.get("not_run_reason")
             if run_res.get("runner_missing"):
                 status = "NOT_RUN"
             elif run_res.get("timed_out"):
                 status = "TIMED_OUT"
+            elif p_failed or run_res.get("build_failure"):
+                # Maven can return zero with maven.test.failure.ignore enabled.
+                status = "FAILED"
+            elif not_run_reason:
+                status = "NOT_RUN"
             elif run_res.get("exit_code") != 0:
                 status = "FAILED"
             elif p_total == 0:
@@ -469,11 +489,17 @@ def run_polyglot_matrix(
                 "total": p_total,
                 "output_tail": run_res.get("output_tail", ""),
             }
+            if run_res.get("build_failure"):
+                matrix_item["build_failure"] = run_res["build_failure"]
             if status == "NOT_RUN":
                 tail = str(run_res.get("output_tail") or "").strip().splitlines()
-                matrix_item["not_run_reason"] = (
+                matrix_item["not_run_reason"] = not_run_reason or (
                     tail[-1] if tail else f"the {runner} test tool is not installed"
                 )
+                if not setup_action:
+                    setup_action = (
+                        run_res.get("setup_action") or f"Install the {runner} tool, then re-run"
+                    )
             matrix.append(matrix_item)
 
             totals["projects"] += 1
@@ -506,15 +532,18 @@ def run_polyglot_matrix(
     shared = build_verdict(
         source="polyglot",
         decision={"FAIL": NO_SHIP, "PASS": SHIP}.get(verdict, NOT_RUN),
-        reasons=[f"{m['folder']} ({m['language']}): {m['status']}" for m in failed]
+        reasons=[
+            f"{m['folder']} ({m['language']}): {m.get('build_failure') or m['status']}"
+            for m in failed
+        ]
         + [f"{m['folder']} ({m['language']}): {m['not_run_reason']}" for m in not_run]
         + [f"{item['path']}:{item['line']}: {item['message']} committed" for item in key_scan]
         + ([] if matrix else ["no test project found"]),
         next_action=(
             "Remove the credential from the repository and rotate it"
             if key_scan
-            else f"Install the {not_run[0]['runner']} tool, then re-run"
-            if not_run and not failed
+            else setup_action
+            if verdict == "NOT_RUN"
             else ""
         ),
     )
@@ -577,6 +606,10 @@ def render_polyglot_markdown(report: Mapping[str, Any]) -> str:
     if failures:
         lines.extend(["", "### Project Diagnostics", ""])
         for item in failures:
+            output = item.get("output_tail", "").strip()
+            reason = item.get("not_run_reason")
+            if reason and reason not in output:
+                output = f"{reason}\n{output}".strip()
             lines.extend(
                 [
                     (
@@ -584,7 +617,7 @@ def render_polyglot_markdown(report: Mapping[str, Any]) -> str:
                         f"{item.get('runner')}) - {item.get('status')}"
                     ),
                     "```",
-                    item.get("output_tail", "").strip() or "(no output captured)",
+                    output or "(no output captured)",
                     "```",
                     "",
                 ]
