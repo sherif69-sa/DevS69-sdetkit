@@ -175,3 +175,55 @@ def test_tagged_report_validator(
             path.write_text(json.dumps(data[key]), encoding="utf-8")
     with pytest.raises(ValueError, match=expected_error):
         module.main(args)
+
+
+@pytest.mark.parametrize(
+    ("target", "fields"),
+    [
+        ("doctor", {"next_action": {"decision": "NO-SHIP"}}),
+        ("doctor", {"next_action": {"decision": "CONTINUE", "first_failure": "deps"}}),
+        ("doctor", {"next_action": None}),
+        ("doctor", {"quality": {"pass_rate": 0}}),
+        ("doctor", {"quality": {"highest_failure_severity": "high"}}),
+        ("doctor", {"quality": {"failed_severity_breakdown": {"high": 1}}}),
+        ("doctor", {"quality": {"failed_severity_breakdown": {"high": False}}}),
+        ("doctor", {"quality": {"failed_severity_breakdown": None}}),
+        ("stdlib_shadowing", {"shadow": ["json"]}),
+        ("stdlib_shadowing", {"meta": {"shadow": ["json"]}}),
+        ("stdlib_shadowing", {"meta": None}),
+        ("gate_fast", {"next_action": {"decision": "CONTINUE", "first_failure": "pytest"}}),
+        ("gate_release", {"next_action": {"decision": "CONTINUE", "classification": "failure"}}),
+    ],
+)
+def test_passing_reports_cannot_retain_failure_details(
+    tmp_path: Path, target: str, fields: dict[str, object]
+) -> None:
+    module = _module()
+    reports = _evidence(tmp_path / "reports", "3.12")
+    name = "doctor" if target == "stdlib_shadowing" else target
+    path = reports[name]
+    report = json.loads(path.read_text(encoding="utf-8"))
+    record = report["checks"][target] if target == "stdlib_shadowing" else report
+    record.update(fields)
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match=name):
+        module._file_evidence(
+            name, path, source_sha="a" * 40, version="1.2.0", python_version="3.12"
+        )
+
+
+def test_consistent_passing_doctor_details(tmp_path: Path) -> None:
+    path = _evidence(tmp_path / "reports", "3.12")["doctor"]
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report["checks"]["stdlib_shadowing"].update(shadow=[], meta={"shadow": []})
+    report["next_action"] = {"decision": "CONTINUE", "classification": "", "first_failure": ""}
+    report["quality"] = {
+        "pass_rate": 100,
+        "highest_failure_severity": "none",
+        "failed_severity_breakdown": {"low": 0, "medium": 0, "high": 0},
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    evidence = _module()._file_evidence(
+        "doctor", path, source_sha="a" * 40, version="1.2.0", python_version="3.12"
+    )
+    assert evidence["name"] == "doctor"

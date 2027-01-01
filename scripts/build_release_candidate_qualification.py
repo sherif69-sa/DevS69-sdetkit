@@ -43,11 +43,23 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _consistent_action(report: dict[str, Any]) -> bool:
+    # Older reports can omit the card. A supplied card must agree with success.
+    if "next_action" not in report:
+        return True
+    action = report["next_action"]
+    return (
+        isinstance(action, dict)
+        and action.get("decision") == "CONTINUE"
+        and action.get("first_failure", "") == ""
+        and action.get("classification", "") == ""
+    )
+
+
 def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
     profile = name.removeprefix("gate_")
     provenance = report.get("provenance")
     verdict = report.get("verdict")
-    action = report.get("next_action", {})
     # Only the release command has a dry-run mode. A real run explicitly records false.
     dry_run = report.get("dry_run") if profile == "release" else report.get("dry_run", False)
     if (
@@ -59,8 +71,7 @@ def _check_gate(name: str, report: dict[str, Any], source_sha: str) -> None:
         or not isinstance(verdict, dict)
         or verdict.get("decision") != "SHIP"
         or verdict.get("source", f"gate {profile}") != f"gate {profile}"
-        or not isinstance(action, dict)
-        or action.get("decision", "CONTINUE") != "CONTINUE"
+        or not _consistent_action(report)
         or verdict.get("source_decision", "CONTINUE") not in ("CONTINUE", "SHIP")
     ):
         raise ValueError(f"{name} must be a completed strict gate with a SHIP verdict")
@@ -138,6 +149,16 @@ def _check_doctor(report: dict[str, Any], version: str, python_version: str) -> 
     # must not replace it, even when every reported count adds up.
     if checks.get("stdlib_shadowing", {}).get("status") != "pass":
         raise ValueError("doctor must pass stdlib_shadowing")
+    shadowing = checks["stdlib_shadowing"]
+    meta = shadowing.get("meta", {})
+    if (
+        not isinstance(meta, dict)
+        or meta.get("shadow", []) != []
+        or shadowing.get("shadow", []) != []
+    ):
+        raise ValueError("doctor stdlib_shadowing reports conflicting shadowed modules")
+    if not _consistent_action(report):
+        raise ValueError("doctor next action contradicts a passing checkup")
     _check_doctor_summary(report, checks, passed)
     judgment = report.get("judgment", {})
     alignment = judgment.get("contract_alignment", {}) if isinstance(judgment, dict) else None
@@ -174,6 +195,8 @@ def _check_doctor_summary(report: dict[str, Any], checks: dict[str, Any], passed
         "failed_checks": 0,
         "skipped_checks": len(skipped) + len(unavailable),
         "actionable_checks": passed,
+        "pass_rate": 100,
+        "highest_failure_severity": "none",
         "failed_check_ids": [],
         "not_run_check_ids": skipped,
         "unavailable_check_ids": unavailable,
@@ -182,6 +205,11 @@ def _check_doctor_summary(report: dict[str, Any], checks: dict[str, Any], passed
         actual = quality.get(field, value)
         if type(actual) is not type(value) or actual != value:
             raise ValueError(f"doctor check totals contradict the results: {field}")
+    breakdown = quality.get("failed_severity_breakdown", {})
+    if not isinstance(breakdown, dict) or any(
+        type(count) is not int or count != 0 for count in breakdown.values()
+    ):
+        raise ValueError("doctor failure severity counts contradict a passing checkup")
     if report.get("failed_checks", []) != []:
         raise ValueError("doctor check totals contradict the reported failures")
 
