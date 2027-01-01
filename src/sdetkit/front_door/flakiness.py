@@ -375,18 +375,79 @@ def _ctest_lane(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
                 " Rebuild in a clean directory before replaying this order, "
                 "or run python -m sdetkit attack --lane flakiness."
             )
+    return _combine_lanes(records, ctx, engine, build_runs)
+
+
+def _combine_lanes(
+    records: list[dict[str, Any]],
+    ctx: lanes.LaneContext,
+    engine: Mapping[str, Any],
+    preparation: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """One failed selection blocks. Every applicable selection must have run to pass."""
+
     priority = [lanes.FAILED, lanes.LANE_NOT_RUN, lanes.LANE_REVIEW, lanes.PASSED]
     return lanes.build_lane(
         lane=LANE_ID,
         status=min((r["status"] for r in records), key=priority.index),
         engine=engine,
         evidence_dir=ctx.evidence_dir,
-        tool_runs=build_runs + [run for r in records for run in r["tool_runs"]],
+        tool_runs=preparation + [run for r in records for run in r["tool_runs"]],
         findings=[f for r in records for f in r["findings"]],
         not_run_reason=" ".join(r["not_run_reason"] for r in records if r["not_run_reason"])
         or None,
         setup_command=" ".join(r["setup_command"] for r in records if r["setup_command"]) or None,
     )
+
+
+def _cargo_lane(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
+    from ..repo_model import cargo_manifest
+    from . import cargo, shuffled
+
+    engine = common.engine(_ENGINES["cargo"])
+    suite = model.test_suites[0]
+    setup = "Check the selected Cargo packages and run cargo metadata --offline --locked."
+    try:
+        manifest = cargo_manifest(ctx.root, suite)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return common.not_run(LANE_ID, ctx, engine, f"Cannot read Cargo.toml: {exc}", setup=setup)
+    if "workspace" not in manifest:
+        if suite.rust_test_selection:
+            why = (
+                f"The CI uses {suite.rust_test_selection}. Shuffling plain cargo test "
+                "cannot verify that selection."
+            )
+        elif len(model.test_suites) != 1 or suite.commands != (cargo.DEFAULT,):
+            why = "Rust order checks need a single cargo test suite or a Cargo workspace."
+        else:
+            run_tests, why = shuffled.cargo_runner(ctx.root, suite, ctx.evidence_dir)
+            if run_tests:
+                return _shuffled_lane("cargo", ctx, run_tests)
+        return common.not_run(LANE_ID, ctx, engine, why, setup=setup)
+
+    if reason := cargo.selection_problem(model):
+        return common.not_run(LANE_ID, ctx, engine, reason, setup=setup)
+    toolchain, why = shuffled.cargo_toolchain()
+    if why:
+        return common.not_run(LANE_ID, ctx, engine, why, setup=setup)
+    ctx.evidence_dir.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="cargo-", dir=ctx.evidence_dir))
+    runs, plans, reason = cargo.prepare(model, attempt, toolchain)
+    if reason:
+        return common.not_run(LANE_ID, ctx, engine, reason, setup=setup, runs=runs)
+    records = []
+    # Keep the logs and XML, but release the compiled dependency tree after the last seed.
+    with tempfile.TemporaryDirectory(dir=attempt, prefix="build-") as build:
+        for index, (command, inventory) in enumerate(plans.items(), 1):
+            target = replace(ctx, evidence_dir=attempt / f"selection-{index}")
+            run_tests, why = shuffled.cargo_runner(
+                ctx.root, suite, Path(build), inventory=inventory, all_members=command == cargo.ALL
+            )
+            if run_tests:
+                records.append(_shuffled_lane("cargo", target, run_tests))
+            else:
+                records.append(common.not_run(LANE_ID, target, engine, why, setup=setup))
+    return _combine_lanes(records, ctx, engine, runs)
 
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
@@ -405,21 +466,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
 
             if detect_java_runner(ctx.root) == "maven" and lanes.find_tool("mvn"):
                 return _shuffled_lane("maven", ctx)
-        if "rust" in kinds:
-            from . import shuffled
-
-            suites = model.test_suites
-            if len(suites) == 1 and suites[0].rust_test_selection:
-                rust_why = (
-                    f"The CI uses {suites[0].rust_test_selection}. Shuffling plain cargo test "
-                    "cannot verify that selection"
-                )
-            elif len(suites) != 1 or suites[0].commands != ("cargo test",):
-                rust_why = "Rust order checks need a single cargo test suite"
-            else:
-                run_tests, rust_why = shuffled.cargo_runner(ctx.root, suites[0], ctx.evidence_dir)
-                if run_tests:
-                    return _shuffled_lane("cargo", ctx, run_tests)
+        if kinds == ["rust"]:
+            return _cargo_lane(model, ctx)
         reasons = []
         for kind in kinds:
             if kind == "go":
@@ -431,7 +479,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             elif kind == "javascript_typescript":
                 reasons.append(js_why)
             elif kind == "rust":
-                reasons.append(rust_why)
+                reasons.append("Rust and other suites require separate order checks")
             else:
                 reasons.append(f"{kind} suites are not reordered yet")
         return common.not_run(LANE_ID, ctx, engine, "; ".join(reasons) + ".")

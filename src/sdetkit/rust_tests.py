@@ -12,11 +12,13 @@ a test's id is `<target>::<test path>`.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -291,6 +293,80 @@ def read_cargo_failures(text: str) -> dict[str, str]:
     return failures
 
 
+@dataclass
+class WorkspaceTargets:
+    """Expected target identities from Cargo metadata, independent of each test run."""
+
+    packages: set[str] = field(default_factory=set)
+    binaries: dict[tuple[str, str, str], str] = field(default_factory=dict)
+    docs: dict[str, str] = field(default_factory=dict)
+
+    def headers(self, cwd: Path, stdout: str, stderr: str) -> list[str]:
+        """Link each Running line to its compiled test executable, never its position.
+
+        Cargo prints src/lib.rs for multiple members. The compiler JSON records
+        the package ID and the full executable path for each one.
+        """
+
+        built: dict[Path, str] = {}
+        expected = dict(self.binaries)
+        for line in stdout.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if event["reason"] == "build-finished":
+                if event["success"] is not True:
+                    raise ValueError("Cargo build did not finish successfully")
+                break
+            if event["reason"] != "compiler-artifact" or not event["profile"]["test"]:
+                continue
+            executable = Path(event["executable"]).resolve()
+            target = event["target"]
+            key = (event["package_id"], target["name"], target["src_path"])
+            if executable in built or key not in expected:
+                raise ValueError("duplicate or unexpected Cargo test executable")
+            built[executable] = expected.pop(key)
+        else:
+            raise ValueError("no Cargo build completion record")
+
+        headers = []
+        docs = dict(self.docs)
+        for line in _cargo_targets(stderr):
+            if doc := _DOC_TESTS.match(line):
+                label = docs.pop(doc[0].strip(), "")
+            else:
+                match = re.fullmatch(r"\s*Running .+? \((.+)\)", line)
+                label = built.pop((cwd / match[1]).resolve(), "") if match else ""
+            if not label:
+                raise ValueError("unknown or repeated Cargo workspace target")
+            headers.append(f"Running {label} (workspace)")
+        if expected or built or docs:
+            raise ValueError("missing Cargo workspace target")
+        return headers
+
+
+def _workspace_summaries(
+    stdout: str, inventory: WorkspaceTargets, outcomes: Mapping[str, str]
+) -> str:
+    """A missing summary, skipped test or empty member leaves the order check incomplete."""
+
+    active = {name.partition("/")[0] for name, state in outcomes.items() if state != "skipped"}
+    if inactive := inventory.packages - active:
+        return "No tests executed in Cargo workspace packages: " + ", ".join(sorted(inactive))
+    for _, block in _libtest_blocks(stdout):
+        lines = block.partition("\nfailures:")[0].splitlines()
+        counts = Counter(m["result"] for line in lines if (m := _RESULT.match(line)))
+        summaries = [line for line in block.splitlines() if line.startswith("test result: ")]
+        state = "FAILED" if counts["FAILED"] else "ok"
+        expected = (
+            f"test result: {state}. {counts['ok']} passed; {counts['FAILED']} failed; "
+            "0 ignored; 0 measured; 0 filtered out;"
+        )
+        if counts["ignored"] or len(summaries) != 1 or not summaries[0].startswith(expected):
+            return "incomplete Cargo workspace summary or skipped test"
+    return ""
+
+
 def run_cargo_tests(
     *,
     workspace: Path,
@@ -303,6 +379,7 @@ def run_cargo_tests(
     fail_fast: bool = False,
     toolchain: str = "",
     check_order: bool = False,
+    inventory: WorkspaceTargets | None = None,
 ) -> JsonObject:
     """Run `cargo test` (every test, unless `fail_fast`); the result has a pytest run's shape.
     `isolate` wraps the command to run it without network access (the crates must then be in
@@ -343,20 +420,37 @@ def run_cargo_tests(
             part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
             for part in (exc.stdout, exc.stderr)
         )
-    merged = merge_streams(stderr, stdout)
-    outcomes = read_cargo_output(merged, include_doctests=check_order)
     problem = ""
+    if inventory and result["timed_out"]:
+        stderr_headers = ""
+        problem = "timed out before completing the Cargo workspace"
+    elif inventory:
+        try:
+            stderr_headers = "\n".join(inventory.headers(workspace, stdout, stderr))
+        except (KeyError, TypeError, OSError, ValueError) as exc:
+            stderr_headers = ""
+            problem = f"Cannot verify Cargo workspace targets: {exc}"
+    else:
+        stderr_headers = stderr
+    merged = merge_streams(stderr_headers, stdout)
+    outcomes = read_cargo_output(merged, include_doctests=check_order)
     if check_order and not result["timed_out"]:
         seed = (
             test_args[test_args.index("--shuffle-seed") + 1]
             if "--shuffle-seed" in test_args
             else None
         )
-        targets = _cargo_targets(stderr)
+        targets = _cargo_targets(stderr_headers)
         result["cargo_targets"] = targets
-        problem = _order_problem(targets, stdout, seed, outcomes)
-        if problem:
-            outcomes = {}
+        problem = problem or _order_problem(targets, stdout, seed, outcomes)
+        if inventory:
+            problem = problem or _workspace_summaries(stdout, inventory, outcomes)
+    if problem:
+        outcomes = {}
+        if inventory:
+            result["environment_problem"] = problem
+            if failure := workspace_failure(stdout):
+                result["build_failure"] = failure
     write_junit(outcomes, junit_path)
     result["outcomes"] = outcomes
     result["failures"] = {

@@ -35,10 +35,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import go_tests
 from ..repo_model import TestSuite
+
+if TYPE_CHECKING:
+    from ..rust_tests import WorkspaceTargets
 
 JsonObject = dict[str, Any]
 # Fixed, so a finding is reproducible; six shuffles make an order that breaks a pair likely.
@@ -193,10 +196,8 @@ def cargo_replay(
     return command if directory == "." else f"cd {shlex.quote(directory)} && {command}"
 
 
-def cargo_runner(root: Path, suite: TestSuite, evidence: Path) -> tuple[Runner | None, str]:
-    """Use the active nightly or an explicitly selected, already installed dated nightly."""
-
-    from ..rust_tests import run_cargo_tests
+def cargo_toolchain() -> tuple[str, str]:
+    """Dated nightly requested by the caller and any validation problem."""
 
     option = "SDETKIT_RUST_SHUFFLE_TOOLCHAIN"
     toolchain = os.environ.get(option, "")
@@ -206,7 +207,25 @@ def cargo_runner(root: Path, suite: TestSuite, evidence: Path) -> tuple[Runner |
                 raise ValueError
             date.fromisoformat(toolchain[8:])
         except ValueError:
-            return None, f"{option} must be an installed nightly-YYYY-MM-DD"
+            return "", f"{option} must be an installed nightly-YYYY-MM-DD"
+    return toolchain, ""
+
+
+def cargo_runner(
+    root: Path,
+    suite: TestSuite,
+    evidence: Path,
+    *,
+    inventory: WorkspaceTargets | None = None,
+    all_members: bool = False,
+) -> tuple[Runner | None, str]:
+    """Use the active nightly or an explicitly selected, already installed dated nightly."""
+
+    from ..rust_tests import run_cargo_tests
+
+    toolchain, why = cargo_toolchain()
+    if why:
+        return None, why
     cwd = root / suite.working_directory
     prefix = ["rustup", "run", toolchain] if toolchain else []
     env = {
@@ -247,6 +266,13 @@ def cargo_runner(root: Path, suite: TestSuite, evidence: Path) -> tuple[Runner |
         for key in unset:
             environment.pop(key, None)
         environment.update(env)
+        if inventory:
+            kwargs["inventory"] = inventory
+            kwargs["test_args"] = [
+                *(["--workspace"] if all_members else []),
+                "--message-format=json",
+                *kwargs["test_args"],
+            ]
         run = run_cargo_tests(**kwargs, toolchain=toolchain, check_order=True)
         command = cargo_replay(
             run["argv"], suite.working_directory, env, unset, windows=os.name == "nt"

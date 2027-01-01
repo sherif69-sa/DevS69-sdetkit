@@ -198,6 +198,7 @@ class CargoRun:
     cfgs: tuple[str, ...] = ()  # the `--cfg` words of the variable that the whole workflow sets
     test_selection: str = ""  # a CI option that can change the default set of tests
     workspace: Literal["none", "all", "unresolved"] = "none"
+    order_supported: bool = False
 
     def strictness(self) -> tuple[bool, int]:
         """What makes one run of the CI stricter than another: whether it denies warnings, then
@@ -580,6 +581,7 @@ def _cargo_run(
         cfgs=cfgs,
         test_selection=_test_selection(own, after) if subcommand == "test" else "",
         workspace=workspace,
+        order_supported=cargo_test and (set(rest) <= _LOCK_OPTIONS or workspace == "all"),
     )
 
 

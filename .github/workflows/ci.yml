@@ -420,6 +420,54 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  workspace-orders:
+    name: Workspace test orders
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SDETKIT_RUST_SHUFFLE_TOOLCHAIN: "nightly-2026-12-15"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: locks/test-requirements.txt
+
+      - name: Install the project and test dependencies
+        shell: bash
+        run: |
+          python -m pip install --require-hashes -r locks/test-requirements.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+
+      - name: Install the pinned Rust test harness
+        run: rustup toolchain install "$SDETKIT_RUST_SHUFFLE_TOOLCHAIN" --profile minimal --no-self-update
+
+      - name: Require the workspace controls to execute
+        id: orders
+        run: >-
+          python -I tests/contract/check_required_pytest.py
+          --junitxml="${{ runner.temp }}/workspace-orders.xml"
+          tests/test_cargo_workspace_order.py::test_manifest_workspaces_without_a_ci_selection_keep_hidden_members[nested]
+          tests/test_cargo_workspace_order.py::test_manifest_workspaces_without_a_ci_selection_keep_hidden_members[bom]
+          tests/test_cargo_workspace_order.py::test_virtual_workspace_runs_every_member_from_its_manifest
+          tests/test_cargo_workspace_order.py::test_plain_and_whole_workspace_runs_cannot_overwrite_each_other
+          tests/test_cargo_workspace_order.py::test_workspace_member_with_same_named_tests_has_independent_orders[clean]
+          tests/test_cargo_workspace_order.py::test_workspace_member_with_same_named_tests_has_independent_orders[intermittent]
+          tests/test_cargo_workspace_order.py::test_workspace_member_with_same_named_tests_has_independent_orders[broken]
+
+      - name: Upload workspace order evidence
+        if: ${{ always() && steps.orders.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: workspace-orders
+          path: ${{ runner.temp }}/workspace-orders.xml
+          retention-days: 14
+          if-no-files-found: error
+
   windows-drive:
     name: Windows drive paths
     runs-on: windows-latest
