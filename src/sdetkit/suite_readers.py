@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 from . import go_tests, java_tests
 from ._toml import loads as _toml_loads
 from .findings import Comparison, Finding, relative_path, source_line
-from .repo_model import TestSuite
+from .repo_model import RepoModel, TestSuite
 
 _MAX_OUTPUT_LINES = 20
 
@@ -312,6 +312,8 @@ def suite_environment_problem(
                 + _first_line_matching(output, _GO_DOWNLOAD),
                 next_command=f"{_in(suite, 'go mod download')} && {rerun}",
             )
+    if suite.ecosystem == "cpp" and any(CTestResults.applies(cmd) for cmd in suite.argv()):
+        return _ctest_setup(output, rerun)
     if suite.ecosystem == "java":
         tool = (suite.commands[-1].split() or ["mvn"])[0] if suite.commands else "mvn"
         return _jvm_setup(output, suite, rerun, tool)
@@ -701,6 +703,157 @@ class MavenTests:
             verify=tuple(_verify_suite(self.suite, command)),
         )
         return False
+
+
+def unresolved_ctest(model: RepoModel) -> str:
+    """Retain an unresolved selection alongside all the safe commands we can run."""
+    missing = model.surface.get("unresolved_ctest_workflows")
+    if not missing:
+        return ""
+    return "Cannot resolve the CTest selection or working directory in " + ", ".join(missing)
+
+
+# CTest can exit zero without running any tests. Its summary includes skipped
+# tests in the denominator and omits disabled tests, even when both appear
+# in the numbered progress rows.
+_CTEST_TOTALS = re.compile(r"(\d{1,3})% tests passed, (\d{1,9}) tests failed out of (\d{1,9})")
+_CTEST_ROW = re.compile(r"(\d{1,9})/(\d{1,9})\s+Test\s+#(\d{1,9}):\s*(.*)")
+_CTEST_REPEAT = re.compile(r"Test\s+#\d+:\s*.*")
+_CTEST_RESULT = re.compile(
+    r"((?<!\S)Passed|\*\*\*Skipped|\*\*\*Not Run \(Disabled\))\s+\d+(?:\.\d+)?\s+sec$"
+)
+_CTEST_FAILURE = re.compile(r"\*\*\*(?:Failed|Timeout|Exception|Not Run(?! \(Disabled\)))")
+_CTEST_UNBUILT = re.compile(r"\*\*\*Not Run\s+\d+(?:\.\d+)?\s+sec$")
+
+
+def _ctest_setup(output: str, rerun: str) -> SetupProblem | None:
+    """A missing binary is a setup problem only if it explains every failure."""
+    lines = [_ANSI.sub("", line).strip() for line in output.splitlines()]
+    if "No tests were found!!!" in lines and not any(
+        _CTEST_FAILURE.search(line) or re.search(r"\b[1-9]\d* tests failed out of", line)
+        for line in lines
+    ):
+        return SetupProblem(
+            reason="CTest found no tests",
+            next_command=f"check the build directory and CTest selection, then: {rerun}",
+        )
+    if not any(line.startswith("Unable to find executable:") for line in lines):
+        return None
+    totals = [int(m[2]) for line in lines if (m := _CTEST_TOTALS.fullmatch(line))]
+    unbuilt = 0
+    for line in lines:
+        if _CTEST_ROW.fullmatch(line) or _CTEST_REPEAT.fullmatch(line):
+            if _CTEST_UNBUILT.search(line):
+                unbuilt += 1
+            elif _CTEST_FAILURE.search(line):
+                return None
+    if unbuilt and totals == [unbuilt]:
+        return SetupProblem(
+            reason="CTest could not find the selected test executable",
+            next_command=f"build the missing test targets and check the CTest directory, then: {rerun}",
+        )
+    return None
+
+
+@dataclass
+class CTestResults:
+    suite: TestSuite
+    rerun: str
+    problem: SetupProblem | None = None
+    finding: Finding | None = None
+    executed: int = 0
+
+    @staticmethod
+    def applies(command: Sequence[str]) -> bool:
+        return bool(command) and command[0].lower() in {"ctest", "ctest.exe"}
+
+    def read(self, command: Sequence[str], stdout: str, stderr: str) -> bool:
+        """Check each invocation before a later command replaces its output."""
+        if not self.applies(command):
+            return True
+        output = stdout + "\n" + stderr
+        if "Unable to find executable:" in output and (setup := _ctest_setup(output, self.rerun)):
+            self.problem = setup
+            return True
+        numbers: set[int] = set()
+        ids: set[int] = set()
+        passed = skipped = disabled = expected = 0
+        summaries: list[tuple[int, int, int]] = []
+        invalid = False
+        for raw in output.splitlines():
+            line = _ANSI.sub("", raw).strip()
+            row = _CTEST_ROW.fullmatch(line)
+            summary = _CTEST_TOTALS.fullmatch(line)
+            # CTest numbers just one attempt per test under --repeat. A
+            # subsequent pass cannot erase a failure on another attempt.
+            attempt = row or _CTEST_REPEAT.fullmatch(line)
+            result = _CTEST_RESULT.search(line) if attempt else None
+            if (
+                (attempt and not result and _CTEST_FAILURE.search(line))
+                or (summary and int(summary[2]))
+                or line.startswith("The following tests FAILED:")
+            ):
+                self.problem = None
+                self.finding = Finding(
+                    id=f"{self.suite.step_id}:ctest-failure",
+                    tool=command[0],
+                    kind="test",
+                    severity="high",
+                    message="CTest reported a failure despite exit code 0",
+                    output=(line,),
+                    fix="Fix the failed tests and propagate the CTest exit code.",
+                    verify=tuple(_verify_suite(self.suite, command)),
+                )
+                return False
+            if summary:
+                summaries.append((int(summary[1]), int(summary[2]), int(summary[3])))
+            elif "tests failed out of" in line or line == "No tests were found!!!":
+                invalid = True
+            elif row:
+                position, total, test_id = map(int, row.groups()[:3])
+                expected = expected or total
+                invalid |= total != expected or not (0 < position <= total and test_id > 0)
+                invalid |= position in numbers or test_id in ids
+                numbers.add(position)
+                ids.add(test_id)
+                if not result:
+                    invalid = True
+                elif result[1] == "Passed":
+                    passed += 1
+                elif result[1] == "***Skipped":
+                    skipped += 1
+                else:
+                    disabled += 1
+
+        if (
+            invalid
+            or not passed
+            or summaries != [(100, 0, passed + skipped)]
+            or len(ids) != expected
+        ):
+            self.problem = SetupProblem(
+                "CTest could not confirm execution from the selected tests and totals",
+                f"check the build directory and CTest selection, enable test output, then: {self.rerun}",
+            )
+        elif skipped or disabled:
+            self.finding = Finding(
+                id=f"{self.suite.step_id}:ctest-review",
+                tool=command[0],
+                kind="test",
+                severity="medium",
+                message="CTest reported skipped or disabled tests",
+                output=(f"{passed} passed, {skipped} skipped, {disabled} disabled",),
+                fix="Review the disabled tests and skip conditions, then rerun CTest.",
+                verify=tuple(_verify_suite(self.suite, command)),
+            )
+        self.executed += passed
+        return True
+
+
+def suite_evidence(suite: TestSuite, rerun: str) -> CTestResults | MavenTests:
+    if suite.ecosystem == "cpp":
+        return CTestResults(suite, rerun)
+    return MavenTests(suite, rerun)
 
 
 def _rel(root: Path, wd: Path, path: str) -> str:

@@ -94,8 +94,7 @@ jobs:
           test "${ATTACK_RC}" -le 1
 
   slow-lanes-decision:
-    # Run slow lanes nightly, manually or on PRs with relevant paths or the slow-lanes
-    # label. If the diff cannot be read, run them (Q12).
+    # Q12 runs nightly, manually, on relevant or labeled PRs, and on unreadable diffs.
     name: "sdetkit attack: should the slow lanes run"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -161,6 +160,7 @@ jobs:
             src/sdetkit/repo_model.py
             src/sdetkit/rust_ci.py
             src/sdetkit/rust_tests.py
+            src/sdetkit/security.py
             src/sdetkit/sqlite_scalar.py
             src/sdetkit/state_dir.py
             src/sdetkit/utils/__init__.py
