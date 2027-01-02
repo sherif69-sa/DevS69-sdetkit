@@ -4,6 +4,22 @@ This path proves repository and package readiness **before** a release tag exist
 
 The workflow is `.github/workflows/release-candidate.yml`.
 
+## Test the source wheel
+
+The 2.2.0 candidate is unpublished. For a local smoke test on Linux or WSL, start in
+a clean checkout with an empty `dist/` and a fresh Python 3.11 or 3.12 virtual environment.
+The runtime lock includes the build backend. The last install only searches `dist/`.
+
+```bash
+python -m pip install --require-hashes -r locks/runtime.txt
+python -m pip wheel --no-build-isolation --no-index --no-deps --wheel-dir dist .
+python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.2.0"
+python -m pip check
+```
+
+This checks local installation. The workflow below separately verifies the exact
+artifacts from its build. For the public package, use the [published release](../install.md).
+
 ## What it proves
 
 The workflow:
