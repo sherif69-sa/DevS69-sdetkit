@@ -58,7 +58,13 @@ def licenses(
     found: dict[tuple[str, str, str], list[str]] = {}
     wanted = sorted({p for p in packages if p[0] in SYSTEMS and p[1] and p[2]})[:MAX_LOOKUPS]
     for ecosystem, name, version in wanted:
-        data = fetch(version_url(ecosystem, name, version))
+        try:
+            data = fetch(version_url(ecosystem, name, version))
+        except DepsDevError:
+            if not found:
+                raise
+            # Keep completed lookups. The caller lists all remaining pins as unverified.
+            break
         if not isinstance(data, dict):
             continue
         key = data.get("versionKey")

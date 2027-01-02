@@ -88,6 +88,18 @@ _SUSPICIOUS_NAMES: set[str] = {
     "github.com/boltdb-go/bolt",
 }
 
+_KNOWN_NPM_LICENSES: dict[str, str] = {
+    "react": "mit",
+    "react-dom": "mit",
+    "lodash": "mit",
+    "axios": "mit",
+    "express": "mit",
+    "typescript": "apache-2.0",
+    "vitest": "mit",
+    "jest": "mit",
+}
+
+
 _KNOWN_PACKAGE_LICENSES: dict[str, str] = {
     "requests": "apache-2.0",
     "urllib3": "mit",
@@ -133,14 +145,6 @@ _KNOWN_PACKAGE_LICENSES: dict[str, str] = {
     "rich": "mit",
     "colorama": "bsd-3-clause",
     "tqdm": "mpl-2.0",
-    "react": "mit",
-    "react-dom": "mit",
-    "lodash": "mit",
-    "axios": "mit",
-    "express": "mit",
-    "typescript": "apache-2.0",
-    "vitest": "mit",
-    "jest": "mit",
     # Strong copyleft (GPL): linking them into proprietary code is restricted. LGPL packages
     # (psycopg2, paramiko, chardet) are not listed: the policy counts LGPL as restricted, and
     # listing them would block ordinary projects that only import them.
@@ -479,7 +483,7 @@ def _npm_unpinned(root: Path) -> list[dict[str, Any]]:
     return unpinned
 
 
-def _pom_dependencies(path: Path) -> list[tuple[str, str]]:
+def _pom_dependencies(path: Path, *, resolve_managed: bool = False) -> list[tuple[str, str]]:
     """(groupId:artifactId, version) for each dependency in pom.xml, `${property}` resolved
     from <properties>; a version the parent or a BOM manages is empty."""
 
@@ -498,6 +502,13 @@ def _pom_dependencies(path: Path) -> list[tuple[str, str]]:
     for element in root:
         if local(element.tag) == "properties":
             properties = {local(p.tag): (p.text or "").strip() for p in element}
+
+    # Count the local management declaration as the pin for an otherwise
+    # unversioned direct dependency. Never borrow a sibling or profile version.
+    managed = set(root.findall("{*}dependencyManagement/{*}dependencies/{*}dependency"))
+    direct = set(root.findall("{*}dependencies/{*}dependency"))
+    versions: dict[tuple[str, str, str], set[str]] = {}
+    missing: list[tuple[str, str, str]] = []
     found: list[tuple[str, str]] = []
     for element in root.iter():
         if local(element.tag) != "dependency":
@@ -506,13 +517,26 @@ def _pom_dependencies(path: Path) -> list[tuple[str, str]]:
         version = re.sub(r"\$\{([^}]+)\}", lambda m: properties.get(m[1], m[0]),
                          fields.get("version", ""))  # fmt: skip
         if fields.get("groupId") and fields.get("artifactId"):
-            found.append((f"{fields['groupId']}:{fields['artifactId']}", version))
+            package = f"{fields['groupId']}:{fields['artifactId']}"
+            key = (package, fields.get("type", "jar"), fields.get("classifier", ""))
+            if element in managed:
+                versions.setdefault(key, set()).add(version)
+            if resolve_managed and element in direct and not version:
+                missing.append(key)
+            else:
+                found.append((package, version))
+    for key in missing:
+        choices = versions.get(key, set())
+        if len(choices) != 1 or not next(iter(choices)):
+            found.append((key[0], ""))
     return found
 
 
-def _from_pom(path: Path) -> list[dict[str, Any]]:
-    return [{"file": "pom.xml", "name": name, "version": version, "license": "",
-             "has_hash": False} for name, version in _pom_dependencies(path)]  # fmt: skip
+def _from_pom(path: Path, *, resolve_managed: bool = False) -> list[dict[str, Any]]:
+    return [
+        {"file": "pom.xml", "name": name, "version": version, "license": "", "has_hash": False}
+        for name, version in _pom_dependencies(path, resolve_managed=resolve_managed)
+    ]
 
 
 _MAVEN_MOVING = re.compile(r"^[\[(]|^(?:LATEST|RELEASE)$|-SNAPSHOT$")
@@ -564,7 +588,10 @@ def _online_licenses(
         )
         if not names:
             continue
-        categories = {classify_license(str(package["name"]), license_id) for license_id in names}
+        categories = {
+            classify_license(str(package["name"]), license_id, ecosystem=package["ecosystem"])
+            for license_id in names
+        }
         if "COPYLEFT_RESTRICTED" in categories:
             category = "COPYLEFT_RESTRICTED"
         elif categories == {"PERMISSIVE"}:
@@ -588,7 +615,7 @@ def _online_licenses(
     ]
 
 
-def classify_license(name: str, declared: str = "") -> str:
+def classify_license(name: str, declared: str = "", *, ecosystem: str | None = None) -> str:
     norm_declared = declared.strip().lower()
     if norm_declared in _COPYLEFT_LICENSES or any(
         cl in norm_declared for cl in ("gpl", "agpl", "lgpl", "sspl")
@@ -597,7 +624,11 @@ def classify_license(name: str, declared: str = "") -> str:
     if norm_declared in _PERMISSIVE_LICENSES:
         return "PERMISSIVE"
 
-    known = _KNOWN_PACKAGE_LICENSES.get(normalize_name(name))
+    # A project named requests in Cargo is not the Python distribution.
+    key = normalize_name(name)
+    known = _KNOWN_PACKAGE_LICENSES.get(key) if ecosystem in (None, "python") else None
+    if not known and ecosystem in (None, "javascript"):
+        known = _KNOWN_NPM_LICENSES.get(key)
     if known:
         if known in _COPYLEFT_LICENSES:
             return "COPYLEFT_RESTRICTED"
@@ -638,7 +669,7 @@ def audit_provenance(
     other_pkgs = [
         ("go", go_mod_pkgs),
         ("rust", _from_cargo_lock(root / "Cargo.lock", registry_names=online)),
-        ("java", _from_pom(root / "pom.xml")),
+        ("java", _from_pom(root / "pom.xml", resolve_managed=online)),
     ]
     analyzed_lockfiles.extend(
         name
@@ -672,7 +703,7 @@ def audit_provenance(
     all_packages: list[dict[str, Any]] = []
 
     for p in py_pins:
-        lic = classify_license(p.name)
+        lic = classify_license(p.name, ecosystem="python")
         all_packages.append(
             {
                 "ecosystem": "python",
@@ -704,7 +735,7 @@ def audit_provenance(
             )
 
     for js_item in js_pkgs:
-        lic = classify_license(js_item["name"], js_item.get("license", ""))
+        lic = classify_license(js_item["name"], js_item.get("license", ""), ecosystem="javascript")
         all_packages.append(
             {
                 "ecosystem": "javascript",
@@ -738,7 +769,7 @@ def audit_provenance(
             )
 
     for go_item in go_pkgs:
-        lic = classify_license(go_item["name"], go_item.get("license", ""))
+        lic = classify_license(go_item["name"], go_item.get("license", ""), ecosystem="go")
         all_packages.append(
             {
                 "ecosystem": "go",
@@ -751,7 +782,7 @@ def audit_provenance(
 
     for ecosystem, items in other_pkgs:
         for item in items:
-            lic = classify_license(item["name"], item.get("license", ""))
+            lic = classify_license(item["name"], item.get("license", ""), ecosystem=ecosystem)
             all_packages.append({"ecosystem": ecosystem, "name": item["name"],
                                  "version": item["version"], "file": item["file"],
                                  "license_category": lic})  # fmt: skip

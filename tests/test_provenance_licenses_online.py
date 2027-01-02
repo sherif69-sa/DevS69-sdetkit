@@ -285,3 +285,52 @@ def test_a_capped_lookup_cannot_clear_a_review(tmp_path, monkeypatch):
     assert len(fake.urls) == 1
     assert report["verdict"] == "NOT_RUN"
     assert {p["name"] for p in report["unverified_licenses"]} == {"rug", "golang.org/x/text"}
+
+
+def test_a_later_service_failure_keeps_the_first_confirmed_risk(tmp_path, monkeypatch):
+    fake = FakeDepsDev({"github.com%2Fethereum%2Fgo-ethereum": ["GPL-3.0"]})
+
+    def partial(url):
+        answer = fake(url)
+        fake.fail = True
+        return answer
+
+    monkeypatch.setattr(depsdev, "_fetch", partial)
+    report = audit_provenance(_project(tmp_path), online=True)
+    assert report["verdict"] == "FAIL"
+    assert _risks(report) == [(GPL_MODULE, "go.mod")]
+    assert {item["name"] for item in report["unverified_licenses"]} == {"golang.org/x/text", "rug"}
+
+
+def test_a_python_license_cannot_clear_a_crate_of_the_same_name(tmp_path, monkeypatch):
+    (tmp_path / "requirements.txt").write_text("requests==2.32.3\n")
+    (tmp_path / "Cargo.lock").write_text(
+        'version = 3\n[[package]]\nname = "requests"\nversion = "0.0.30"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
+    fake = FakeDepsDev({"requests": ["GPL-3.0"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    assert _risks(audit_provenance(tmp_path, online=True)) == [("requests", "Cargo.lock")]
+    assert fake.urls == [depsdev.version_url("rust", "requests", "0.0.30")]
+    fake.known.clear()
+    assert audit_provenance(tmp_path, online=True)["verdict"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize(
+    ("versions", "verdict"),
+    [(["1.0"], "PASS"), ([], "NOT_RUN"), (["1.0", "2.0"], "NOT_RUN")],
+)
+def test_maven_lookup_needs_one_matching_managed_version(tmp_path, monkeypatch, versions, verdict):
+    package = "<groupId>g</groupId><artifactId>a</artifactId>"
+    managed = "".join(f"<dependency>{package}<version>{v}</version></dependency>" for v in versions)
+    (tmp_path / "pom.xml").write_text(
+        f"<project><dependencyManagement><dependencies>{managed}</dependencies></dependencyManagement>"
+        f"<dependencies><dependency>{package}</dependency></dependencies></project>"
+    )
+    fake = FakeDepsDev({"g%3Aa": ["MIT"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    report = audit_provenance(tmp_path, online=True)
+    assert report["verdict"] == verdict
+    assert len(fake.urls) == len(versions)
+    if verdict == "PASS":
+        assert report["unverified_licenses"] == []
