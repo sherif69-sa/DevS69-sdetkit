@@ -384,3 +384,23 @@ def test_first_lookup_outage_keeps_local_blocker_and_identifies_gap(tmp_path, mo
     assert [p["name"] for p in report["unverified_licenses"]] == [GPL_MODULE]
     assert "online license lookup failed" in output.err
     assert GPL_MODULE in lockfiles.render_provenance_markdown(report)
+
+
+def test_first_outage_writes_blocker_to_the_dependency_lane_report(tmp_path, monkeypatch, capsys):
+    root = _project(tmp_path)
+    (root / "requirements.txt").write_text("PyQt5==5.15.10\n", encoding="utf-8")
+    monkeypatch.setattr(depsdev, "_fetch", FakeDepsDev({}, fail=True))
+    out = root / "provenance.json"
+    args = [str(root), "--online", "--format", "json", "--out", str(out)]
+    assert lockfiles.main(args) == 1
+    output = capsys.readouterr()
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved == json.loads(output.out)
+    assert _risks(saved) == [("pyqt5", "requirements.txt")]
+    assert saved["license_lookup_error"] in output.err
+    assert saved["license_lookup_error"] in lockfiles.render_provenance_markdown(saved)
+    assert {p["name"] for p in saved["unverified_licenses"]} == {
+        GPL_MODULE,
+        "golang.org/x/text",
+        "rug",
+    }
