@@ -1847,14 +1847,18 @@ def _generate_sbom_cyclonedx(root: Path) -> dict[str, Any]:
     }
 
 
-def _maybe_online_dep_scan(root: Path) -> list[Finding]:
+def _maybe_online_dep_scan(root: Path, sbom: dict[str, Any]) -> list[Finding]:
     """Known vulnerabilities of every pinned dependency, from OSV (`--online` only)."""
 
     from .. import osv
 
     try:
-        pairs = osv.known_vulnerabilities(root)
-    except osv.OsvError as exc:
+        packages = osv.gather(root)
+        pairs = osv.lookup(packages)
+        sbom["metadata"]["properties"] = [
+            {"name": osv.INVENTORY_PROPERTY, "value": osv.inventory_digest(packages)}
+        ]
+    except (osv.OsvError, osv.InvalidCoordinate) as exc:
         raise SecurityScanError(f"online dependency scan failed: {exc}") from exc
     findings: list[Finding] = []
     for package, advisory in pairs:
@@ -1886,12 +1890,12 @@ def run_security_scan(
     sbom_output: Path | None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     findings = scan_repo(root, allowlist_path=allowlist_path)
+    sbom = _generate_sbom_cyclonedx(root)
     # Online, OSV answers for every ecosystem; offline, the short built-in table for Python.
     findings.extend(
-        _maybe_online_dep_scan(root) if online else _scan_dependency_vulns_offline(root)
+        _maybe_online_dep_scan(root, sbom) if online else _scan_dependency_vulns_offline(root)
     )
     findings.sort(key=lambda x: (x.path, x.line, x.column, x.rule_id, x.message))
-    sbom = _generate_sbom_cyclonedx(root)
     if sbom_output is not None:
         sbom_output.parent.mkdir(parents=True, exist_ok=True)
         sbom_output.write_text(

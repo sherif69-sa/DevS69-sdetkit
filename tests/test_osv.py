@@ -207,3 +207,233 @@ def test_the_real_osv_knows_lodash_4_17_20() -> None:
     pairs = osv.lookup([package])
 
     assert "CVE-2021-23337" in {alias for _, advisory in pairs for alias in advisory.aliases}
+
+
+@pytest.mark.parametrize(
+    "empty", [{}, {"vulns": []}, {"next_page_token": ""}, {"vulns": [], "nextPageToken": ""}]
+)
+def test_empty_osv_results_keep_the_next_hit_aligned(empty: dict[str, Any]) -> None:
+    other = osv.Package("python", "idna", "3.10", "requirements.txt", 1)
+    target = osv.Package("javascript", "lodash", "4.17.20", "package-lock.json", 1)
+    hit = {"id": LODASH_ADVISORY["id"], "modified": "2024-03-01T00:00:00Z"}
+
+    def fetch(url: str, body: bytes | None) -> dict[str, Any]:
+        if body is not None:
+            return {"results": [empty, {"vulns": [hit]}]}
+        assert url == osv.VULN_URL.format(id=hit["id"])
+        return {**LODASH_ADVISORY, "modified": hit["modified"]}
+
+    [(package, advisory)] = osv.lookup([other, target], fetch=fetch)
+    assert package == target and advisory.id == hit["id"]
+    assert advisory.fixed == ["4.17.21"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {},
+        {"results": [{}], "error": "incomplete"},
+        {"results": []},
+        {"results": [None]},
+        {"results": [False]},
+        {"results": [[]]},
+        {"results": [{"error": "quota exceeded"}]},
+        {"results": [{"vulnerabilities": []}]},
+        {"results": [{"vulns": None}]},
+        {"results": [{"vulns": {}}]},
+        {"results": [{"vulns": "invalid"}]},
+        {"results": [{"vulns": [], "next_page_token": "unread"}]},
+        {"results": [{"nextPageToken": "unread"}]},
+        {"results": [{"vulns": [None]}]},
+        {"results": [{"vulns": [{}]}]},
+        {"results": [{"vulns": [{"id": 4}]}]},
+        {"results": [{"vulns": [{"id": "  "}]}]},
+        {"results": [{"vulns": [{"id": "A"}, {"id": ""}]}]},
+    ],
+)
+def test_invalid_osv_batches_are_not_clean_lookups(answer: Any) -> None:
+    package = osv.Package("javascript", "lodash", "4.17.20", "package-lock.json", 1)
+
+    def fetch(url: str, body: bytes | None) -> Any:
+        assert url == osv.QUERY_URL
+        return answer
+
+    with pytest.raises(osv.OsvError, match="OSV"):
+        osv.lookup([package], fetch=fetch)
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        None,
+        {},
+        {"id": "another-advisory", "database_specific": {"severity": "LOW"}},
+        {"id": "A", "error": "incomplete"},
+        {"id": "A", "aliases": "CVE-2021-23337"},
+        {"id": "A", "database_specific": ["LOW"]},
+        {"id": "A", "summary": {"message": "invalid"}},
+        {"id": "A", "affected": [None]},
+        {"id": "A", "affected": [{"package": {"name": 5}}]},
+        {
+            "id": "A",
+            "affected": [{"package": {"name": "lodash"}, "ranges": [{"events": [{"fixed": 3}]}]}],
+        },
+        {"id": "A", "affected": [{"package": {"name": "lodash"}, "ranges": ["x"]}]},
+    ],
+)
+def test_malformed_or_mismatched_osv_details_are_unusable(detail: Any) -> None:
+    package = osv.Package("javascript", "lodash", "4.17.20", "package-lock.json", 1)
+
+    def fetch(url: str, body: bytes | None) -> Any:
+        return {"results": [{"vulns": [{"id": "A"}]}]} if body is not None else detail
+
+    with pytest.raises(osv.OsvError, match="OSV"):
+        osv.lookup([package], fetch=fetch)
+
+
+def test_sparse_osv_details_retain_the_confirmed_advisory() -> None:
+    package = osv.Package("rust", "smallvec", "1.6.0", "Cargo.lock", 1)
+    hit = {"id": "RUSTSEC-2021-0003"}
+
+    def fetch(url: str, body: bytes | None) -> dict[str, Any]:
+        return {"results": [{"vulns": [hit]}]} if body is not None else hit
+
+    [(found, advisory)] = osv.lookup([package], fetch=fetch)
+    assert (found, advisory.id) == (package, hit["id"])
+    assert osv.severity(advisory) == "error"
+
+
+def test_one_unknown_osv_result_leaves_the_online_scan_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def partial(url: str, body: bytes | None) -> dict[str, Any]:
+        assert body
+        size = len(json.loads(body)["queries"])
+        return {"results": [{}] * (size - 1) + [None]}
+
+    monkeypatch.setattr(osv, "_fetch", partial)
+    with pytest.raises(sg.SecurityScanError, match="online dependency scan failed"):
+        sg.run_security_scan(
+            _project(tmp_path), allowlist_path=tmp_path / "none.json", online=True, sbom_output=None
+        )
+
+
+def test_online_coordinates_preserve_registry_spelling_and_ignore_workspace_paths(
+    tmp_path: Path,
+) -> None:
+    packages = {
+        "node_modules/is_number": {"version": "1.2.3"},
+        "node_modules/@team/scoped.pkg": {"version": "2.0.0"},
+        "node_modules/@team/local": {"link": True, "resolved": "packages/local"},
+        "packages/local": {"name": "@team/local", "version": "1.0.0"},
+        "packages/local/node_modules/nested_dep": {"version": "1.0.1"},
+    }
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": packages}), encoding="utf-8"
+    )
+    module = "github.com/BurntSushi/toml"
+    (tmp_path / "go.mod").write_text(f"require {module} v1.2.1\n", encoding="utf-8")
+    (tmp_path / "go.sum").write_text(f"{module} v1.2.1 h1:sample\n", encoding="utf-8")
+    (tmp_path / "Cargo.lock").write_text(
+        '[[package]]\nname="serde_json"\nversion="1.0.90"\nsource="registry+https://example.org"\n',
+        encoding="utf-8",
+    )
+    fake = FakeOsv()
+    osv.known_vulnerabilities(tmp_path, fetch=fake)
+    [(_, payload)] = fake.calls
+    assert sorted(q["package"]["name"] for q in payload["queries"]) == sorted(
+        ["is_number", "@team/scoped.pkg", "nested_dep", module, "serde_json"]
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["https://sample:placeholder@example.org/feed", "../invalid", "bad\nname"]
+)
+def test_unsafe_package_coordinates_are_never_sent_or_echoed(tmp_path: Path, name: str) -> None:
+    packages = {"node_modules/example": {"name": name, "version": "1.0.0"}}
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": packages}), encoding="utf-8"
+    )
+    fake = FakeOsv()
+    with pytest.raises(ValueError, match="package-lock.json") as caught:
+        osv.known_vulnerabilities(tmp_path, fetch=fake)
+    assert fake.calls == []
+    assert name not in str(caught.value) and "placeholder" not in str(caught.value)
+
+
+def test_unsafe_license_coordinates_are_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit import depsdev, lockfiles
+
+    packages = {
+        "node_modules/example": {
+            "name": "https://sample:placeholder@example.org/feed",
+            "version": "1.0.0",
+        }
+    }
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": packages}), encoding="utf-8"
+    )
+    calls = []
+    monkeypatch.setattr(depsdev, "_fetch", calls.append)
+    with pytest.raises(depsdev.DepsDevError) as caught:
+        lockfiles.audit_provenance(tmp_path, online=True)
+    assert calls == []
+    assert "placeholder" not in str(caught.value)
+
+
+def test_python_epoch_is_queried_verbatim(tmp_path: Path) -> None:
+    (tmp_path / "requirements.txt").write_text("idna==1!3.10\n", encoding="utf-8")
+    fake = FakeOsv()
+    osv.known_vulnerabilities(tmp_path, fetch=fake)
+    [(_, payload)] = fake.calls
+    assert payload["queries"] == [
+        {"package": {"name": "idna", "ecosystem": "PyPI"}, "version": "1!3.10"}
+    ]
+
+
+@pytest.mark.parametrize("spec", ["3.*", "3.4.*", "3.4.* ; python_version < '4'"])
+def test_python_wildcard_is_not_an_exact_lookup(tmp_path: Path, spec: str) -> None:
+    (tmp_path / "requirements.txt").write_text(f"idna=={spec}\n", encoding="utf-8")
+    fake = FakeOsv()
+    assert osv.known_vulnerabilities(tmp_path, fetch=fake) == []
+    assert fake.calls == []
+
+
+def test_advisory_consent_is_scoped_to_one_run(tmp_path: Path, monkeypatch) -> None:
+    from sdetkit.front_door import attack, code_security, common, dependencies
+
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
+    (tmp_path / "requirements.txt").write_text("idna==3.10\n", encoding="utf-8")
+    commands = []
+
+    def capture(ctx, args, *, name):
+        commands.append(list(args))
+        assert "SDETKIT_ONLINE" not in os.environ
+        return None, [], None
+
+    monkeypatch.setattr(common, "run_report", capture)
+    for flags in (["--online-advisories"], [], ["--online"]):
+        attack.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--lane",
+                "code_security",
+                "--lane",
+                "dependencies",
+                "--out",
+                str(tmp_path / "out"),
+                *flags,
+            ]
+        )
+    assert commands == [
+        [*code_security.SCAN, "--online"],
+        dependencies.AUDIT,
+        code_security.SCAN,
+        dependencies.AUDIT,
+        [*code_security.SCAN, "--online"],
+        [*dependencies.AUDIT, "--online"],
+    ]

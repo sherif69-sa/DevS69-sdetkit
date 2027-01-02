@@ -59,7 +59,15 @@ sdetkit attack --format json
 sdetkit attack --profile release --format json
 ```
 
-and keeps:
+For a public entry with `online_advisories = true` in the corpus file, the
+runner appends `--online-advisories` to the last command only. This submits
+dependency names and versions to OSV. It does not enable license requests.
+The run receipt includes this choice in the setup digest. Replaying results
+from a different setting requires a new run. Advisory data can change
+independently of a repository pin, so investigate a new finding against
+the package version and advisory before revising the reviewed record.
+
+The runner keeps the following evidence.
 
 - **gate fast**: the exit code, the verdict's decision, each step with its command and its status
   (`passed`, `review`, `failed`, or `not_run` when the step could not run here), the failed steps, the

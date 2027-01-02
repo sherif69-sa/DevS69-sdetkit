@@ -98,3 +98,199 @@ def test_an_audit_that_writes_no_report_reads_not_run(
     assert record["status"] == lane.LANE_NOT_RUN
     assert "no report" in record["not_run_reason"]
     assert lane.validate_lane(record, project_root=root) == []
+
+
+def _release(root: Path, *selection: str) -> dict:
+    from sdetkit.front_door.attack import build_report
+
+    return build_report(root, profile="release", only=selection)
+
+
+def test_release_does_not_credit_unchecked_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
+    root = _project(
+        tmp_path / "p",
+        {
+            "package-lock.json": '{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.20"}}}'
+        },
+    )
+    report = _release(root, "dependencies", "code_security")
+    assert report["decision"] == "NOT_RUN"
+    [deps] = [r for r in report["lanes"] if r["lane"] == "dependencies"]
+    assert deps["status"] == lane.LANE_NOT_RUN
+    assert "lodash@4.17.20" in deps["not_run_reason"]
+    assert "package-lock.json" in deps["not_run_reason"]
+    assert "--online" in deps["setup_command"]
+    assert lane.validate_lane(deps, project_root=root) == []
+
+
+def test_release_requires_evidence_even_for_a_known_package(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"requirements.txt": "pyyaml==6.0.2\n"})
+    report = _release(root, "dependencies")
+    assert report["decision"] == "NOT_RUN"
+    assert "pyyaml@6.0.2" in report["lanes"][0]["not_run_reason"]
+
+
+def test_release_preserves_a_blocker_with_other_unchecked_pins(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"requirements.txt": "reqeusts==2.0.0\nidna==3.10\n"})
+    report = _release(root, "dependencies")
+    assert report["decision"] == "NO_SHIP"
+    [deps] = report["lanes"]
+    assert deps["status"] == lane.FAILED
+    assert any(f["rule_id"] == "provenance.SUSPICIOUS_NAME" for f in deps["findings"])
+    assert "idna@3.10" in (deps["not_run_reason"] or "")
+    assert lane.validate_lane(deps, project_root=root) == []
+
+
+@pytest.mark.parametrize("change", ["none", "stale", "nonzero", "omitted"])
+def test_release_needs_a_successful_lookup_of_the_current_inventory(
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdetkit import osv
+    from sdetkit.front_door import code_security, common
+    from sdetkit.gates import security_gate
+
+    root = _project(tmp_path / "p", {"requirements.txt": "idna==3.10\n"})
+    calls = []
+
+    def lookup(url, data):
+        calls.append(url)
+        return {"results": [{}]}
+
+    monkeypatch.setattr(osv, "_fetch", lookup)
+    findings, sbom = security_gate.run_security_scan(
+        root, online=True, allowlist_path=tmp_path / "none", sbom_output=None
+    )
+    assert calls == [osv.QUERY_URL]
+    assert not findings
+    if change == "omitted":
+        del sbom["metadata"]["properties"]
+    if change == "stale":
+        (root / "requirements.txt").write_text("idna==3.9\n", encoding="utf-8")
+    monkeypatch.setenv("SDETKIT_ONLINE", "1")
+    monkeypatch.setattr(
+        common,
+        "run_report",
+        lambda *a, **kw: (
+            {"rc": 1 if change == "nonzero" else 0},
+            [],
+            {"sbom": sbom, "findings": []},
+        ),
+    )
+    context = lane.LaneContext(root=root, evidence_dir=tmp_path / "outside", profile="release")
+    scan = code_security.run(build_repo_model(root), context)
+    audit = {"lane": "dependencies", "status": lane.PASSED}
+    dependencies.require_advisory_evidence(root, [audit, scan])
+    assert audit["status"] == (lane.PASSED if change == "none" else lane.LANE_NOT_RUN)
+
+
+@pytest.mark.parametrize(
+    "filename, body",
+    [
+        ("package-lock.json", "{invalid"),
+        (
+            "package-lock.json",
+            '{"lockfileVersion":1,"dependencies":{"lodash":{"version":"4.17.20"}}}',
+        ),
+        ("package.json", '{"dependencies":{"lodash":"4.17.20"}}'),
+        ("Cargo.lock", "[[package"),
+        ("requirements.in", "idna==3.10\n"),
+        ("requirements.txt", "idna==1!3.10\n"),
+        ("requirements.txt", "idna==3.*\n"),
+    ],
+)
+def test_unsupported_inventory_cannot_claim_a_clean_release(
+    tmp_path: Path, filename: str, body: str
+) -> None:
+    root = _project(tmp_path / "p", {filename: body})
+    result = _release(root, "dependencies")
+    assert result["decision"] == "NOT_RUN"
+    [audit] = result["lanes"]
+    assert filename in audit["not_run_reason"]
+    assert lane.validate_lane(audit, project_root=root) == []
+
+
+def test_empty_inventory_needs_no_advisory_lookup(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", {"requirements.txt": "# no dependencies\n"})
+    assert _release(root, "dependencies")["decision"] == "SHIP"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"lockfileVersion":3,"packages":{"node_modules/example":{"version":null}}}',
+        '{"lockfileVersion":3,"packages":{"node_modules/example":{}}}',
+        '{"lockfileVersion":3,"packages":{"node_modules/example":{"version":"1.0.0"}},"packages":{}}',
+        "[" * 2000 + "]" * 2000,
+    ],
+    ids=["null-version", "missing-version", "conflicting-packages", "excessive-nesting"],
+)
+def test_invalid_npm_inventory_keeps_release_incomplete(tmp_path: Path, body: str) -> None:
+    root = _project(tmp_path / "app", {"package-lock.json": body})
+    report = _release(root, "dependencies")
+    assert report["decision"] == "NOT_RUN"
+    assert "package-lock.json" in report["lanes"][0]["not_run_reason"]
+
+
+@pytest.mark.parametrize(
+    "filename,body",
+    [
+        ("requirements.txt", "idna===3.10"),
+        ("package-lock.json", '{"packages":{"node_modules/a":{"version":"^2"}}}'),
+        ("Pipfile.lock", '{"default":{"idna":{"version":"==3.*"}}}'),
+        ("uv.lock", "[[package]]\\nname='idna'\\nversion='3.10'"),
+        ("go.sum", "example.org/bad v1.0.0"),
+        ("Cargo.lock", '[[package]]\\nname="test"\\nsource="registry+x"'),
+        ("pom.xml", "<project>"),
+    ],
+)
+def test_release_does_not_confuse_unread_and_empty_pins(tmp_path: Path, filename, body):
+    root = _project(tmp_path / "p", {filename: body.replace("\\n", "\n")})
+    result = _release(root, "dependencies")
+    assert result["decision"] == "NOT_RUN"
+    assert filename in result["lanes"][0]["not_run_reason"]
+
+
+def test_online_failure_preserves_offline_blocker(tmp_path: Path, monkeypatch) -> None:
+    from sdetkit.front_door import code_security, common
+
+    root = _project(tmp_path / "p", {"requirements.txt": "pyyaml==5.3\nidna==3.10\n"})
+    original = common.run_report
+
+    def unavailable(ctx, args, *, name):
+        if "--online" in args:
+            return (
+                {
+                    "rc": 2,
+                    "command": list(args),
+                    "cwd": str(root),
+                    "interpreter": "python",
+                    "duration": 0.1,
+                    "stdout": "",
+                    "stderr": "lookup failed",
+                },
+                [],
+                None,
+            )
+        return original(ctx, args, name=name)
+
+    monkeypatch.setattr(common, "run_report", unavailable)
+    result = _release_online(root)
+    assert result["decision"] == "NO_SHIP"
+    assert result["not_tested"]
+    assert any(
+        f["rule_id"] == "security.SEC_DEP_VULN"
+        for r in result["lanes"]
+        if r["lane"] == code_security.LANE_ID
+        for f in r["findings"]
+    )
+
+
+def _release_online(root: Path) -> dict:
+    from sdetkit.front_door.attack import build_report
+
+    return build_report(
+        root, profile="release", only=["code_security", "dependencies"], online_advisories=True
+    )

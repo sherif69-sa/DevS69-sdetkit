@@ -51,7 +51,8 @@ Eight lanes are built. `attack` runs each one that applies, in this order;
 | `--lane <lane id>` | every built lane | Run only this lane. Repeat it for more. A lane id that is not one of the eleven exits 2. A lane that is not built yet reads not tested. |
 | `--skip-lane <lane id>` | none | Leave this lane out. Repeat it for more. The report lists it under "skipped with --skip-lane". |
 | `--profile {default,release}` | `default` | `release`: no `SHIP` unless every lane a release needs ran (see [How the verdict is made](#how-the-verdict-is-made)). |
-| `--online` | off | Let two lanes look things up on the network: `code_security` asks OSV about every pinned dependency's known vulnerabilities, and `dependencies` looks up on deps.dev the licenses the lockfiles leave unknown. Without it they stay offline. The `install` lane uses the network either way: pip, npm and cargo fetch from their package registries, and without access it reads not tested. |
+| `--online-advisories` | off | Ask OSV about pinned dependency names and versions without requesting license lookups. Choose this or `--online`. |
+| `--online` | off | Let two lanes look things up on the network: `code_security` asks OSV about every pinned dependency's known vulnerabilities, and `dependencies` looks up on deps.dev the licenses the lockfiles leave unknown. Without an online option both stay offline. The `install` lane uses the network either way: pip, npm and cargo fetch from their package registries, and without access it reads not tested. |
 | `--format {text,md,json}` | `text` | `text` and `md` print the same Markdown report; `json` prints the verdict record. |
 | `--out PATH` | stdout | Write the report to this file instead. Missing parent folders are created. |
 | `--evidence-dir PATH` | the project's folder in the user's cache | Keep the lanes' evidence here, one folder per lane. It must be outside the project, and absolute when `--root` names another folder (see [Evidence](#evidence)). |
@@ -87,6 +88,27 @@ Unless no lane applies, a verdict that is not `SHIP` lists each lane record in `
 `lane:<lane id>: <decision>`, and its `next_action` is the next step of the first lane with the
 worst decision: the first fix among its findings, or the setup command of a lane that did not
 run. A `SHIP` verdict has no reasons and no next action.
+
+### Release checks for dependencies
+
+The default profile checks local rules. Those rules can identify specific bad
+versions. They cannot establish that a pin has no other known advisories.
+A release that includes the dependencies lane needs a completed lookup for
+the same ecosystem, package and version as each pin. If the lookup is missing,
+incomplete or stale, the report identifies the unchecked pins and returns
+`NOT_RUN` (exit 2). Confirmed blockers still produce `NO_SHIP`.
+
+If sharing package names and versions with OSV is acceptable, run both lanes
+together or include the full release profile.
+
+```bash
+sdetkit attack --profile release --online-advisories
+sdetkit attack --profile release --lane dependencies --lane code_security --online-advisories
+```
+
+A dependencies-only run cannot use a security report from a previous run.
+If the inventory is unreadable, repair the manifest or supply a supported
+lockfile first. A lookup can only report advisories known to the provider.
 
 ## The report
 

@@ -21,7 +21,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from .. import lanes
+from .. import lanes, osv
 from ..gates import python_http, python_review
 from ..repo_model import RepoModel
 from . import common
@@ -29,7 +29,7 @@ from . import common
 LANE_ID = "code_security"
 # `--history`: a key deleted from the files is still in every clone (plan 3.8).
 SCAN = ["security", "scan", "--history", "--fail-on", "none"]
-# `sdetkit attack --online` sets this: the scan then asks OSV about every pinned dependency.
+# Legacy explicit opt-in for callers using the lane API.
 ONLINE_ENV = "SDETKIT_ONLINE"
 VERIFY = "python -m sdetkit security scan --history --fail-on high"
 _SEVERITY = {"error": "blocker", "critical": "blocker", "high": "blocker", "warn": "major",
@@ -159,11 +159,30 @@ def _history_finding(history: Mapping[str, Any]) -> dict[str, Any]:
 
 def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     engine = common.engine("sdetkit security scan")
-    online = os.environ.get(ONLINE_ENV) == "1"
+    online = ctx.online_advisories or os.environ.get(ONLINE_ENV) == "1"
     scan = [*SCAN, "--online"] if online else SCAN
     tool_run, _command, report = common.run_report(ctx, scan, name="security-scan")
     if tool_run is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run the scan with.")
+    # An unavailable advisory service must not erase independently detectable blockers.
+    if online and ctx.profile == "release" and report is None:
+        local_run, _, local = common.run_report(ctx, SCAN, name="security-scan-offline")
+        if local_run is not None and local is not None:
+            findings = _findings(
+                [item for item in local.get("findings", []) if isinstance(item, Mapping)]
+            )
+            return lanes.build_lane(
+                lane=LANE_ID,
+                status=lanes.FAILED
+                if any(f["severity"] == "blocker" for f in findings)
+                else lanes.LANE_NOT_RUN,
+                engine=engine,
+                evidence_dir=ctx.evidence_dir,
+                tool_runs=[tool_run, local_run],
+                findings=findings,
+                not_run_reason="Online security scan did not complete. Only offline findings are available.",
+                setup_command="python -m sdetkit attack --profile release --online-advisories",
+            )
     if report is None:
         return common.not_run(
             LANE_ID,
@@ -172,6 +191,18 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             f"sdetkit security scan wrote no report (exit code {tool_run['rc']}); see its output.",
             runs=[tool_run],
         )
+    if online and tool_run.get("rc") == 0 and isinstance(report.get("findings"), list):
+        sbom = report.get("sbom")
+        metadata = sbom.get("metadata") if isinstance(sbom, Mapping) else None
+        properties = metadata.get("properties") if isinstance(metadata, Mapping) else None
+        if isinstance(properties, list):
+            receipts = [
+                p.get("value")
+                for p in properties
+                if isinstance(p, Mapping) and p.get("name") == osv.INVENTORY_PROPERTY
+            ]
+            if len(receipts) == 1:
+                tool_run["osv_inventory_sha256"] = receipts[0]
     raw = report.get("findings")
     items = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
     findings = _findings(items)

@@ -2115,3 +2115,34 @@ def test_reviewed_calls_remain_visible_in_both_profiles(name: str, rules: set[st
             for f in lane["findings"]
             if f["severity"] == "minor"
         }
+
+
+def test_advisories_require_consent_for_the_specific_public_release_trial(monkeypatch):
+    import dataclasses
+
+    monkeypatch.setenv("SDETKIT_ONLINE", "1")
+    entries = fc.load_corpus(CORPUS)
+    assert {r.name for r in entries if r.online_advisories} == {
+        "click",
+        "attrs",
+        "httpx",
+        "typer",
+        "commander",
+        "semver",
+        "uuid",
+        "commons-cli",
+        "cfg-if",
+        "zek",
+        "influxql",
+    }
+    for entry in entries:
+        offline = dataclasses.replace(entry, online_advisories=False)
+        assert "SDETKIT_ONLINE" not in fc.corpus_env(entry)
+        for label, args in fc.SDETKIT_RUNS:
+            assert fc.trial_args(offline, label, args) == args
+            enabled = label == "attack-release" and entry.online_advisories
+            assert fc.trial_args(entry, label, args) == (
+                args + ("--online-advisories",) if enabled else args
+            )
+        if entry.online_advisories:
+            assert fc._source(entry) != fc._source(offline)

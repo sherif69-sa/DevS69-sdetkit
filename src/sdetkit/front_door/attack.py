@@ -90,12 +90,18 @@ def _parser() -> argparse.ArgumentParser:
             "the built lanes found)."
         ),
     )
-    parser.add_argument(
+    consent = parser.add_mutually_exclusive_group()
+    consent.add_argument(
+        "--online-advisories",
+        action="store_true",
+        help="Send pinned dependency names and versions to OSV only. Without a complete lookup the release profile reports unchecked pins as not tested.",
+    )
+    consent.add_argument(
         "--online",
         action="store_true",
         help=(
             "Let the lanes use the network: code security looks up every pinned dependency's "
-            "known vulnerabilities in OSV. Without it no lane makes a network request of its own."
+            "known vulnerabilities in OSV and the dependency audit checks unknown licenses with deps.dev."
         ),
     )
     parser.add_argument("--format", choices=["text", "md", "json"], default="text")
@@ -133,6 +139,8 @@ def build_report(
     skip: Sequence[str] = (),
     evidence_dir: Path | None = None,
     profile: str = "default",
+    online_advisories: bool = False,
+    online_licenses: bool = False,
 ) -> dict[str, Any]:
     """The front door's verdict for the project at ``root``.
 
@@ -146,7 +154,14 @@ def build_report(
     _register_builtin_lanes()
     skipped = [lane_id for lane_id in lanes.LANES if lane_id in set(skip)]
     chosen = [lane_id for lane_id in (only or lanes.LANES) if lane_id not in set(skip)]
-    result = lanes.run_lanes(root, evidence_root=evidence_dir, only=chosen, profile=profile)
+    result = lanes.run_lanes(
+        root,
+        evidence_root=evidence_dir,
+        only=chosen,
+        profile=profile,
+        online_advisories=online_advisories,
+        online_licenses=online_licenses,
+    )
     records = list(result.records)
     from ..state_dir import project_state_dir
 
@@ -157,6 +172,9 @@ def build_report(
         if lane_id not in lanes.LANES and lane_id not in RELEASE_LANES:
             records.append(_not_built(lane_id, base_dir / lane_id, _ASKED_NOT_BUILT))
     if profile == "release":
+        from .dependencies import require_advisory_evidence
+
+        require_advisory_evidence(root.resolve(), records)
         wanted = set(only) if only else set(RELEASE_LANES)
         for lane_id in RELEASE_LANES:
             if lane_id not in wanted:
@@ -327,28 +345,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not root.is_dir():
         sys.stderr.write(f"attack: no such folder: {root}\n")
         return 2
-    import os
-
-    from .code_security import ONLINE_ENV
-
-    # The lanes read `--online` from the environment while this run builds its report; it is
-    # restored after, so a later run in the same process (a test, an MCP call) stays offline.
-    before = os.environ.get(ONLINE_ENV)
-    if args.online:
-        os.environ[ONLINE_ENV] = "1"
-    try:
-        verdict = build_report(
-            root,
-            only=args.lane,
-            skip=args.skip_lane,
-            evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
-            profile=args.profile,
-        )
-    finally:
-        if before is None:
-            os.environ.pop(ONLINE_ENV, None)
-        else:
-            os.environ[ONLINE_ENV] = before
+    verdict = build_report(
+        root,
+        only=args.lane,
+        skip=args.skip_lane,
+        evidence_dir=Path(args.evidence_dir) if args.evidence_dir else None,
+        profile=args.profile,
+        online_advisories=args.online or args.online_advisories,
+        online_licenses=args.online,
+    )
     if args.format == "json":
         rendered = json.dumps(verdict, indent=2, sort_keys=True) + "\n"
     else:

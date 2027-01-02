@@ -75,6 +75,8 @@ class LaneContext:
     profile: str = "default"
     """The `sdetkit attack` profile, `default` or `release` (plan 3.9, rule 2). A lane that
     checked only part of what it covers reads `not_run` in the release profile."""
+    online_advisories: bool = False
+    online_licenses: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,8 @@ def run_lanes(
     evidence_root: Path | None = None,
     only: Iterable[str] | None = None,
     profile: str = "default",
+    online_advisories: bool = False,
+    online_licenses: bool = False,
 ) -> LaneRun:
     """Run every registered lane that applies to the project at ``root``.
 
@@ -172,7 +176,13 @@ def run_lanes(
             result.not_applicable.append(lane_id)
             continue
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        context = LaneContext(root=resolved, evidence_dir=evidence_dir, profile=profile)
+        context = LaneContext(
+            root=resolved,
+            evidence_dir=evidence_dir,
+            profile=profile,
+            online_advisories=online_advisories,
+            online_licenses=online_licenses,
+        )
         try:
             record = dict(lane.run(model, context))
         except Exception as exc:

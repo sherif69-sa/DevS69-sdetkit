@@ -35,7 +35,9 @@ _REQUIREMENT_FILES = ("requirements.lock", "requirements.txt.lock", "requirement
 _PACKAGE_TABLE_LOCKFILES = ("uv.lock", "poetry.lock", "pdm.lock")
 
 # name[extras] == version, e.g. "pyyaml[libyaml]==5.3", "jinja2 == 2.10", "torch==2.1.0+cpu".
-_REQUIREMENT = re.compile(r"([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9_.+!\-]+)")
+_REQUIREMENT = re.compile(
+    r"([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9_.+!\-]+)(?=\s|;|#|$)"
+)
 _TOML_STRING = re.compile(r'^(name|version)\s*=\s*"([^"]*)"')
 
 PROVENANCE_SCHEMA_VERSION = "sdetkit.provenance_report.v1"
@@ -265,7 +267,9 @@ def _scan_unpinned_dependencies(root: Path) -> list[dict[str, Any]]:
             line = raw.strip()
             if not line or line.startswith("#") or line.startswith("-"):
                 continue
-            if "==" not in line and not line.startswith("@"):
+            if ("==" not in line or re.search(r"==\s*[^\s;#]*\*", line)) and not line.startswith(
+                "@"
+            ):
                 pkg_match = re.match(r"^([A-Za-z0-9_.\-]+)", line)
                 if pkg_match:
                     unpinned.append(
@@ -279,13 +283,15 @@ def _scan_unpinned_dependencies(root: Path) -> list[dict[str, Any]]:
     return unpinned
 
 
-def _from_package_lock_json(path: Path) -> list[dict[str, Any]]:
+def _from_package_lock_json(path: Path, *, registry_names: bool = False) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    return _from_package_lock_text(path.read_text(encoding="utf-8", errors="replace"))
+    return _from_package_lock_text(
+        path.read_text(encoding="utf-8", errors="replace"), registry_names=registry_names
+    )
 
 
-def _from_package_lock_text(text: str) -> list[dict[str, Any]]:
+def _from_package_lock_text(text: str, *, registry_names: bool = False) -> list[dict[str, Any]]:
     data = _load_json(text)
     packages: list[dict[str, Any]] = []
     pkgs_dict = data.get("packages", {}) if isinstance(data, dict) else {}
@@ -294,10 +300,15 @@ def _from_package_lock_text(text: str) -> list[dict[str, Any]]:
     for pkg_path, spec in pkgs_dict.items():
         if not pkg_path or not isinstance(spec, dict):
             continue
+        # Workspace entries and their local links are not public registry packages.
+        if registry_names and (
+            "node_modules" not in pkg_path.split("/") or spec.get("link") is True
+        ):
+            continue
         name_field = spec.get("name")
         raw_name = name_field if isinstance(name_field, str) and name_field else None
         raw_name = raw_name or pkg_path.split("node_modules/")[-1]
-        name = normalize_name(raw_name)
+        name = raw_name if registry_names else normalize_name(raw_name)
         ver = str(spec.get("version", ""))
         lic = str(spec.get("license", ""))
         integrity = str(spec.get("integrity", ""))
@@ -342,7 +353,7 @@ def _from_go_sum(path: Path) -> list[dict[str, Any]]:
 _GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?(?P<module>[^\s()]+)\s+(?P<version>v[^\s]+)")
 
 
-def _from_go_mod(path: Path) -> list[dict[str, Any]]:
+def _from_go_mod(path: Path, *, registry_names: bool = False) -> list[dict[str, Any]]:
     """Each module go.mod requires (a `require` line or a line in a `require ( ... )` block)."""
 
     if not path.is_file():
@@ -361,7 +372,8 @@ def _from_go_mod(path: Path) -> list[dict[str, Any]]:
             continue
         match = _GO_REQUIRE.match(line)
         if match:
-            packages.append({"file": "go.mod", "name": match["module"].lower(),
+            name = match["module"] if registry_names else match["module"].lower()
+            packages.append({"file": "go.mod", "name": name,
                              "version": match["version"], "license": "", "has_hash": False})  # fmt: skip
     return packages
 
@@ -373,7 +385,7 @@ def _load_toml(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _from_cargo_lock(path: Path) -> list[dict[str, Any]]:
+def _from_cargo_lock(path: Path, *, registry_names: bool = False) -> list[dict[str, Any]]:
     """Each crate in Cargo.lock that comes from a registry or git (the project's own crates,
     without a `source`, are not dependencies)."""
 
@@ -383,7 +395,8 @@ def _from_cargo_lock(path: Path) -> list[dict[str, Any]]:
     for item in _load_toml(path).get("package") or []:
         if not isinstance(item, dict) or not item.get("source"):
             continue
-        packages.append({"file": "Cargo.lock", "name": normalize_name(str(item.get("name", ""))),
+        name = str(item.get("name", ""))
+        packages.append({"file": "Cargo.lock", "name": name if registry_names else normalize_name(name),
                          "version": str(item.get("version", "")), "license": "",
                          "has_hash": bool(item.get("checksum"))})  # fmt: skip
     return packages
@@ -498,17 +511,36 @@ def _pom_unpinned(path: Path) -> list[dict[str, Any]]:
             for name, version in _pom_dependencies(path) if _MAVEN_MOVING.search(version)]  # fmt: skip
 
 
+def registry_name_is_safe(ecosystem: str, name: str) -> bool:
+    """Reject URLs, local paths, userinfo and control characters before reporting or lookup."""
+    if ecosystem == "javascript":
+        return bool(re.fullmatch(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+", name))
+    if ecosystem == "go":
+        return all(
+            part not in ("", ".", "..") and re.fullmatch(r"[A-Za-z0-9._~-]+", part)
+            for part in name.split("/")
+        )
+    if ecosystem == "java":
+        return bool(re.fullmatch(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+", name))
+    return bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name))
+
+
 def _online_licenses(
     packages: list[dict[str, Any]], violations: list[dict[str, str]], policy: str
 ) -> None:
     """Licenses the lockfiles leave unknown, from deps.dev; a copyleft one is a license risk."""
 
-    from .depsdev import licenses
+    from .depsdev import DepsDevError, licenses
 
     # Unknown and undeclared: deps.dev would only repeat a license the lockfile declares.
     unknown = [
         p for p in packages if p.get("license_category") == "UNKNOWN" and not p.get("declared")
     ]
+    for package in unknown:
+        if not registry_name_is_safe(package["ecosystem"], package["name"]) or any(
+            char in package["version"] for char in ("/", "@", ":", "\\", "\n", "\r")
+        ):
+            raise DepsDevError(f"unsafe package coordinates in {package['file']}")
     found = licenses((str(p["ecosystem"]), str(p["name"]), str(p["version"])) for p in unknown)
     flagged = {v["package"] for v in violations if v["category"] == "LICENSE_RISK"}
     for package in unknown:
@@ -569,7 +601,7 @@ def audit_provenance(
     analyzed_lockfiles.extend(py_lock_names)
 
     # 2. JS packages
-    js_pkgs = _from_package_lock_json(root / "package-lock.json")
+    js_pkgs = _from_package_lock_json(root / "package-lock.json", registry_names=online)
     if (root / "package-lock.json").is_file():
         analyzed_lockfiles.append("package-lock.json")
 
@@ -661,7 +693,7 @@ def audit_provenance(
                 "declared": js_item.get("license", ""),
             }
         )
-        if js_item["name"] in _SUSPICIOUS_NAMES:
+        if normalize_name(js_item["name"]) in _SUSPICIOUS_NAMES:
             violations.append(
                 {
                     "severity": "HIGH",

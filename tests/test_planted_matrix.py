@@ -17,6 +17,7 @@ from sdetkit.verdict import NO_SHIP, SHIP, build_verdict
 from tests.planted_matrix import (
     DEFECTS,
     WHOLE_ATTACK_DEFECT,
+    _base,
     attack_release,
     build,
     whole_attack_problems,
@@ -62,7 +63,11 @@ def test_the_clean_project_passes_every_lane(tmp_path: Path) -> None:
 
 
 def test_the_whole_front_door_ships_the_clean_project_for_a_release(tmp_path: Path) -> None:
-    root = build(tmp_path / "clean", None)
+    def no_external_pins(path: Path) -> None:
+        _base(path)
+        (path / "requirements.txt").write_text("# No dependencies.\n", encoding="utf-8")
+
+    root = build(tmp_path / "clean", None, base=no_external_pins)
 
     rc, report = attack_release(root, tmp_path / "attack.json")
 
@@ -105,3 +110,16 @@ def test_a_relative_cache_folder_is_made_absolute(
 
     assert cache_home() == (tmp_path.parent / "cache").resolve()
     assert ".." not in cache_home().parts
+
+
+def test_the_pinned_project_still_needs_advisory_evidence_for_release(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
+    root = build(tmp_path / "pinned", None)
+    rc, report = attack_release(root, tmp_path / "attack.json")
+    assert (rc, report["decision"]) == (2, "NOT_RUN")
+    [deps] = [r for r in report["lanes"] if r["lane"] == "dependencies"]
+    assert deps["status"] == "not_run"
+    assert "idna@3.10" in deps["not_run_reason"]
+    assert whole_attack_problems(report) == {}
