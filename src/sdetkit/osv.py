@@ -10,6 +10,7 @@ pinned dependency makes no request.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import urllib.error
@@ -31,6 +32,10 @@ MAX_DETAILS = 300
 ECOSYSTEMS = {"python": "PyPI", "javascript": "npm", "go": "Go", "rust": "crates.io",
               "java": "Maven"}  # fmt: skip
 _EXACT = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_~-]*$")
+
+
+class InvalidCoordinate(ValueError):
+    """A dependency identifier cannot safely be reported or queried."""
 
 
 class OsvError(RuntimeError):
@@ -81,6 +86,12 @@ def _line(root: Path, file: str, name: str) -> int:
     return next((n for n, line in enumerate(lines, start=1) if needle in line.lower()), 1)
 
 
+def exact_version(ecosystem: str, version: str) -> bool:
+    """Only versions we can query exactly, including a Python release epoch."""
+    release = re.sub(r"^[0-9]+!", "", version) if ecosystem == "python" else version
+    return bool(_EXACT.fullmatch(release)) and not version.endswith("-SNAPSHOT")
+
+
 def gather(root: Path) -> list[Package]:
     """Every dependency with an exact version, once per (ecosystem, name, version)."""
 
@@ -88,8 +99,10 @@ def gather(root: Path) -> list[Package]:
 
     def add(ecosystem: str, name: str, version: str, file: str, line: int | None = None) -> None:
         version = version.strip()
-        if not name or not version or not _EXACT.match(version) or version.endswith("-SNAPSHOT"):
+        if not name or not exact_version(ecosystem, version):
             return  # a range, a property left unresolved, or a version that moves
+        if not lockfiles.registry_name_is_safe(ecosystem, name):
+            raise InvalidCoordinate(f"unsafe package coordinates in {file}")
         key = (ecosystem, name, version)
         if key not in found:
             found[key] = Package(ecosystem, name, version, file,
@@ -97,38 +110,77 @@ def gather(root: Path) -> list[Package]:
 
     for pin in lockfiles.pinned_python_packages(root):
         add("python", pin.name, pin.version, pin.path, pin.line)
-    for item in lockfiles._from_package_lock_json(root / "package-lock.json"):
+    for item in lockfiles._from_package_lock_json(root / "package-lock.json", registry_names=True):
         add("javascript", item["name"], item["version"], item["file"])
     for item in [
-        *lockfiles._from_go_mod(root / "go.mod"),
+        *lockfiles._from_go_mod(root / "go.mod", registry_names=True),
         *lockfiles._from_go_sum(root / "go.sum"),
     ]:
         add("go", item["name"], item["version"], item["file"])
-    for item in lockfiles._from_cargo_lock(root / "Cargo.lock"):
+    for item in lockfiles._from_cargo_lock(root / "Cargo.lock", registry_names=True):
         add("rust", item["name"], item["version"], item["file"])
     for item in lockfiles._from_pom(root / "pom.xml"):
         add("java", item["name"], item["version"], item["file"])
     return sorted(found.values(), key=lambda p: (p.file, p.line, p.name))
 
 
+def _objects(data: Mapping[str, Any], field: str) -> list[Mapping[str, Any]]:
+    values = data.get(field, [])
+    if not isinstance(values, list) or not all(isinstance(v, Mapping) for v in values):
+        raise OsvError(f"OSV returned an invalid {field} list")
+    return values
+
+
+def _batch_ids(result: Any) -> list[str]:
+    # OSV omits empty repeated fields, so {} and {"vulns": []} both mean no matches.
+    tokens = ("next_page_token", "nextPageToken")
+    if not isinstance(result, Mapping) or set(result) - {"vulns", *tokens}:
+        raise OsvError("OSV returned an invalid batch result")
+    if any(result.get(key, "") != "" for key in tokens):
+        raise OsvError("OSV returned an incomplete batch result with another page")
+    found = []
+    for vuln in _objects(result, "vulns"):
+        identifier = vuln.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9._:~+-]*", identifier
+        ):
+            raise OsvError("OSV returned a vulnerability without a valid advisory ID")
+        found.append(identifier)
+    return found
+
+
 def _advisory(data: Mapping[str, Any], package: Package) -> Advisory:
-    severity = str((data.get("database_specific") or {}).get("severity") or "")
-    fixed: list[str] = []
-    for affected in data.get("affected") or []:
-        pkg = affected.get("package") or {}
+    metadata = data.get("database_specific", {})
+    aliases = data.get("aliases", [])
+    if not isinstance(metadata, Mapping) or not isinstance(metadata.get("severity", ""), str):
+        raise OsvError("OSV returned invalid advisory severity data")
+    if not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases):
+        raise OsvError("OSV returned invalid advisory aliases")
+    if not all(isinstance(data.get(key, ""), str) for key in ("summary", "details")):
+        raise OsvError("OSV returned invalid advisory text")
+    fixed: set[str] = set()
+    for affected in _objects(data, "affected"):
+        pkg = affected.get("package", {})
+        if not isinstance(pkg, Mapping) or not isinstance(pkg.get("name", ""), str):
+            raise OsvError("OSV returned an invalid affected package")
         if str(pkg.get("name", "")).lower() not in (
             package.name.lower(),
             package.name.replace("-", "_"),
         ):
             continue
-        for rng in affected.get("ranges") or []:
-            fixed += [e["fixed"] for e in rng.get("events") or [] if e.get("fixed")]
+        for rng in _objects(affected, "ranges"):
+            for event in _objects(rng, "events"):
+                version = event.get("fixed", "")
+                if not isinstance(version, str):
+                    raise OsvError("OSV returned an invalid fixed version")
+                if version:
+                    fixed.add(version)
     return Advisory(
-        id=str(data.get("id", "")),
-        aliases=sorted(str(a) for a in data.get("aliases") or []),
+        id=data["id"],
+        aliases=sorted(aliases),
         summary=str(data.get("summary") or data.get("details") or "").strip().split("\n")[0][:200],
-        severity=severity.upper(),
-        fixed=sorted(set(fixed)),
+        severity=metadata.get("severity", "").upper(),
+        fixed=sorted(fixed),
     )
 
 
@@ -147,20 +199,32 @@ def lookup(
             for p in chunk
         ]}).encode("utf-8")  # fmt: skip
         answer = fetch(QUERY_URL, body)
-        results = answer.get("results") if isinstance(answer, Mapping) else None
+        results = (
+            answer.get("results")
+            if isinstance(answer, Mapping) and set(answer) == {"results"}
+            else None
+        )
         if not isinstance(results, list) or len(results) != len(chunk):
             raise OsvError("OSV answered the batch query in an unexpected shape")
         for package, result in zip(chunk, results, strict=True):
-            for vuln in (result or {}).get("vulns") or []:
-                if vuln.get("id"):
-                    hits.append((package, str(vuln["id"])))
+            hits.extend((package, identifier) for identifier in _batch_ids(result))
     details: dict[str, Mapping[str, Any]] = {}
     for vuln_id in sorted({vuln_id for _, vuln_id in hits})[:MAX_DETAILS]:
         data = fetch(VULN_URL.format(id=vuln_id), None)
-        if isinstance(data, Mapping):
-            details[vuln_id] = data
+        if not isinstance(data, Mapping) or data.get("id") != vuln_id or "error" in data:
+            raise OsvError("OSV returned missing or mismatched advisory details")
+        details[vuln_id] = data
     return [(package, _advisory(details.get(vuln_id, {"id": vuln_id}), package))
             for package, vuln_id in hits]  # fmt: skip
+
+
+INVENTORY_PROPERTY = "sdetkit:osv:inventory-sha256"
+
+
+def inventory_digest(packages: Sequence[Package]) -> str:
+    """Bind a completed OSV lookup to the queried coordinates, independent of file order."""
+    coordinates = sorted((p.ecosystem, p.name, p.version) for p in packages)
+    return hashlib.sha256(json.dumps(coordinates, separators=(",", ":")).encode()).hexdigest()
 
 
 def known_vulnerabilities(

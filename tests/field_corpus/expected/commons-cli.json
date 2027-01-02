@@ -66,9 +66,14 @@
         "status": "passed"
       },
       {
-        "findings": [],
+        "findings": [
+          {
+            "rule_id": "provenance.MANAGED_VERSION",
+            "severity": "major"
+          }
+        ],
         "lane": "dependencies",
-        "status": "passed"
+        "status": "review"
       },
       {
         "findings": [],

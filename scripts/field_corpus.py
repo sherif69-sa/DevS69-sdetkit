@@ -107,7 +107,14 @@ FIXED_ENV = {
     "npm_config_update_notifier": "false",
 }
 # An interpreter or environment of the caller's would change which tools the project sees.
-DROPPED_ENV = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "CONDA_PREFIX")
+DROPPED_ENV = (
+    "VIRTUAL_ENV",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "CONDA_PREFIX",
+    "SDETKIT_ONLINE",
+)
 
 
 class CorpusError(Exception):
@@ -138,6 +145,7 @@ class Entry:
     """By verdict block: why sdetkit's decision is not the hand-checked one today."""
     version_tag: VersionTag | None = None
     full_history: bool = False
+    online_advisories: bool = False
 
 
 @dataclass(frozen=True)
@@ -208,6 +216,10 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
             raise CorpusError(f"{where}: version_tag needs a simple tag name and full object SHA")
         version_tag = VersionTag(tag["name"], tag["object"])
     known = {"name", "url", "commit", "ecosystem", "install", "env", "version_tag", "full_history"}
+    online_advisories = raw.get("online_advisories", False)
+    if not isinstance(online_advisories, bool):
+        raise CorpusError(f"{where}: online_advisories must be a boolean")
+    known.add("online_advisories")
     unknown = sorted(set(raw) - known - {"hand_checked", "hand_checked_why", *GAP_KEYS})
     if unknown:
         raise CorpusError(f"{where}: unknown keys {', '.join(unknown)}")
@@ -223,6 +235,7 @@ def _entry(raw: Mapping[str, Any], index: int) -> Entry:
         gaps,
         version_tag,
         full_history,
+        online_advisories,
     )
 
 
@@ -261,6 +274,7 @@ def corpus_env(entry: Entry, base: Mapping[str, str] | None = None) -> dict[str,
         env.pop(key, None)
     env.update(FIXED_ENV)
     env.update(entry.env)
+    env.pop("SDETKIT_ONLINE", None)
     return env
 
 
@@ -792,6 +806,7 @@ def _source(entry: Entry) -> dict[str, str]:
         "version_tag": [tag.name, tag.object] if tag else None,
         "install": entry.install,
         "env": entry.env,
+        **({"online_advisories": True} if entry.online_advisories else {}),
     }
     return {
         "name": entry.name,
@@ -812,6 +827,13 @@ def _read_bytes(path: Path) -> bytes | None:
         return None
     except OSError as exc:
         raise CorpusError(f"cannot read {path.name}: {exc}. Rerun without --from-raw.") from exc
+
+
+def trial_args(entry: Entry, label: str, args: tuple[str, ...]) -> tuple[str, ...]:
+    """Only the named release trial may submit this project's pins to OSV."""
+    if label == "attack-release" and entry.online_advisories:
+        return (*args, "--online-advisories")
+    return args
 
 
 # In this order: the front door runs on the clone as gate fast and doctor left it.
@@ -884,6 +906,7 @@ def run_entry(
     # What the commands so far left of their budgets: the next command may use it too.
     unused = 0.0
     for label, args in SDETKIT_RUNS:
+        args = trial_args(entry, label, args)
         raw_path = raw_dir / f"{entry.name}.{label}.json"
         raw_path.unlink(missing_ok=True)
         argv = [sdetkit_python, "-m", "sdetkit", *args, "--out", str(raw_path)]
@@ -925,6 +948,33 @@ def run_entry(
 def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     """Reduce only the reports captured for this exact entry."""
     return _replay(entry, out_dir)[0]
+
+
+def _advisories_ran(report: Mapping[str, Any]) -> bool:
+    """A requested lookup needs evidence even when another lane already blocked release."""
+    security = [
+        row
+        for row in _sequence(report.get("lanes"))
+        if _mapping(row).get("lane") == "code_security"
+    ]
+    if len(security) != 1:
+        return False
+    runs = _sequence(security[0].get("tool_runs"))
+    if len(runs) != 1:
+        return False
+    run = _mapping(runs[0])
+    command = _sequence(run.get("command"))
+    digest = run.get("osv_inventory_sha256")
+    return (
+        type(run.get("rc")) is int
+        and run["rc"] == 0
+        and any(command[i : i + 2] == ["security", "scan"] for i in range(len(command) - 1))
+        and "--online" in command
+        and isinstance(digest, str)
+        and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
+        # No batch request is sent for an empty coordinate list.
+        and digest != _digest(b"[]")
+    )
 
 
 def _supports_ship(label: str, report: Mapping[str, Any]) -> bool:
@@ -1080,6 +1130,12 @@ def _replay(
         if not legacy:
             if block["decision"] not in DECISIONS:
                 raise invalid(f"no valid decision for {label}")
+            if (
+                label == "attack-release"
+                and entry.online_advisories
+                and not _advisories_ran(report)
+            ):
+                raise invalid("missing or inconsistent advisory scan evidence for attack-release")
             if block["decision"] == "SHIP" and exit_codes[label] != 0:
                 raise invalid(f"{label} reports SHIP with exit {exit_codes[label]}")
             if block["decision"] == "SHIP" and not _supports_ship(label, report):

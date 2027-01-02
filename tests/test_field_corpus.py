@@ -149,6 +149,35 @@ def test_commons_cli_installation_and_review_are_in_the_weekly_plan() -> None:
     assert "| Java |" in fc.render_verdicts(CORPUS)
 
 
+# The hand checks describe the original CI. Only the measured release differences are allowed.
+_ADVISORY_BLOCKERS = {"attrs", "click", "commander", "httpx", "zek"}
+
+
+def _reviewed_release(record: dict[str, Any]) -> dict[str, Any]:
+    import copy
+
+    result = copy.deepcopy(record["attack"])
+    result["profile"] = "release"
+    if record["name"] == "commons-cli":
+        [deps] = [row for row in result["lanes"] if row["lane"] == "dependencies"]
+        assert deps == {"lane": "dependencies", "status": "passed", "findings": []}
+        deps.update(
+            status="review",
+            findings=[{"rule_id": "provenance.MANAGED_VERSION", "severity": "major"}],
+        )
+    if record["name"] in _ADVISORY_BLOCKERS or record["name"] == "typer":
+        blocking = record["name"] in _ADVISORY_BLOCKERS
+        result.update(decision="NO_SHIP" if blocking else "REVIEW", exit_code=2 if blocking else 1)
+        [security] = [row for row in result["lanes"] if row["lane"] == "code_security"]
+        assert security["status"] == "passed"
+        security["status"] = "failed" if blocking else "review"
+        security["findings"].append(
+            {"rule_id": "security.SEC_DEP_VULN", "severity": "blocker" if blocking else "major"}
+        )
+        security["findings"].sort(key=lambda f: f["rule_id"])
+    return result
+
+
 def test_q8_measures_distinct_repositories_in_all_six_languages() -> None:
     entries = fc.load_corpus(CORPUS)
     upstreams = {row.url.lower().rstrip("/").removesuffix(".git") for row in entries}
@@ -157,7 +186,14 @@ def test_q8_measures_distinct_repositories_in_all_six_languages() -> None:
     for row in entries:
         record = json.loads(fc.expected_path(CORPUS, row.name).read_text(encoding="utf-8"))
         for block, _ in fc.VERDICT_BLOCKS:
-            assert record[block]["decision"] == row.hand_checked, (row.name, block)
+            if block == "attack_release":
+                assert record[block] == _reviewed_release(record), row.name
+            else:
+                assert record[block]["decision"] == row.hand_checked, (row.name, block)
+        if row.name in _ADVISORY_BLOCKERS or row.name == "typer":
+            assert row.online_advisories
+            if row.hand_checked != "NO_SHIP":
+                assert "OSV" in row.gaps["attack_release"]
 
 
 def test_zek_build_error_is_never_counted_as_a_failed_test() -> None:
@@ -2106,12 +2142,100 @@ def test_reviewed_calls_remain_visible_in_both_profiles(name: str, rules: set[st
     record = json.loads(fc.expected_path(CORPUS, name).read_text(encoding="utf-8"))
     for label in ("attack", "attack_release"):
         report = record[label]
-        assert report["decision"] == entry.hand_checked == "SHIP"
-        assert report["exit_code"] == 0
-        assert all(lane["status"] == "passed" for lane in report["lanes"])
+        assert entry.hand_checked == "SHIP"
+        if label == "attack_release" and name in _ADVISORY_BLOCKERS:
+            assert report == _reviewed_release(record)
+        else:
+            assert report["decision"] == "SHIP"
+            assert report["exit_code"] == 0
+            assert all(lane["status"] == "passed" for lane in report["lanes"])
         assert rules <= {
             f["rule_id"]
             for lane in report["lanes"]
             for f in lane["findings"]
             if f["severity"] == "minor"
         }
+
+
+def test_advisories_require_consent_for_the_specific_public_release_trial(monkeypatch):
+    import dataclasses
+
+    monkeypatch.setenv("SDETKIT_ONLINE", "1")
+    entries = fc.load_corpus(CORPUS)
+    assert {r.name for r in entries if r.online_advisories} == {
+        "click",
+        "attrs",
+        "httpx",
+        "typer",
+        "commander",
+        "semver",
+        "commons-cli",
+        "cfg-if",
+        "zek",
+        "influxql",
+    }
+    for entry in entries:
+        offline = dataclasses.replace(entry, online_advisories=False)
+        assert "SDETKIT_ONLINE" not in fc.corpus_env(entry)
+        for label, args in fc.SDETKIT_RUNS:
+            assert fc.trial_args(offline, label, args) == args
+            enabled = label == "attack-release" and entry.online_advisories
+            assert fc.trial_args(entry, label, args) == (
+                args + ("--online-advisories",) if enabled else args
+            )
+        if entry.online_advisories:
+            assert fc._source(entry) != fc._source(offline)
+
+
+def test_custom_corpus_environment_cannot_enable_both_services() -> None:
+    import dataclasses
+
+    entry = dataclasses.replace(fc.load_corpus(CORPUS)[0], env={"SDETKIT_ONLINE": "1"})
+    assert "SDETKIT_ONLINE" not in fc.corpus_env(entry)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "absent",
+        "wrong_lane",
+        "bad_digest",
+        "empty_inventory",
+        "failed",
+        "duplicated",
+        "no_opt_in",
+        "none",
+    ],
+)
+def test_online_trial_replay_requires_one_completed_advisory_scan(tmp_path: Path, fault: str):
+    import dataclasses
+
+    corpus, out = _corpus_with_raw(tmp_path)
+    [entry] = fc.load_corpus(corpus)
+    entry = dataclasses.replace(entry, online_advisories=True)
+    raw = out / "raw"
+    manifest = raw / "x.run.json"
+    run = json.loads(manifest.read_bytes())
+    run["source"] = fc._source(entry)
+    path = raw / "x.attack-release.json"
+    report = json.loads(path.read_bytes())
+    tool = {
+        "command": ["security", "scan"] + ([] if fault == "no_opt_in" else ["--online"]),
+        "rc": 2 if fault == "failed" else 0,
+        "osv_inventory_sha256": "x" * 64 if fault == "bad_digest" else "f" * 64,
+    }
+    if fault == "empty_inventory":
+        from sdetkit import osv
+
+        tool["osv_inventory_sha256"] = osv.inventory_digest([])
+    report["lanes"][0 if fault == "wrong_lane" else 1]["tool_runs"] = (
+        [] if fault == "absent" else [tool] * (2 if fault == "duplicated" else 1)
+    )
+    path.write_text(json.dumps(report))
+    run["report_sha256"]["attack-release"] = fc._digest(path.read_bytes())
+    manifest.write_text(json.dumps(run))
+    if fault == "none":
+        assert fc.reduce_entry(entry, out)["attack_release"]["decision"] == "NO_SHIP"
+    else:
+        with pytest.raises(fc.CorpusError, match="advisory"):
+            fc.reduce_entry(entry, out)

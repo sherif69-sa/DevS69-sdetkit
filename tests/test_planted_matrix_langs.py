@@ -114,7 +114,11 @@ def test_the_whole_front_door_never_refuses_the_clean_project_for_a_release(
 ) -> None:
     root = build(tmp_path / "clean", None, base=matrix.base)
 
-    rc, report = attack_release(root, tmp_path / "attack.json")
+    # The Maven trial already needs the network. Its pinned JUnit dependency also needs
+    # an actual OSV result before we can assert that the release checks passed.
+    rc, report = attack_release(
+        root, tmp_path / "attack.json", online_advisories=matrix.language == "java"
+    )
 
     assert whole_attack_problems(report) == {}
     not_tested = _not_tested(report)
@@ -149,3 +153,16 @@ def test_the_catch_rate_does_not_go_down_and_every_gap_is_named(matrix: Matrix) 
         assert defect.covered == (defect.plant is not None), defect.id
     # Each matrix plants every problem the Python one does.
     assert {d.id for d in PYTHON} <= {d.id for d in matrix.defects}
+
+
+def test_offline_java_release_does_not_credit_unchecked_junit(tmp_path: Path, monkeypatch):
+    from sdetkit.front_door.attack import build_report
+    from tests.planted_matrix_langs import JAVA
+
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
+    root = build(tmp_path / "clean", None, base=JAVA.base)
+    report = build_report(root, profile="release", only=["dependencies", "code_security"])
+    assert report["decision"] == "NOT_RUN"
+    assert any(
+        "org.junit.jupiter:junit-jupiter@5.10.2" in row["reason"] for row in report["not_tested"]
+    )

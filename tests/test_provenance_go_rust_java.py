@@ -107,3 +107,14 @@ def test_the_dependencies_lane_applies_to_go_rust_and_java(
     _write(tmp_path, name, "")
 
     assert lane.run_lanes(tmp_path).not_applicable == []
+
+
+def test_online_license_lookup_does_not_change_go_name_checks(tmp_path: Path, monkeypatch):
+    from sdetkit import depsdev
+
+    _write(tmp_path, "go.mod", f"module example.org/app\nrequire\t{GO_LOOK_ALIKE} v1.3.1\n")
+    monkeypatch.setattr(depsdev, "licenses", lambda packages: {})
+    for online in (False, True):
+        [finding] = audit_provenance(tmp_path, online=online)["violations"]
+        assert finding["category"] == "SUSPICIOUS_NAME"
+        assert finding["package"] == GO_LOOK_ALIKE

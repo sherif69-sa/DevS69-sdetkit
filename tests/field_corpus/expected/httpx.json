@@ -74,8 +74,8 @@
     "profile": "default"
   },
   "attack_release": {
-    "decision": "SHIP",
-    "exit_code": 0,
+    "decision": "NO_SHIP",
+    "exit_code": 2,
     "lanes": [
       {
         "findings": [],
@@ -100,6 +100,10 @@
       {
         "findings": [
           {
+            "rule_id": "security.SEC_DEP_VULN",
+            "severity": "blocker"
+          },
+          {
             "rule_id": "security.SEC_HIGH_ENTROPY_STRING",
             "severity": "minor"
           },
@@ -113,7 +117,7 @@
           }
         ],
         "lane": "code_security",
-        "status": "passed"
+        "status": "failed"
       },
       {
         "findings": [],
