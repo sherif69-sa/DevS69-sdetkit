@@ -85,5 +85,6 @@ def assert_online_detection(language: str, defect: Defect, record: dict[str, Any
         and finding["severity"] == "blocker"
         and finding["message"].startswith(prefix)
         and (advisory or "(deps.dev)" in finding["message"])
+        and "--online" in finding.get("verify", "").split()
         for finding in record["findings"]
     ), ("No matching blocker for the planted package", package, version, record["findings"])

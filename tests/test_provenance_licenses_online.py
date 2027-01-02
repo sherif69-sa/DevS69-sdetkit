@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 
@@ -29,7 +30,15 @@ class FakeDepsDev:
             raise depsdev.DepsDevError("could not reach deps.dev (https://api.deps.dev): timed out")
         for name, names in self.known.items():
             if f"/packages/{name}/" in url:
-                return {"licenses": names}
+                system = url.split("/systems/")[1].split("/")[0]
+                return {
+                    "licenses": names,
+                    "versionKey": {
+                        "system": system.upper(),
+                        "name": unquote(name),
+                        "version": unquote(url.split("/versions/")[1]),
+                    },
+                }
         return None  # not known (404)
 
 
@@ -122,3 +131,206 @@ def test_the_real_deps_dev_knows_go_ethereums_license() -> None:
     found = depsdev.licenses([("go", GPL_MODULE, "v1.13.0")])
 
     assert "GPL-3.0" in found[("go", GPL_MODULE, "v1.13.0")]
+
+
+def test_rechecking_an_online_license_finding_repeats_the_lookup(tmp_path, monkeypatch, capsys):
+    import shlex
+
+    from sdetkit import lanes
+    from sdetkit.front_door import dependencies
+    from sdetkit.repo_model import build_repo_model
+
+    root = _project(tmp_path)
+    monkeypatch.chdir(root)
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
+    fake = FakeDepsDev({"github.com%2Fethereum%2Fgo-ethereum": ["GPL-3.0"], "rug": ["LGPL-3.0+"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+
+    def run_report(ctx, args, *, name):
+        assert args == ["experimental", "provenance", "--online"]
+        rc = lockfiles.main([*args[2:], "--format", "json"])
+        return {"rc": rc}, args, json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr(dependencies.common, "run_report", run_report)
+    ctx = lanes.LaneContext(root=root, evidence_dir=root / "evidence", online_licenses=True)
+    result = dependencies.run(build_repo_model(root), ctx)
+    assert result["status"] == "failed"
+    assert "golang.org/x/text" in result["not_run_reason"]
+    findings = result["findings"]
+    assert {f["location"]["file"] for f in findings} == {"go.mod", "Cargo.lock"}
+    for finding in findings:
+        command = shlex.split(finding["verify"])
+        assert command[:5] == ["python", "-m", "sdetkit", "experimental", "provenance"]
+        fake.urls.clear()
+        assert lockfiles.main(command[5:]) == 1
+        assert fake.urls
+        capsys.readouterr()
+    fake.fail = True
+    assert lockfiles.main(command[5:]) == 2
+    assert "lookup failed" in capsys.readouterr().err
+    fake.fail = False
+    fake.known = {}
+    assert lockfiles.main(command[5:]) == 2
+    assert "NOT_RUN" in capsys.readouterr().out
+    missing = dependencies.run(build_repo_model(root), ctx)
+    assert missing["status"] == "not_run"
+    assert "rug" in missing["not_run_reason"] and "--online" in missing["setup_command"]
+    fake.known = {
+        "github.com%2Fethereum%2Fgo-ethereum": ["MIT"],
+        "rug": ["MIT"],
+        "golang.org%2Fx%2Ftext": ["MIT"],
+    }
+    assert lockfiles.main(command[5:]) == 0
+    assert audit_provenance(root, online=True)["unverified_licenses"] == []
+
+
+@pytest.mark.parametrize("online", [False, True])
+def test_local_license_evidence_keeps_an_offline_recheck(tmp_path, monkeypatch, online):
+    from sdetkit.front_door import dependencies
+
+    (tmp_path / "requirements.txt").write_text("PyQt5==5.15.10\n", encoding="utf-8")
+    fake = FakeDepsDev({}, fail=True)
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    report = audit_provenance(tmp_path, online=online)
+    [item] = report["violations"]
+    assert item["category"] == "LICENSE_RISK"
+    assert (
+        dependencies._finding(tmp_path, item)["verify"]
+        == "python -m sdetkit experimental provenance"
+    )
+    assert not fake.urls
+
+
+def test_same_name_in_another_ecosystem_keeps_its_own_license_evidence(tmp_path, monkeypatch):
+    from sdetkit.front_door import dependencies
+
+    root = _project(tmp_path)
+    npm = root / "package-lock.json"
+    npm.write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {"node_modules/rug": {"version": "1.0.0", "license": "GPL-3.0"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    fake = FakeDepsDev({"rug": ["LGPL-3.0+"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    report = audit_provenance(root, online=True)
+    assert _risks(report) == [("rug", "Cargo.lock"), ("rug", "package-lock.json")]
+    hints = {v["file"]: dependencies._finding(root, v)["verify"] for v in report["violations"]}
+    assert hints == {
+        "Cargo.lock": "python -m sdetkit experimental provenance --online",
+        "package-lock.json": "python -m sdetkit experimental provenance",
+    }
+    npm.unlink()
+    assert _risks(audit_provenance(root, online=True)) == [("rug", "Cargo.lock")]
+    assert _risks(audit_provenance(root, online=False)) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {},
+        {"licenses": ["MIT"]},
+        {"licenses": []},
+        {"licenses": ["non-standard"]},
+        {"licenses": [True]},
+        {"licenses": ["LicenseRef-Unclassified"]},
+        {
+            "licenses": ["MIT"],
+            "versionKey": {"system": "GO", "name": GPL_MODULE, "version": "v1.12.0"},
+        },
+        {
+            "licenses": ["MIT"],
+            "versionKey": {"system": "CARGO", "name": GPL_MODULE, "version": "v1.13.0"},
+        },
+        {
+            "licenses": ["MIT"],
+            "versionKey": {"system": "GO", "name": "other", "version": "v1.13.0"},
+        },
+    ],
+)
+def test_missing_or_unusable_lookup_is_not_license_clearance(tmp_path, monkeypatch, capsys, answer):
+    (tmp_path / "go.mod").write_text(f"module example.com/demo\nrequire {GPL_MODULE} v1.13.0\n")
+    if answer and answer.get("licenses") != ["MIT"]:
+        answer["versionKey"] = {"system": "GO", "name": GPL_MODULE, "version": "v1.13.0"}
+    monkeypatch.setattr(depsdev, "_fetch", lambda url: answer)
+    assert lockfiles.main([str(tmp_path), "--online", "--format", "json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "NOT_RUN"
+    assert report["unverified_licenses"] == [
+        {"file": "go.mod", "ecosystem": "go", "name": GPL_MODULE, "version": "v1.13.0"}
+    ]
+    assert GPL_MODULE in lockfiles.render_provenance_markdown(report)
+
+
+def test_partial_lookup_retains_known_blockers_and_the_gap(tmp_path, monkeypatch):
+    monkeypatch.setattr(depsdev, "_fetch", FakeDepsDev({"rug": ["LGPL-3.0+", "non-standard"]}))
+    report = audit_provenance(_project(tmp_path), online=True)
+    assert report["verdict"] == "FAIL" and _risks(report) == [("rug", "Cargo.lock")]
+    assert {item["name"] for item in report["unverified_licenses"]} == {
+        GPL_MODULE,
+        "golang.org/x/text",
+    }
+
+
+def test_a_capped_lookup_cannot_clear_a_review(tmp_path, monkeypatch):
+    monkeypatch.setattr(depsdev, "MAX_LOOKUPS", 1)
+    fake = FakeDepsDev({"github.com%2Fethereum%2Fgo-ethereum": ["MIT"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    report = audit_provenance(_project(tmp_path), online=True)
+    assert len(fake.urls) == 1
+    assert report["verdict"] == "NOT_RUN"
+    assert {p["name"] for p in report["unverified_licenses"]} == {"rug", "golang.org/x/text"}
+
+
+def test_a_later_service_failure_keeps_the_first_confirmed_risk(tmp_path, monkeypatch):
+    fake = FakeDepsDev({"github.com%2Fethereum%2Fgo-ethereum": ["GPL-3.0"]})
+
+    def partial(url):
+        answer = fake(url)
+        fake.fail = True
+        return answer
+
+    monkeypatch.setattr(depsdev, "_fetch", partial)
+    report = audit_provenance(_project(tmp_path), online=True)
+    assert report["verdict"] == "FAIL"
+    assert _risks(report) == [(GPL_MODULE, "go.mod")]
+    assert {item["name"] for item in report["unverified_licenses"]} == {"golang.org/x/text", "rug"}
+
+
+def test_a_python_license_cannot_clear_a_crate_of_the_same_name(tmp_path, monkeypatch):
+    (tmp_path / "requirements.txt").write_text("requests==2.32.3\n")
+    (tmp_path / "Cargo.lock").write_text(
+        'version = 3\n[[package]]\nname = "requests"\nversion = "0.0.30"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
+    fake = FakeDepsDev({"requests": ["GPL-3.0"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    assert _risks(audit_provenance(tmp_path, online=True)) == [("requests", "Cargo.lock")]
+    assert fake.urls == [depsdev.version_url("rust", "requests", "0.0.30")]
+    fake.known.clear()
+    assert audit_provenance(tmp_path, online=True)["verdict"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize(
+    ("versions", "verdict"),
+    [(["1.0"], "PASS"), ([], "NOT_RUN"), (["1.0", "2.0"], "NOT_RUN")],
+)
+def test_maven_lookup_needs_one_matching_managed_version(tmp_path, monkeypatch, versions, verdict):
+    package = "<groupId>g</groupId><artifactId>a</artifactId>"
+    managed = "".join(f"<dependency>{package}<version>{v}</version></dependency>" for v in versions)
+    (tmp_path / "pom.xml").write_text(
+        f"<project><dependencyManagement><dependencies>{managed}</dependencies></dependencyManagement>"
+        f"<dependencies><dependency>{package}</dependency></dependencies></project>"
+    )
+    fake = FakeDepsDev({"g%3Aa": ["MIT"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    report = audit_provenance(tmp_path, online=True)
+    assert report["verdict"] == verdict
+    assert len(fake.urls) == len(versions)
+    if verdict == "PASS":
+        assert report["unverified_licenses"] == []
