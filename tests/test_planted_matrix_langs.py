@@ -55,6 +55,7 @@ _CLEAN = [
 @pytest.fixture(autouse=True)
 def own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
 
 
 @pytest.mark.parametrize(("matrix", "defect"), _CASES)

@@ -209,3 +209,44 @@ def test_required_cases_check_real_pytest_results(
         )
         assert again.returncode == 2 and "fresh report" in again.stderr
         assert report.read_bytes() == original
+
+
+def test_planted_results_are_checked_in_each_selection_and_archived() -> None:
+    for job, mode, filename in [
+        ("full-pytest", "default", "pytest.xml"),
+        ("verify-change-action", "network", "planted-network.xml"),
+    ]:
+        steps = JOBS[job]["steps"]
+        run = next(
+            s for s in steps if f'--junitxml="${{RUNNER_TEMP}}/{filename}"' in s.get("run", "")
+        )
+        verify = next(s for s in steps if "tests.contract.check_planted_proof" in s.get("run", ""))
+        upload = next(
+            s for s in steps if s.get("with", {}).get("path") == "${{ runner.temp }}/" + filename
+        )
+        fresh = steps[steps.index(run) - 1]
+        assert (
+            fresh["run"]
+            == f'test ! -e "$RUNNER_TEMP/{filename}" && test ! -L "$RUNNER_TEMP/{filename}"'
+        )
+        assert steps.index(run) < steps.index(verify) < steps.index(upload)
+        assert "always()" in upload["if"] and upload["with"]["if-no-files-found"] == "error"
+        for step in (fresh, run, verify):
+            assert "if" not in step and not step.get("continue-on-error")
+        assert shlex.split(verify["run"]) == [
+            "python",
+            "-m",
+            "tests.contract.check_planted_proof",
+            mode,
+            "${RUNNER_TEMP}/" + filename,
+        ]
+        if mode == "network":
+            args = shlex.split(run["run"])
+            assert args[args.index("-m", 3) + 1] == "network"
+            for module in (
+                "verify_change_java",
+                "osv",
+                "planted_matrix_js",
+                "planted_matrix_langs",
+            ):
+                assert "tests/test_" + module + ".py" in args

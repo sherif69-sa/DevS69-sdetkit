@@ -48,3 +48,16 @@ def test_an_online_row_names_the_service_its_lane_asks() -> None:
     for row in vulnerable:
         assert "| code security |" in row
         assert "asks OSV)" in row and "deps.dev" not in row
+
+
+def test_categories_separate_lookup_results_from_build_setup_and_gaps() -> None:
+    rows = render_planted_proof.render().splitlines()
+    # Total, default, Maven, without lookups, OSV, deps.dev, with lookups, gaps.
+    assert "| dependencies | 20 | 11 | 0 | 11 | 4 | 3 | 18 | 2 |" in rows
+    assert "| project checks | 21 | 15 | 3 | 18 | 0 | 0 | 18 | 3 |" in rows
+    assert "| Java | 21 | 6 | 9 | 15 | 1 | 1 | 17 | 4 |" in rows
+    assert "| All | 105 | 74 | 9 | 83 | 4 | 3 | 90 | 15 |" in rows
+    assert "Every pull request" not in "\n".join(rows)
+    assert sum("| missed:" in row for row in rows) == 15
+    assert sum("(with `--online`" in row for row in rows) == 7
+    assert sum("(Maven)" in row for row in rows) == 9
