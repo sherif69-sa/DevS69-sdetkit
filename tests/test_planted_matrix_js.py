@@ -17,6 +17,7 @@ from sdetkit import lanes as lane
 from sdetkit.front_door.shuffled import node_cannot_shuffle
 from tests.planted_matrix import WHOLE_ATTACK_DEFECT, attack_release, build, whole_attack_problems
 from tests.planted_matrix_js import DEFECTS, NOT_RUN_ON_OLD_NODE, NOT_RUN_YET, base
+from tests.planted_proof import assert_online_detection
 
 # The lanes that run the project's tests, or pack and install it, need node and npm (GitHub's
 # Ubuntu runners have them);
@@ -51,6 +52,7 @@ CAUGHT_AT_LEAST = 18
 @pytest.fixture(autouse=True)
 def own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
 
 
 @pytest.mark.parametrize("defect", _CASES)
@@ -71,6 +73,8 @@ def test_each_planted_defect_is_caught_by_its_lane(
         record.get("not_run_reason"),
     )
     assert any(rule.startswith(defect.rule_prefix) for rule in rules), rules
+    if defect.network:
+        assert_online_detection("javascript", defect, record)
 
 
 @needs_node

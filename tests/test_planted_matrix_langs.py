@@ -27,6 +27,7 @@ from tests.planted_matrix import (
     whole_attack_problems,
 )
 from tests.planted_matrix_langs import MATRICES, Matrix
+from tests.planted_proof import assert_online_detection
 
 
 def _marks(matrix: Matrix, lane_ids: set[str]) -> list[Any]:
@@ -55,6 +56,7 @@ _CLEAN = [
 @pytest.fixture(autouse=True)
 def own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
 
 
 @pytest.mark.parametrize(("matrix", "defect"), _CASES)
@@ -75,6 +77,8 @@ def test_each_planted_defect_is_caught_by_its_lane(
         record.get("not_run_reason"),
     )
     assert any(rule.startswith(defect.rule_prefix) for rule in rules), rules
+    if defect.network:
+        assert_online_detection(matrix.language, defect, record)
 
 
 @pytest.mark.parametrize("matrix", _CLEAN)

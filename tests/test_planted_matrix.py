@@ -31,6 +31,7 @@ CAUGHT_AT_LEAST = 20
 @pytest.fixture(autouse=True)
 def own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
     # The planted projects run their tests the way a person would.
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
 
