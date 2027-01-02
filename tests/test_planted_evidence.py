@@ -6,10 +6,10 @@ from xml.etree import ElementTree as ET
 import pytest
 
 import sdetkit.front_door  # noqa: F401  (registers the built-in lanes)
-from sdetkit import lanes
+from sdetkit import lanes, osv
 from tests.contract import check_planted_proof as proof
 from tests.planted_matrix import build
-from tests.planted_proof import PROJECTS
+from tests.planted_proof import LOOKUP_PINS, PROJECTS, assert_online_detection
 
 
 def _write(path: Path, cases: list[str], outcome: str = "") -> None:
@@ -104,6 +104,9 @@ def test_lookup_limit_offline(project, defect, tmp_path, monkeypatch):
     monkeypatch.delenv("SDETKIT_ONLINE", raising=False)
     monkeypatch.setenv("SDETKIT_CACHE_DIR", str(tmp_path / "cache"))
     root = build(tmp_path / defect.id, defect, base=project.base)
+    assert LOOKUP_PINS[project.name.lower(), defect.id] in {
+        (pin.name, pin.version) for pin in osv.gather(root)
+    }
     [record] = lanes.run_lanes(root, only=[defect.lane]).records
     [run] = record["tool_runs"]
     scanner = {
@@ -141,3 +144,65 @@ def test_service_assignments_and_undeclared_cases(tmp_path):
     ]
     _write(path, swapped)
     assert proof.main(["network", str(path)]) == 1
+
+
+@pytest.mark.parametrize("case", ["vulnerable_pin", "disallowed_license"])
+def test_an_unrelated_java_blocker_cannot_prove_a_lookup(monkeypatch, tmp_path, case):
+    from types import SimpleNamespace
+
+    from tests import test_planted_matrix_langs as trial
+    from tests.planted_matrix_langs import JAVA
+
+    defect = next(d for d in JAVA.defects if d.id == case)
+    security = case == "vulnerable_pin"
+    args = ["security", "scan"] if security else ["experimental", "provenance"]
+    message = (
+        "org.junit.jupiter:junit-jupiter==5.10.2 has a known vulnerability (example)"
+        if security
+        else "Package 'org.junit.jupiter:junit-jupiter' 5.10.2 is under GPL (deps.dev)"
+    )
+    record = {
+        "status": "failed",
+        "tool_runs": [
+            {"command": ["python", "-m", "sdetkit", *args, "--online"], "rc": 0 if security else 1}
+        ],
+        "findings": [{"rule_id": defect.rule_prefix, "severity": "blocker", "message": message}],
+    }
+    monkeypatch.setattr(trial, "build", lambda *a, **kw: tmp_path)
+    monkeypatch.setattr(lanes, "run_lanes", lambda root: SimpleNamespace(records=[record]))
+    with pytest.raises(AssertionError, match="planted package"):
+        trial.test_each_planted_defect_is_caught_by_its_lane(JAVA, defect, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("case", ["vulnerable_pin", "disallowed_license"])
+def test_lookup_requires_one_matching_blocker_and_a_completed_scan(case):
+    from tests.planted_matrix_langs import JAVA
+
+    defect = next(d for d in JAVA.defects if d.id == case)
+    advisory = case == "vulnerable_pin"
+    scanner = ["security", "scan"] if advisory else ["experimental", "provenance"]
+    reported = (
+        "org.apache.logging.log4j:log4j-core==2.14.1 has a known vulnerability (example)"
+        if advisory
+        else "Package 'org.mariadb.jdbc:mariadb-java-client' 3.3.2 is under LGPL (deps.dev)"
+    )
+    command = ["python", "-m", "sdetkit", *scanner, "--online"]
+    run = {"command": command, "rc": 0 if advisory else 1}
+    hit = {"rule_id": defect.rule_prefix, "severity": "blocker", "message": reported}
+    unrelated = dict(hit, message="Other package")
+    record = {"tool_runs": [run], "findings": [unrelated, hit]}
+    assert_online_detection("java", defect, record)
+    for wrong in (
+        dict(hit, message=reported.replace("2.14.1", "2.14.10").replace("3.3.2", "3.3.20")),
+        dict(hit, rule_id=defect.rule_prefix + "_OTHER"),
+        dict(hit, severity="minor"),
+    ):
+        with pytest.raises(AssertionError):
+            assert_online_detection("java", defect, dict(record, findings=[unrelated, wrong]))
+    for bad_run in (
+        dict(run, rc=2),
+        dict(run, command=command[:-1]),
+        dict(run, command=["other", "--online"]),
+    ):
+        with pytest.raises(AssertionError):
+            assert_online_detection("java", defect, dict(record, tool_runs=[bad_run]))

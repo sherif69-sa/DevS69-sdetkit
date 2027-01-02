@@ -99,6 +99,7 @@ def render() -> str:
         "Each case starts with a small project and introduces one defect. The test requires "
         "the named lane to report both the expected rule prefix and an allowed status. "
         "A review finding counts as a detection only where the case allows it. "
+        "An online lookup must identify the planted package and version as a blocker. "
         "Separate controls exercise the clean project and a full release check.",
         "",
         "These tables describe the **expected detections** in the source tests. "
