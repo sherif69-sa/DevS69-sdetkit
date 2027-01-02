@@ -78,13 +78,16 @@ def _finding(root: Any, item: Mapping[str, Any]) -> dict[str, Any]:
     file = str(item.get("file") or ".")
     package = str(item.get("package") or "")
     line = _line(root, file, package) if package else 1
+    # A lockfile without license data cannot reproduce a deps.dev finding.
+    # Other findings from the very same audit may be verifiable locally.
+    lookup = category == "LICENSE_RISK" and item.get("license_source") == "deps.dev"
     return lanes.build_finding(
         severity=_SEVERITY.get(str(item.get("severity")).upper(), "major"),
         location={"file": file, "line": line},
         message=str(item.get("message") or category),
         evidence=f"{file}:{line}: {package} ({category})",
         fix=_FIX.get(category, "Fix what the audit reports, then run the verify command."),
-        verify=VERIFY,
+        verify=f"{VERIFY} --online" if lookup else VERIFY,
         rule_id=f"provenance.{category}",
     )
 
@@ -366,10 +369,29 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     if ctx.profile == "release":
         findings.extend(_managed_versions(ctx.root))
     severities = {finding["severity"] for finding in findings}
+    gap = None
+    if missing_licenses:
+        gap = "Online license check did not complete. Only offline findings are available."
+    elif online and (report.get("unverified_licenses") or report.get("verdict") == "NOT_RUN"):
+        pins = report.get("unverified_licenses")
+        names = (
+            [
+                f"{p['name']}@{p['version']}"
+                for p in pins
+                if isinstance(p, Mapping) and p.get("name") and p.get("version")
+            ]
+            if isinstance(pins, list)
+            else []
+        )
+        gap = (
+            "No verified license from deps.dev for "
+            + (", ".join(names) or "the requested versions")
+            + "."
+        )
     if "blocker" in severities:
         status = lanes.FAILED
     elif (
-        missing_licenses
+        gap
         or not isinstance(raw, list)
         or len(items) != len(raw)
         or (not items and tool_run.get("rc") != 0)
@@ -379,6 +401,15 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         status = lanes.LANE_REVIEW
     else:
         status = lanes.PASSED
+    if missing_licenses:
+        retry = "python -m sdetkit attack --profile release --online"
+    elif gap:
+        retry = f"{VERIFY} --online"
+    elif status == lanes.LANE_NOT_RUN:
+        gap = "The dependency audit did not return complete evidence."
+        retry = VERIFY
+    else:
+        retry = None
     return lanes.build_lane(
         lane=LANE_ID,
         status=status,
@@ -386,20 +417,8 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         evidence_dir=ctx.evidence_dir,
         tool_runs=runs,
         findings=findings,
-        not_run_reason=(
-            "Online license check did not complete. Only offline findings are available."
-            if missing_licenses
-            else "The dependency audit did not return complete evidence."
-            if status == lanes.LANE_NOT_RUN
-            else None
-        ),
-        setup_command=(
-            "python -m sdetkit attack --profile release --online"
-            if missing_licenses
-            else VERIFY
-            if status == lanes.LANE_NOT_RUN
-            else None
-        ),
+        not_run_reason=gap,
+        setup_command=retry,
     )
 
 

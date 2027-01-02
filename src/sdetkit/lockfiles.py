@@ -541,8 +541,8 @@ def registry_name_is_safe(ecosystem: str, name: str) -> bool:
 
 def _online_licenses(
     packages: list[dict[str, Any]], violations: list[dict[str, str]], policy: str
-) -> None:
-    """Licenses the lockfiles leave unknown, from deps.dev; a copyleft one is a license risk."""
+) -> list[dict[str, str]]:
+    """Return requested pins that still lack usable license evidence."""
 
     from .depsdev import DepsDevError, licenses
 
@@ -556,27 +556,36 @@ def _online_licenses(
         ):
             raise DepsDevError(f"unsafe package coordinates in {package['file']}")
     found = licenses((str(p["ecosystem"]), str(p["name"]), str(p["version"])) for p in unknown)
-    flagged = {v["package"] for v in violations if v["category"] == "LICENSE_RISK"}
+    # A locally classified package is already excluded above. Its bare name
+    # must not suppress a different package or version from another lockfile.
     for package in unknown:
         names = found.get(
             (str(package["ecosystem"]), str(package["name"]), str(package["version"]))
         )
         if not names:
             continue
-        category = classify_license(str(package["name"]), " ".join(names))
+        categories = {classify_license(str(package["name"]), license_id) for license_id in names}
+        if "COPYLEFT_RESTRICTED" in categories:
+            category = "COPYLEFT_RESTRICTED"
+        elif categories == {"PERMISSIVE"}:
+            category = "PERMISSIVE"
+        else:
+            category = "UNKNOWN"
         package["license_category"] = category
         package["license"] = " OR ".join(names)
-        if (
-            policy == "permissive"
-            and category == "COPYLEFT_RESTRICTED"
-            and package["name"] not in flagged
-        ):
+        if policy == "permissive" and category == "COPYLEFT_RESTRICTED":
             violations.append({
                 "severity": "HIGH", "category": "LICENSE_RISK", "package": str(package["name"]),
-                "file": str(package["file"]),
+                "file": str(package["file"]), "license_source": "deps.dev",
                 "message": f"Package '{package['name']}' {package['version']} is under "
                 f"{', '.join(names)} (deps.dev), a copyleft license restricting proprietary use.",
             })  # fmt: skip
+
+    return [
+        {key: str(package[key]) for key in ("file", "ecosystem", "name", "version")}
+        for package in unknown
+        if package["license_category"] == "UNKNOWN"
+    ]
 
 
 def classify_license(name: str, declared: str = "") -> str:
@@ -755,8 +764,7 @@ def audit_provenance(
                     "message": f"Package '{item['name']}' matches known typosquatting heuristic.",
                 })  # fmt: skip
 
-    if online:
-        _online_licenses(all_packages, violations, policy)
+    unverified = _online_licenses(all_packages, violations, policy) if online else []
 
     # Compute digest
     tree_str = json.dumps(
@@ -775,6 +783,8 @@ def audit_provenance(
 
     if has_high:
         verdict = "FAIL"
+    elif unverified:
+        verdict = "NOT_RUN"
     elif has_med:
         verdict = "WARNING"
     else:
@@ -797,6 +807,7 @@ def audit_provenance(
         },
         "dependency_tree_digest": tree_digest,
         "violations": violations,
+        **({"unverified_licenses": unverified} if online else {}),
     }
 
 
@@ -828,6 +839,19 @@ def render_provenance_markdown(report: Mapping[str, Any]) -> str:
         f"| **Copyleft Restricted** | {lic_sum.get('copyleft_restricted', 0)} | {'Clean (zero copyleft viral risk)' if lic_sum.get('copyleft_restricted', 0) == 0 else 'Copyleft contamination risk'} |",
         f"| **Unknown Licenses** | {lic_sum.get('unknown', 0)} | Requires inspection |",
     ]
+
+    if unverified := report.get("unverified_licenses"):
+        lines.extend(
+            [
+                "",
+                "### Unverified licenses",
+                "",
+                "Review these versions manually or retry the online lookup.",
+                "",
+            ]
+        )
+        for pin in unverified:
+            lines.append(f"- {pin['file']} — `{pin['name']}@{pin['version']}`")
 
     if violations:
         lines.extend(
@@ -926,6 +950,8 @@ def provenance_main(argv: Sequence[str] | None = None) -> int:
     else:
         sys.stdout.write(md)
 
+    if report["verdict"] == "NOT_RUN":
+        return 2
     return 0 if report.get("verdict") in ("PASS", "WARNING") else 1
 
 

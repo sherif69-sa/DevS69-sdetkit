@@ -189,6 +189,7 @@ def test_lookup_requires_one_matching_blocker_and_a_completed_scan(case):
     command = ["python", "-m", "sdetkit", *scanner, "--online"]
     run = {"command": command, "rc": 0 if advisory else 1}
     hit = {"rule_id": defect.rule_prefix, "severity": "blocker", "message": reported}
+    hit["verify"] = " ".join(command)
     unrelated = dict(hit, message="Other package")
     record = {"tool_runs": [run], "findings": [unrelated, hit]}
     assert_online_detection("java", defect, record)
@@ -196,6 +197,7 @@ def test_lookup_requires_one_matching_blocker_and_a_completed_scan(case):
         dict(hit, message=reported.replace("2.14.1", "2.14.10").replace("3.3.2", "3.3.20")),
         dict(hit, rule_id=defect.rule_prefix + "_OTHER"),
         dict(hit, severity="minor"),
+        dict(hit, verify=" ".join(command[:-1])),
     ):
         with pytest.raises(AssertionError):
             assert_online_detection("java", defect, dict(record, findings=[unrelated, wrong]))
