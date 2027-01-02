@@ -334,3 +334,73 @@ def test_maven_lookup_needs_one_matching_managed_version(tmp_path, monkeypatch, 
     assert len(fake.urls) == len(versions)
     if verdict == "PASS":
         assert report["unverified_licenses"] == []
+
+
+@pytest.mark.parametrize("online", [False, True])
+@pytest.mark.parametrize("other", ["react_dom", "react.dom", "react--dom"])
+def test_npm_license_evidence_needs_the_exact_name(tmp_path, monkeypatch, other, online):
+    packages = {
+        "node_modules/react-dom": {"version": "1.0.0"},
+        f"node_modules/{other}": {"version": "1.0.0"},
+    }
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": packages}), encoding="utf-8"
+    )
+    fake = FakeDepsDev({other: ["GPL-3.0"]})
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+
+    report = audit_provenance(tmp_path, online=online)
+    if not online:
+        assert report["license_summary"]["permissive"] == 1
+        assert report["license_summary"]["unknown"] == 1
+        assert not fake.urls
+        return
+
+    assert report["verdict"] == "FAIL"
+    assert _risks(report) == [(other, "package-lock.json")]
+    assert fake.urls == [depsdev.version_url("javascript", other, "1.0.0")]
+    fake.known.clear()
+    missing = audit_provenance(tmp_path, online=True)
+    assert missing["verdict"] == "NOT_RUN"
+    assert [p["name"] for p in missing["unverified_licenses"]] == [other]
+    fake.known[other] = ["MIT"]
+    assert audit_provenance(tmp_path, online=True)["verdict"] == "PASS"
+
+
+def test_first_lookup_outage_keeps_local_blocker_and_identifies_gap(tmp_path, monkeypatch, capsys):
+    (tmp_path / "requirements.txt").write_text("PyQt5==5.15.10\n", encoding="utf-8")
+    (tmp_path / "go.mod").write_text(
+        f"module example.com/demo\nrequire {GPL_MODULE} v1.13.0\n", encoding="utf-8"
+    )
+    fake = FakeDepsDev({}, fail=True)
+    monkeypatch.setattr(depsdev, "_fetch", fake)
+    rc = lockfiles.main(["provenance", str(tmp_path), "--online", "--format", "json"])
+    assert rc == 1
+    assert fake.urls == [depsdev.version_url("go", GPL_MODULE, "v1.13.0")]
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert report["verdict"] == "FAIL"
+    assert _risks(report) == [("pyqt5", "requirements.txt")]
+    assert [p["name"] for p in report["unverified_licenses"]] == [GPL_MODULE]
+    assert "online license lookup failed" in output.err
+    assert GPL_MODULE in lockfiles.render_provenance_markdown(report)
+
+
+def test_first_outage_writes_blocker_to_the_dependency_lane_report(tmp_path, monkeypatch, capsys):
+    root = _project(tmp_path)
+    (root / "requirements.txt").write_text("PyQt5==5.15.10\n", encoding="utf-8")
+    monkeypatch.setattr(depsdev, "_fetch", FakeDepsDev({}, fail=True))
+    out = root / "provenance.json"
+    args = [str(root), "--online", "--format", "json", "--out", str(out)]
+    assert lockfiles.main(args) == 1
+    output = capsys.readouterr()
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved == json.loads(output.out)
+    assert _risks(saved) == [("pyqt5", "requirements.txt")]
+    assert saved["license_lookup_error"] in output.err
+    assert saved["license_lookup_error"] in lockfiles.render_provenance_markdown(saved)
+    assert {p["name"] for p in saved["unverified_licenses"]} == {
+        GPL_MODULE,
+        "golang.org/x/text",
+        "rug",
+    }

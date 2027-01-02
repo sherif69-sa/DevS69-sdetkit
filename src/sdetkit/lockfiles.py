@@ -310,9 +310,9 @@ def _from_package_lock_text(text: str, *, registry_names: bool = False) -> list[
         ):
             continue
         name_field = spec.get("name")
-        raw_name = name_field if isinstance(name_field, str) and name_field else None
-        raw_name = raw_name or pkg_path.split("node_modules/")[-1]
-        name = raw_name if registry_names else normalize_name(raw_name)
+        # npm treats dots, underscores and repeated hyphens as distinct in package names.
+        name = name_field if isinstance(name_field, str) and name_field else None
+        name = name or pkg_path.split("node_modules/")[-1]
         ver = str(spec.get("version", ""))
         lic = str(spec.get("license", ""))
         integrity = str(spec.get("integrity", ""))
@@ -565,8 +565,8 @@ def registry_name_is_safe(ecosystem: str, name: str) -> bool:
 
 def _online_licenses(
     packages: list[dict[str, Any]], violations: list[dict[str, str]], policy: str
-) -> list[dict[str, str]]:
-    """Return requested pins that still lack usable license evidence."""
+) -> tuple[list[dict[str, str]], str | None]:
+    """Return unresolved pins and any service error retained alongside a local blocker."""
 
     from .depsdev import DepsDevError, licenses
 
@@ -579,7 +579,16 @@ def _online_licenses(
             char in package["version"] for char in ("/", "@", ":", "\\", "\n", "\r")
         ):
             raise DepsDevError(f"unsafe package coordinates in {package['file']}")
-    found = licenses((str(p["ecosystem"]), str(p["name"]), str(p["version"])) for p in unknown)
+    pins = ((str(p["ecosystem"]), str(p["name"]), str(p["version"])) for p in unknown)
+    error = None
+    try:
+        found = licenses(pins)
+    except DepsDevError:
+        # Preserve the usual service error unless the local audit already proved a failure.
+        if not any(item["severity"] == "HIGH" for item in violations):
+            raise
+        found = {}
+        error = "The online license lookup failed. Retry when deps.dev is available."
     # A locally classified package is already excluded above. Its bare name
     # must not suppress a different package or version from another lockfile.
     for package in unknown:
@@ -608,11 +617,12 @@ def _online_licenses(
                 f"{', '.join(names)} (deps.dev), a copyleft license restricting proprietary use.",
             })  # fmt: skip
 
-    return [
+    unresolved = [
         {key: str(package[key]) for key in ("file", "ecosystem", "name", "version")}
         for package in unknown
         if package["license_category"] == "UNKNOWN"
     ]
+    return unresolved, error
 
 
 def classify_license(name: str, declared: str = "", *, ecosystem: str | None = None) -> str:
@@ -628,7 +638,7 @@ def classify_license(name: str, declared: str = "", *, ecosystem: str | None = N
     key = normalize_name(name)
     known = _KNOWN_PACKAGE_LICENSES.get(key) if ecosystem in (None, "python") else None
     if not known and ecosystem in (None, "javascript"):
-        known = _KNOWN_NPM_LICENSES.get(key)
+        known = _KNOWN_NPM_LICENSES.get(name)
     if known:
         if known in _COPYLEFT_LICENSES:
             return "COPYLEFT_RESTRICTED"
@@ -795,7 +805,9 @@ def audit_provenance(
                     "message": f"Package '{item['name']}' matches known typosquatting heuristic.",
                 })  # fmt: skip
 
-    unverified = _online_licenses(all_packages, violations, policy) if online else []
+    unverified, lookup_error = (
+        _online_licenses(all_packages, violations, policy) if online else ([], None)
+    )
 
     # Compute digest
     tree_str = json.dumps(
@@ -839,6 +851,7 @@ def audit_provenance(
         "dependency_tree_digest": tree_digest,
         "violations": violations,
         **({"unverified_licenses": unverified} if online else {}),
+        **({"license_lookup_error": lookup_error} if lookup_error else {}),
     }
 
 
@@ -870,6 +883,9 @@ def render_provenance_markdown(report: Mapping[str, Any]) -> str:
         f"| **Copyleft Restricted** | {lic_sum.get('copyleft_restricted', 0)} | {'Clean (zero copyleft viral risk)' if lic_sum.get('copyleft_restricted', 0) == 0 else 'Copyleft contamination risk'} |",
         f"| **Unknown Licenses** | {lic_sum.get('unknown', 0)} | Requires inspection |",
     ]
+
+    if error := report.get("license_lookup_error"):
+        lines.extend(["", str(error)])
 
     if unverified := report.get("unverified_licenses"):
         lines.extend(
@@ -962,6 +978,8 @@ def provenance_main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"provenance: the online license lookup failed: {exc}\n")
         return 2
 
+    if error := report.get("license_lookup_error"):
+        sys.stderr.write(f"provenance: {error}\n")
     md = render_provenance_markdown(report)
 
     if args.out:
