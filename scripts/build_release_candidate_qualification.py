@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_SCHEMA = "sdetkit.release_distribution_manifest.v1"
-RECORD_SCHEMA = "sdetkit.release_candidate.python_qualification.v1"
+# Version 1 had no source distribution identity. It remains historical evidence only.
+RECORD_SCHEMA = "sdetkit.release_candidate.python_qualification.v2"
 VERDICT_SCHEMA = "sdetkit.release_candidate.verdict.v2"
 SUPPORTED_PYTHON_VERSIONS = ("3.11", "3.12")
 REPORT_FILES = {
@@ -236,31 +237,46 @@ def _file_evidence(
     }
 
 
-def _wheel_from_manifest(manifest: dict[str, Any]) -> dict[str, object]:
+def _distribution_identity(row: object, version: str, kind: str) -> tuple[str, str, int]:
+    if not isinstance(row, dict):
+        raise ValueError(f"missing {kind} evidence")
+    name, digest, size = row.get("name"), row.get("sha256"), row.get("size_bytes")
+    # The standalone verdict job has no checkout. Match build_release_distribution_manifest.py.
+    if kind == "wheel":
+        tag = r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*"
+        wheel = rf"sdetkit-{re.escape(version)}-(?:[0-9][A-Za-z0-9_.]*-)?{tag}-{tag}-{tag}\.whl"
+        if not isinstance(name, str) or not re.fullmatch(wheel, name):
+            raise ValueError(f"expected a wheel for sdetkit {version}")
+    elif name != f"sdetkit-{version}.tar.gz":
+        raise ValueError(f"expected an sdist for sdetkit {version}")
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise ValueError(f"{kind} SHA-256 is invalid")
+    if type(size) is not int or size <= 0:
+        raise ValueError(f"{kind} size must be a positive integer")
+    return name, digest, size
+
+
+def _distributions_from_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, object]]:
     if manifest.get("schema_version") != MANIFEST_SCHEMA:
         raise ValueError("distribution manifest schema mismatch")
-    source_sha = str(manifest.get("source_sha", ""))
-    if not SHA_RE.fullmatch(source_sha):
+    source_sha = manifest.get("source_sha")
+    if not isinstance(source_sha, str) or not SHA_RE.fullmatch(source_sha):
         raise ValueError("distribution manifest source SHA is invalid")
 
     rows = manifest.get("files")
-    if not isinstance(rows, list):
-        raise ValueError("distribution manifest files must be a list")
-    wheels = [
-        row for row in rows if isinstance(row, dict) and str(row.get("name", "")).endswith(".whl")
-    ]
-    if len(wheels) != 1:
-        raise ValueError("distribution manifest must contain exactly one wheel")
-
-    wheel = wheels[0]
-    name = str(wheel.get("name", ""))
-    digest = str(wheel.get("sha256", ""))
-    size_bytes = wheel.get("size_bytes")
-    if not DIGEST_RE.fullmatch(digest):
-        raise ValueError("wheel SHA-256 is invalid")
-    if not isinstance(size_bytes, int) or size_bytes <= 0:
-        raise ValueError("wheel size must be a positive integer")
-    return {"name": name, "sha256": digest, "size_bytes": size_bytes}
+    if not isinstance(rows, list) or len(rows) != 2:
+        raise ValueError("distribution manifest must contain exactly one wheel and one sdist")
+    version = manifest.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("distribution manifest version must match X.Y.Z")
+    wheel, sdist = rows
+    if isinstance(wheel, dict) and wheel.get("name") == f"sdetkit-{version}.tar.gz":
+        wheel, sdist = sdist, wheel
+    distributions = {}
+    for kind, row in (("sdist", sdist), ("wheel", wheel)):
+        name, digest, size_bytes = _distribution_identity(row, version, kind)
+        distributions[kind] = {"name": name, "sha256": digest, "size_bytes": size_bytes}
+    return distributions
 
 
 def build_python_record(
@@ -299,7 +315,7 @@ def build_python_record(
         "version": version,
         "source_sha": source_sha,
         "python_version": python_version,
-        "wheel": _wheel_from_manifest(manifest),
+        **_distributions_from_manifest(manifest),
         "evidence_artifacts": [
             _file_evidence(
                 name,
@@ -326,7 +342,7 @@ def build_verdict(
     version: str,
     source_sha: str,
 ) -> dict[str, object]:
-    if candidate_tag != f"v{version}":
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or candidate_tag != f"v{version}":
         raise ValueError("candidate tag and version do not match")
     if not SHA_RE.fullmatch(source_sha):
         raise ValueError("source SHA must be a 40-character lowercase hexadecimal value")
@@ -337,9 +353,12 @@ def build_verdict(
 
     observed_versions: list[str] = []
     wheel_identities: set[tuple[str, str, int]] = set()
+    sdist_identities: set[tuple[str, str, int]] = set()
     for record in records:
         if record.get("schema_version") != RECORD_SCHEMA:
-            raise ValueError("qualification record schema mismatch")
+            raise ValueError(
+                "qualification record schema mismatch, rerun both Python qualification jobs"
+            )
         if record.get("status") != "exact_wheel_qualification_passed":
             raise ValueError("qualification record did not pass")
         if record.get("candidate_tag") != candidate_tag:
@@ -361,19 +380,12 @@ def build_verdict(
         if record.get("installed_wheel_contract") != "passed":
             raise ValueError("installed-wheel contract did not pass")
 
-        python_version = str(record.get("python_version", ""))
+        python_version = record.get("python_version")
+        if not isinstance(python_version, str):
+            raise ValueError("qualification record Python version must be a string")
         observed_versions.append(python_version)
-        wheel = record.get("wheel")
-        if not isinstance(wheel, dict):
-            raise ValueError("qualification record wheel evidence is missing")
-        name = str(wheel.get("name", ""))
-        digest = str(wheel.get("sha256", ""))
-        size_bytes = wheel.get("size_bytes")
-        if not DIGEST_RE.fullmatch(digest):
-            raise ValueError("qualification record wheel digest is invalid")
-        if not isinstance(size_bytes, int) or size_bytes <= 0:
-            raise ValueError("qualification record wheel size is invalid")
-        wheel_identities.add((name, digest, size_bytes))
+        wheel_identities.add(_distribution_identity(record.get("wheel"), version, "wheel"))
+        sdist_identities.add(_distribution_identity(record.get("sdist"), version, "sdist"))
 
         artifacts = record.get("evidence_artifacts")
         if not isinstance(artifacts, list):
@@ -390,7 +402,11 @@ def build_verdict(
     if len(wheel_identities) != 1:
         raise ValueError("Python qualification records did not test the same exact wheel")
 
+    if len(sdist_identities) != 1:
+        raise ValueError("Python qualification records did not verify the same sdist")
+
     wheel_name, wheel_sha256, wheel_size = next(iter(wheel_identities))
+    sdist_name, sdist_sha256, sdist_size = next(iter(sdist_identities))
     return {
         "schema_version": VERDICT_SCHEMA,
         "status": "repository_qualification_passed",
@@ -399,6 +415,13 @@ def build_verdict(
         "source_sha": source_sha,
         "qualified_python_versions": list(SUPPORTED_PYTHON_VERSIONS),
         "qualification_record_count": len(records),
+        # Each matrix job verifies both downloads but installs only the wheel.
+        "verified_sdist": {
+            "name": sdist_name,
+            "sha256": sdist_sha256,
+            "size_bytes": sdist_size,
+            "same_digest_across_matrix": True,
+        },
         "exact_wheel": {
             "name": wheel_name,
             "sha256": wheel_sha256,
