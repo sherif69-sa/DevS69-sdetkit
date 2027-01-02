@@ -11,19 +11,29 @@ latest verified package separately from development on `main`.
 | Published on | 2027-01-01 |
 | Signed tag | [`v2.1.0`](https://github.com/sherif69-sa/DevS69-sdetkit/releases/tag/v2.1.0) |
 | Source commit | [`bd18153ec06cb766f8df522950719998317b15fb`](https://github.com/sherif69-sa/DevS69-sdetkit/commit/bd18153ec06cb766f8df522950719998317b15fb) |
-| Repository package metadata | `2.1.0` |
+| Repository package metadata | `2.2.0` |
 
 [Install the release](install.md#install-the-release) with Python 3.11 or newer.
 The PyPI description and the release record inside the published wheel reflect the
 pre-publication checkout. Use the [verification log](release-verification.md) for the
-public file hashes and installation results. Later changes on `main` can share the
-same version number without being part of the tagged release.
+public file hashes and installation results.
+
+## 2.2.0 candidate (unpublished)
+
+The source checkout runs detected Python, Node and Go suites in their own directories
+and compares Cargo workspace packages and test binaries across seeded runs. Rust order
+checks need a supported nightly toolchain. Gate and Doctor now distinguish missing
+Java compiler support from test failures and reject empty CTest results.
+
+The [field corpus](field-corpus.md) has expanded to 15 repositories in six languages.
+Review both profiles on the expanded scheduled run and complete
+[exact-wheel qualification](project/release-candidate-qualification.md) before release.
 
 ## What changed in 2.1.0
 
 - [`sdetkit attack`](attack.md) runs the applicable checks and reports one verdict,
   findings and untested areas. Both the default and release profiles match the
-  [eight hand-reviewed corpus verdicts](field-corpus.md#the-corpus-today).
+  [eight hand-reviewed corpus verdicts at the tag](https://github.com/sherif69-sa/DevS69-sdetkit/blob/v2.1.0/docs/field-corpus.md#the-corpus-today).
 - Test order checks record how to replay failures. The [MCP server](mcp.md) adds
   `attack`. Version 2.0.0 already included `verify change` and the original MCP tools.
 - Run `sdetkit experimental --help` to identify experimental commands. These include

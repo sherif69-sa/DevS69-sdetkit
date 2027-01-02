@@ -27,7 +27,7 @@ def _delta() -> dict[str, object]:
     return payload
 
 
-def test_current_product_delta_records_verified_publication() -> None:
+def test_candidate_keeps_the_last_verified_publication_separate() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
     delta = _delta()
@@ -35,17 +35,19 @@ def test_current_product_delta_records_verified_publication() -> None:
     candidate = delta["release_candidate_contract"]
 
     assert delta["schema_version"] == "sdetkit.current_product_delta.v1"
-    assert delta["project_version"] == project["version"] == "2.1.0"
+    assert delta["project_version"] == project["version"] == "2.2.0"
     assert delta["release_candidate_version"] == project["version"]
     assert delta["released_version"] == published["version"] == "2.1.0"
     assert delta["released_on"] == "2027-01-01"
-    assert delta["release_status"] == "published_verified"
+    assert delta["release_status"] == "release_candidate_scope_established_not_qualified"
+    assert published["source_sha"] == "bd18153ec06cb766f8df522950719998317b15fb"
+    assert published["workflow_run_id"] == 53116597497
     assert published["channel"] == "pypi"
     assert published[DOCUMENTATION_RELEASE_GUARD] is True
-    assert candidate["version"] == delta["release_candidate_version"] == published["version"]
-    assert candidate["publication_claimed"] is True
-    assert candidate["tag_created"] is True
-    assert candidate["public_install_verified"] is True
+    assert candidate["version"] == delta["release_candidate_version"] != published["version"]
+    assert candidate["publication_claimed"] is False
+    assert candidate["tag_created"] is False
+    assert candidate["public_install_verified"] is False
 
 
 def test_current_product_delta_preserves_review_first_authority() -> None:
@@ -57,10 +59,22 @@ def test_current_product_delta_preserves_review_first_authority() -> None:
     }
 
 
-def test_current_product_delta_records_released_groups_without_stale_blockers() -> None:
+def test_candidate_scope_and_remaining_checks_are_explicit() -> None:
     delta = _delta()
-    assert delta["main_only_capability_groups"] == []
-    assert delta["release_blockers"] == []
+    groups = delta["main_only_capability_groups"]
+    assert len(groups) == 3
+    ids = {group["id"] for group in groups}
+    assert ids == {"mixed_suites", "cargo_workspaces", "field_qualification"}
+    assert ids.isdisjoint(group["id"] for group in delta["released_capability_groups"])
+    assert all(group["capabilities"] for group in groups)
+    blockers = delta["release_blockers"]
+    assert any("15" in item and "scheduled" in item for item in blockers)
+    assert any("wheel" in item for item in blockers)
+    assert any("Trusted Publisher" in item for item in blockers)
+
+
+def test_current_product_delta_preserves_released_groups() -> None:
+    delta = _delta()
     groups = delta["released_capability_groups"]
     assert isinstance(groups, list)
     by_id = {group["id"]: group for group in groups}
@@ -179,11 +193,32 @@ def test_install_commands_pin_the_right_channel_and_lock() -> None:
     for extra in ("telegram", "whatsapp"):
         assert f"sdetkit[{extra}]=={released}" in extras
     install = (ROOT / "docs/install.md").read_text(encoding="utf-8")
-    assert f'--no-index --no-deps --find-links dist "sdetkit=={candidate}"' in install
+    assert f'--no-index --no-deps --find-links dist "sdetkit=={released}"' in install
     qualification = (ROOT / "docs/project/release-candidate-qualification.md").read_text(
         encoding="utf-8"
     )
     assert "Before creating `vX.Y.Z`" in qualification
     assert f"Before creating `v{released}`" not in qualification
+    corpus = (ROOT / "docs/field-corpus.md").read_text(encoding="utf-8")
+    for source_guide in (corpus, qualification):
+        build = "pip wheel --no-build-isolation --no-index --no-deps --wheel-dir dist ."
+        local_install = f'--no-index --no-deps --find-links dist "sdetkit=={candidate}"'
+        assert source_guide.index(build) < source_guide.index(local_install)
+        assert f"sdetkit=={released}" not in source_guide
     assert "Trusted Publisher" in qualification
     assert "publish_authorized=false" in qualification
+
+
+def test_source_and_public_release_notes_do_not_reverse_their_statuses() -> None:
+    delta = _delta()
+    candidate = delta["release_candidate_version"]
+    released = delta["released_version"]
+    page = (ROOT / "docs/current-product-delta.md").read_text(encoding="utf-8")
+    assert f"| Repository package metadata | `{candidate}` |" in page
+    assert f"## {candidate} candidate (unpublished)" in page
+    notes = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    pending, previous = notes.split(f"## [{candidate}]\n", 1)[1].split(f"## [{released}]\n", 1)
+    assert "unpublished" in pending
+    public_notes = previous.split("\n## ", 1)[0]
+    assert "Publication is pending" not in public_notes
+    assert "docs/release-verification.md" in public_notes

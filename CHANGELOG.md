@@ -2,9 +2,24 @@
 
 ## Unreleased
 
+## [2.2.0]
+
+This candidate is unpublished. Use the [verified 2.1.0 release](docs/release-verification.md) for public installs.
+
+### Changed
+
+- Mixed projects run detected Python, Node and Go suites in their own directories. A passing suite cannot hide a failure in another suite. Test order reports preserve the directory needed to replay each command.
+- Gate and Doctor honor literal Cargo workspace selections. Seeded order checks compare packages and test binaries across runs and require a supported Rust nightly toolchain.
+- The [field corpus](docs/field-corpus.md) now covers 15 repositories across six languages. Six separate [regression pairs](tests/field_corpus/regressions/README.md) exercise failures and repairs.
+
+### Fixed
+
+- Gate and Doctor keep the CTest build directory from supported workflow commands and reject runs with no test results.
+- An unsupported Maven compiler target is reported as `NOT_RUN`. Ignored test failures still block a pass. Doctor recognizes configured Maven quality goals and ignores commented commands and echoed text.
+
 ## [2.1.0]
 
-Prepared for release. Publication is pending.
+[Published and verified on 2027-01-01](docs/release-verification.md).
 
 ### Highlights
 

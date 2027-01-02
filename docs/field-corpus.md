@@ -286,13 +286,14 @@ builds a separate distribution from the reviewed source.
 
 To run one entry on Linux or WSL, use a fresh virtual environment and an empty `dist/`
 directory. You need Git and network access, plus the toolchains named above for the projects you select.
-If you already installed the [wheel](install.md#test-the-210-wheel) for the same commit, run just the
-last command.
+Build from this checkout in the fresh environment. If you already installed the
+[candidate wheel](project/release-candidate-qualification.md#test-the-source-wheel)
+from this exact source, run just the last command.
 
 ```bash
 python -m pip install --require-hashes -r locks/runtime.txt
 python -m pip wheel --no-build-isolation --no-index --no-deps --wheel-dir dist .
-python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.1.0"
+python -m pip install --no-index --no-deps --find-links dist "sdetkit==2.2.0"
 python -m pip check
 python scripts/field_corpus.py --only click
 ```

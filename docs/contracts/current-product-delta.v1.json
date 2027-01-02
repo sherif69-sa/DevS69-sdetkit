@@ -1,11 +1,11 @@
 {
   "schema_version": "sdetkit.current_product_delta.v1",
-  "generated_on": "2027-01-01",
+  "generated_on": "2027-01-02",
   "released_version": "2.1.0",
   "released_on": "2027-01-01",
-  "project_version": "2.1.0",
-  "release_candidate_version": "2.1.0",
-  "release_status": "published_verified",
+  "project_version": "2.2.0",
+  "release_candidate_version": "2.2.0",
+  "release_status": "release_candidate_scope_established_not_qualified",
   "canonical_first_path": [
     "python -m sdetkit gate fast",
     "python -m sdetkit gate release",
@@ -20,14 +20,45 @@
     "workflow_run_id": 53116597497
   },
   "release_candidate_contract": {
-    "version": "2.1.0",
+    "version": "2.2.0",
     "scope": "repository_full_product_candidate",
-    "publication_claimed": true,
-    "tag_created": true,
-    "public_install_verified": true
+    "publication_claimed": false,
+    "tag_created": false,
+    "public_install_verified": false
   },
-  "main_only_capability_groups": [],
-  "release_blockers": [],
+  "main_only_capability_groups": [
+    {
+      "id": "mixed_suites",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Run detected Python, Node and Go suites in their own directories, retain separate results and preserve the working directory for replay."
+      ]
+    },
+    {
+      "id": "cargo_workspaces",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Respect literal Cargo workspace selections in Gate and Doctor.",
+        "Compare packages and test binaries across seeded workspace runs with a supported nightly toolchain."
+      ]
+    },
+    {
+      "id": "field_qualification",
+      "stability": "advanced_supported",
+      "capabilities": [
+        "Compare both attack profiles against reviewed results for 15 pinned repositories in six languages.",
+        "Distinguish unavailable Java compiler targets from test failures and reject empty CTest runs."
+      ]
+    }
+  ],
+  "release_blockers": [
+    "Verify the first scheduled run of all 15 repositories against both reviewed attack profiles.",
+    "Check the candidate wheel against the pinned corpus and review both Python qualification records for the exact release commit.",
+    "Recheck the protected pypi environment, tag rules and PyPI Trusted Publisher binding.",
+    "Obtain maintainer approval before creating the signed v2.2.0 tag on the reviewed commit.",
+    "Review artifact provenance and obtain separate publication approval.",
+    "Verify the public file digests and a clean install before updating published pins."
+  ],
   "authority_boundary": {
     "automation_allowed": false,
     "patch_application_allowed": false,
