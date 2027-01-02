@@ -78,7 +78,7 @@ def _required_cases(job: dict, step_id: str, filename: str) -> list[str]:
     return command[4:]
 
 
-def test_workspace_orders_require_real_cargo_members() -> None:
+def test_workspace_orders_require_real_cargo_and_mixed_suites() -> None:
     job = JOBS["workspace-orders"]
     assert job["runs-on"] == "ubuntu-latest"
     assert not any(step.get("continue-on-error") for step in job["steps"])
@@ -89,8 +89,20 @@ def test_workspace_orders_require_real_cargo_members() -> None:
         'rustup toolchain install "$SDETKIT_RUST_SHUFFLE_TOOLCHAIN"' in step.get("run", "")
         for step in job["steps"]
     )
+    for action, option, version in (
+        ("setup-node", "node-version", "COMMANDER_NODE_VERSION"),
+        ("setup-go", "go-version", "GO_VERSION"),
+    ):
+        [step] = [s for s in job["steps"] if s.get("uses", "").startswith(f"actions/{action}@")]
+        assert step["with"][option] == field["env"][version]
     prefix = "tests/test_cargo_workspace_order.py::test_"
     assert _required_cases(job, "orders", "workspace-orders.xml") == [
+        "tests/test_mixed_suite_order.py::test_sibling_failure_and_repair_use_all_three_runners",
+        "tests/test_mixed_workspace_suites.py::test_passing_go_and_node_do_not_hide_a_nested_pytest_failure",
+        "tests/test_mixed_workspace_suites.py::test_co_located_node_pass_cannot_cover_skipped_python_tests",
+        "tests/test_mixed_workspace_suites.py::test_zero_exit_environment_prefixed_node_suite_cannot_hide_its_failure",
+        prefix + "python_sibling_preserves_the_whole_cargo_selection[False]",
+        prefix + "python_sibling_preserves_the_whole_cargo_selection[True]",
         prefix + "manifest_workspaces_without_a_ci_selection_keep_hidden_members[nested]",
         prefix + "manifest_workspaces_without_a_ci_selection_keep_hidden_members[bom]",
         prefix + "virtual_workspace_runs_every_member_from_its_manifest",

@@ -154,9 +154,48 @@ def _extend_nested_python_workspaces(payload: dict[str, Any], root: Path) -> Non
     for path in [*manifests, *requirements]:
         workspace_files.setdefault(_workspace_directory(path), []).append(path)
 
+    # Standalone pytest configurations can be the only project marker. Read
+    # shared INI files by section, exactly as we do for the root project.
+    configs = {
+        _workspace_directory(path)
+        for pattern in (
+            "pytest.ini",
+            ".pytest.ini",
+            "pytest.toml",
+            ".pytest.toml",
+            "setup.cfg",
+            "tox.ini",
+        )
+        for path in _nested_owned_files(root, pattern)
+    }
+    configured = set()
+    for workspace in sorted(configs):
+        names = _core._pytest_config_evidence(root / workspace)
+        if names:
+            configured.add(workspace)
+            workspace_files.setdefault(workspace, []).extend(
+                _workspace_path(workspace, name) for name in names
+            )
     if not workspace_files:
         return
 
+    # A Python manifest next to ordinary pytest files is sufficient even
+    # when pytest itself is provided by a shared development environment.
+    tests = set()
+    for pattern in ("test_*.py", "*_test.py"):
+        for path in _nested_owned_files(root, pattern):
+            # Only the closest project owns the test. Match the root
+            # convention at any depth under that project's test directory.
+            file = Path(path)
+            for parent in file.parents:
+                workspace = parent.as_posix()
+                if workspace in workspace_files:
+                    if file.parent == parent or file.relative_to(parent).parts[0] in (
+                        "test",
+                        "tests",
+                    ):
+                        tests.add(workspace)
+                    break
     evidence = sorted({path for paths in workspace_files.values() for path in paths})
     _merge_named_list(
         payload["detected_languages"],
@@ -189,7 +228,7 @@ def _extend_nested_python_workspaces(payload: dict[str, Any], root: Path) -> Non
     for workspace, files in sorted(workspace_files.items()):
         proof_file = next((path for path in files if path.endswith("pyproject.toml")), files[0])
         text = "\n".join(_core._read_text(root, path) for path in files).lower()
-        if "pytest" not in text:
+        if workspace not in configured and workspace not in tests and "pytest" not in text:
             payload["review_first_unknowns"].append(
                 f"Python workspace {workspace} detected but test command is not proven"
             )

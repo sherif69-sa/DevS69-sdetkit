@@ -996,7 +996,126 @@ class RustWorkspaceTests:
         return True
 
 
-def suite_evidence(suite: TestSuite, rerun: str) -> CTestResults | MavenTests | RustWorkspaceTests:
+# TAP prefixes console output with "# " as well. Only trust a contiguous
+# run summary through its duration, never a diagnostic such as "# fail 1".
+_NODE_TOTALS = re.compile(
+    r"^(?P<prefix>#|ℹ) tests (?P<tests>[0-9]{1,12})\n"
+    r"(?:(?P=prefix) suites [0-9]{1,12}\n)?"
+    r"(?P=prefix) pass (?P<passed>[0-9]{1,12})\n"
+    r"(?P=prefix) fail (?P<failed>[0-9]{1,12})\n"
+    r"(?P=prefix) cancelled (?P<cancelled>[0-9]{1,12})\n"
+    r"(?P=prefix) skipped (?P<skipped>[0-9]{1,12})\n"
+    r"(?P=prefix) todo (?P<todo>[0-9]{1,12})\n"
+    r"(?P=prefix) duration_ms [0-9]+(?:\.[0-9]+)?$",
+    re.MULTILINE,
+)
+
+
+def _runs_node_tests(script: str) -> bool:
+    """Recognize command positions and environment assignments without running the script."""
+    words = shlex.shlex(script, posix=True, punctuation_chars=";&|")
+    words.whitespace_split = True
+    words.commenters = ""
+    start = True
+    node = False
+    try:
+        for word in words:
+            if word in {";", "&&", "||", "|", "&"}:
+                start, node = True, False
+            elif start:
+                if word in {"env", "cross-env"} or re.match(r"^[a-zA-Z_]\w*=", word):
+                    continue
+                start, node = False, word == "node"
+            elif node:
+                if word == "--test":
+                    return True
+                if word == "--" or not word.startswith("-"):
+                    node = False
+    except ValueError:
+        # An incomplete script mentioning the runner still requires an execution report.
+        return "node" in script and "--test" in script
+    return False
+
+
+@dataclass
+class NodeTests:
+    """A Node script can exit zero after running zero tests or swallowing a failure."""
+
+    suite: TestSuite
+    rerun: str
+    problem: SetupProblem | None = None
+    finding: Finding | None = None
+
+    @staticmethod
+    def applies(root: Path, suite: TestSuite) -> bool:
+        if suite.ecosystem != "javascript_typescript":
+            return False
+        try:
+            manifest = json.loads(
+                (workdir(root, suite) / "package.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return False
+        scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
+        return isinstance(scripts, dict) and _runs_node_tests(str(scripts.get("test") or ""))
+
+    def read(self, command: Sequence[str], stdout: str, stderr: str) -> bool:
+        counts: dict[str, int] = {}
+        output = _ANSI.sub("", stdout).replace("\r\n", "\n")
+        for match in _NODE_TOTALS.finditer(output):
+            counts = {
+                name: int(value) for name, value in match.groupdict().items() if name != "prefix"
+            }
+            if counts["failed"]:
+                self.finding = Finding(
+                    id=f"{self.suite.step_id}:node-failure",
+                    tool="node",
+                    kind="test",
+                    severity="high",
+                    message="Node reported failed tests despite exit code 0",
+                    output=(match[0],),
+                    fix="Fix the failed tests and propagate the Node test exit code.",
+                    verify=tuple(_verify_suite(self.suite, command)),
+                )
+                return False
+        # Do not let a later batch overwrite an incomplete earlier one.
+        if (
+            not counts
+            or len(re.findall(r"^(?:#|ℹ) tests [0-9]+$", output, re.MULTILINE)) != 1
+            or counts["tests"]
+            != sum(counts[key] for key in ("passed", "failed", "cancelled", "skipped", "todo"))
+        ):
+            reason = "Node test totals are missing, repeated or inconsistent"
+        elif counts["cancelled"]:
+            reason = "Node cancelled tests"
+        elif not counts["passed"]:
+            reason = "Node passed no tests"
+        elif counts["skipped"] or counts["todo"]:
+            self.finding = Finding(
+                id=f"{self.suite.step_id}:node-review",
+                tool="node",
+                kind="test",
+                severity="medium",
+                message="Node reported skipped or pending tests",
+                output=(f"{counts['skipped']} skipped, {counts['todo']} pending",),
+                fix="Review the skipped and pending cases and run the affected tests.",
+                verify=tuple(_verify_suite(self.suite, command)),
+            )
+            return True
+        else:
+            return True
+        self.problem = SetupProblem(
+            reason,
+            f"Check {_in(self.suite, shlex.join(command))} with the TAP or spec reporter, then: {self.rerun}",
+        )
+        return True
+
+
+def suite_evidence(
+    suite: TestSuite, rerun: str, *, root: Path | None = None
+) -> CTestResults | MavenTests | RustWorkspaceTests | NodeTests:
+    if NodeTests.applies(root or Path.cwd(), suite):
+        return NodeTests(suite, rerun)
     if suite.unresolved_rust_workspace or "cargo test --workspace" in suite.commands:
         return RustWorkspaceTests(suite, rerun)
     if suite.ecosystem == "cpp":
@@ -1467,6 +1586,23 @@ def _cargo_comparison(source: str, message_lines: Sequence[str]) -> Comparison |
     return Comparison(expected=expected, got=got, got_from=got_from, restates=tuple(restates))
 
 
+def _cargo_source(root: Path, wd: Path, path: str) -> str:
+    """Cargo may print paths relative to the parent workspace when run inside a member."""
+    source = Path(path)
+    if not source.is_absolute() and ".." not in source.parts and wd.is_relative_to(root):
+        for parent in wd.parents:
+            if not parent.is_relative_to(root):
+                break
+            candidate = parent / source
+            if (
+                candidate.is_relative_to(wd)
+                and (parent / "Cargo.toml").is_file()
+                and candidate.is_file()
+            ):
+                return _rel(root, parent, path)
+    return _rel(root, wd, path)
+
+
 def _cargo_finding(
     name: str, body: Sequence[str], suite: TestSuite, root: Path, wd: Path, command: Sequence[str]
 ) -> Finding:
@@ -1485,7 +1621,7 @@ def _cargo_finding(
         match = new or old
         if not match:
             continue
-        file = _rel(root, wd, match.group("path"))
+        file = _cargo_source(root, wd, match.group("path"))
         line, column = int(match.group("line")), int(match.group("col"))
         if old:
             message_lines = old.group("message").splitlines()
@@ -1540,7 +1676,7 @@ def _read_rustc(
         )
         if arrow is None:
             continue  # `error: could not compile ...` and other summaries name no place
-        file = _rel(root, wd, arrow.group("path"))
+        file = _cargo_source(root, wd, arrow.group("path"))
         line, column = int(arrow.group("line")), int(arrow.group("col"))
         code = error.group("code") or ""
         block = [text]

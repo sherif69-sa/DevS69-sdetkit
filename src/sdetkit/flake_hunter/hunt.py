@@ -27,6 +27,7 @@ from sdetkit.gates.gate_config import (
     project_pytest,
 )
 from sdetkit.gates.project_env import resolve_project_python
+from sdetkit.repo_model import build_repo_model
 from sdetkit.state_dir import project_state_dir
 
 JsonObject = dict[str, Any]
@@ -426,6 +427,7 @@ def hunt_flakes(
     fail_fast: bool = False,
     extra_args: Sequence[str] = (),
     capsule_dir: Path | None = None,
+    workspace_only: bool = False,
 ) -> JsonObject:
     """Stress-test test targets over multiple iterations to detect and prove non-determinism.
 
@@ -434,6 +436,8 @@ def hunt_flakes(
     addopts and the variables its test script exports. ``target`` and ``extra_args`` replace the
     gate's arguments (after ``-q``). A failing run's replay capsule goes to ``capsule_dir``, by
     default the project's folder in the user's cache, never into the project.
+    When comparing workspaces independently, workspace_only excludes their
+    sibling runs from automatic collection. Explicit selections take precedence.
     """
 
     target_args: list[str] = []
@@ -449,7 +453,14 @@ def hunt_flakes(
     plan = (
         StepPlan(("-q",))
         if target_args
-        else plan_pytest(root, load_gate_config(root), None, False, force=True)
+        else plan_pytest(
+            root,
+            load_gate_config(root),
+            None,
+            False,
+            force=True,
+            model=build_repo_model(root) if workspace_only else None,
+        )
     )
     total_runs = max(2, min(runs, 100))
     rng = random.Random(seed if seed is not None else 42)
@@ -464,6 +475,8 @@ def hunt_flakes(
         except _NotJudged as stop:
             payload = _not_judged(str(stop), total_runs, project_runs)
         payload["pytest"] = project_runs.describe()
+        if workspace_only and not target_args:
+            payload["target"] = "workspace"
         return payload
     finally:
         shutil.rmtree(plugin_dir, ignore_errors=True)

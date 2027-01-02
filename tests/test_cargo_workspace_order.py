@@ -330,3 +330,23 @@ def test_unreadable_workspace_does_not_default_to_a_single_crate(
         subprocess, "run", lambda *a, **kw: pytest.fail("ran the default selection")
     )
     assert _lane(root)["status"] == "not_run"
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_python_sibling_preserves_the_whole_cargo_selection(tmp_path: Path, broken: bool) -> None:
+    _nightly()
+    root = _workspace(tmp_path, "cargo test --workspace")
+    (root / "test_math.py").write_text("def test_add(): assert 3 + 2 == 5\n")
+    if broken:
+        (root / "tests/client/src/lib.rs").write_text(
+            _CLEAN.replace("fn first() {}", "fn first() { panic!(); }")
+        )
+    result = _lane(root)
+    assert result["status"] == ("failed" if broken else "passed"), result
+    runs = result["tool_runs"]
+    assert sum("pytest" in r for r in runs) == 1
+    assert sum("--workspace" in r["command"] for r in runs) == 1 + len(shuffled.SEEDS)
+    if broken:
+        [finding] = result["findings"]
+        assert "client" in str(finding)
+        assert "--workspace" in finding["verify"]

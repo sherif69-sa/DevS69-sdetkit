@@ -20,6 +20,7 @@ from ..suite_readers import (
     CTestResults,
     GoOrder,
     MavenTests,
+    NodeTests,
     RustWorkspaceTests,
     rust_toolchain_refusal,
     suite_environment_problem,
@@ -37,6 +38,7 @@ from ..verdict import (
 )
 from .gate_config import (
     ProjectPytest,
+    StepPlan,
     load_gate_config,
     local_rust_toolchain,
     plan_check,
@@ -247,7 +249,7 @@ def _run_chain(
     env: dict[str, str] | None = None,
     *,
     order: GoOrder | None = None,
-    evidence: MavenTests | CTestResults | RustWorkspaceTests | None = None,
+    evidence: MavenTests | CTestResults | RustWorkspaceTests | NodeTests | None = None,
 ) -> dict[str, Any]:
     """Run a workspace's configure/build/test commands in order, stopping at the first failure."""
 
@@ -870,7 +872,9 @@ def _fast_recommendations(steps: list[dict[str, Any]], failed_steps: list[str]) 
         if step_id.startswith(_WORKSPACE_STEP_PREFIXES):
             command = _step_command(step)
             workdir = str(step.get("working_directory") or ".")
-            recommendations.append(command if workdir == "." else f"cd {workdir} && {command}")
+            recommendations.append(
+                command if workdir == "." else f"cd {shlex.quote(workdir)} && {command}"
+            )
             continue
         if step_id == "doctor":
             recommendations.append(
@@ -984,6 +988,47 @@ def _problems_found(steps: object) -> str:
         if isinstance(step, dict) and step.get("ok") is False and step.get("id")
     ]
     return f"gate: problems found: {', '.join(failed)}\n" if failed else "gate: problems found\n"
+
+
+def _workspace_pytest_step(
+    root: Path,
+    suite: TestSuite,
+    *,
+    project: ProjectPython,
+    full: bool = False,
+    plan: StepPlan | None = None,
+) -> dict[str, Any]:
+    from ..doctor_tools import NOT_RUN, PASSED, REVIEW, run_workspace_pytest
+
+    run, findings = run_workspace_pytest(root, suite, project=project, full=full, plan=plan)
+    step: dict[str, Any] = {
+        "id": run.tool,
+        "working_directory": suite.working_directory,
+        "cmd": run.command,
+        "rc": run.exit_code,
+        "ok": run.status in (PASSED, REVIEW),
+        "duration_ms": run.duration_ms,
+        "stdout": run.summary,
+        "stderr": run.reason,
+    }
+    if run.env:
+        step["env"], step["env_from"] = run.env, run.env_from
+    if run.status == NOT_RUN:
+        _mark_environment_problem(step, run.reason, run.next_command)
+    if run.status == REVIEW:
+        [review] = findings
+        step["review"] = review.message
+        step["review_evidence"] = review.output[0]
+        step["review_fix"] = review.fix
+        step["review_verify"] = review.verify_text()
+    elif findings:
+        first = findings[0]
+        step["failure_reason"] = f"{first.id}: {first.message}"
+        step["failure_evidence"] = "\n".join(first.output) or first.message
+        step["failure_fix"] = first.fix
+        step["failure_verify"] = first.verify_text()
+        step["stdout"] = "\n".join([run.summary, *(f"{f.id}: {f.message}" for f in findings)])
+    return step
 
 
 def _run_fast(ns: argparse.Namespace) -> int:
@@ -1185,13 +1230,26 @@ def _run_fast(ns: argparse.Namespace) -> int:
 
     if not ns.no_pytest and should_run("pytest"):
         pytest_plan = plan_pytest(
-            root, config, ns.pytest_args, ns.full_pytest, force="pytest" in only, model=model
+            root,
+            config,
+            ns.pytest_args,
+            ns.full_pytest,
+            force="pytest" in only and not model.nested_python_suites(),
+            model=model,
         )
         # The project's own pytest run: flake-hunter's runs start from it too.
         project_run = project_pytest(root, env.executable, pytest_plan)
         pytest_cmd = project_run.command()
         if pytest_plan.skipped:
             record_skip("pytest", pytest_plan.skip_reason)
+        elif model.needs_suite_isolation():
+            # Check the root's own JUnit report as well. A passing sibling
+            # cannot establish that any root Python tests actually ran.
+            steps.append(
+                _workspace_pytest_step(
+                    root, TestSuite("python", ".", ()), project=env, plan=pytest_plan
+                )
+            )
         elif "pytest" not in env.tools and not env.is_sdetkit:
             install = missing_tool_setup(root, "pytest", env)
             steps.append(
@@ -1236,6 +1294,16 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 )
             steps.append(pytest_step)
 
+        for suite in model.nested_python_suites():
+            steps.append(
+                _workspace_pytest_step(
+                    root,
+                    suite,
+                    project=env,
+                    full=ns.full_pytest,
+                )
+            )
+
     _mark_missing_tools(steps, root, env)
     _mark_checkout_problem(steps, root, env, setup_then_rerun)
 
@@ -1260,7 +1328,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
                 unrunnable.append({"id": suite.step_id, "reason": suite_plan.skip_reason})
                 continue
             order = GoOrder.for_suite(suite, root, "python -m sdetkit gate fast")
-            evidence = suite_evidence(suite, "python -m sdetkit gate fast")
+            evidence = suite_evidence(suite, "python -m sdetkit gate fast", root=root)
             with suite_workspace(root, suite, order) as workspace:
                 if workspace is None:
                     record_skip(suite.step_id, STALE_CTEST)
@@ -1407,7 +1475,7 @@ def _run_fast(ns: argparse.Namespace) -> int:
         if not command:
             command = _step_command(reviews[0])
             workdir = str(reviews[0].get("working_directory") or ".")
-            command = command if workdir == "." else f"cd {workdir} && {command}"
+            command = command if workdir == "." else f"cd {shlex.quote(workdir)} && {command}"
         gate_payload["next_action"] = {
             "decision": "REVIEW",
             "classification": "test" if reviews[0]["id"].startswith("tests:") else "toolchain",
@@ -1628,11 +1696,15 @@ def _suite_reuse_problem(payload: dict[str, Any], root: Path) -> str:
     model = build_repo_model(root)
     if gap := unresolved_ctest(model):
         return gap
+    if model.needs_suite_isolation() and model.has_python:
+        return "recheck pytest execution in every Python workspace"
     suites = model.non_python_suites()
     # A cached chain retains only the last output. Re-run CTest to verify
     # each selection, including passes recorded before execution was checked.
     if any(s.unresolved_rust_workspace or "cargo test --workspace" in s.commands for s in suites):
         return "recheck the Cargo workspace selection and execution"
+    if any(NodeTests.applies(root, suite) for suite in suites):
+        return "recheck Node test totals for every selection"
     if any(CTestResults.applies(cmd) for suite in suites for cmd in suite.argv()):
         return "recheck CTest execution for every selection"
     maven = {s.step_id for s in suites if any(MavenTests.applies(cmd) for cmd in s.argv())}

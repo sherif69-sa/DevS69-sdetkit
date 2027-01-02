@@ -443,6 +443,16 @@ jobs:
           python -m pip install --require-hashes -r locks/test-requirements.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26.15.1"
+          package-manager-cache: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: "1.25"
+          cache: false
+
       - name: Install the pinned Rust test harness
         run: rustup toolchain install "$SDETKIT_RUST_SHUFFLE_TOOLCHAIN" --profile minimal --no-self-update
 
@@ -451,6 +461,12 @@ jobs:
         run: >-
           python -I tests/contract/check_required_pytest.py
           --junitxml="${{ runner.temp }}/workspace-orders.xml"
+          tests/test_mixed_suite_order.py::test_sibling_failure_and_repair_use_all_three_runners
+          tests/test_mixed_workspace_suites.py::test_passing_go_and_node_do_not_hide_a_nested_pytest_failure
+          tests/test_mixed_workspace_suites.py::test_co_located_node_pass_cannot_cover_skipped_python_tests
+          tests/test_mixed_workspace_suites.py::test_zero_exit_environment_prefixed_node_suite_cannot_hide_its_failure
+          tests/test_cargo_workspace_order.py::test_python_sibling_preserves_the_whole_cargo_selection[False]
+          tests/test_cargo_workspace_order.py::test_python_sibling_preserves_the_whole_cargo_selection[True]
           tests/test_cargo_workspace_order.py::test_manifest_workspaces_without_a_ci_selection_keep_hidden_members[nested]
           tests/test_cargo_workspace_order.py::test_manifest_workspaces_without_a_ci_selection_keep_hidden_members[bom]
           tests/test_cargo_workspace_order.py::test_virtual_workspace_runs_every_member_from_its_manifest

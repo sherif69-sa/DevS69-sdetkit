@@ -1491,3 +1491,44 @@ def test_doctor_reads_a_warning_the_ci_denies_and_its_verify_command_proves_the_
     assert _exit_code(finding["verify"], root) == 0
     rc, out, _ = run_doctor(root, "--format", "json")
     assert (rc, json.loads(out)["verdict"]["decision"]) == (0, "SHIP")
+
+
+@pytest.mark.parametrize("directory", ["crates/member", "service/crates/member"])
+@pytest.mark.parametrize("prefix", ["", "crates/member/"])
+def test_cargo_member_paths_refer_to_the_source_once(
+    tmp_path: Path, directory: str, prefix: str
+) -> None:
+    workspace = (tmp_path / directory).parents[1]
+    workspace.mkdir(exist_ok=True)
+    (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/member"]\n')
+    suite = Suite("rust", directory, ("cargo test",))
+    source = f"{directory}/src/lib.rs"
+    _write(tmp_path, {source: "\n" * 11 + "assert_eq!(count(), 3);\n"})
+    output = CARGO_OUTPUT.replace("src/lib.rs", prefix + "src/lib.rs")
+    failed = _read(output, suite, tmp_path).findings[0]
+    assert failed.file == source
+    assert failed.source_line == "assert_eq!(count(), 3);"
+    compiler = f"error[E0425]: unresolved name\n  --> {prefix}src/lib.rs:12:9\n"
+    assert _read(compiler, suite, tmp_path).findings[0].file == source
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ("NODE_ENV=test node --test || true", True),
+        ("env NODE_ENV='unit test' node --test", True),
+        ("cross-env TZ=UTC node --experimental-strip-types --test", True),
+        ("npm run build && node --test", True),
+        ("echo node --test", False),
+        ("echo 'sample && node --test '", False),
+        ("NODE_ENV=test vitest run", False),
+    ],
+)
+def test_node_test_detection_with_script_prefixes(
+    tmp_path: Path, script: str, expected: bool
+) -> None:
+    from sdetkit.suite_readers import NodeTests
+
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"test": script}}))
+    suite = Suite("javascript_typescript", ".", ("npm test",))
+    assert NodeTests.applies(tmp_path, suite) is expected

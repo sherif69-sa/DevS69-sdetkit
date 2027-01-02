@@ -607,6 +607,19 @@ class RepoModel:
 
         return tuple(sorted(set(self.ci_security_evidence) | self._ci_mentions(CI_SECURITY_TOOLS)))
 
+    def needs_suite_isolation(self) -> bool:
+        return len(self.test_suites) > 1 or any(
+            s.working_directory != "." for s in self.test_suites
+        )
+
+    def nested_python_suites(self) -> tuple[TestSuite, ...]:
+        """Each nested pytest project has its own working directory and configuration."""
+        return tuple(
+            suite
+            for suite in self.test_suites
+            if suite.ecosystem == "python" and suite.working_directory != "."
+        )
+
     def non_python_suites(self) -> tuple[TestSuite, ...]:
         return tuple(suite for suite in self.test_suites if suite.ecosystem != "python")
 
@@ -1029,6 +1042,23 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         from .rust_ci import ci_runs
 
         rust_runs = ci_runs(repo_root, ci_files)
+    suites = _with_ci_rustflags(
+        repo_root,
+        _without_placeholders(repo_root, _test_suites(command_items, languages)),
+        rust_runs,
+    )
+    # Gate and Doctor also run conventional root tests without any manifest.
+    # In a mixed tree, keep these tests in the shared order-check inventory.
+    if suites and not any(s.ecosystem == "python" and s.working_directory == "." for s in suites):
+        tests = tuple(
+            path
+            for path in files
+            if ("/" not in path or path.partition("/")[0] in _PYTHON_TEST_DIRS)
+            and (fnmatch.fnmatch(path.rsplit("/", 1)[-1], "test_*.py") or path.endswith("_test.py"))
+        )
+        if tests:
+            suites = (TestSuite("python", ".", ("python -m pytest -q",), tests), *suites)
+            languages = tuple(sorted({*languages, "python"}))
     return RepoModel(
         root=repo_root,
         languages=languages,
@@ -1038,11 +1068,7 @@ def build_repo_model(root: str | Path = ".") -> RepoModel:
         security_tools=_names(surface.get("security_tools")),
         ci_security_evidence=_ci_security_tools(surface.get("security_tools"), ci_files),
         quality_commands=quality,
-        test_suites=_with_ci_rustflags(
-            repo_root,
-            _without_placeholders(repo_root, _test_suites(command_items, languages)),
-            rust_runs,
-        ),
+        test_suites=suites,
         file_count=len(files),
         python_sources=_python_sources(files),
         surface=surface,

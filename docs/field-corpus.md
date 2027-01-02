@@ -173,6 +173,41 @@ If a manifest's default selection can omit declared members, the development
 version also checks the whole workspace. Check the recorded command and each
 target. Unresolved workspace selections need manual verification.
 
+### Checking a mixed project
+
+The development version can compare pytest, Node and Go suites in the same
+checkout. From the repository root, run the following checks with the project's
+test dependencies installed. Node's built-in test runner needs Node 26.1 or
+newer to shuffle tests.
+
+```bash
+python -m sdetkit gate fast --only pytest,tests --format json
+python -m sdetkit doctor --no-workspace --format json
+python -m sdetkit attack --lane flakiness --format json
+```
+
+Compare the reported working directories with the suites you expect. Each
+detected suite needs its own results. To reproduce a failure, use the reported
+command from the repository root. A missing runner or an empty test selection
+prevents a pass. A confirmed failure remains blocking even when another suite
+has incomplete evidence. These commands do not establish full release readiness.
+
+For a nested Python project, keep a pytest configuration or a Python manifest
+alongside the tests. A bare directory of Python files may need an explicit
+selection. An explicit root pytest configuration may also collect a nested
+project's tests. Check the selected paths if a test runs twice. The order
+comparison supports simple Node file selectors. Shell wrappers that cannot
+be replayed safely leave the comparison incomplete.
+
+The [three-language trial](https://github.com/CeerDecy/novita-ci-demo/tree/f4823ee9868e67c37719a56fe71b95b0bf8c0306)
+ran five Python, five Node and four Go tests with the project's dependencies
+installed. Check for five pytest runs and seven orders each for Node and Go.
+The separate [Open Location Code control](https://github.com/google/open-location-code/tree/448c1cb287d259c30c453474383a31467b632ac6)
+uses nine upstream Python tests, seven upstream Go tests and six Node tests
+adapted from the shared data files. The Node checks exercise the original
+JavaScript implementation. The upstream browser suite and other languages are
+outside this control.
+
 ### Checking Cargo workspace test order
 
 From the workspace root, use a committed lockfile, locally available dependencies
