@@ -48,7 +48,9 @@ their modules before testing. The remaining Go entries have no setup commands.
 For Apache Commons CLI the runner first runs `mvn -B -ntp -C clean install` with JDK 21.
 Maven builds the JAR, checks the project and installs it in its local repository.
 This setup step is separate from SDETKit’s install lane. It cannot prove that all
-upstream checks ran. The skipped Maven tests remain visible as REVIEW.
+upstream checks ran. The skipped Maven tests remain visible as REVIEW. In the release profile
+two exact POM dependencies are checked against OSV. The other five require
+review of the effective POM. They do not inherit the two lookup results.
 
 The runner then runs these commands in order inside the clone.
 
@@ -66,6 +68,10 @@ The run receipt includes this choice in the setup digest. Replaying results
 from a different setting requires a new run. Advisory data can change
 independently of a repository pin, so investigate a new finding against
 the package version and advisory before revising the reviewed record.
+For these trials the raw release report must include one completed online
+security scan with an inventory digest. An unrelated failure cannot stand in
+for that evidence. The reduced record keeps the worst severity per rule.
+Compare the raw advisory IDs when two runs show the same severity.
 
 The runner keeps the following evidence.
 
@@ -233,16 +239,22 @@ order dependence from a timing issue. An unavailable toolchain, unresolved
 membership or unsupported selection such as a package exclusion leaves the
 comparison incomplete. These controls run separately from the weekly pins.
 
+The hand checks describe the original CI at each pin. Release checks also
+consult OSV for the selected inventories. A match can apply to a development
+or test dependency. It does not establish exploitability in a shipped product.
+For example, zek already failed its build check. The additional advisory
+on golang.org/x/net v0.53.0 (GO-2026-5025) leaves that decision unchanged.
+
 <!-- field-corpus:verdicts:start -->
 
 | Repository | Ecosystem | Hand-checked | gate fast | doctor | attack | attack --profile release | attack matches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [pallets/click](https://github.com/pallets/click) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | default profile only |
+| [python-attrs/attrs](https://github.com/python-attrs/attrs) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | default profile only |
+| [encode/httpx](https://github.com/encode/httpx) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | default profile only |
 | [psf/requests](https://github.com/psf/requests) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
-| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
+| [fastapi/typer](https://github.com/fastapi/typer) | Python | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `REVIEW` | default profile only |
+| [tj/commander.js](https://github.com/tj/commander.js) | Node | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `NO_SHIP` | default profile only |
 | [dtolnay/semver](https://github.com/dtolnay/semver) | Rust | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 | [google/uuid](https://github.com/google/uuid) | Go | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
 | [apache/commons-cli](https://github.com/apache/commons-cli) | Java | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | `REVIEW` | yes |
@@ -253,9 +265,15 @@ comparison incomplete. These controls run separately from the weekly pins.
 | [miku/zek](https://github.com/miku/zek) | Go | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | `NO_SHIP` | yes |
 | [influxdata/influxql](https://github.com/influxdata/influxql) | Go | `SHIP` | `SHIP` | `SHIP` | `SHIP` | `SHIP` | yes |
 
-`attack` gives the hand-checked verdict on 15 of 15 entries, and `attack --profile release` on 15 of 15.
+`attack` gives the hand-checked verdict on 15 of 15 entries, and `attack --profile release` on 10 of 15.
 
-Every verdict is the hand-checked one: no gap is declared.
+Each verdict that is not the hand-checked one is a known gap, declared in `corpus.toml`:
+
+- **click**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. OSV reports a blocker for anyio 4.13.0 (GHSA-82r6-8w77-94w6). The original CI review did not include this advisory check.
+- **attrs**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. OSV reports a blocker for docutils 0.21.2 (GHSA-c3cf-rq9c-2hg9). The original CI review did not include this advisory check.
+- **httpx**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. OSV reports a blocker for cryptography 45.0.7 (GHSA-537c-gmf6-5ccf). The original CI review did not include this advisory check.
+- **typer**, `attack --profile release` reads `REVIEW`, hand-checked `SHIP`. OSV flags Pillow 13.0.0 (GHSA-rr9w-vmjp-9cg9) for review. The original CI review did not include this advisory check.
+- **commander**, `attack --profile release` reads `NO_SHIP`, hand-checked `SHIP`. OSV reports a blocker for cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m). The original CI review did not include this advisory check.
 
 The hand-checked verdicts and their evidence:
 

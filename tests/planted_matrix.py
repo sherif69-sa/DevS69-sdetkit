@@ -251,14 +251,26 @@ DEFECTS: tuple[Defect, ...] = (
 WHOLE_ATTACK_DEFECT = "secret_in_a_file"
 
 
-def attack_release(root: Path, out: Path) -> tuple[int, dict[str, Any]]:
+def attack_release(
+    root: Path, out: Path, *, online_advisories: bool = False
+) -> tuple[int, dict[str, Any]]:
     """`sdetkit attack --profile release` on the project at ``root``: its exit code and its
     report. The lane-by-lane cases prove each lane; this proves the one verdict a person reads."""
 
     from sdetkit.front_door import attack
 
     rc = attack.main(
-        ["--root", str(root), "--profile", "release", "--format", "json", "--out", str(out)]
+        [
+            "--root",
+            str(root),
+            "--profile",
+            "release",
+            "--format",
+            "json",
+            "--out",
+            str(out),
+            *(["--online-advisories"] if online_advisories else []),
+        ]
     )
     report: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
     return rc, report

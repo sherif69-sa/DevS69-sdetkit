@@ -86,6 +86,12 @@ def _line(root: Path, file: str, name: str) -> int:
     return next((n for n, line in enumerate(lines, start=1) if needle in line.lower()), 1)
 
 
+def exact_version(ecosystem: str, version: str) -> bool:
+    """Only versions we can query exactly, including a Python release epoch."""
+    release = re.sub(r"^[0-9]+!", "", version) if ecosystem == "python" else version
+    return bool(_EXACT.fullmatch(release)) and not version.endswith("-SNAPSHOT")
+
+
 def gather(root: Path) -> list[Package]:
     """Every dependency with an exact version, once per (ecosystem, name, version)."""
 
@@ -93,9 +99,7 @@ def gather(root: Path) -> list[Package]:
 
     def add(ecosystem: str, name: str, version: str, file: str, line: int | None = None) -> None:
         version = version.strip()
-        # A Python epoch is part of the exact version sent to OSV.
-        release = re.sub(r"^[0-9]+!", "", version) if ecosystem == "python" else version
-        if not name or not _EXACT.fullmatch(release) or version.endswith("-SNAPSHOT"):
+        if not name or not exact_version(ecosystem, version):
             return  # a range, a property left unresolved, or a version that moves
         if not lockfiles.registry_name_is_safe(ecosystem, name):
             raise InvalidCoordinate(f"unsafe package coordinates in {file}")

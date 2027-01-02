@@ -274,6 +274,7 @@ def corpus_env(entry: Entry, base: Mapping[str, str] | None = None) -> dict[str,
         env.pop(key, None)
     env.update(FIXED_ENV)
     env.update(entry.env)
+    env.pop("SDETKIT_ONLINE", None)
     return env
 
 
@@ -949,6 +950,33 @@ def reduce_entry(entry: Entry, out_dir: Path) -> dict[str, Any]:
     return _replay(entry, out_dir)[0]
 
 
+def _advisories_ran(report: Mapping[str, Any]) -> bool:
+    """A requested lookup needs evidence even when another lane already blocked release."""
+    security = [
+        row
+        for row in _sequence(report.get("lanes"))
+        if _mapping(row).get("lane") == "code_security"
+    ]
+    if len(security) != 1:
+        return False
+    runs = _sequence(security[0].get("tool_runs"))
+    if len(runs) != 1:
+        return False
+    run = _mapping(runs[0])
+    command = _sequence(run.get("command"))
+    digest = run.get("osv_inventory_sha256")
+    return (
+        type(run.get("rc")) is int
+        and run["rc"] == 0
+        and any(command[i : i + 2] == ["security", "scan"] for i in range(len(command) - 1))
+        and "--online" in command
+        and isinstance(digest, str)
+        and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
+        # No batch request is sent for an empty coordinate list.
+        and digest != _digest(b"[]")
+    )
+
+
 def _supports_ship(label: str, report: Mapping[str, Any]) -> bool:
     """A successful process and intact bytes alone do not establish a passing run."""
     if label == "gate-fast":
@@ -1102,6 +1130,12 @@ def _replay(
         if not legacy:
             if block["decision"] not in DECISIONS:
                 raise invalid(f"no valid decision for {label}")
+            if (
+                label == "attack-release"
+                and entry.online_advisories
+                and not _advisories_ran(report)
+            ):
+                raise invalid("missing or inconsistent advisory scan evidence for attack-release")
             if block["decision"] == "SHIP" and exit_codes[label] != 0:
                 raise invalid(f"{label} reports SHIP with exit {exit_codes[label]}")
             if block["decision"] == "SHIP" and not _supports_ship(label, report):

@@ -258,14 +258,14 @@ def pinned_python_packages(root: Path) -> list[PinnedPackage]:
 
 def _scan_unpinned_dependencies(root: Path) -> list[dict[str, Any]]:
     unpinned: list[dict[str, Any]] = []
-    for req_file in ("requirements.txt", "requirements.in"):
+    for req_file in (*_REQUIREMENT_FILES, "requirements.in"):
         p = root / req_file
         if not p.is_file():
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         for line_no, raw in enumerate(text.splitlines(), start=1):
-            line = raw.strip()
-            if not line or line.startswith("#") or line.startswith("-"):
+            line = raw.partition("#")[0].partition(";")[0].strip()
+            if not line or line.startswith("-"):
                 continue
             if ("==" not in line or re.search(r"==\s*[^\s;#]*\*", line)) and not line.startswith(
                 "@"
@@ -353,7 +353,9 @@ def _from_go_sum(path: Path) -> list[dict[str, Any]]:
 _GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?(?P<module>[^\s()]+)\s+(?P<version>v[^\s]+)")
 
 
-def _from_go_mod(path: Path, *, registry_names: bool = False) -> list[dict[str, Any]]:
+def _from_go_mod(
+    path: Path, *, registry_names: bool = False, strict: bool = False
+) -> list[dict[str, Any]]:
     """Each module go.mod requires (a `require` line or a line in a `require ( ... )` block)."""
 
     if not path.is_file():
@@ -362,19 +364,25 @@ def _from_go_mod(path: Path, *, registry_names: bool = False) -> list[dict[str, 
     in_block = False
     for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.split("//", 1)[0].strip()
-        if line.startswith("require ("):
+        if not line:
+            continue
+        if re.fullmatch(r"require\s*\(", line):
             in_block = True
             continue
         if in_block and line == ")":
             in_block = False
             continue
-        if not (in_block or line.startswith("require ")):
+        if not (in_block or re.match(r"require\b", line)):
             continue
-        match = _GO_REQUIRE.match(line)
+        match = _GO_REQUIRE.fullmatch(line)
+        if strict and not match:
+            raise ValueError("unreadable requirement in go.mod")
         if match:
             name = match["module"] if registry_names else match["module"].lower()
             packages.append({"file": "go.mod", "name": name,
                              "version": match["version"], "license": "", "has_hash": False})  # fmt: skip
+    if strict and in_block:
+        raise ValueError("unfinished require block in go.mod")
     return packages
 
 
@@ -402,21 +410,27 @@ def _from_cargo_lock(path: Path, *, registry_names: bool = False) -> list[dict[s
     return packages
 
 
+def _cargo_dependency_tables(data: dict[str, Any]) -> list[Any]:
+    tables: list[Any] = [data.get(k) for k in ("dependencies", "dev-dependencies",
+                                                "build-dependencies")]  # fmt: skip
+    workspace = data.get("workspace")
+    if isinstance(workspace, dict):
+        tables.append(workspace.get("dependencies"))
+    targets = data.get("target")
+    for target in targets.values() if isinstance(targets, dict) else ():
+        if isinstance(target, dict):
+            tables += [target.get(k) for k in ("dependencies", "dev-dependencies",
+                                                "build-dependencies")]  # fmt: skip
+    return tables
+
+
 def _cargo_unpinned(path: Path) -> list[dict[str, Any]]:
     """Cargo.toml git dependencies with no `rev` or `tag`: they follow a branch."""
 
     if not path.is_file():
         return []
     data = _load_toml(path)
-    tables: list[Any] = [data.get(k) for k in ("dependencies", "dev-dependencies",
-                                                "build-dependencies")]  # fmt: skip
-    workspace = data.get("workspace")
-    if isinstance(workspace, dict):
-        tables.append(workspace.get("dependencies"))
-    for target in (data.get("target") or {}).values():
-        if isinstance(target, dict):
-            tables += [target.get(k) for k in ("dependencies", "dev-dependencies",
-                                                "build-dependencies")]  # fmt: skip
+    tables = _cargo_dependency_tables(data)
     unpinned: list[dict[str, Any]] = []
     for table in tables:
         if not isinstance(table, dict):
@@ -609,12 +623,12 @@ def audit_provenance(
     go_pkgs = _from_go_sum(root / "go.sum")
     if (root / "go.sum").is_file():
         analyzed_lockfiles.append("go.sum")
-    go_mod_pkgs = _from_go_mod(root / "go.mod")
+    go_mod_pkgs = _from_go_mod(root / "go.mod", registry_names=online)
 
     # 4. Rust crates and 5. Java (Maven) dependencies
     other_pkgs = [
         ("go", go_mod_pkgs),
-        ("rust", _from_cargo_lock(root / "Cargo.lock")),
+        ("rust", _from_cargo_lock(root / "Cargo.lock", registry_names=online)),
         ("java", _from_pom(root / "pom.xml")),
     ]
     analyzed_lockfiles.extend(
@@ -732,7 +746,9 @@ def audit_provenance(
             all_packages.append({"ecosystem": ecosystem, "name": item["name"],
                                  "version": item["version"], "file": item["file"],
                                  "license_category": lic})  # fmt: skip
-            if item["name"] in _SUSPICIOUS_NAMES:
+            # Match the audit's historical keys without changing the registry coordinates.
+            key = normalize_name(item["name"]) if ecosystem == "rust" else item["name"].lower()
+            if key in _SUSPICIOUS_NAMES:
                 violations.append({
                     "severity": "HIGH", "category": "SUSPICIOUS_NAME", "package": item["name"],
                     "file": item["file"],

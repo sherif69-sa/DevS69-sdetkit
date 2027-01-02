@@ -437,3 +437,53 @@ def test_advisory_consent_is_scoped_to_one_run(tmp_path: Path, monkeypatch) -> N
         [*code_security.SCAN, "--online"],
         [*dependencies.AUDIT, "--online"],
     ]
+
+
+def test_license_requests_preserve_registry_identity(tmp_path: Path, monkeypatch):
+    from sdetkit import depsdev, lockfiles
+
+    (tmp_path / "go.mod").write_text(
+        "module example.org/a\nrequire\tgithub.com/BurntSushi/toml v1.4.0\n", encoding="utf-8"
+    )
+    (tmp_path / "Cargo.lock").write_text(
+        '[[package]]\nname="serde_json"\nversion="1.0.90"\nsource="registry+https://github.com/rust-lang/crates.io-index"\n',
+        encoding="utf-8",
+    )
+    seen = []
+
+    def capture(rows):
+        seen.extend(rows)
+        return {}
+
+    monkeypatch.setattr(depsdev, "licenses", capture)
+    lockfiles.audit_provenance(tmp_path, online=True)
+    assert sorted(seen) == [
+        ("go", "github.com/BurntSushi/toml", "v1.4.0"),
+        ("rust", "serde_json", "1.0.90"),
+    ]
+
+
+@pytest.mark.parametrize("severity", ["info", "warn", "error"])
+def test_online_advisory_fix_is_rechecked_online(severity):
+    from sdetkit.front_door import code_security
+
+    item = {
+        "rule_id": "SEC_DEP_VULN",
+        "severity": severity,
+        "path": "package-lock.json",
+        "line": 1,
+        "message": "an advisory",
+        "suggestion": "upgrade",
+    }
+    [finding] = code_security._findings([item], online=True)
+    assert "--online" in finding["verify"] and "--fail-on low" in finding["verify"]
+    assert "--online" not in code_security._findings([item])[0]["verify"]
+
+
+def test_empty_online_answer_cannot_erase_a_confirmed_offline_hit(tmp_path: Path, monkeypatch):
+    (tmp_path / "requirements.txt").write_text("pyyaml==5.3\n", encoding="utf-8")
+    monkeypatch.setattr(osv, "_fetch", FakeOsv())
+    findings, _ = sg.run_security_scan(
+        tmp_path, online=True, allowlist_path=tmp_path / "none", sbom_output=None
+    )
+    assert any(f.rule_id == "SEC_DEP_VULN" and f.severity == "error" for f in findings)

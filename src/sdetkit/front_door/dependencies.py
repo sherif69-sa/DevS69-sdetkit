@@ -29,8 +29,6 @@ VERIFY = "python -m sdetkit experimental provenance"
 # The files the audit reads.
 DEPENDENCY_FILES = (
     *PYTHON_LOCKFILES,
-    "requirements.lock",
-    "requirements.txt.lock",
     "requirements.txt",
     "requirements.in",
     "package-lock.json",
@@ -98,33 +96,116 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _npm_resolved(manifest: dict[str, Any], packages: dict[str, Any]) -> bool:
+    """An empty or stale lock cannot cover an application's direct dependencies."""
+    for key in ("dependencies", "devDependencies", "optionalDependencies"):
+        deps = manifest.get(key, {})
+        if not isinstance(deps, dict):
+            return False
+        for name, spec in deps.items():
+            if not isinstance(spec, str):
+                return False
+            row = packages.get(f"node_modules/{name}")
+            if not isinstance(row, dict):
+                return False
+            if row.get("link") is True:
+                if not spec.startswith(("file:", "workspace:")):
+                    return False
+            elif lockfiles._NPM_EXACT.fullmatch(spec) and row.get("version") != spec.removeprefix(
+                "="
+            ).removeprefix("v"):
+                return False
+    return True
+
+
+def _cargo_resolved(root: Path, text: str) -> bool:
+    """A local-only lock is no evidence for a manifest's registry requirements."""
+    locked: dict[str, set[str]] = {}
+    for row in lockfiles._from_cargo_lock(root / "Cargo.lock", registry_names=True):
+        locked.setdefault(row["name"], set()).add(row["version"])
+    for table in lockfiles._cargo_dependency_tables(tomllib.loads(text)):
+        if table is None:
+            continue
+        if not isinstance(table, dict):
+            return False
+        for alias, spec in table.items():
+            if isinstance(spec, dict) and spec.get("path"):
+                continue
+            name = spec.get("package", alias) if isinstance(spec, dict) else alias
+            version = spec.get("version", "") if isinstance(spec, dict) else spec
+            if not isinstance(name, str) or not isinstance(version, str) or name not in locked:
+                return False
+            if version.startswith("=") and version[1:].strip() not in locked[name]:
+                return False
+    return True
+
+
+def _complete_lock(name: str, text: str) -> bool:
+    tables = tomllib.loads(text).get("package")
+    if not isinstance(tables, list):
+        return False
+    cargo = name == "Cargo.lock"
+    # Compare the source locations from the line reader against the TOML structure.
+    parsed = (
+        set()
+        if cargo
+        else {(p.name, p.version) for p in lockfiles._from_package_tables(name, text)}
+    )
+    for row in tables:
+        if not isinstance(row, dict):
+            return False
+        source = row.get("source")
+        if cargo and "source" not in row:
+            continue
+        if not cargo and isinstance(source, dict) and ("editable" in source or "virtual" in source):
+            continue
+        package, version = row.get("name"), row.get("version")
+        if not isinstance(package, str) or not package or not isinstance(version, str):
+            return False
+        if not osv.exact_version("rust" if cargo else "python", version):
+            return False
+        if cargo:
+            if not isinstance(source, str) or not source:
+                return False
+        elif (lockfiles.normalize_name(package), version) not in parsed:
+            return False
+    return True
+
+
 def _unread_inventory(root: Path) -> str | None:
     """Legacy readers return no rows for some unsupported files as well as empty ones."""
-    for name in (
-        "package-lock.json",
-        "package.json",
-        "Cargo.lock",
-        "uv.lock",
-        "poetry.lock",
-        "pdm.lock",
-        "Pipfile.lock",
-        "requirements.in",
-        "requirements.txt",
-        "requirements.txt.lock",
-        "requirements.lock",
-        "go.sum",
-        "pom.xml",
-    ):
+    packages: dict[str, Any] = {}
+    for name in DEPENDENCY_FILES:
         path = root / name
         if not path.is_file():
             continue
         try:
             text = path.read_text(encoding="utf-8")
-            if name == "go.sum":
-                if any(len(line.split()) != 3 for line in text.splitlines() if line.strip()):
+            if name == "go.mod":
+                if any(
+                    not osv.exact_version("go", p["version"])
+                    for p in lockfiles._from_go_mod(path, strict=True)
+                ):
+                    return name
+            elif name == "Cargo.toml":
+                if not _cargo_resolved(root, text):
+                    return name
+            elif name == "go.sum":
+                if any(len(line.split()) != 3 for line in text.splitlines() if line.strip()) or any(
+                    not osv.exact_version("go", p["version"]) for p in lockfiles._from_go_sum(path)
+                ):
                     return name
             elif name == "pom.xml":
-                if ET.fromstring(text).tag.rsplit("}", 1)[-1] != "project":
+                project = ET.fromstring(text)
+                if project.tag.rsplit("}", 1)[-1] != "project":
+                    return name
+                # A project that only refers to parent-managed versions is not dependency-free.
+                declared = project.findall(".//{*}dependency")
+                coords = lockfiles._pom_dependencies(path)
+                if len(coords) != len(declared) or (
+                    declared
+                    and not any(osv.exact_version("java", version) for _, version in coords)
+                ):
                     return name
             elif name == "requirements.in":
                 if any(line.partition("#")[0].strip() for line in text.splitlines()):
@@ -132,8 +213,12 @@ def _unread_inventory(root: Path) -> str | None:
             elif name.startswith("requirements."):
                 for raw in text.splitlines():
                     spec = raw.partition("#")[0].strip()
-                    if "===" in spec or re.search(r"==\s*[^\s;#]*\*", spec):
+                    if spec.startswith(("-r", "-c", "--requirement", "--constraint")):
                         return name
+                    if "==" in spec.partition(";")[0]:
+                        match = lockfiles._REQUIREMENT.match(spec)
+                        if not match or not osv.exact_version("python", match[2]):
+                            return name
             elif name.endswith(".json") or name == "Pipfile.lock":
                 data = json.loads(text, object_pairs_hook=_unique_fields)
                 if not isinstance(data, dict):
@@ -144,58 +229,67 @@ def _unread_inventory(root: Path) -> str | None:
                         if not isinstance(rows, dict) or any(
                             not isinstance(row, dict)
                             or not isinstance(row.get("version"), str)
-                            or not re.fullmatch(r"==[\w.+!-]+", row["version"])
+                            or not row["version"].startswith("==")
+                            or not osv.exact_version("python", row["version"][2:])
                             for row in rows.values()
                         ):
                             return name
                 if name == "package-lock.json":
-                    packages = data.get("packages")
-                    if not isinstance(packages, dict) or data.get("lockfileVersion") == 1:
+                    if (
+                        not isinstance(data.get("packages"), dict)
+                        or data.get("lockfileVersion") == 1
+                    ):
                         return name
+                    packages = data["packages"]
                     for location, row in packages.items():
                         if not isinstance(row, dict):
                             return name
                         if "node_modules/" in location and row.get("link") is not True:
-                            if not isinstance(row.get("version"), str) or not re.fullmatch(
-                                r"[0-9A-Za-z][0-9A-Za-z.+_~-]*", row["version"]
+                            if not isinstance(row.get("version"), str) or not osv.exact_version(
+                                "javascript", row["version"]
                             ):
                                 return name
-                if name == "package.json" and not (root / "package-lock.json").is_file():
-                    if any(
-                        data.get(key)
-                        for key in ("dependencies", "devDependencies", "optionalDependencies")
-                    ):
+                    if not _npm_resolved(packages.get("", {}), packages):
                         return name
-            else:
-                tables = tomllib.loads(text).get("package")
-                if not isinstance(tables, list) or not all(isinstance(r, dict) for r in tables):
+                if name == "package.json" and not _npm_resolved(data, packages):
                     return name
-                if name != "Cargo.lock":
-                    # The line reader preserves source locations but cannot read every TOML form.
-                    parsed = {
-                        (p.name, p.version) for p in lockfiles._from_package_tables(name, text)
-                    }
-                    for item in tables:
-                        source = item.get("source")
-                        if isinstance(source, dict) and (
-                            "editable" in source or "virtual" in source
-                        ):
-                            continue
-                        if (
-                            not isinstance(item.get("name"), str)
-                            or not isinstance(item.get("version"), str)
-                            or (lockfiles.normalize_name(item["name"]), item["version"])
-                            not in parsed
-                        ):
-                            return name
-                for row in tables:
-                    if name == "Cargo.lock" and "source" not in row:
-                        continue
-                    if not all(isinstance(row.get(k), str) and row[k] for k in ("name", "version")):
-                        return name
+            else:
+                if not _complete_lock(name, text):
+                    return name
         except (OSError, ValueError, RecursionError, ET.ParseError):
             return name
     return None
+
+
+def _managed_versions(root: Path) -> list[dict[str, Any]]:
+    """An inherited version can be legitimate, but a scan of other pins cannot clear it."""
+    path = root / "pom.xml"
+    try:
+        coords = lockfiles._pom_dependencies(path)
+    except (ValueError, RecursionError):
+        # The release inventory check handles an unreadable POM.
+        return []
+    fixed = {pkg for pkg, version in coords if osv.exact_version("java", version)}
+    findings = []
+    for package, version in coords:
+        if version and "$" not in version:
+            continue
+        if not version and package in fixed:
+            # A dependency management block in this POM already supplied an exact pin.
+            continue
+        line = _line(root, "pom.xml", package)
+        findings.append(
+            lanes.build_finding(
+                severity="major",
+                location={"file": "pom.xml", "line": line},
+                message=f"Review the resolved version of {package}. A declared version was not available for the advisory check.",
+                evidence=f"pom.xml:{line}: {package} ({version or 'managed version'})",
+                fix="Inspect the effective POM and check the resolved version against advisories.",
+                verify="mvn help:effective-pom",
+                rule_id="provenance.MANAGED_VERSION",
+            )
+        )
+    return findings
 
 
 def require_advisory_evidence(root: Path, records: list[dict[str, Any]]) -> None:
@@ -233,6 +327,9 @@ def require_advisory_evidence(root: Path, records: list[dict[str, Any]]) -> None
             setup = "python -m sdetkit attack --profile release --online-advisories"
     if audit["status"] != lanes.FAILED:
         audit["status"] = lanes.LANE_NOT_RUN
+    if audit.get("not_run_reason"):
+        reason = f"{audit['not_run_reason']} {reason}"
+        setup = audit["setup_command"]
     audit["not_run_reason"] = reason
     audit["setup_command"] = setup
 
@@ -248,20 +345,36 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     )
     if tool_run is None:
         return common.not_run(LANE_ID, ctx, engine, "No Python interpreter to run the audit with.")
+    runs = [tool_run]
+    missing_licenses = False
+    if online and ctx.profile == "release" and report is None:
+        local_run, _, report = common.run_report(ctx, AUDIT, name="provenance-offline")
+        if local_run is not None:
+            runs.append(local_run)
+        missing_licenses = True
     if report is None:
         return common.not_run(
             LANE_ID,
             ctx,
             engine,
             f"sdetkit provenance wrote no report (exit code {tool_run['rc']}); see its output.",
-            runs=[tool_run],
+            runs=runs,
         )
     raw = report.get("violations")
     items = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
     findings = [_finding(ctx.root, item) for item in items]
+    if ctx.profile == "release":
+        findings.extend(_managed_versions(ctx.root))
     severities = {finding["severity"] for finding in findings}
     if "blocker" in severities:
         status = lanes.FAILED
+    elif (
+        missing_licenses
+        or not isinstance(raw, list)
+        or len(items) != len(raw)
+        or (not items and tool_run.get("rc") != 0)
+    ):
+        status = lanes.LANE_NOT_RUN
     elif "major" in severities:
         status = lanes.LANE_REVIEW
     else:
@@ -271,8 +384,22 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
         status=status,
         engine=engine,
         evidence_dir=ctx.evidence_dir,
-        tool_runs=[tool_run],
+        tool_runs=runs,
         findings=findings,
+        not_run_reason=(
+            "Online license check did not complete. Only offline findings are available."
+            if missing_licenses
+            else "The dependency audit did not return complete evidence."
+            if status == lanes.LANE_NOT_RUN
+            else None
+        ),
+        setup_command=(
+            "python -m sdetkit attack --profile release --online"
+            if missing_licenses
+            else VERIFY
+            if status == lanes.LANE_NOT_RUN
+            else None
+        ),
     )
 
 

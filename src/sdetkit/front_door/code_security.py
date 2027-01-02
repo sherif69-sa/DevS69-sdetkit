@@ -76,7 +76,13 @@ def _fix(item: Mapping[str, Any]) -> str:
     return str(item.get("suggestion") or "Fix what the scan reports, then run the verify command.")
 
 
-def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _verify(rule: object, online: bool) -> str:
+    if online and rule == "SEC_DEP_VULN":
+        return "python -m sdetkit security scan --history --online --fail-on low"
+    return VERIFY
+
+
+def _findings(items: list[Mapping[str, Any]], *, online: bool = False) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     minor: dict[str, list[Mapping[str, Any]]] = {}
     for item in items:
@@ -110,7 +116,7 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 message=str(item.get("message") or item.get("rule_id")),
                 evidence=evidence,
                 fix=_fix(item),
-                verify=VERIFY,
+                verify=_verify(item.get("rule_id"), online),
                 rule_id=f"security.{item.get('rule_id')}",
             )
         )
@@ -127,7 +133,7 @@ def _findings(items: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 message=f"{len(group)} {level}-level {noun}: {first.get('message')}",
                 evidence=f"{places}{more}",
                 fix=_fix(first),
-                verify=VERIFY,
+                verify=_verify(rule_id, online),
                 rule_id=f"security.{rule_id}",
             )
         )
@@ -191,7 +197,17 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             f"sdetkit security scan wrote no report (exit code {tool_run['rc']}); see its output.",
             runs=[tool_run],
         )
-    if online and tool_run.get("rc") == 0 and isinstance(report.get("findings"), list):
+    raw = report.get("findings")
+    items = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
+    complete = (
+        isinstance(raw, list)
+        and len(items) == len(raw)
+        and all(
+            item.get("rule_id") and str(item.get("severity")).lower() in {*_SEVERITY, "info", "low"}
+            for item in items
+        )
+    )
+    if online and tool_run.get("rc") == 0 and complete:
         sbom = report.get("sbom")
         metadata = sbom.get("metadata") if isinstance(sbom, Mapping) else None
         properties = metadata.get("properties") if isinstance(metadata, Mapping) else None
@@ -203,9 +219,7 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
             ]
             if len(receipts) == 1:
                 tool_run["osv_inventory_sha256"] = receipts[0]
-    raw = report.get("findings")
-    items = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
-    findings = _findings(items)
+    findings = _findings(items, online=online)
     unread = _unread_history(report)
     note = None if unread is None else _history_finding(unread)
     if note is not None:
@@ -218,7 +232,11 @@ def run(model: RepoModel, ctx: lanes.LaneContext) -> dict[str, Any]:
     else:
         status = lanes.PASSED
     not_run_reason = setup = None
-    if note is not None and ctx.profile == "release" and status != lanes.FAILED:
+    if not complete and ctx.profile == "release" and status != lanes.FAILED:
+        status = lanes.LANE_NOT_RUN
+        not_run_reason = "The security scan did not return a complete list of findings."
+        setup = VERIFY
+    elif note is not None and ctx.profile == "release" and status != lanes.FAILED:
         # A release needs the history read (plan 3.9, rule 2). A blocker still fails the lane:
         # NO_SHIP outranks NOT_RUN, so there the unread history is listed and softens nothing.
         status = lanes.LANE_NOT_RUN

@@ -80,9 +80,14 @@
         "status": "failed"
       },
       {
-        "findings": [],
+        "findings": [
+          {
+            "rule_id": "security.SEC_DEP_VULN",
+            "severity": "blocker"
+          }
+        ],
         "lane": "code_security",
-        "status": "passed"
+        "status": "failed"
       },
       {
         "findings": [],

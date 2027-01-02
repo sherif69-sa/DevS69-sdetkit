@@ -1891,9 +1891,12 @@ def run_security_scan(
 ) -> tuple[list[Finding], dict[str, Any]]:
     findings = scan_repo(root, allowlist_path=allowlist_path)
     sbom = _generate_sbom_cyclonedx(root)
-    # Online, OSV answers for every ecosystem; offline, the short built-in table for Python.
+    # A remote miss or lower severity cannot remove a locally confirmed blocker.
+    external = _maybe_online_dep_scan(root, sbom) if online else []
+    findings.extend(external)
+    reported = {(hit.path, hit.line) for hit in external if hit.severity == "error"}
     findings.extend(
-        _maybe_online_dep_scan(root, sbom) if online else _scan_dependency_vulns_offline(root)
+        hit for hit in _scan_dependency_vulns_offline(root) if (hit.path, hit.line) not in reported
     )
     findings.sort(key=lambda x: (x.path, x.line, x.column, x.rule_id, x.message))
     if sbom_output is not None:

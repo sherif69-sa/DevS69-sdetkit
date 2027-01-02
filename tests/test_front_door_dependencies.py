@@ -144,7 +144,7 @@ def test_release_preserves_a_blocker_with_other_unchecked_pins(tmp_path: Path) -
     assert lane.validate_lane(deps, project_root=root) == []
 
 
-@pytest.mark.parametrize("change", ["none", "stale", "nonzero", "omitted"])
+@pytest.mark.parametrize("change", ["none", "stale", "nonzero", "omitted", "malformed", "missing"])
 def test_release_needs_a_successful_lookup_of_the_current_inventory(
     tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -176,7 +176,14 @@ def test_release_needs_a_successful_lookup_of_the_current_inventory(
         lambda *a, **kw: (
             {"rc": 1 if change == "nonzero" else 0},
             [],
-            {"sbom": sbom, "findings": []},
+            {
+                "sbom": sbom,
+                "findings": [None]
+                if change == "malformed"
+                else [{}]
+                if change == "missing"
+                else [],
+            },
         ),
     )
     context = lane.LaneContext(root=root, evidence_dir=tmp_path / "outside", profile="release")
@@ -294,3 +301,172 @@ def _release_online(root: Path) -> dict:
     return build_report(
         root, profile="release", only=["code_security", "dependencies"], online_advisories=True
     )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"requirements.txt": "-r pins.txt\n", "pins.txt": "idna==3.10\n"},
+        {"requirements.txt": "idna==3.10,!=3.8\n"},
+        {
+            "package.json": '{"dependencies":{"lodash":"4.17.20"}}',
+            "package-lock.json": '{"lockfileVersion":3,"packages":{}}',
+        },
+        {
+            "package-lock.json": '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"4.17.20"}}}}'
+        },
+        {
+            "package.json": '{"dependencies":{"lodash":"4.17.20"}}',
+            "package-lock.json": '{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.21"}}}',
+        },
+        {"Cargo.toml": '[dependencies]\nserde_json = "=1.0.90"\n'},
+        {"go.mod": "module example.org/m\nrequire\tgolang.org/x/text v0.3.7\n"},
+        {"go.mod": "module example.org/m\nrequire (\n invalid\n)\n"},
+    ],
+)
+def test_unresolved_inventory_cannot_ship(tmp_path: Path, files):
+    result = _release(_project(tmp_path / "p", files), "dependencies")
+    assert result["decision"] == "NOT_RUN"
+    assert result["lanes"][0]["not_run_reason"]
+
+
+def test_unavailable_license_lookup_keeps_the_local_blocker(tmp_path: Path, monkeypatch):
+    from sdetkit.front_door import common
+
+    root = _project(tmp_path / "p", {"requirements.txt": "reqeusts==2.0.0\n"})
+    original = common.run_report
+
+    def fail_online(ctx, args, *, name):
+        if "--online" in args:
+            return (
+                {
+                    "rc": 2,
+                    "command": list(args),
+                    "cwd": str(root),
+                    "duration": 0.1,
+                    "interpreter": "python",
+                    "stdout": "",
+                    "stderr": "lookup failed",
+                },
+                [],
+                None,
+            )
+        return original(ctx, args, name=name)
+
+    monkeypatch.setattr(common, "run_report", fail_online)
+    monkeypatch.setenv("SDETKIT_ONLINE", "1")
+    result = _release(root, "dependencies")
+    assert result["decision"] == "NO_SHIP"
+    assert "license" in result["lanes"][0]["not_run_reason"].lower()
+    assert result["not_tested"]
+    assert result["lanes"][0]["findings"][0]["rule_id"] == "provenance.SUSPICIOUS_NAME"
+
+
+@pytest.mark.parametrize("kind", ["editable", "virtual"])
+def test_local_project_without_version_does_not_hide_or_invalidate_registry_pins(tmp_path, kind):
+    from sdetkit import osv
+
+    lock = f'[[package]]\nname = "local"\nsource = {{ {kind} = "." }}\n'
+    root = _project(
+        tmp_path / "p", {"uv.lock": lock + '[[package]]\nname = "idna"\nversion = "3.10"\n'}
+    )
+    assert dependencies._unread_inventory(root) is None
+    result = _release(root, "dependencies")
+    assert result["decision"] == "NOT_RUN"
+    assert "idna@3.10" in result["lanes"][0]["not_run_reason"]
+    pins = osv.gather(root)
+    assert [(p.name, p.version) for p in pins] == [("idna", "3.10")]
+    rows = [
+        {"lane": "dependencies", "status": "passed"},
+        {
+            "lane": "code_security",
+            "tool_runs": [{"rc": 0, "osv_inventory_sha256": osv.inventory_digest(pins)}],
+        },
+    ]
+    dependencies.require_advisory_evidence(root, rows)
+    assert rows[0]["status"] == "passed"
+
+
+@pytest.mark.parametrize(
+    "filename, body",
+    [
+        ("go.sum", "example.org/pkg v1.* h1:example\n"),
+        ("go.mod", "module example.org/m\nrequire example.org/pkg v1.*\n"),
+        ("uv.lock", '[[package]]\nname = "idna"\nversion = "3.*"\n'),
+        ("Cargo.lock", '[[package]]\nname="serde_json"\nversion="1.*"\nsource="registry+x"\n'),
+        ("Cargo.toml", "[target.'cfg(unix)'.dependencies]\nexample=\"=1.0.0\"\n"),
+    ],
+)
+def test_unreadable_versions_cannot_vanish_as_empty_inventory(tmp_path, filename, body):
+    result = _release(_project(tmp_path / "p", {filename: body}), "dependencies")
+    assert result["decision"] == "NOT_RUN"
+    assert filename in result["lanes"][0]["not_run_reason"]
+
+
+@pytest.mark.parametrize(
+    "dependency,expected",
+    [
+        ('serde_json = "=1.0.90"', "NOT_RUN"),
+        ('renamed = {package = "serde_json",version="=1.0.90"}', "NOT_RUN"),
+        ('lib = {path = "local"}', "SHIP"),
+    ],
+)
+def test_cargo_manifest_must_have_matching_registry_rows(tmp_path, dependency, expected):
+    root = _project(
+        tmp_path / "p",
+        {
+            "Cargo.toml": f"[dependencies]\n{dependency}\n",
+            "Cargo.lock": 'version = 3\n[[package]]\nname = "demo"\nversion = "0.1.0"\n',
+        },
+    )
+    assert _release(root, "dependencies")["decision"] == expected
+
+
+@pytest.mark.parametrize(
+    "file,spec",
+    [
+        ("requirements.txt", 'idna>=3; python_version == "3.12"'),
+        ("requirements.txt", "idna>=3  # pin after testing ==3.10"),
+        ("requirements.lock", "idna>=3"),
+        ("requirements.txt.lock", "idna>=3"),
+    ],
+)
+def test_a_marker_or_comment_is_not_a_dependency_pin(tmp_path, file, spec):
+    report = _release(_project(tmp_path / "p", {file: spec}), "dependencies")
+    assert report["decision"] == "REVIEW"
+    assert report["lanes"][0]["findings"][0]["rule_id"] == "provenance.UNPINNED"
+
+
+def test_missing_maven_properties_cannot_look_dependency_free(tmp_path):
+    body = "<project><dependencies><dependency><groupId>org.example</groupId><artifactId>lib</artifactId><version>${parent.version}</version></dependency></dependencies></project>"
+    report = _release(_project(tmp_path / "p", {"pom.xml": body}), "dependencies")
+    assert report["decision"] == "NOT_RUN"
+    assert "pom.xml" in report["lanes"][0]["not_run_reason"]
+
+
+def test_checked_pin_does_not_clear_unresolved_maven_dependencies(tmp_path: Path) -> None:
+    from sdetkit import osv
+
+    xml = """<project><properties><dep>1.2.3</dep></properties>
+    <dependencies>
+     <dependency><groupId>org.example</groupId><artifactId>fixed</artifactId><version>${dep}</version></dependency>
+     <dependency><groupId>org.example</groupId><artifactId>managed</artifactId></dependency>
+    </dependencies></project>"""
+    root = _project(tmp_path / "p", {"pom.xml": xml})
+    model = build_repo_model(root)
+    (tmp_path / "evidence").mkdir()
+    audit = dependencies.run(
+        model, lane.LaneContext(root=root, evidence_dir=tmp_path / "evidence", profile="release")
+    )
+    pins = osv.gather(root)
+    assert [(p.name, p.version) for p in pins] == [("org.example:fixed", "1.2.3")]
+    scan = {
+        "lane": "code_security",
+        "tool_runs": [{"rc": 0, "osv_inventory_sha256": osv.inventory_digest(pins)}],
+    }
+    dependencies.require_advisory_evidence(root, [audit, scan])
+    assert audit["status"] == lane.LANE_REVIEW
+    [finding] = audit["findings"]
+    assert "org.example:managed" in finding["message"] and "effective-pom" in finding["verify"]
+    assert finding["location"] == {"file": "pom.xml", "line": 4}
+    assert lane.validate_lane(audit, project_root=root) == []

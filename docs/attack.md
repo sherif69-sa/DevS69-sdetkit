@@ -109,6 +109,14 @@ sdetkit attack --profile release --lane dependencies --lane code_security --onli
 A dependencies-only run cannot use a security report from a previous run.
 If the inventory is unreadable, repair the manifest or supply a supported
 lockfile first. A lookup can only report advisories known to the provider.
+Coverage is limited to exact versions the supported root manifests and
+lockfiles supply. The scanner does not resolve Maven parent POMs or BOMs,
+execute package managers to compute a dependency graph, or establish whether
+an advisory is reachable in your application. Check the resolved build
+dependencies separately when a parent or another module supplies versions.
+When a POM mixes exact and inherited versions, the release report identifies
+the inherited versions for review. With only unresolved versions the inventory
+is incomplete. Run `mvn help:effective-pom` in a trusted checkout to inspect them.
 
 ## The report
 

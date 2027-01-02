@@ -35,6 +35,7 @@
 [[repository]]
 name = "click"
 online_advisories = true
+attack_release_gap = "OSV reports a blocker for anyio 4.13.0 (GHSA-82r6-8w77-94w6). The original CI review did not include this advisory check."
 url = "https://github.com/pallets/click"
 commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
 full_history = true
@@ -46,6 +47,7 @@ hand_checked_why = "Its CI is green at this commit: tests on CPython 3.11 to 3.1
 [[repository]]
 name = "attrs"
 online_advisories = true
+attack_release_gap = "OSV reports a blocker for docutils 0.21.2 (GHSA-c3cf-rq9c-2hg9). The original CI review did not include this advisory check."
 url = "https://github.com/python-attrs/attrs"
 commit = "cfc9a33b8f8624b8d02075b18a1984fa2f367377"
 version_tag = { name = "26.1.0", object = "61c0e096b70c00059cd7d29e8df07051d73f7b69" }
@@ -57,6 +59,7 @@ hand_checked_why = "The pinned commit passed upstream CI on Python 3.10 to 3.15 
 [[repository]]
 name = "httpx"
 online_advisories = true
+attack_release_gap = "OSV reports a blocker for cryptography 45.0.7 (GHSA-537c-gmf6-5ccf). The original CI review did not include this advisory check."
 url = "https://github.com/encode/httpx"
 commit = "e347fb5e93b91f7cf63a575f595f33db8d90fe20"
 full_history = true
@@ -78,6 +81,7 @@ hand_checked_why = "Its CI is green at this commit apart from the urllib3 1.x jo
 [[repository]]
 name = "typer"
 online_advisories = true
+attack_release_gap = "OSV flags Pillow 13.0.0 (GHSA-rr9w-vmjp-9cg9) for review. The original CI review did not include this advisory check."
 url = "https://github.com/fastapi/typer"
 commit = "ee53314c1a832640a440b857f74d3f886ca521d5"
 full_history = true
@@ -89,6 +93,7 @@ hand_checked_why = "Its CI is green at this commit: test-latest-python, CodeQL, 
 [[repository]]
 name = "commander"
 online_advisories = true
+attack_release_gap = "OSV reports a blocker for cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m). The original CI review did not include this advisory check."
 url = "https://github.com/tj/commander.js"
 commit = "a5a7dc084d4d2b7932e85ca049c5204e50a2c721"
 full_history = true
@@ -111,7 +116,6 @@ hand_checked_why = "Its CI is green at this commit: stable, beta, nightly, 1.68.
 
 [[repository]]
 name = "uuid"
-online_advisories = true
 url = "https://github.com/google/uuid"
 commit = "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
 full_history = true
